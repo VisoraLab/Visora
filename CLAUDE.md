@@ -8,7 +8,7 @@ Le moteur de lecture est construit sur FFmpeg, l'interface sur GPUI.
 - **Décodage, démuxage** : FFmpeg via `ffmpeg-next` (version alignée sur FFmpeg 9.x). C'est l'essentiel de ce que VLC utilise lui-même pour décoder.
 - **Conversion** : `swscale` (vidéo, vers RGBA/BGRA) et `swresample` (audio, vers le format de la carte son), fournis par FFmpeg.
 - **Sortie audio** : `cpal`.
-- **Interface** : GPUI (le framework de Zed), depuis notre fork, branche `vlc2` de `https://github.com/wiiznokes/gpui`. Il doit être cloné à côté de ce dépôt (`../gpui`).
+- **Interface** : GPUI (le framework de Zed), depuis notre fork, branche `vlc2` de `https://github.com/wiiznokes/gpui` (dépendance git).
 - **Écran allumé pendant la lecture** : `keepawake` (GPUI n'empêche que la mise en veille, pas l'extinction de l'écran).
 - **Lecteur de dev** (`play`) : `winit` + `softbuffer`, une fenêtre nue sans aucune UI.
 
@@ -16,7 +16,7 @@ Le moteur de lecture est construit sur FFmpeg, l'interface sur GPUI.
 
 - **Visées** : Linux, Windows et macOS. **Plus tard** : Android.
 - Tout choix (dépendance, API système, rendu) doit rester compatible avec ces cibles. Le code propre à une plateforme est isolé derrière `#[cfg(...)]`, avec un repli portable (par exemple le décodage sur CPU).
-- **CI** : `.github/workflows/ci.yml` compile et teste sous Linux, Windows et macOS. Elle utilise la branche `vlc2` du fork : la pousser avant ce dépôt.
+- **CI** : `.github/workflows/ci.yml` compile et teste sous Linux, Windows et macOS, seulement sur les pull requests. Elle utilise la branche `vlc2` du fork sur GitHub : la pousser avant d'ouvrir la pull request.
 - **Fork de GPUI** : accepté si une modification est nécessaire. Garder les patchs petits et isolés, pour pouvoir suivre les nouvelles versions.
 
 ## Workspace
@@ -45,7 +45,7 @@ Il expose des frames décodées horodatées et accepte des commandes. Les front-
 - [x] **Phase 1, première vidéo** : décoder la piste vidéo d'un fichier et l'afficher dans `play` au bon rythme (horloge murale), sans audio.
 - [x] **Phase 2, audio + synchro** : sortie `cpal`, horloge audio maîtresse, synchro A/V.
 - [x] **Phase 3, contrôle** : pause, seek à l'image près, fin de fichier, reprise après erreur de lecture ou perte de la carte son.
-- [ ] **Phase 4, UI GPUI** : crate `app`, surface vidéo, barre de contrôle.
+- [x] **Phase 4, UI GPUI** : crate `app`, surface vidéo, barre de contrôle, volume, ouverture de fichiers. Validée sous Linux ; Windows et macOS à vérifier.
 - [x] **Phase 5a, décodage matériel** : décodage VAAPI sur le GPU, retour automatique au CPU (`play --no-hw` pour forcer le CPU).
 - [ ] **Phase 5b, rendu GPU** : conversion YUV→RGB et affichage sur le GPU, sans repasser par le CPU (après la phase 4).
 - [ ] **Phase 6, fonctionnalités** : sous-titres, choix des pistes, playlists, flux réseau.
@@ -60,6 +60,16 @@ sudo dnf install ffmpeg-free-devel clang pkg-config fontconfig-devel libxkbcommo
 
 `ffmpeg-free` ne contient pas les codecs brevetés (H.264, HEVC…). Pour tout lire, il faut installer `ffmpeg` et `ffmpeg-devel` depuis RPM Fusion. Pour décoder le H.264 et le HEVC sur un GPU Intel, il faut aussi `intel-media-driver` (RPM Fusion nonfree).
 `clang` est nécessaire à `bindgen` (via `ffmpeg-sys-next`).
+
+## Modifier GPUI
+
+Cloner le fork à côté de ce dépôt (`git clone -b vlc2 https://github.com/wiiznokes/gpui ../gpui`), puis créer `.cargo/config.toml`, ignoré par git :
+
+```toml
+[patch."https://github.com/wiiznokes/gpui"]
+gpui = { path = "../gpui/crates/gpui" }
+gpui_platform = { path = "../gpui/crates/gpui_platform" }
+```
 
 ## Commandes
 
