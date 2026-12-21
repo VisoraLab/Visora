@@ -30,11 +30,12 @@ use crate::layout::{self, Grid};
 use crate::menu::Item;
 use crate::motion::{self, Presence};
 use crate::preferences::Page;
-use crate::settings::{Arrangement, Settings, Sort, SortBy};
+use crate::settings::{Arrangement, LibrarySettings, Settings, Sort, SortBy};
 use crate::shell::Command;
 use crate::state::State;
 use crate::store::{self, Store};
 use crate::text_field::{FieldEvent, TextField};
+use crate::tooltip::tooltip;
 use crate::view::Position;
 use crate::{theme, view};
 
@@ -717,6 +718,8 @@ impl Library {
         let recent = place("recent", Place::Recent, icon!("recent"), shows_recent, cx);
         let add = section(expanded, icon!("add"), theme::INK, "Add folder")
             .id("add-section")
+            // The rail only shows the icon.
+            .when(expanded == 0.0, |add| add.tooltip(tooltip("Add Folder")))
             .cursor_pointer()
             .hover(|style| style.bg(rgb(theme::SURFACE_300)))
             .on_click(cx.listener(|library, _, _, cx| library.ask_folder(cx)));

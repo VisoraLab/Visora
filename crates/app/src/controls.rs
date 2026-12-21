@@ -234,7 +234,7 @@ pub fn pip_controls(
                 .tooltip(tooltip(play_name))
                 .on_click(cx.listener(|view, _, window, cx| view.toggle_play(window, cx))),
         );
-    let (screen, screen_name) = fullscreen_icon(window);
+    let (screen, _) = fullscreen_icon(window);
     let bar = bar("pip-controls")
         .absolute()
         .bottom_0()
@@ -256,21 +256,15 @@ pub fn pip_controls(
             .flex_1()
             .min_w_0(),
         )
-        .child(
-            button("mute", speaker, cx, PlayerView::toggle_mute)
-                .tooltip(tooltip(mute_name(status))),
-        )
+        .child(button("mute", speaker, cx, PlayerView::toggle_mute))
         .child(
             slider(Slider::Volume, volume_wedge(filled), view)
                 .flex_none()
                 .w(px(40.0)),
         )
-        .child(
-            button("fullscreen", screen, cx, |_, window, _| {
-                window.toggle_fullscreen()
-            })
-            .tooltip(tooltip(screen_name)),
-        );
+        .child(button("fullscreen", screen, cx, |_, window, _| {
+            window.toggle_fullscreen()
+        }));
     // Not a place to click: the window moves from the video below.
     div()
         .absolute()
@@ -285,13 +279,6 @@ fn play_icon(playing: bool) -> (&'static [u8], &'static str) {
     match playing {
         true => (icon!("pause"), "Pause (Space)"),
         false => (icon!("play"), "Play (Space)"),
-    }
-}
-
-fn mute_name(status: &Status) -> &'static str {
-    match status.muted {
-        true => "Unmute (M)",
-        false => "Mute (M)",
     }
 }
 
@@ -317,10 +304,9 @@ fn speaker(status: &Status) -> (&'static [u8], f32) {
 
 /// The main button, in the colour of the brand.
 fn play_button(playing: bool, cx: &mut Context<PlayerView>) -> Stateful<Div> {
-    let (icon, name) = play_icon(playing);
+    let (icon, _) = play_icon(playing);
     icon_box(icon, theme::ON_BRAND)
         .id("play")
-        .tooltip(tooltip(name))
         .w(px(40.0))
         .cursor_pointer()
         .bg(rgb(theme::BRAND))
@@ -332,15 +318,12 @@ fn play_button(playing: bool, cx: &mut Context<PlayerView>) -> Stateful<Div> {
 fn step_button(
     id: &'static str,
     icon: &'static [u8],
-    name: &'static str,
     step: PlayerEvent,
     enabled: bool,
     cx: &mut Context<PlayerView>,
 ) -> AnyElement {
     if enabled {
-        button(id, icon, cx, move |_, _, cx| cx.emit(step.clone()))
-            .tooltip(tooltip(name))
-            .into_any_element()
+        button(id, icon, cx, move |_, _, cx| cx.emit(step.clone())).into_any_element()
     } else {
         unavailable(icon).into_any_element()
     }
@@ -680,7 +663,6 @@ pub fn bottom_bar(
         .child(step_button(
             "previous",
             icon!("previous"),
-            "Previous (P)",
             PlayerEvent::Previous,
             around.has_previous,
             cx,
@@ -689,7 +671,6 @@ pub fn bottom_bar(
         .child(step_button(
             "next",
             icon!("next"),
-            "Next (N)",
             PlayerEvent::Next,
             around.has_next,
             cx,
@@ -705,10 +686,7 @@ pub fn bottom_bar(
             .min_w_0(),
         )
         .child(clock(status.duration))
-        .child(
-            button("mute", speaker, cx, PlayerView::toggle_mute)
-                .tooltip(tooltip(mute_name(status))),
-        )
+        .child(button("mute", speaker, cx, PlayerView::toggle_mute))
         .child(
             slider(Slider::Volume, volume_wedge(filled), view)
                 .flex_none()
@@ -719,56 +697,46 @@ pub fn bottom_bar(
                 (
                     "audio-tracks",
                     icon!("audio"),
-                    "Audio Tracks",
                     Tab::Tracks(TracksTab::Audio),
                     status.panel_open == Some(Tab::Tracks(TracksTab::Audio)),
                 ),
                 (
                     "subtitle-tracks",
                     icon!("subtitles"),
-                    "Subtitles",
                     Tab::Tracks(TracksTab::Subtitles),
                     status.panel_open == Some(Tab::Tracks(TracksTab::Subtitles)),
                 ),
                 (
                     "settings",
                     icon!("playback-settings"),
-                    "Quick Settings",
                     Tab::Settings(status.settings_tab),
                     matches!(status.panel_open, Some(Tab::Settings(_))),
                 ),
             ]
-            .map(|(id, icon, name, tab, is_open)| {
+            .map(|(id, icon, tab, is_open)| {
                 let color = if is_open { theme::BRAND } else { theme::INK };
                 colored_button(id, icon, color, cx, move |view, window, cx| {
                     let tab = (!is_open).then_some(tab);
                     view.show_panel(tab, window, cx);
                 })
-                .tooltip(tooltip(name))
             }),
         )
-        .child(
-            colored_button(
-                "lists",
-                icon!("lists"),
-                if around.lists_open {
-                    theme::BRAND
-                } else {
-                    theme::INK
-                },
-                cx,
-                |_, _, cx| cx.emit(PlayerEvent::ToggleLists),
-            )
-            .tooltip(tooltip("Queue and Bookmarks")),
-        )
+        .child(colored_button(
+            "lists",
+            icon!("lists"),
+            if around.lists_open {
+                theme::BRAND
+            } else {
+                theme::INK
+            },
+            cx,
+            |_, _, cx| cx.emit(PlayerEvent::ToggleLists),
+        ))
         .when(window.is_fullscreen(), |bar| {
-            let (icon, name) = fullscreen_icon(window);
-            bar.child(
-                button("windowed", icon, cx, |_, window, _| {
-                    window.toggle_fullscreen()
-                })
-                .tooltip(tooltip(name)),
-            )
+            let (icon, _) = fullscreen_icon(window);
+            bar.child(button("windowed", icon, cx, |_, window, _| {
+                window.toggle_fullscreen()
+            }))
         })
         .into_any_element()
 }
