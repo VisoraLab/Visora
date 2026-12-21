@@ -27,6 +27,7 @@ use crate::history::{History, Progress};
 use crate::icons::icon;
 use crate::layout::{self, Grid};
 use crate::menu::Item;
+use crate::motion::{self, Presence};
 use crate::preferences::Page;
 use crate::settings::{Arrangement, Settings, Sort, SortBy};
 use crate::shell::Command;
@@ -34,7 +35,7 @@ use crate::state::State;
 use crate::store::{self, Store};
 use crate::text_field::{FieldEvent, TextField};
 use crate::view::Position;
-use crate::{motion, paths, theme, view};
+use crate::{paths, theme, view};
 
 /// Width of [`Display::Panel`].
 pub const PANEL_WIDTH: Pixels = px(320.0);
@@ -48,6 +49,9 @@ const GAP: Pixels = px(16.0);
 const LINE: Pixels = px(32.0);
 /// Space beside the entries of the panel.
 const PANEL_MARGIN: Pixels = px(8.0);
+/// Height of the search field, and the space above it in the panel.
+const SEARCH_HEIGHT: Pixels = px(28.0);
+const SEARCH_MARGIN: Pixels = px(8.0);
 /// How long to wait for the next letter before a search.
 const TYPING: Duration = Duration::from_millis(150);
 /// The breadcrumb shows only the last folders.
@@ -121,6 +125,8 @@ pub struct Library {
     search: Entity<TextField>,
     /// Shows the field in the panel, where it does not always fit.
     search_open: bool,
+    /// How much of it is shown there.
+    search_shown: Presence,
     _events: [Subscription; 2],
 }
 
@@ -151,6 +157,7 @@ impl Library {
             thumbnails: Thumbnails::default(),
             search,
             search_open: false,
+            search_shown: Presence::new(false),
             _events: [
                 search_events,
                 // Whoever changed how to show what it holds.
@@ -824,7 +831,7 @@ impl Library {
 
     fn search_box(&self) -> Div {
         div()
-            .h(px(28.0))
+            .h(SEARCH_HEIGHT)
             .px_2()
             .flex()
             .items_center()
@@ -836,7 +843,8 @@ impl Library {
             .child(div().flex_1().min_w_0().child(self.search.clone()))
     }
 
-    fn header(&self, cx: &mut Context<Self>) -> Div {
+    fn header(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let search_shown = self.search_shown.follow(self.search_open, window, cx);
         let header = div()
             .flex_none()
             .py_2()
@@ -900,8 +908,15 @@ impl Library {
                             Self::toggle_search,
                         )),
                 )
-                .when(self.search_open, |header| {
-                    header.child(self.search_box().mt_2())
+                // Drawn at once, even with no height: it may already have the focus.
+                .when(self.search_open || search_shown > 0.0, |header| {
+                    header.child(
+                        div()
+                            .h((SEARCH_HEIGHT + SEARCH_MARGIN) * search_shown)
+                            .overflow_hidden()
+                            .opacity(search_shown)
+                            .child(self.search_box().mt(SEARCH_MARGIN)),
+                    )
                 }),
         }
     }
@@ -1190,7 +1205,7 @@ impl Render for Library {
                         Display::Panel => content.px(PANEL_MARGIN),
                         Display::Full => content.px(GAP),
                     })
-                    .child(self.header(cx))
+                    .child(self.header(window, cx))
                     .when_some(note, |content, (note, color)| {
                         content.child(div().flex_none().py_3().text_color(rgb(color)).child(note))
                     })

@@ -22,7 +22,7 @@ use crate::icons::icon;
 use crate::settings::{Repeat, Settings};
 use crate::state::State;
 use crate::store::{self, Store};
-use crate::{layout, library, theme};
+use crate::{layout, library, motion, theme};
 
 pub const PANEL_WIDTH: Pixels = px(320.0);
 /// Height of a line.
@@ -575,7 +575,10 @@ fn remove_button(
 
 impl Render for Lists {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let tabs = [Tab::Queue, Tab::Bookmarks, Tab::Chapters].map(|tab| {
+        const TABS: [Tab; 3] = [Tab::Queue, Tab::Bookmarks, Tab::Chapters];
+        let active = TABS.iter().position(|&tab| tab == self.tab);
+        let active = active.unwrap_or_default();
+        let tabs = TABS.map(|tab| {
             controls::tab(
                 tab.name(),
                 tab.icon(),
@@ -600,14 +603,21 @@ impl Render for Lists {
                     .flex_none()
                     .h(px(40.0))
                     .px_2()
-                    .flex()
                     .text_xs()
-                    .children(tabs),
+                    .child(controls::tabs("lists-tab", active, tabs.into())),
             )
-            .child(match self.tab {
-                Tab::Queue => self.queue(cx),
-                Tab::Bookmarks => self.bookmarks(cx),
-                Tab::Chapters => self.chapters(cx),
-            })
+            .child(motion::appear(
+                ("tab-appears", active),
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(match self.tab {
+                        Tab::Queue => self.queue(cx),
+                        Tab::Bookmarks => self.bookmarks(cx),
+                        Tab::Chapters => self.chapters(cx),
+                    }),
+            ))
     }
 }

@@ -141,7 +141,26 @@ pub fn glyph(icon: &'static [u8], color: u32) -> Svg {
         .text_color(rgb(color))
 }
 
-/// The name of a part of a panel, shown once clicked.
+/// Side by side, all as wide, with a line that slides below the active one. Another
+/// `id` means other tabs: the line is then immediately in place.
+pub fn tabs(id: &'static str, active: usize, tabs: Vec<impl IntoElement>) -> Div {
+    let share = 1.0 / tabs.len() as f32;
+    let line = div()
+        .absolute()
+        .bottom_0()
+        .w(relative(share))
+        .h(px(2.0))
+        .bg(rgb(theme::BRAND));
+    let slide = SpringAnimation::new(motion::SPRING).to(active as f32);
+    div()
+        .relative()
+        .size_full()
+        .flex()
+        .children(tabs)
+        .child(line.with_spring(id, slide, move |line, at| line.left(relative(at * share))))
+}
+
+/// One of [`tabs`]: the name of a part of a panel, shown once clicked.
 pub fn tab<V: 'static>(
     name: &'static str,
     icon: &'static [u8],
@@ -162,17 +181,11 @@ pub fn tab<V: 'static>(
         .items_center()
         .justify_center()
         .gap_2()
-        .border_b_2()
-        .map(|this| {
-            if is_active {
-                this.border_color(rgb(theme::BRAND))
-            } else {
-                this.border_color(rgb(theme::SURFACE_100))
-                    .text_color(rgb(theme::MUTED))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(rgb(theme::SURFACE_300)))
-                    .on_click(cx.listener(move |view, _, window, cx| show(view, window, cx)))
-            }
+        .when(!is_active, |tab| {
+            tab.text_color(rgb(theme::MUTED))
+                .cursor_pointer()
+                .hover(|style| style.bg(rgb(theme::SURFACE_300)))
+                .on_click(cx.listener(move |view, _, window, cx| show(view, window, cx)))
         })
         .child(glyph(icon, color))
         .child(name)

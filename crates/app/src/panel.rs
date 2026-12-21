@@ -168,6 +168,24 @@ pub fn panel(
         Content::SubtitleOptions(options) => options.rows(cx),
     };
 
+    let group = active.group();
+    let index = group.iter().position(|&tab| tab == active);
+    let tabs: Vec<_> = (group.iter())
+        .map(|&tab| {
+            controls::tab(
+                tab.name(),
+                tab.icon(),
+                tab == active,
+                cx,
+                move |view: &mut PlayerView, window, cx| view.show_panel(Some(tab), window, cx),
+            )
+        })
+        .collect();
+    let group_id = match active {
+        Tab::Tracks(_) => "tracks-tab",
+        Tab::Settings(_) => "settings-tab",
+    };
+
     let panel = div()
         .id("panel")
         .w(px(420.0))
@@ -190,19 +208,8 @@ pub fn panel(
                 .flex_none()
                 .h(px(40.0))
                 .px_3()
-                .flex()
                 .bg(rgb(theme::SURFACE_100))
-                .children(active.group().iter().map(|&tab| {
-                    controls::tab(
-                        tab.name(),
-                        tab.icon(),
-                        tab == active,
-                        cx,
-                        move |view: &mut PlayerView, window, cx| {
-                            view.show_panel(Some(tab), window, cx);
-                        },
-                    )
-                })),
+                .child(controls::tabs(group_id, index.unwrap_or_default(), tabs)),
         )
         .child(
             div()
@@ -213,7 +220,8 @@ pub fn panel(
                 .track_scroll(&memory.scroll(active))
                 .px_3()
                 .py_2()
-                .children(rows),
+                // Again for each tab, as it is in an element with another id.
+                .child(motion::appear("tab-appears", div().children(rows))),
         )
         .when_some(active.more(), |panel, page| {
             panel.child(
