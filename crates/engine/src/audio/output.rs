@@ -1,0 +1,265 @@
+//! Sound card output through `cpal`.
+//!
+//! The `cpal` stream lives in its own thread: it is not `Send` on every
+//! platform, and keeping it out of `Player` leaves `Player` free to move.
+
+use std::sync::Arc;
+use std::thread::{self, JoinHandle};
+use std::time::Instant;
+
+use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
+use crossbeam_channel::{Receiver, Sender, bounded};
+use log::{debug, warn};
+use rtrb::Consumer;
+
+use crate::audio::DeviceFormat;
+use crate::audio::clock::{AudioShared, Snapshot, heard_frames};
+
+/// What the output thread needs to start playing.
+struct Setup {
+    samples: Consumer<f32>,
+    shared: Arc<AudioShared>,
+}
+
+/// The default sound card, opened. Dropping it stops playback.
+pub(crate) struct Output {
+    pub(crate) format: DeviceFormat,
+    setup: Option<Sender<Setup>>,
+    started: Receiver<Result<(), String>>,
+    /// Dropped to stop the thread.
+    stop: Option<Sender<()>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Output {
+    /// Opens the default output device and reads its native format. Nothing
+    /// plays until [`start`](Self::start).
+    pub(crate) fn open() -> Result<Self, String> {
+        let (format_tx, format_rx) = bounded(1);
+        let (setup_tx, setup_rx) = bounded::<Setup>(1);
+        let (started_tx, started_rx) = bounded(1);
+        let (stop_tx, stop_rx) = bounded::<()>(0);
+
+        let thread = thread::Builder::new()
+            .name("vlc2-audio-out".into())
+            .spawn(move || run(format_tx, setup_rx, started_tx, stop_rx))
+            .map_err(|e| format!("cannot spawn the audio thread: {e}"))?;
+
+        let format = format_rx
+            .recv()
+            .map_err(|_| "the audio thread died".to_owned())??;
+        Ok(Self {
+            format,
+            setup: Some(setup_tx),
+            started: started_rx,
+            stop: Some(stop_tx),
+            thread: Some(thread),
+        })
+    }
+
+    /// Starts playing `samples` (interleaved, in [`format`](Self::format)).
+    pub(crate) fn start(
+        &mut self,
+        samples: Consumer<f32>,
+        shared: Arc<AudioShared>,
+    ) -> Result<(), String> {
+        let setup = self.setup.take().ok_or("already started")?;
+        setup
+            .send(Setup { samples, shared })
+            .map_err(|_| "the audio thread died".to_owned())?;
+        self.started
+            .recv()
+            .map_err(|_| "the audio thread died".to_owned())?
+    }
+}
+
+impl Drop for Output {
+    fn drop(&mut self) {
+        self.setup = None;
+        self.stop = None;
+        if let Some(thread) = self.thread.take()
+            && thread.join().is_err()
+        {
+            log::error!("audio output thread panicked");
+        }
+    }
+}
+
+/// Body of the output thread: owns the `cpal` stream.
+fn run(
+    format_tx: Sender<Result<DeviceFormat, String>>,
+    setup: Receiver<Setup>,
+    started: Sender<Result<(), String>>,
+    stop: Receiver<()>,
+) {
+    let opened = (|| {
+        let device = cpal::default_host()
+            .default_output_device()
+            .ok_or("no output device")?;
+        let config = device
+            .default_output_config()
+            .map_err(|e| format!("no output format: {e}"))?;
+        debug!("audio device default config: {config:?}");
+        Ok((device, config))
+    })();
+    let (device, config) = match opened {
+        Ok(ok) => ok,
+        Err(e) => {
+            let _ = format_tx.send(Err(e));
+            return;
+        }
+    };
+    let format = DeviceFormat {
+        rate: config.sample_rate(),
+        channels: config.channels(),
+    };
+    let _ = format_tx.send(Ok(format));
+
+    let Ok(setup) = setup.recv() else { return };
+    let stream_config = cpal::StreamConfig {
+        channels: format.channels,
+        sample_rate: format.rate,
+        buffer_size: cpal::BufferSize::Default,
+    };
+    let mut callback = Callback::new(setup.samples, setup.shared);
+    let built = device
+        .build_output_stream::<f32, _, _>(
+            stream_config,
+            move |data, info| {
+                let at = Instant::now();
+                let ts = info.timestamp();
+                callback.fill(data, at, ts.playback.duration_since(ts.callback));
+            },
+            |e| warn!("audio device: {e}"),
+            None,
+        )
+        .and_then(|stream| stream.play().map(|()| stream));
+    let _stream = match built {
+        Ok(stream) => {
+            let _ = started.send(Ok(()));
+            stream
+        }
+        Err(e) => {
+            let _ = started.send(Err(format!("cannot start the audio stream: {e}")));
+            return;
+        }
+    };
+    // Sleep until the player drops its end; the stream stops with this thread.
+    let _ = stop.recv();
+}
+
+/// The realtime side: called by the sound card every few milliseconds.
+///
+/// Must never allocate, block or do I/O, or the sound glitches.
+struct Callback {
+    samples: Consumer<f32>,
+    shared: Arc<AudioShared>,
+    channels: usize,
+    /// Decoded frames handed out so far.
+    played: u64,
+    /// Last snapshot made, published or not.
+    last: Snapshot,
+}
+
+impl Callback {
+    fn new(samples: Consumer<f32>, shared: Arc<AudioShared>) -> Self {
+        let channels = usize::from(shared.format.channels).max(1);
+        Self {
+            samples,
+            shared,
+            channels,
+            played: 0,
+            last: Snapshot::default(),
+        }
+    }
+
+    fn fill(&mut self, out: &mut [f32], at: Instant, latency: std::time::Duration) {
+        // Whole frames only, to keep channels aligned.
+        let available = self.samples.slots().min(out.len());
+        let n = available - available % self.channels;
+        if let Ok(chunk) = self.samples.read_chunk(n) {
+            let (a, b) = chunk.as_slices();
+            out[..a.len()].copy_from_slice(a);
+            out[a.len()..n].copy_from_slice(b);
+            chunk.commit_all();
+        }
+        out[n..].fill(0.0); // underrun (or before the first samples): silence
+
+        let frames = (n / self.channels) as u64;
+        if frames > 0 {
+            self.last = Snapshot {
+                frames_before: self.played,
+                frames,
+                at: Some(at),
+                latency,
+                floor: heard_frames(&self.last, self.shared.format.rate, at),
+            };
+        }
+        // If the clock is being read right now, skip. Published again even
+        // when nothing changed, so a skipped update is never lost for good.
+        if let Ok(mut snapshot) = self.shared.snapshot.try_lock() {
+            *snapshot = self.last;
+        }
+        self.played += frames;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn fills_with_silence_on_underrun() {
+        let format = DeviceFormat {
+            rate: 48_000,
+            channels: 2,
+        };
+        let shared = AudioShared::new(format);
+        let (mut tx, rx) = rtrb::RingBuffer::new(16);
+        tx.push_entire_slice(&[1.0, 2.0, 3.0, 4.0]).unwrap();
+        let mut callback = Callback::new(rx, shared.clone());
+
+        let mut out = [9.0; 8];
+        callback.fill(&mut out, Instant::now(), Duration::from_millis(5));
+        assert_eq!(out, [1.0, 2.0, 3.0, 4.0, 0.0, 0.0, 0.0, 0.0]);
+        let snapshot = *shared.snapshot.lock().unwrap();
+        assert_eq!((snapshot.frames_before, snapshot.frames), (0, 2));
+
+        callback.fill(&mut out, Instant::now(), Duration::ZERO);
+        assert_eq!(out, [0.0; 8]);
+    }
+
+    /// Simulates a card with 10 ms callbacks and 30 ms of latency.
+    #[test]
+    fn clock_survives_silence() {
+        const MS: Duration = Duration::from_millis(1);
+        let format = DeviceFormat {
+            rate: 48_000,
+            channels: 1,
+        };
+        let shared = AudioShared::new(format);
+        let (mut tx, rx) = rtrb::RingBuffer::new(4800);
+        let mut callback = Callback::new(rx, shared.clone());
+        let mut out = [0.0; 480];
+        let t = Instant::now();
+        let mut heard = Vec::new();
+        for i in 0..20u32 {
+            // Sound for 0-20 ms, a gap, sound again at 100-110 ms, then the end.
+            if i == 0 || i == 1 || i == 10 {
+                tx.push_entire_slice(&[0.5; 480]).unwrap();
+            }
+            let at = t + i * 10 * MS;
+            callback.fill(&mut out, at, 30 * MS);
+            heard.push(heard_frames(
+                &shared.snapshot.lock().unwrap(),
+                48_000,
+                at + 5 * MS,
+            ));
+        }
+        assert!(heard.is_sorted(), "the clock went back: {heard:?}");
+        assert_eq!(heard[9], 960.0, "the first 20 ms were heard before the gap");
+        assert_eq!(heard[10], 960.0, "the new sound is not heard yet");
+        assert_eq!(heard[19], 1440.0, "the end is reached during silence");
+    }
+}

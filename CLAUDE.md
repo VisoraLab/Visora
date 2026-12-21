@@ -25,7 +25,7 @@ Il expose des frames décodées horodatées et accepte des commandes. Les front-
 
 ## Architecture du moteur (modèle `ffplay`)
 
-1. **Thread de démuxage** : lit les paquets du fichier (`format::input`) et les répartit par flux dans des canaux bornés (vidéo, audio). Les canaux bornés font office de contre-pression.
+1. **Thread de démuxage** : lit les paquets du fichier (`format::input`) et les répartit par flux dans des files (vidéo, audio). Pour éviter un interblocage sur les fichiers mal entrelacés, les files ne bloquent pas : le démuxeur fait une pause quand toutes sont assez remplies, ou au-delà d'un plafond en octets (comme `ffplay`).
 2. **Thread de décodage vidéo** : paquets → frames → conversion `swscale` → file de frames avec leur PTS (en secondes, via le `time_base` du flux).
 3. **Thread de décodage audio** : paquets → frames → `swresample` → ring buffer lu par le callback `cpal`.
 4. **Horloge maîtresse = l'audio** : la position de lecture est déduite de ce que la carte son a réellement consommé. S'il n'y a pas de piste audio, on se rabat sur l'horloge murale (`Instant`).
@@ -35,7 +35,7 @@ Il expose des frames décodées horodatées et accepte des commandes. Les front-
 ## Feuille de route
 
 - [x] **Phase 1, première vidéo** : décoder la piste vidéo d'un fichier et l'afficher dans `play` au bon rythme (horloge murale), sans audio.
-- [ ] **Phase 2, audio + synchro** : sortie `cpal`, horloge audio maîtresse, synchro A/V.
+- [x] **Phase 2, audio + synchro** : sortie `cpal`, horloge audio maîtresse, synchro A/V.
 - [ ] **Phase 3, contrôle** : pause, seek, fin de fichier, gestion des erreurs de flux.
 - [ ] **Phase 4, UI GPUI** : crate `app`, surface vidéo, barre de contrôle.
 - [ ] **Phase 5, performance** : décodage matériel (VAAPI), conversion YUV→RGB sur GPU au lieu de `swscale`.

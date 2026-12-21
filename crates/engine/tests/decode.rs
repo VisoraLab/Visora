@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use engine::{Error, Player};
+use engine::{AudioMode, ClockKind, Error, Options, Player};
 
 /// Runs `ffmpeg` with `args` to create `name` in `dir`. `None` if the CLI is missing.
 fn generate(dir: &Path, name: &str, args: &[&str]) -> Option<PathBuf> {
@@ -45,6 +45,15 @@ fn testsrc(dir: &Path) -> Option<PathBuf> {
     )
 }
 
+/// Tests must not need (or use) a sound card.
+const NO_AUDIO: Options = Options {
+    audio: AudioMode::Disabled,
+};
+
+fn open(path: &Path) -> Player {
+    Player::open_with(path, NO_AUDIO).expect("must open")
+}
+
 /// Plays the whole file on a simulated clock: time jumps straight to each
 /// frame's deadline, so the test runs as fast as the decoder.
 fn play_all(player: &mut Player) -> Vec<(f64, u32, u32, usize)> {
@@ -79,10 +88,12 @@ fn decodes_every_frame_in_order() {
         return;
     };
 
-    let mut player = Player::open(&path).unwrap();
+    let mut player = open(&path);
     let info = player.info().clone();
-    assert_eq!((info.width, info.height), (320, 240));
-    assert_eq!(info.codec, "vp9");
+    let video = info.video.expect("a video stream");
+    assert_eq!((video.width, video.height), (320, 240));
+    assert_eq!(video.codec, "vp9");
+    assert_eq!(info.clock, ClockKind::Wall);
     let duration = info.duration.expect("webm knows its duration");
     assert!((duration - 2.0).abs() < 0.1, "duration {duration}");
 
@@ -105,7 +116,7 @@ fn frames_have_real_pixels() {
         return;
     };
 
-    let mut player = Player::open(&path).unwrap();
+    let mut player = open(&path);
     let now = Instant::now();
     let frame = loop {
         let poll = player.poll(now);
@@ -128,7 +139,7 @@ fn late_frames_are_dropped() {
         return;
     };
 
-    let mut player = Player::open(&path).unwrap();
+    let mut player = open(&path);
     let start = Instant::now();
     // Start the clock on the first frame.
     while player.poll(start).frame.is_none() {
@@ -169,7 +180,37 @@ fn missing_file_is_an_open_error() {
 }
 
 #[test]
-fn audio_only_file_has_no_video_stream() {
+fn file_with_sound_plays_without_sound_card() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(path) = generate(
+        dir.path(),
+        "av.webm",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=320x240:rate=10:duration=2",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=duration=2",
+            "-c:v",
+            "libvpx-vp9",
+            "-deadline",
+            "realtime",
+            "-c:a",
+            "libopus",
+        ],
+    ) else {
+        return;
+    };
+    let mut player = open(&path);
+    assert!(player.info().audio.is_none(), "audio is disabled");
+    assert_eq!(play_all(&mut player).len(), 20);
+}
+
+#[test]
+fn audio_only_file_opens() {
     let dir = tempfile::tempdir().unwrap();
     let Some(path) = generate(
         dir.path(),
@@ -178,6 +219,18 @@ fn audio_only_file_has_no_video_stream() {
     ) else {
         return;
     };
-    let err = Player::open(&path).err().expect("must fail");
-    assert!(matches!(err, Error::NoVideoStream(_)), "{err}");
+    let mut player = open(&path);
+    assert!(player.info().video.is_none());
+    assert!(play_all(&mut player).is_empty());
+}
+
+#[test]
+fn file_without_audio_or_video() {
+    let dir = tempfile::tempdir().unwrap();
+    let subtitles = dir.path().join("only.srt");
+    std::fs::write(&subtitles, "1\n00:00:00,000 --> 00:00:01,000\nhello\n").unwrap();
+    let err = Player::open_with(&subtitles, NO_AUDIO)
+        .err()
+        .expect("must fail");
+    assert!(matches!(err, Error::NoPlayableStream(_)), "{err}");
 }

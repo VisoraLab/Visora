@@ -1,16 +1,20 @@
+//! Master clocks: what time is it in the media?
+
 use std::time::{Duration, Instant};
 
-/// The master clock: tells the presentation step what time it is in the
-/// media's own timeline (seconds since the start of playback).
+/// Tells the presentation step the current media position, in seconds.
 ///
-/// Phase 1 only has [`WallClock`]. Phase 2 adds an audio clock driven by what
-/// the sound card has actually played, behind the same trait.
+/// Two implementations: [`WallClock`] (no audio) and the audio clock, which
+/// follows what the sound card has actually played.
 pub trait Clock {
-    /// Current media position, in seconds.
-    fn position(&self, now: Instant) -> f64;
+    /// Current media position, `None` if the clock has not started yet.
+    fn position(&self, now: Instant) -> Option<f64>;
 
-    /// The instant at which the media position will reach `position`.
-    fn instant_at(&self, position: f64) -> Instant;
+    /// When to look again for a frame due at media position `target`.
+    ///
+    /// Only an estimate for clocks that can stall: always re-check with
+    /// [`position`](Self::position) when it comes.
+    fn deadline(&self, target: f64, now: Instant) -> Instant;
 }
 
 /// A clock that follows the system's monotonic time.
@@ -30,17 +34,12 @@ impl WallClock {
 }
 
 impl Clock for WallClock {
-    fn position(&self, now: Instant) -> f64 {
-        self.offset + now.saturating_duration_since(self.origin).as_secs_f64()
+    fn position(&self, now: Instant) -> Option<f64> {
+        Some(self.offset + now.saturating_duration_since(self.origin).as_secs_f64())
     }
 
-    fn instant_at(&self, position: f64) -> Instant {
-        let delta = position - self.offset;
-        if delta <= 0.0 {
-            self.origin
-        } else {
-            self.origin + Duration::from_secs_f64(delta)
-        }
+    fn deadline(&self, target: f64, _now: Instant) -> Instant {
+        self.origin + Duration::try_from_secs_f64(target - self.offset).unwrap_or(Duration::ZERO)
     }
 }
 
@@ -52,11 +51,11 @@ mod tests {
     fn wall_clock_round_trip() {
         let t0 = Instant::now();
         let clock = WallClock::start(t0, 2.0);
-        assert_eq!(clock.position(t0), 2.0);
+        assert_eq!(clock.position(t0), Some(2.0));
         let later = t0 + Duration::from_millis(500);
-        assert!((clock.position(later) - 2.5).abs() < 1e-9);
-        assert_eq!(clock.instant_at(2.5), later);
+        assert!((clock.position(later).unwrap() - 2.5).abs() < 1e-9);
+        assert_eq!(clock.deadline(2.5, t0), later);
         // Positions before the origin map to the origin.
-        assert_eq!(clock.instant_at(1.0), t0);
+        assert_eq!(clock.deadline(1.0, t0), t0);
     }
 }

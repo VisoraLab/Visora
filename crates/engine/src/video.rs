@@ -1,8 +1,8 @@
 //! Video decode thread: packets → frames → BGRA → timed `VideoFrame`s.
 
-use crossbeam_channel::{Receiver, Sender};
+use crossbeam_channel::Sender;
 use ffmpeg_next::{
-    self as ffmpeg, Packet, Rational,
+    self as ffmpeg,
     codec::decoder,
     format::Pixel,
     software::scaling::{self, Flags},
@@ -11,44 +11,8 @@ use ffmpeg_next::{
 use log::{debug, warn};
 
 use crate::VideoFrame;
-
-/// Converts stream timestamps (integer ticks of `time_base`) into seconds
-/// relative to the start of the stream.
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct Timeline {
-    /// Seconds per tick (the stream's `time_base` as a float).
-    pub seconds_per_tick: f64,
-    /// Timestamp of the first frame, in ticks; subtracted so playback starts at 0.
-    pub start: i64,
-    /// Expected duration of one frame, used when a frame carries no timestamp.
-    pub frame_duration: f64,
-}
-
-impl Timeline {
-    pub fn new(time_base: Rational, start_time: i64, frame_rate: Rational) -> Self {
-        let seconds_per_tick = f64::from(time_base);
-        let start = if start_time == ffmpeg::ffi::AV_NOPTS_VALUE {
-            0
-        } else {
-            start_time
-        };
-        let fps = f64::from(frame_rate);
-        let frame_duration = if fps.is_finite() && fps > 0.0 {
-            1.0 / fps
-        } else {
-            1.0 / 25.0
-        };
-        Self {
-            seconds_per_tick,
-            start,
-            frame_duration,
-        }
-    }
-
-    pub fn seconds(&self, ticks: i64) -> f64 {
-        (ticks - self.start) as f64 * self.seconds_per_tick
-    }
-}
+use crate::packets::PacketRx;
+use crate::timeline::Timeline;
 
 /// Lazily (re)built converter from the decoder's pixel format to BGRA.
 ///
@@ -111,7 +75,7 @@ pub(crate) struct VideoDecoder {
 
 impl VideoDecoder {
     /// Decodes until the packet channel closes, then drains the decoder.
-    pub(crate) fn run(mut self, packets: Receiver<Packet>, frames: Sender<VideoFrame>) {
+    pub(crate) fn run(mut self, packets: PacketRx, frames: Sender<VideoFrame>) {
         let mut state = State {
             converter: None,
             last_pts: None,
