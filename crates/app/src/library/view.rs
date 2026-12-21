@@ -113,7 +113,7 @@ pub struct Library {
     search: Entity<TextField>,
     /// Shows the field in the panel, where it does not always fit.
     search_open: bool,
-    _search_events: Subscription,
+    _events: [Subscription; 2],
 }
 
 impl EventEmitter<LibraryEvent> for Library {}
@@ -128,7 +128,6 @@ impl Library {
         let search_events = cx.subscribe(&search, Self::search_event);
         let mut library = Self {
             state,
-            settings,
             display: Display::Full,
             place: Place::Root,
             back: Vec::new(),
@@ -142,7 +141,12 @@ impl Library {
             thumbnails: Thumbnails::default(),
             search,
             search_open: false,
-            _search_events: search_events,
+            _events: [
+                search_events,
+                // Whoever changed how to show what it holds.
+                cx.observe(&settings, |_, _, cx| cx.notify()),
+            ],
+            settings,
         };
         library.refresh(cx);
         library
@@ -378,16 +382,26 @@ impl Library {
     // Where the user stopped.
 
     pub fn resume_at(&self, media: &Path, cx: &App) -> Option<f64> {
+        if !self.settings.read(cx).data().history.resume {
+            return None;
+        }
         self.state.read(cx).data().history.resume_at(media)
     }
 
     pub fn remember(&mut self, at: &Position, cx: &mut Context<Self>) {
-        if History::accepts(&at.media) {
+        let wanted = self.settings.read(cx).data().history.remember;
+        if wanted && History::accepts(&at.media) {
             store::update(&self.state, cx, |state| {
                 state.history.record(&at.media, at.position, at.duration);
             });
             cx.notify();
         }
+    }
+
+    /// Forgets how far all media were played.
+    pub fn clear_history(&mut self, cx: &mut Context<Self>) {
+        store::update(&self.state, cx, |state| state.history.clear());
+        cx.notify();
     }
 
     pub fn mark_watched(&mut self, media: &[PathBuf], cx: &mut Context<Self>) {

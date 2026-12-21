@@ -4,12 +4,12 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, Context, Div, Entity, InteractiveElement as _, ParentElement as _, SharedString,
-    Stateful, StatefulInteractiveElement as _, Styled as _, Window, canvas, div,
+    App, Bounds, Context, Div, Entity, InteractiveElement as _, ParentElement as _, Pixels, Point,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, canvas, div,
     prelude::FluentBuilder as _, px, rgb,
 };
 
-use crate::controls::{self, Slider, glyph};
+use crate::controls::{self, Drags, Slider, glyph};
 use crate::icons::icon;
 use crate::language::Language;
 use crate::menu::Item;
@@ -18,13 +18,25 @@ use crate::subtitle_options::SubtitleField;
 use crate::text_field::TextField;
 use crate::theme;
 use crate::video_options::ColorField;
-use crate::view::{PlayerEvent, PlayerView};
+use crate::view::PlayerView;
 
 /// The slider of a delay goes that far on both sides, in seconds.
 const DELAY: f64 = 10.0;
 const DELAY_STEP: f64 = 0.1;
 
-/// A value that the user can type.
+/// A view with values to type, or to choose in a menu.
+pub trait Form: Sized + 'static {
+    /// Tells the values to type apart.
+    type Typed: Copy + PartialEq + 'static;
+
+    /// Lets the user type a value.
+    fn type_value(&mut self, typed: Self::Typed, window: &mut Window, cx: &mut Context<Self>);
+
+    /// Opens a menu with its corner there.
+    fn choose(&mut self, items: Vec<Item>, at: Point<Pixels>, cx: &mut Context<Self>);
+}
+
+/// A value that the user can type in the panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Typed {
     Speed,
@@ -35,8 +47,8 @@ pub enum Typed {
 
 /// The value being typed.
 #[derive(Clone)]
-pub struct Typing {
-    pub typed: Typed,
+pub struct Typing<T = Typed> {
+    pub typed: T,
     pub field: Entity<TextField>,
 }
 
@@ -82,7 +94,7 @@ pub fn delay_slider(kind: Slider, delay: f64, cx: &mut Context<PlayerView>) -> D
     )
 }
 
-pub fn slider(kind: Slider, look: Div, cx: &mut Context<PlayerView>) -> Div {
+pub fn slider<V: Drags>(kind: V::Slider, look: Div, cx: &mut Context<V>) -> Div {
     // The mark goes past the ends.
     (div().px_2()).child(controls::slider(kind, look, cx.entity()))
 }
@@ -131,10 +143,10 @@ pub fn switch_row(
 
 /// Buttons side by side, one of which is on. Each has its name, whether it is that
 /// one, and what `choose` is given once clicked.
-pub fn segments<T: Copy + 'static, const N: usize>(
+pub fn segments<V: 'static, T: Copy + 'static, const N: usize>(
     choices: [(&'static str, bool, T); N],
-    cx: &mut Context<PlayerView>,
-    choose: fn(&mut PlayerView, T, &mut Window, &mut Context<PlayerView>),
+    cx: &mut Context<V>,
+    choose: fn(&mut V, T, &mut Window, &mut Context<V>),
 ) -> Div {
     div()
         .flex()
@@ -182,12 +194,12 @@ fn field(id: &'static str) -> Stateful<Div> {
 }
 
 /// Shows `value`, and lets the user type another one once clicked.
-pub fn typed_field(
+pub fn typed_field<V: Form>(
     id: &'static str,
-    typed: Typed,
+    typed: V::Typed,
     value: SharedString,
-    typing: Option<&Typing>,
-    cx: &mut Context<PlayerView>,
+    typing: Option<&Typing<V::Typed>>,
+    cx: &mut Context<V>,
 ) -> Stateful<Div> {
     let typing = typing.filter(|typing| typing.typed == typed);
     field(id).w(px(80.0)).map(|field| match typing {
@@ -200,11 +212,11 @@ pub fn typed_field(
 }
 
 /// Shows `value`, and opens a menu below once clicked.
-pub fn dropdown(
+pub fn dropdown<V: Form>(
     id: &'static str,
     value: SharedString,
     items: impl Fn(&App) -> Vec<Item> + 'static,
-    cx: &mut Context<PlayerView>,
+    cx: &mut Context<V>,
 ) -> Stateful<Div> {
     let field = field(id)
         .w(px(144.0))
@@ -215,11 +227,11 @@ pub fn dropdown(
 }
 
 /// Chooses the language of a kind of tracks.
-pub fn language(
+pub fn language<V: Form>(
     id: &'static str,
     current: Option<Language>,
     change: fn(Option<Language>) -> Command,
-    cx: &mut Context<PlayerView>,
+    cx: &mut Context<V>,
 ) -> Stateful<Div> {
     const AUTO: &str = "Auto"; // what the media asks for
     let items = move |_: &App| {
@@ -232,20 +244,20 @@ pub fn language(
 }
 
 /// Shows a colour, and opens a menu below once clicked.
-pub fn swatch(
+pub fn swatch<V: Form>(
     id: &'static str,
     color: u32,
     items: impl Fn(&App) -> Vec<Item> + 'static,
-    cx: &mut Context<PlayerView>,
+    cx: &mut Context<V>,
 ) -> Stateful<Div> {
     opens_menu(field(id).w(px(28.0)).bg(rgb(color)), items, cx)
 }
 
 /// `items` are only listed then.
-fn opens_menu(
+fn opens_menu<V: Form>(
     element: Stateful<Div>,
     items: impl Fn(&App) -> Vec<Item> + 'static,
-    cx: &mut Context<PlayerView>,
+    cx: &mut Context<V>,
 ) -> Stateful<Div> {
     let bounds = Rc::new(Cell::new(Bounds::default()));
     let measure = canvas(
@@ -258,11 +270,8 @@ fn opens_menu(
     element
         .relative()
         .cursor_pointer()
-        .on_click(cx.listener(move |_, _, _, cx| {
-            cx.emit(PlayerEvent::Choose {
-                items: items(cx),
-                at: bounds.get().bottom_left(),
-            });
+        .on_click(cx.listener(move |view, _, _, cx| {
+            view.choose(items(cx), bounds.get().bottom_left(), cx);
         }))
         .child(measure.absolute().inset_0())
 }

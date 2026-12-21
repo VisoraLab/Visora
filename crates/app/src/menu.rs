@@ -37,7 +37,7 @@ pub enum Shortcut {
 }
 
 impl Shortcut {
-    fn label(self, is_mac: bool) -> SharedString {
+    pub fn label(self, is_mac: bool) -> SharedString {
         match self {
             Self::Key(key) => key.into(),
             Self::Secondary(key) if is_mac => format!("⌘{key}").into(),
@@ -55,7 +55,7 @@ impl Shortcut {
 enum Action {
     Run(Command),
     Open(Vec<Item>),
-    /// Nothing, for now or because the feature does not exist yet.
+    /// Nothing for now.
     Unavailable,
 }
 
@@ -77,11 +77,6 @@ impl Item {
     /// Opens other items beside this one.
     pub fn submenu(name: impl Into<SharedString>, items: Vec<Item>) -> Self {
         Self::with_action(name, Action::Open(items))
-    }
-
-    /// Holds the place of a feature that does not exist yet.
-    pub fn unavailable(name: impl Into<SharedString>) -> Self {
-        Self::with_action(name, Action::Unavailable)
     }
 
     fn with_action(name: impl Into<SharedString>, action: Action) -> Self {

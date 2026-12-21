@@ -14,6 +14,7 @@ use log::{debug, info, warn};
 
 use crate::audio::clock::AudioClock;
 use crate::audio::decode::AudioDecoder;
+use crate::audio::equalizer::Equalizer;
 use crate::audio::stereo::StereoMode;
 use crate::audio::track::{AudioTrack, AudioTrackId, AudioTracks};
 use crate::audio::{self, Change, OpenCard};
@@ -36,6 +37,8 @@ use crate::{
 /// Decoded frames buffered ahead of presentation. Small on purpose: a 4K
 /// BGRA frame weighs about 33 MB.
 const FRAME_QUEUE: usize = 4;
+/// The loudest that [`Player::set_volume`] allows.
+pub const MAX_VOLUME: f32 = 2.0;
 /// How long to wait before polling again when the decoder is behind.
 const STARVED_RETRY: Duration = Duration::from_millis(5);
 /// Poll period when only the end of the audio is awaited.
@@ -461,6 +464,10 @@ impl Player {
         self.control.set_look(look);
     }
 
+    pub fn look(&self) -> Look {
+        self.control.look()
+    }
+
     /// Whether the video is more than a still picture, such as the cover of an album.
     pub fn has_motion(&self) -> bool {
         self.has_motion
@@ -580,15 +587,16 @@ impl Player {
         true
     }
 
-    /// From 0 to 1.
+    /// From 0 to [`MAX_VOLUME`].
     pub fn volume(&self) -> f32 {
         self.volume
     }
 
-    /// Sets the volume, from 0 to 1.
+    /// Sets the volume, from 0 to [`MAX_VOLUME`]. Above 1, the sound is louder
+    /// than in the media.
     pub fn set_volume(&mut self, volume: f32) {
         if volume.is_finite() {
-            self.volume = volume.clamp(0.0, 1.0);
+            self.volume = volume.clamp(0.0, MAX_VOLUME);
             self.update_gain();
         }
     }
@@ -657,6 +665,16 @@ impl Player {
     /// Changes what each speaker plays. Heard at once.
     pub fn set_stereo_mode(&mut self, mode: StereoMode) {
         self.control.stereo.set(mode);
+    }
+
+    /// Heard at once. [`Equalizer::default`] changes nothing.
+    pub fn set_equalizer(&mut self, equalizer: Equalizer) {
+        self.control.equalizer.set(equalizer);
+    }
+
+    /// Makes loud sounds quieter and voices louder.
+    pub fn set_night_mode(&mut self, on: bool) {
+        self.control.night_mode.store(on, Ordering::Relaxed);
     }
 
     /// Whether something is left to play without any audio track.
@@ -1524,9 +1542,11 @@ mod tests {
         player.set_muted(true);
         assert_eq!(peak(&mut player), 0.0);
         player.set_muted(false);
-        player.set_volume(7.0);
-        assert_eq!(player.volume(), 1.0);
+        player.set_volume(1.0);
         close(peak(&mut player).into(), 0.5, 0.02);
+        player.set_volume(7.0);
+        assert_eq!(player.volume(), MAX_VOLUME);
+        close(peak(&mut player).into(), 1.0, 0.02); // as loud as the card can play
     }
 
     #[test]

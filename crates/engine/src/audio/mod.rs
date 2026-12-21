@@ -4,6 +4,8 @@
 mod backward;
 pub(crate) mod clock;
 pub(crate) mod decode;
+pub(crate) mod dynamics;
+pub(crate) mod equalizer;
 pub(crate) mod output;
 mod resample;
 pub(crate) mod stereo;

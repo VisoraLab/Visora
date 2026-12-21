@@ -5,9 +5,9 @@ use std::path::{Path, PathBuf};
 use engine::subtitles::is_subtitle_file;
 use gpui::{
     App, AppContext as _, Context, Entity, ExternalPaths, FocusHandle, InteractiveElement as _,
-    IntoElement, KeyDownEvent, Modifiers, ParentElement as _, Pixels, Point, Render, SharedString,
-    StyleRefinement, Styled as _, Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
-    rgb,
+    IntoElement, KeyDownEvent, Modifiers, MouseButton, ParentElement as _, Pixels, Point, Render,
+    SharedString, StyleRefinement, Styled as _, Subscription, Task, Window, div,
+    prelude::FluentBuilder as _, px, rgb,
 };
 
 use crate::controls::Around;
@@ -19,13 +19,15 @@ use crate::library::{self, Display, Library, LibraryEvent, Place};
 use crate::lists::{self, Lists, ListsEvent, Opened};
 use crate::menu::{self, Item, Menu, Shortcut};
 use crate::playback::SleepTimer;
-use crate::settings::{AudioChange, Repeat, Settings, SortBy, SubtitleChange, Visualizer};
+use crate::preferences::{self, Page, Preferences, PreferencesEvent};
+use crate::settings::{Change, Repeat, Settings, SortBy, SubtitleChange};
 use crate::state::State;
 use crate::store::{self, Store};
 use crate::title_bar::{self, PanelButton};
 use crate::tracks::Selection;
 use crate::view::{Placement, PlayerEvent, PlayerView};
-use crate::{about, controls, theme};
+use crate::window_bounds::SavedBounds;
+use crate::{about, controls, layout, theme};
 
 /// Space around the lists.
 const LISTS_MARGIN: Pixels = px(6.0);
@@ -98,17 +100,27 @@ pub enum Command {
     AddSubtitles,
     /// `None` to cancel it.
     SleepTimer(Option<SleepTimer>),
-    Visualizer(Visualizer),
     Framing(FramingChange),
-    Audio(AudioChange),
+    /// Changes any setting.
+    Change(Change),
     Subtitles(SubtitleChange),
     /// Writes what the engine is doing over the video, or not anymore.
     ToggleStatistics,
     ToggleFullscreen,
     /// Shows only the video, or everything again.
     ToggleUi,
+    /// Shows all the settings, from the last page or this one.
+    Settings(Option<Page>),
+    /// Forgets how far each media was played.
+    ClearHistory,
     About,
     Quit,
+}
+
+impl Command {
+    pub fn change(change: impl Fn(&mut Settings) + 'static) -> Self {
+        Self::Change(Change::new(change))
+    }
 }
 
 /// What is above everything else, until a click elsewhere.
@@ -137,6 +149,11 @@ pub struct Shell {
     library: Entity<Library>,
     /// Beside the video.
     lists: Entity<Lists>,
+    preferences: Entity<Preferences>,
+    /// The preferences are over the rest.
+    shows_preferences: bool,
+    /// Where the window is, to open it there the next time.
+    bounds: SavedBounds,
     /// The media whose folder the panel already went to.
     followed: Option<PathBuf>,
     popup: Option<Popup>,
@@ -148,7 +165,7 @@ pub struct Shell {
     finding: Option<Task<()>>,
     /// Looks for the next media that is still there.
     stepping: Option<Task<()>>,
-    _events: [Subscription; 5],
+    _events: [Subscription; 7],
 }
 
 impl Shell {
@@ -169,10 +186,23 @@ impl Shell {
         let player = cx.new(|cx| PlayerView::new(settings.clone(), window, cx));
         let library = cx.new(|cx| Library::new(state.clone(), settings.clone(), cx));
         let lists = cx.new(|cx| Lists::new(state.clone(), settings.clone(), cx));
+        let preferences =
+            cx.new(|cx| Preferences::new(state.clone(), settings.clone(), window, cx));
+        let volume = (state.read(cx).data().volume)
+            .filter(|_| settings.read(cx).data().audio.remember_volume);
+        if let Some(volume) = volume {
+            player.update(cx, |player, cx| {
+                player.set_volume(volume, false, window, cx)
+            });
+        }
         let events = [
             cx.subscribe_in(&player, window, Self::player_event),
             cx.subscribe_in(&library, window, Self::library_event),
             cx.subscribe_in(&lists, window, Self::lists_event),
+            cx.subscribe_in(&preferences, window, Self::preferences_event),
+            cx.observe_window_bounds(window, |shell, window, _| {
+                shell.bounds = SavedBounds::of(window.window_bounds());
+            }),
             // For the buttons of the bottom bar.
             cx.observe(&state, |_, _, cx| cx.notify()),
             cx.observe(&settings, |_, _, cx| cx.notify()),
@@ -185,6 +215,9 @@ impl Shell {
             player,
             library,
             lists,
+            preferences,
+            shows_preferences: false,
+            bounds: SavedBounds::of(window.window_bounds()),
             followed: None,
             popup: None,
             menu_corner: Point::default(),
@@ -231,7 +264,17 @@ impl Shell {
                 library.remember(&position, cx);
             }
         });
-        self.state.update(cx, |state, _| state.close());
+        let volume = self.player.read(cx).volume();
+        let bounds = self.bounds;
+        self.state.update(cx, |state, _| {
+            if state.data().volume != Some(volume) || state.data().window != Some(bounds) {
+                state.update(|state| {
+                    state.volume = Some(volume);
+                    state.window = Some(bounds);
+                });
+            }
+            state.close();
+        });
         self.settings.update(cx, |settings, _| settings.close());
     }
 
@@ -408,9 +451,9 @@ impl Shell {
     pub fn show_menu(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let mut items = open_items();
         items.push(
-            // There are none yet.
-            Item::unavailable("Settings")
+            Item::new("Settings", Command::Settings(None))
                 .icon(icon!("settings-two-tone"))
+                .shortcut(Shortcut::Secondary(","))
                 .separated(),
         );
         items.push(
@@ -429,13 +472,16 @@ impl Shell {
     fn show_player_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let around = self.around(cx);
         let player = self.player.read(cx);
-        let status = player.status();
+        let status = player.status(cx);
         let has_media = player.media().is_some();
         let hides_ui = player.hides_ui();
         let repeat = self.repeat(cx);
 
-        let seek = |name, by, key| {
-            Item::new(name, Command::SeekBy(by))
+        let controls = self.settings.read(cx).data().controls;
+        let (short, long) = (controls.short_skip, controls.long_skip);
+        let seek = |name: &str, skip: u32, way: f64, key| {
+            let name = format!("{name} {}", layout::whole_time(skip));
+            Item::new(name, Command::SeekBy(way * f64::from(skip)))
                 .shortcut(Shortcut::Key(key))
                 .enabled(has_media)
         };
@@ -444,10 +490,10 @@ impl Shell {
             Item::new("From the Beginning", Command::Restart)
                 .shortcut(Shortcut::Key("Home"))
                 .enabled(has_media),
-            seek("Forward 10 Seconds", 10.0, "→"),
-            seek("Back 10 Seconds", -10.0, "←"),
-            seek("Forward 1 Minute", 60.0, "↑"),
-            seek("Back 1 Minute", -60.0, "↓"),
+            seek("Forward", short, 1.0, "→"),
+            seek("Back", short, -1.0, "←"),
+            seek("Forward", long, 1.0, "↑"),
+            seek("Back", long, -1.0, "↓"),
             repeat("Repeat Off", Repeat::Off).separated(),
             repeat("Repeat All", Repeat::All),
             repeat("Repeat One", Repeat::One),
@@ -508,8 +554,9 @@ impl Shell {
             Item::new("Show Statistics", Command::ToggleStatistics)
                 .icon(icon!("info-two-tone"))
                 .checked(self.settings.read(cx).data().playback.statistics),
-            Item::unavailable("More Settings")
+            Item::new("More Settings", Command::Settings(None))
                 .icon(icon!("settings-two-tone"))
+                .shortcut(Shortcut::Secondary(","))
                 .separated(),
             Item::submenu("Open Media", open_items()).icon(icon!("file-two-tone")),
             Item::new("Quit", Command::Quit)
@@ -630,15 +677,12 @@ impl Shell {
             Command::SleepTimer(timer) => self.player.update(cx, |player, cx| {
                 player.set_sleep_timer(timer, window, cx);
             }),
-            Command::Visualizer(visualizer) => store::update(&self.settings, cx, |settings| {
-                settings.playback.visualizer = visualizer;
-            }),
             Command::Framing(change) => self.player.update(cx, |player, cx| {
                 player.change_framing(change, window, cx);
             }),
-            Command::Audio(change) => self.player.update(cx, |player, cx| {
-                player.change_audio(change, cx);
-            }),
+            Command::Change(change) => {
+                store::update(&self.settings, cx, |settings| change.apply(settings));
+            }
             Command::Subtitles(change) => store::update(&self.settings, cx, |settings| {
                 change.apply(&mut settings.subtitles);
             }),
@@ -647,9 +691,35 @@ impl Shell {
             }),
             Command::ToggleFullscreen => window.toggle_fullscreen(),
             Command::ToggleUi => self.toggle_ui(window, cx),
+            Command::Settings(page) => self.show_preferences(page, window, cx),
+            Command::ClearHistory => self.library.update(cx, Library::clear_history),
             Command::About => self.show_about(cx),
             Command::Quit => cx.quit(),
         }
+    }
+
+    /// Opens all the settings on a page, or on the last one.
+    fn show_preferences(
+        &mut self,
+        page: Option<Page>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.player
+            .update(cx, |player, cx| player.show_panel(None, window, cx));
+        if let Some(page) = page {
+            self.preferences
+                .update(cx, |preferences, cx| preferences.show(page, cx));
+        }
+        self.shows_preferences = true;
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    fn hide_preferences(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shows_preferences = false;
+        window.focus(&self.focus, cx); // the field being typed disappears
+        cx.notify();
     }
 
     /// Opens the files the user chooses with the system's dialog.
@@ -720,8 +790,11 @@ impl Shell {
             // The library stays where the user was, beside the video.
             PlayerEvent::Expand => self.show(Screen::Player { panel: true }, window, cx),
             PlayerEvent::Ended => {
-                let paths = (self.state.read(cx).data().queue).at_end(self.repeat(cx));
-                self.step(paths, window, cx);
+                let repeat = self.repeat(cx);
+                if repeat == Repeat::One || self.settings.read(cx).data().playback.play_next {
+                    let paths = self.state.read(cx).data().queue.at_end(repeat);
+                    self.step(paths, window, cx);
+                }
             }
             PlayerEvent::Resume => {
                 let queue = &self.state.read(cx).data().queue;
@@ -734,6 +807,22 @@ impl Shell {
             PlayerEvent::Menu => self.show_player_menu(window, cx),
             PlayerEvent::Choose { items, at } => self.show_items(items.clone(), *at, cx),
             PlayerEvent::Typed => window.focus(&self.focus, cx),
+            PlayerEvent::MoreSettings(page) => self.show_preferences(Some(*page), window, cx),
+        }
+    }
+
+    fn preferences_event(
+        &mut self,
+        _: &Entity<Preferences>,
+        event: &PreferencesEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            PreferencesEvent::Close => self.hide_preferences(window, cx),
+            PreferencesEvent::Run(command) => self.run(command.clone(), window, cx),
+            PreferencesEvent::Choose { items, at } => self.show_items(items.clone(), *at, cx),
+            PreferencesEvent::Typed => window.focus(&self.focus, cx),
         }
     }
 
@@ -850,10 +939,15 @@ impl Shell {
             }
             return;
         }
+        if self.shows_preferences {
+            self.key_in_preferences(event, window, cx);
+            return;
+        }
         let shows_library = self.screen != (Screen::Player { panel: false });
         // Ctrl, or Cmd on a Mac.
         if keystroke.modifiers.secondary(cx) {
             match key {
+                "," if !event.is_held => self.show_preferences(None, window, cx),
                 "o" if event.is_held => {}
                 "o" if keystroke.modifiers.shift => self.ask_folder(window, cx),
                 "o" => self.ask_files(window, cx),
@@ -907,6 +1001,33 @@ impl Shell {
             (Screen::Library, _) => {}
         }
     }
+
+    /// The sound can still be played, to hear what is changed.
+    fn key_in_preferences(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let keystroke = &event.keystroke;
+        let secondary = keystroke.modifiers.secondary(cx);
+        match keystroke.key.as_str() {
+            _ if event.is_held => {}
+            "f" if secondary => self.preferences.update(cx, |preferences, cx| {
+                preferences.focus_search(window, cx);
+            }),
+            "," if secondary => self.hide_preferences(window, cx),
+            "q" if secondary => cx.quit(),
+            _ if keystroke.modifiers.modified()
+                || self.preferences.read(cx).is_typing(window, cx) => {}
+            "escape" => self.hide_preferences(window, cx),
+            "space" | "m" => {
+                self.player
+                    .update(cx, |player, cx| player.key_pressed(event, window, cx));
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Items to open something, or to add it to the library.
@@ -929,7 +1050,7 @@ impl Render for Shell {
         let is_active = player.is_active();
         let shows_bottom_bar = player.shows_bottom_bar(window);
         let hides_ui = player.hides_ui();
-        let shows_panel = player.status().panel_open.is_some();
+        let shows_panel = player.status(cx).panel_open.is_some();
         let fullscreen = window.is_fullscreen();
         // Redrawn only when it changes, and not for each picture of the video.
         let library = (self.library.clone()).cached(StyleRefinement::default().size_full());
@@ -1012,8 +1133,35 @@ impl Render for Shell {
             .when(in_player && shows_bottom_bar, |root| {
                 root.child(self.player.update(cx, |player, cx| {
                     let cues = player.cue_marks(cx);
-                    controls::bottom_bar(&player.status(), cues, &around, window, cx)
+                    controls::bottom_bar(&player.status(cx), cues, &around, window, cx)
                 }))
+            })
+            .when(self.shows_preferences, |root| {
+                let card =
+                    (self.preferences.clone()).cached(StyleRefinement::default().size_full());
+                root.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .p_4()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .occlude()
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(|shell, _, window, cx| shell.hide_preferences(window, cx)),
+                        )
+                        .child(
+                            div()
+                                .w_full()
+                                .h_full()
+                                .max_w(preferences::WIDTH)
+                                .max_h(preferences::HEIGHT)
+                                .occlude()
+                                .child(card),
+                        ),
+                )
             })
             .when_some(self.popup.as_ref(), |root, popup| match popup {
                 Popup::Menu(menu) => root.child(menu::overlay(menu, window, cx)),

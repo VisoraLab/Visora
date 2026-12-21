@@ -7,6 +7,7 @@ use crate::library::Folders;
 use crate::lists::{Bookmarks, Queue};
 use crate::paths;
 use crate::store::{Access, Store};
+use crate::window_bounds::SavedBounds;
 
 /// Paths and such, which mean nothing on another machine: what the user would
 /// want to find there belongs to the settings instead.
@@ -19,6 +20,10 @@ pub struct State {
     pub history: History,
     pub queue: Queue,
     pub bookmarks: Bookmarks,
+    /// Where the window was when it was closed.
+    pub window: Option<SavedBounds>,
+    /// Of the sound, from 0 to 1 or more.
+    pub volume: Option<f32>,
 }
 
 /// Reads the state, or starts with the default one. Blocks.

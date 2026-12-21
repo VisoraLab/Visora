@@ -17,7 +17,7 @@ use crate::view::PlayerView;
 use crate::{layout, theme};
 
 /// Those written below the slider.
-const SPEEDS: [f64; 8] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
+pub const SPEEDS: [f64; 8] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
 /// Speeds chosen with the slider are multiples of this.
 const SPEED_STEP: f64 = 0.05;
 /// Width of the name of a speed, centred on its place.
@@ -96,6 +96,7 @@ impl Playback {
             subtitle_timeline,
             statistics,
             visualizer,
+            ..
         } = self.settings;
         let timer = sleep.map(|sleep| sleep.timer);
         let timers = SleepTimer::CHOICES.map(|choice| {
@@ -103,7 +104,8 @@ impl Playback {
             Item::new(name, Command::SleepTimer(choice)).checked(choice == timer)
         });
         let visualizers = Visualizer::ALL.map(|choice| {
-            Item::new(choice.name(), Command::Visualizer(choice)).checked(choice == visualizer)
+            let command = Command::change(move |settings| settings.playback.visualizer = choice);
+            Item::new(choice.name(), command).checked(choice == visualizer)
         });
         vec![
             switch_row(
@@ -111,24 +113,18 @@ impl Playback {
                 subtitle_timeline,
                 true,
                 cx,
-                |view, window, cx| {
-                    view.change_settings(window, cx, |settings| {
+                |view, _, cx| {
+                    view.change_settings(cx, |settings| {
                         settings.subtitle_timeline = !settings.subtitle_timeline;
                     });
                 },
             )
             .into_any_element(),
-            switch_row(
-                "Show Statistics",
-                statistics,
-                true,
-                cx,
-                |view, window, cx| {
-                    view.change_settings(window, cx, |settings| {
-                        settings.statistics = !settings.statistics;
-                    });
-                },
-            )
+            switch_row("Show Statistics", statistics, true, cx, |view, _, cx| {
+                view.change_settings(cx, |settings| {
+                    settings.statistics = !settings.statistics;
+                });
+            })
             .into_any_element(),
             switch_row(
                 "Reverse",

@@ -42,6 +42,7 @@ mod video;
 
 use std::time::Instant;
 
+pub use audio::equalizer::{Curve, Equalizer};
 pub use audio::stereo::StereoMode;
 pub use audio::track::{AudioTrack, AudioTrackId};
 pub use chapters::Chapter;
@@ -50,7 +51,7 @@ pub use label::Label;
 pub use look::{ColorChange, Flip, Look, Orientation, Rotation};
 pub use media::{MediaKind, duration};
 pub use pace::{MAX_SPEED, MIN_SPEED};
-pub use player::{Player, Stats};
+pub use player::{MAX_VOLUME, Player, Stats};
 pub use spectrum::Sound;
 #[cfg(target_os = "linux")]
 pub use surface::{GpuSurface, Plane, SurfaceFormat};

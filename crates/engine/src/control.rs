@@ -4,10 +4,11 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use crate::Error;
+use crate::audio::equalizer;
 use crate::audio::stereo::SharedMode;
 use crate::look::Look;
 
-/// What sound samples are multiplied by, from 0 to 1.
+/// What sound samples are multiplied by.
 #[derive(Debug)]
 pub(crate) struct Gain(AtomicU32);
 
@@ -38,6 +39,8 @@ pub(crate) struct Control {
     pub gain: Gain,
     /// The same.
     pub stereo: SharedMode,
+    pub equalizer: equalizer::Shared,
+    pub night_mode: AtomicBool,
     /// The front-end wants pictures left in GPU memory.
     pub gpu_pictures: AtomicBool,
     look: Mutex<Look>,

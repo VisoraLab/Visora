@@ -27,14 +27,14 @@ pub enum ColorField {
 }
 
 impl ColorField {
-    const ALL: [Self; 4] = [
+    pub const ALL: [Self; 4] = [
         Self::Brightness,
         Self::Contrast,
         Self::Saturation,
         Self::Hue,
     ];
 
-    fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
             Self::Brightness => "Brightness",
             Self::Contrast => "Contrast",
@@ -44,14 +44,14 @@ impl ColorField {
     }
 
     /// Goes that far on both sides of 0, which changes nothing.
-    fn limit(self) -> i32 {
+    pub fn limit(self) -> i32 {
         match self {
             Self::Brightness | Self::Contrast | Self::Saturation => 100,
             Self::Hue => 180,
         }
     }
 
-    fn get(self, settings: &PictureSettings) -> i32 {
+    pub fn get(self, settings: &PictureSettings) -> i32 {
         match self {
             Self::Brightness => settings.brightness,
             Self::Contrast => settings.contrast,

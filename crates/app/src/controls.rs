@@ -3,9 +3,9 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, App, Bounds, Context, DispatchPhase, Div, ElementId, Entity, HitboxBehavior,
-    InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
-    MouseUpEvent, ParentElement as _, PathBuilder, Pixels, Stateful,
+    AnyElement, App, Bounds, Canvas, Context, DispatchPhase, Div, ElementId, Entity, Hitbox,
+    HitboxBehavior, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement as _, PathBuilder, Pixels, Point, Stateful,
     StatefulInteractiveElement as _, Styled as _, Svg, Window, canvas, div, fill,
     linear_color_stop, linear_gradient, point, prelude::FluentBuilder as _, px, relative, rgb,
     rgba, size, svg,
@@ -25,7 +25,7 @@ pub const BAR_OVER_VIDEO: Pixels = px(46.0);
 /// Width of the mark at the current position of the timeline.
 const HANDLE: Pixels = px(5.0);
 
-/// What the mouse can drag.
+/// What the mouse can drag in the player.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Slider {
     Timeline,
@@ -36,6 +36,29 @@ pub enum Slider {
     Subtitles(SubtitleSlider),
 }
 
+/// A view with sliders. Places go from 0 to 1.
+pub trait Drags: Sized + 'static {
+    /// Tells its sliders apart.
+    type Slider: Copy + PartialEq + 'static;
+
+    /// The one that follows the mouse.
+    fn dragged(&self) -> Option<Self::Slider>;
+
+    /// The mouse was pressed on a slider: also moves it there.
+    fn start_drag(
+        &mut self,
+        slider: Self::Slider,
+        to: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    );
+
+    fn drag_to(&mut self, to: f32, window: &mut Window, cx: &mut Context<Self>);
+
+    /// The mouse was released.
+    fn end_drag(&mut self, window: &mut Window, cx: &mut Context<Self>);
+}
+
 /// What the bottom bar shows.
 pub struct Status {
     pub playing: bool,
@@ -43,6 +66,8 @@ pub struct Status {
     pub position: Option<f64>,
     pub duration: Option<f64>,
     pub volume: f32,
+    /// The loudest that the user can choose.
+    pub max_volume: f32,
     pub muted: bool,
     /// What the panel over the video shows, if it is open.
     pub panel_open: Option<Tab>,
@@ -185,8 +210,34 @@ fn step_button(
 }
 
 /// Turns `look` into a slider that follows the mouse.
-pub fn slider(kind: Slider, look: impl IntoElement, view: Entity<PlayerView>) -> Div {
-    let mouse = canvas(
+pub fn slider<V: Drags>(kind: V::Slider, look: impl IntoElement, view: Entity<V>) -> Div {
+    let place = |mouse: Point<Pixels>, bounds| layout::fraction(mouse.x, bounds);
+    div()
+        .relative()
+        .h(BUTTON)
+        .flex()
+        .items_center()
+        .cursor_pointer()
+        .child(look)
+        .child(follows_mouse(kind, place, view).absolute().size_full())
+}
+
+/// The same from the bottom to the top. As tall as `look`.
+pub fn vertical_slider<V: Drags>(kind: V::Slider, look: impl IntoElement, view: Entity<V>) -> Div {
+    div().relative().cursor_pointer().child(look).child(
+        follows_mouse(kind, layout::height, view)
+            .absolute()
+            .inset_0(),
+    )
+}
+
+/// `place` tells where the mouse is on the slider, from 0 to 1.
+fn follows_mouse<V: Drags>(
+    kind: V::Slider,
+    place: fn(Point<Pixels>, Bounds<Pixels>) -> f32,
+    view: Entity<V>,
+) -> Canvas<Hitbox> {
+    canvas(
         |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
         move |bounds, hitbox, window, _| {
             window.on_mouse_event({
@@ -196,7 +247,7 @@ pub fn slider(kind: Slider, look: impl IntoElement, view: Entity<PlayerView>) ->
                         && event.button == MouseButton::Left
                         && hitbox.is_hovered(window)
                     {
-                        let to = layout::fraction(event.position.x, bounds);
+                        let to = place(event.position, bounds);
                         view.update(cx, |view, cx| view.start_drag(kind, to, window, cx));
                     }
                 }
@@ -208,7 +259,7 @@ pub fn slider(kind: Slider, look: impl IntoElement, view: Entity<PlayerView>) ->
                     if phase != DispatchPhase::Capture || view.read(cx).dragged() != Some(kind) {
                         return;
                     }
-                    let to = layout::fraction(event.position.x, bounds);
+                    let to = place(event.position, bounds);
                     view.update(cx, |view, cx| {
                         if event.dragging() {
                             view.drag_to(to, window, cx);
@@ -227,15 +278,7 @@ pub fn slider(kind: Slider, look: impl IntoElement, view: Entity<PlayerView>) ->
                 }
             });
         },
-    );
-    div()
-        .relative()
-        .h(BUTTON)
-        .flex()
-        .items_center()
-        .cursor_pointer()
-        .child(look)
-        .child(mouse.absolute().size_full())
+    )
 }
 
 /// How much was played, when it cannot be changed.
@@ -280,6 +323,36 @@ pub fn track_from(start: f32, done: f32) -> Div {
             .rounded_full()
             .bg(rgb(theme::BRAND)),
     )
+}
+
+/// A tall bar filled up to `done`, from 0 to 1, with a mark there.
+pub fn vertical_track(done: f32, color: u32) -> Div {
+    let mark = HANDLE;
+    div()
+        .relative()
+        .w(px(14.0))
+        .rounded(px(4.0))
+        .overflow_hidden()
+        .bg(rgb(theme::SURFACE_100))
+        .child(
+            div()
+                .absolute()
+                .bottom_0()
+                .w_full()
+                .h(relative(done))
+                .bg(rgba(color << 8 | 0x40)),
+        )
+        .child(
+            div()
+                .absolute()
+                .w_full()
+                .h(mark)
+                .bottom(relative(done))
+                // Entirely visible at both ends.
+                .mb(-mark * done)
+                .rounded(px(2.0))
+                .bg(rgb(color)),
+        )
 }
 
 /// Shows whether an option is on. The click is up to what contains it.
@@ -435,6 +508,7 @@ pub fn bottom_bar(
             .child(seconds.map_or("--:--:--".into(), layout::time))
     };
     let volume = if status.muted { 0.0 } else { status.volume };
+    let filled = volume / status.max_volume;
     let speaker = match volume {
         v if v <= 0.0 => icon!("volume-none"),
         v if v < 0.34 => icon!("volume-low"),
@@ -483,7 +557,7 @@ pub fn bottom_bar(
         .child(clock(status.duration))
         .child(button("mute", speaker, cx, PlayerView::toggle_mute))
         .child(
-            slider(Slider::Volume, volume_wedge(volume), view)
+            slider(Slider::Volume, volume_wedge(filled), view)
                 .flex_none()
                 .w(px(56.0)),
         )

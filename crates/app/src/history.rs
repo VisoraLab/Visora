@@ -114,6 +114,10 @@ impl History {
     pub fn forget(&mut self, media: &Path) {
         self.0.remove(media);
     }
+
+    pub fn clear(&mut self) {
+        self.0.clear();
+    }
 }
 
 /// In seconds since 1970.

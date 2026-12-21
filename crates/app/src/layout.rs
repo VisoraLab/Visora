@@ -2,7 +2,7 @@
 
 use std::ops::Range;
 
-use gpui::{Bounds, Pixels, Size, point, size};
+use gpui::{Bounds, Pixels, Point, Size, point, size};
 
 /// The largest area of the given proportions centred in `bounds`.
 pub fn fit(content: Size<f32>, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
@@ -21,6 +21,14 @@ pub fn fraction(x: Pixels, bounds: Bounds<Pixels>) -> f32 {
         return 0.0;
     }
     ((x - bounds.origin.x) / bounds.size.width).clamp(0.0, 1.0)
+}
+
+/// Where `mouse` is between the bottom of `bounds`, for 0, and the top, for 1.
+pub fn height(mouse: Point<Pixels>, bounds: Bounds<Pixels>) -> f32 {
+    if bounds.size.height <= Pixels::ZERO {
+        return 0.0;
+    }
+    ((bounds.bottom() - mouse.y) / bounds.size.height).clamp(0.0, 1.0)
 }
 
 /// Joins ranges, by order of start, that overlap or are less than `gap` apart.
@@ -84,6 +92,16 @@ pub fn rounded_time(seconds: f64) -> String {
         (0, m) => format!("{m}m"),
         (h, m) => format!("{h}h {m}m"),
     }
+}
+
+/// `10 Seconds`, or `2 Minutes` if that is exact.
+pub fn whole_time(seconds: u32) -> String {
+    let (count, unit) = match seconds {
+        s if s > 0 && s % 60 == 0 => (s / 60, "Minute"),
+        s => (s, "Second"),
+    };
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{count} {unit}{plural}")
 }
 
 #[cfg(test)]

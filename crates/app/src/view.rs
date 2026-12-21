@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use engine::subtitles::{self as engine_subtitles, SubtitleFile, TrackId};
-use engine::{Chapter, Look, Options, Player, State, VideoFrame};
+use engine::{Chapter, HwMode, Look, Options, Player, State, VideoFrame};
 use gpui::{
     AnyElement, App, AppContext as _, ContentMask, Context, Corners, Entity, EventEmitter,
     ImageFrame, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
@@ -18,16 +18,17 @@ use log::{error, info, warn};
 
 use crate::audio_options::AudioOptions;
 use crate::awake::Awake;
-use crate::controls::{self, Slider, Status, glyph};
+use crate::controls::{self, Drags, Slider, Status, glyph};
 use crate::dialog::{self, Wanted};
 use crate::framing::{Framing, FramingChange, Placed, Zoom};
 use crate::icons::icon;
 use crate::language::Language;
 use crate::menu::Item;
-use crate::options::{self, Typed, Typing};
+use crate::options::{self, Form, Typed, Typing};
 use crate::panel::{self, Content, SettingsTab, Tab, TracksTab};
 use crate::playback::{Playback, Sleep, SleepTimer, parse_speed, speed_at, speed_name};
-use crate::settings::{AudioChange, PlaybackSettings, Settings, Visualizer};
+use crate::preferences::Page;
+use crate::settings::{PlaybackSettings, Settings, Visualizer, Wheel};
 use crate::store::{self, Store};
 use crate::subtitle_options::{Edit, SubtitleOptions};
 use crate::text_field::{FieldEvent, TextField};
@@ -36,12 +37,11 @@ use crate::video_options::{ColorField, VideoOptions};
 use crate::visualizer::Drawing;
 use crate::{layout, statistics, subtitles, theme};
 
-/// The cursor, and in full screen the bar, disappear after that long without a move.
-const HIDE_AFTER: Duration = Duration::from_secs(3);
 /// How far playback goes, in seconds, before its position is sent again.
 const REPORT_EVERY: f64 = 5.0;
-/// Volume change for one notch of the mouse wheel.
-const WHEEL_STEP: f32 = 0.05;
+/// How long after the last change of its look a cover is drawn again, which cuts
+/// the sound.
+const SETTLED_AFTER: Duration = Duration::from_millis(300);
 /// How many pixels of a touchpad are worth one notch.
 const WHEEL_PIXELS: f32 = 40.0;
 /// Marks of subtitles closer than that, for a timeline of 1, are not told apart.
@@ -105,6 +105,8 @@ pub enum PlayerEvent {
     },
     /// The user is done typing: keys are shortcuts again.
     Typed,
+    /// The user wants the settings that are not in the panel.
+    MoreSettings(Page),
 }
 
 /// How far a media was played, in seconds.
@@ -138,8 +140,8 @@ pub struct PlayerView {
     picture: Option<Picture>,
     /// Of the current media.
     framing: Framing,
-    /// The picture on screen does not have the look that the user wants.
-    is_outdated: bool,
+    /// When the look of pictures was changed, if the one on screen is older.
+    outdated: Option<Instant>,
     /// The file being opened. Opening another one cancels it.
     opening: Option<Task<()>>,
     /// Subtitle files being read for the current media.
@@ -156,7 +158,7 @@ pub struct PlayerView {
     speed: f64,
     /// Shown while the user types a value.
     field: Entity<TextField>,
-    _field_events: Subscription,
+    _events: [Subscription; 2],
     /// The last one typed: see [`Self::typing`].
     typed: Typed,
     sleep: Option<Sleep>,
@@ -194,12 +196,17 @@ impl PlayerView {
         cx: &mut Context<Self>,
     ) -> Self {
         let field = cx.new(|cx| TextField::new("", cx));
-        let field_events = cx.subscribe_in(&field, window, Self::value_typed);
+        let events = [
+            cx.subscribe_in(&field, window, Self::value_typed),
+            cx.observe_in(&settings, window, |view, _, window, cx| {
+                view.settings_changed(window, cx);
+            }),
+        ];
         Self {
+            speed: settings.read(cx).data().playback.speed,
             settings,
-            speed: 1.0,
             field,
-            _field_events: field_events,
+            _events: events,
             typed: Typed::Speed,
             sleep: None,
             drawing: Drawing::default(),
@@ -211,7 +218,7 @@ impl PlayerView {
             folder: None,
             picture: None,
             framing: Framing::default(),
-            is_outdated: false,
+            outdated: None,
             opening: None,
             reading: Vec::new(),
             panel_open: None,
@@ -356,10 +363,15 @@ impl PlayerView {
     ) {
         self.message = None;
         self.can_resume = false;
+        let hw = match self.settings.read(cx).data().video.hardware {
+            true => HwMode::Auto,
+            false => HwMode::Disabled,
+        };
         let opening = cx.background_spawn({
             let path = path.clone();
             async move {
                 let options = Options {
+                    hw,
                     gpu_pictures: true,
                     ..Options::default()
                 };
@@ -399,13 +411,22 @@ impl PlayerView {
         player.set_volume(self.volume);
         player.set_muted(self.muted);
         player.set_speed(self.speed);
-        let audio = self.settings.read(cx).data().audio;
-        player.set_stereo_mode(audio.stereo.mode());
+        let settings = self.settings.read(cx).data();
+        let audio = settings.audio;
+        // Not between two media: the user may have left it in the meantime.
+        if settings.window.fullscreen
+            && self.player.is_none()
+            && self.placement == Placement::Main
+            && player.has_motion()
+            && !window.is_fullscreen()
+        {
+            window.toggle_fullscreen();
+        }
         if let Some(track) = (audio.language).and_then(|wanted| tracks::audio_in(wanted, &player)) {
             player.select_audio(Some(track));
         }
         self.framing = Framing::default();
-        self.is_outdated = false;
+        self.outdated = None;
         let look = self.look(cx);
         if look != Look::default() {
             player.set_look(look);
@@ -413,6 +434,7 @@ impl PlayerView {
         }
         self.reported = player.position(Instant::now());
         self.player = Some(player);
+        self.update_sound(cx);
         self.show_picture(None, window, cx);
         self.scrub = None;
         self.dragged = None;
@@ -431,12 +453,22 @@ impl PlayerView {
     /// Shows the subtitles in the language that the user wants, if there are
     /// some, and lists the files that go with `media`.
     fn choose_subtitles(&mut self, media: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        let mut wanted = self.settings.read(cx).data().subtitles.language;
+        let settings = &self.settings.read(cx).data().subtitles;
+        let (enabled, load_files) = (settings.enabled, settings.load_files);
+        let mut wanted = settings.language.filter(|_| enabled);
+        if let Some(player) = &mut self.player
+            && !enabled
+        {
+            player.select_subtitles(None);
+        }
         if let (Some(language), Some(player)) = (wanted, &mut self.player)
             && let Some(track) = tracks::subtitles_in(language, player)
         {
             player.select_subtitles(Some(track));
             wanted = None;
+        }
+        if !load_files {
+            return;
         }
         let before = self.player.as_ref().and_then(Player::subtitle_track);
         let media = media.to_owned();
@@ -641,21 +673,26 @@ impl PlayerView {
             scrub.asked = scrub.target;
             player.seek(scrub.target);
         }
-        if self.is_outdated && self.scrub.is_none() && player.state() != State::Loading {
+        if let Some(changed) = self.outdated
+            && self.scrub.is_none()
+            && player.state() != State::Loading
+        {
             let moves = !player.is_paused()
                 && !matches!(player.state(), State::Ended | State::Failed)
                 && player.has_motion();
             // The next pictures are right. A cover has none, and replacing it cuts
             // the sound: only once the user is done.
             if moves {
-                self.is_outdated = false;
-            } else if player.is_paused() || self.dragged.is_none() {
-                self.is_outdated = false;
+                self.outdated = None;
+            } else if player.is_paused() || changed.elapsed() >= SETTLED_AFTER {
+                self.outdated = None;
                 player.refresh();
             }
         }
 
-        let marks_cues = self.settings.read(cx).data().playback.subtitle_timeline;
+        let settings = self.settings.read(cx).data();
+        let marks_cues = settings.playback.subtitle_timeline;
+        let keep_screen_on = settings.video.keep_screen_on;
         if marks_cues {
             player.load_all_cues();
         }
@@ -695,7 +732,7 @@ impl PlayerView {
         }
         self.stopped = ended;
 
-        if !(has_video && self.is_playing()) {
+        if !(has_video && keep_screen_on && self.is_playing()) {
             self.awake = None;
         } else if self.awake.is_none() {
             self.awake = Awake::new();
@@ -776,14 +813,19 @@ impl PlayerView {
         self.set_volume(self.volume, !self.muted, window, cx);
     }
 
-    fn set_volume(
+    /// From 0 to 1, or more if the user allowed it.
+    pub fn volume(&self) -> f32 {
+        self.volume
+    }
+
+    pub fn set_volume(
         &mut self,
         volume: f32,
         muted: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.volume = volume.clamp(0.0, 1.0);
+        self.volume = volume.clamp(0.0, self.max_volume(cx));
         self.muted = muted;
         if let Some(player) = &mut self.player {
             player.set_volume(self.volume);
@@ -791,6 +833,10 @@ impl PlayerView {
         }
         self.show_bars(window, cx);
         cx.notify();
+    }
+
+    fn max_volume(&self, cx: &App) -> f32 {
+        self.settings.read(cx).data().audio.max_volume as f32 / 100.0
     }
 
     /// Lets the user choose a subtitle file.
@@ -809,21 +855,48 @@ impl PlayerView {
 
     // The options of playback.
 
+    /// Whoever changed them, here or in the preferences.
+    fn settings_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.update_sound(cx);
+        let max = self.max_volume(cx);
+        if self.volume > max {
+            self.set_volume(max, self.muted, window, cx);
+        }
+        self.update_look(window, cx);
+        self.tick(window, cx); // it depends on some of them
+        cx.notify();
+    }
+
+    fn update_look(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let look = self.look(cx);
+        if (self.player.as_ref()).is_some_and(|player| player.look() != look) {
+            self.outdated = Some(Instant::now());
+            self.command(window, cx, |player| player.set_look(look));
+        }
+    }
+
+    /// Gives the player the options of the sound, which it applies at once.
+    fn update_sound(&mut self, cx: &App) {
+        let audio = self.settings.read(cx).data().audio;
+        if let Some(player) = &mut self.player {
+            player.set_stereo_mode(audio.stereo.mode());
+            player.set_night_mode(audio.night_mode);
+            player.set_equalizer(audio.equalizer.applied());
+        }
+    }
+
     fn settings(&self, cx: &App) -> PlaybackSettings {
         self.settings.read(cx).data().playback
     }
 
     pub fn change_settings(
         &mut self,
-        window: &mut Window,
         cx: &mut Context<Self>,
         change: impl FnOnce(&mut PlaybackSettings),
     ) {
         store::update(&self.settings, cx, |settings| {
             change(&mut settings.playback)
         });
-        self.tick(window, cx);
-        cx.notify();
     }
 
     pub fn toggle_reversed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -847,13 +920,6 @@ impl PlayerView {
         }
     }
 
-    fn update_look(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let look = self.look(cx);
-        self.is_outdated = true;
-        self.command(window, cx, |player| player.set_look(look));
-        cx.notify();
-    }
-
     /// Only for this media.
     pub fn change_framing(
         &mut self,
@@ -864,42 +930,20 @@ impl PlayerView {
         if self.player.is_none() {
             return;
         }
-        let before = self.framing.orientation;
         change.apply(&mut self.framing);
-        if self.framing.orientation != before {
-            self.update_look(window, cx);
-        }
+        self.update_look(window, cx);
         cx.notify();
     }
 
     /// Changes a colour setting, for all media.
-    fn set_color(
-        &mut self,
-        field: ColorField,
-        value: f64,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn set_color(&mut self, field: ColorField, value: f64, cx: &mut Context<Self>) {
         let current = self.settings.read(cx).data().picture;
         let mut changed = current;
         field.set(&mut changed, value);
         // Sliders often stay on the same value.
         if changed != current {
             store::update(&self.settings, cx, |settings| settings.picture = changed);
-            self.update_look(window, cx);
         }
-    }
-
-    /// Changes an option of the sound, for all media.
-    pub fn change_audio(&mut self, change: AudioChange, cx: &mut Context<Self>) {
-        store::update(&self.settings, cx, |settings| {
-            change.apply(&mut settings.audio);
-        });
-        let stereo = self.settings.read(cx).data().audio.stereo;
-        if let Some(player) = &mut self.player {
-            player.set_stereo_mode(stereo.mode());
-        }
-        cx.notify();
     }
 
     /// Only for this media.
@@ -925,28 +969,6 @@ impl PlayerView {
                 }
             }
         }
-    }
-
-    /// Lets the user type a value.
-    pub fn type_value(&mut self, typed: Typed, window: &mut Window, cx: &mut Context<Self>) {
-        let current = match typed {
-            Typed::Speed => speed_name(self.speed),
-            Typed::AudioDelay => {
-                options::delay_text(self.player.as_ref().map_or(0.0, Player::audio_delay))
-            }
-            Typed::Color(field) => field.text(&self.settings.read(cx).data().picture),
-            Typed::Subtitles(value) => {
-                let timing = self.player.as_ref().map(Player::subtitle_timing);
-                let settings = &self.settings.read(cx).data().subtitles;
-                value.text(settings, timing.unwrap_or_default())
-            }
-        };
-        self.typed = typed;
-        self.field.update(cx, |field, cx| {
-            field.set_text(current, cx);
-            field.focus(window, cx);
-        });
-        cx.notify();
     }
 
     /// The user is typing: letters are not shortcuts.
@@ -991,7 +1013,7 @@ impl PlayerView {
                     }
                     Typed::Color(color) => {
                         if let Some(value) = color.parse(text) {
-                            self.set_color(color, value, window, cx);
+                            self.set_color(color, value, cx);
                         }
                     }
                     Typed::Subtitles(value) => {
@@ -1050,91 +1072,6 @@ impl PlayerView {
         }
     }
 
-    // Sliders.
-
-    pub fn dragged(&self) -> Option<Slider> {
-        self.dragged
-    }
-
-    pub fn start_drag(
-        &mut self,
-        slider: Slider,
-        to: f32,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if slider == Slider::Timeline {
-            let resume = self.is_playing();
-            let Some(player) = &mut self.player else {
-                return;
-            };
-            if player.info().duration.is_none() {
-                return;
-            }
-            // No bits of sound while looking for a scene.
-            player.pause();
-            self.scrub = Some(Scrub {
-                target: f64::NAN,
-                asked: f64::NAN,
-                resume,
-            });
-        }
-        self.stop_typing(window, cx);
-        self.dragged = Some(slider);
-        self.drag_to(to, window, cx);
-    }
-
-    pub fn drag_to(&mut self, to: f32, window: &mut Window, cx: &mut Context<Self>) {
-        match self.dragged {
-            Some(Slider::Volume) => self.set_volume(to, false, window, cx),
-            Some(Slider::Speed) => {
-                self.speed = speed_at(to); // applied once released
-                cx.notify();
-            }
-            // Applied once released: each change cuts the sound.
-            Some(Slider::AudioDelay) => {
-                self.audio_delay = Some(options::delay_at(to));
-                cx.notify();
-            }
-            Some(Slider::Color(field)) => self.set_color(field, field.at(to), window, cx),
-            Some(Slider::Subtitles(slider)) => self.edit_subtitles(slider.at(to), window, cx),
-            Some(Slider::Timeline) => {
-                let duration = self.player.as_ref().and_then(|p| p.info().duration);
-                if let (Some(scrub), Some(duration)) = (&mut self.scrub, duration) {
-                    scrub.target = f64::from(to) * duration;
-                    self.show_bars(window, cx);
-                    self.tick(window, cx);
-                    cx.notify();
-                }
-            }
-            None => {}
-        }
-    }
-
-    pub fn end_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.dragged.take() == Some(Slider::Speed) {
-            self.set_speed(self.speed, window, cx);
-        }
-        if let Some(delay) = self.audio_delay.take() {
-            self.set_audio_delay(delay, window, cx);
-        }
-        if self.is_outdated {
-            self.tick(window, cx);
-        }
-        if let Some(scrub) = self.scrub.take() {
-            self.command(window, cx, |player| {
-                if scrub.asked != scrub.target {
-                    player.seek(scrub.target);
-                }
-                if scrub.resume && player.state() != State::Ended {
-                    player.play();
-                }
-            });
-        }
-        self.show_bars(window, cx);
-        cx.notify();
-    }
-
     // Bars and cursor.
 
     fn show_bars(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1142,8 +1079,10 @@ impl PlayerView {
             self.bars_visible = true;
             cx.notify();
         }
+        let delay = self.settings.read(cx).data().window.hide_after;
+        let delay = Duration::from_secs(delay.into());
         self.hide = Some(cx.spawn_in(window, async move |view, cx| {
-            cx.background_executor().timer(HIDE_AFTER).await;
+            cx.background_executor().timer(delay).await;
             let _ = view.update_in(cx, |view, window, cx| view.hide_bars(window, cx));
         }));
     }
@@ -1179,7 +1118,14 @@ impl PlayerView {
     fn clicked(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.message.take().is_some() || self.panel_open.take().is_some() {
             cx.notify();
-        } else if event.click_count == 2 {
+            return;
+        }
+        let controls = self.settings.read(cx).data().controls;
+        // Two clicks are first seen as one: the second one undoes it.
+        if controls.click_plays && event.click_count <= 2 {
+            self.toggle_play(window, cx);
+        }
+        if controls.double_click_fullscreen && event.click_count == 2 {
             window.toggle_fullscreen();
         }
     }
@@ -1189,8 +1135,26 @@ impl PlayerView {
             ScrollDelta::Lines(lines) => lines.y,
             ScrollDelta::Pixels(pixels) => pixels.y / px(WHEEL_PIXELS),
         };
-        if notches != 0.0 {
-            self.set_volume(self.volume + notches * WHEEL_STEP, false, window, cx);
+        if notches == 0.0 {
+            return;
+        }
+        let settings = self.settings.read(cx).data();
+        let controls = settings.controls;
+        let notches = if controls.wheel_reversed {
+            -notches
+        } else {
+            notches
+        };
+        match controls.wheel {
+            Wheel::Volume => {
+                let step = settings.audio.volume_step as f32 / 100.0;
+                self.set_volume(self.volume + notches * step, false, window, cx);
+            }
+            Wheel::Position => {
+                let skip = f64::from(notches) * f64::from(controls.short_skip);
+                self.seek_by(skip, window, cx);
+            }
+            Wheel::Nothing => {}
         }
     }
 
@@ -1205,11 +1169,13 @@ impl PlayerView {
         if had_message {
             cx.notify();
         }
+        let controls = self.settings.read(cx).data().controls;
+        let [short, long] = [controls.short_skip, controls.long_skip].map(f64::from);
         match event.keystroke.key.as_str() {
-            "left" => self.seek_by(-10.0, window, cx),
-            "right" => self.seek_by(10.0, window, cx),
-            "down" => self.seek_by(-60.0, window, cx),
-            "up" => self.seek_by(60.0, window, cx),
+            "left" => self.seek_by(-short, window, cx),
+            "right" => self.seek_by(short, window, cx),
+            "down" => self.seek_by(-long, window, cx),
+            "up" => self.seek_by(long, window, cx),
             "home" => self.command(window, cx, |player| player.seek(0.0)),
             _ if event.is_held => {}
             "space" => self.toggle_play(window, cx),
@@ -1224,7 +1190,7 @@ impl PlayerView {
         }
     }
 
-    pub fn status(&self) -> Status {
+    pub fn status(&self, cx: &App) -> Status {
         let player = self.player.as_ref();
         Status {
             playing: match &self.scrub {
@@ -1237,6 +1203,7 @@ impl PlayerView {
             },
             duration: player.and_then(|p| p.info().duration),
             volume: self.volume,
+            max_volume: self.max_volume(cx),
             muted: self.muted,
             panel_open: self.panel_open,
             settings_tab: self.panel_memory.settings,
@@ -1278,6 +1245,115 @@ fn video(picture: Option<Picture>, framing: Framing) -> impl IntoElement {
 }
 
 impl EventEmitter<PlayerEvent> for PlayerView {}
+
+impl Form for PlayerView {
+    type Typed = Typed;
+
+    fn type_value(&mut self, typed: Typed, window: &mut Window, cx: &mut Context<Self>) {
+        let current = match typed {
+            Typed::Speed => speed_name(self.speed),
+            Typed::AudioDelay => {
+                options::delay_text(self.player.as_ref().map_or(0.0, Player::audio_delay))
+            }
+            Typed::Color(field) => field.text(&self.settings.read(cx).data().picture),
+            Typed::Subtitles(value) => {
+                let timing = self.player.as_ref().map(Player::subtitle_timing);
+                let settings = &self.settings.read(cx).data().subtitles;
+                value.text(settings, timing.unwrap_or_default())
+            }
+        };
+        self.typed = typed;
+        self.field.update(cx, |field, cx| {
+            field.set_text(current, cx);
+            field.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    fn choose(&mut self, items: Vec<Item>, at: Point<Pixels>, cx: &mut Context<Self>) {
+        cx.emit(PlayerEvent::Choose { items, at });
+    }
+}
+
+impl Drags for PlayerView {
+    type Slider = Slider;
+
+    fn dragged(&self) -> Option<Slider> {
+        self.dragged
+    }
+
+    fn start_drag(&mut self, slider: Slider, to: f32, window: &mut Window, cx: &mut Context<Self>) {
+        if slider == Slider::Timeline {
+            let resume = self.is_playing();
+            let Some(player) = &mut self.player else {
+                return;
+            };
+            if player.info().duration.is_none() {
+                return;
+            }
+            // No bits of sound while looking for a scene.
+            player.pause();
+            self.scrub = Some(Scrub {
+                target: f64::NAN,
+                asked: f64::NAN,
+                resume,
+            });
+        }
+        self.stop_typing(window, cx);
+        self.dragged = Some(slider);
+        self.drag_to(to, window, cx);
+    }
+
+    fn drag_to(&mut self, to: f32, window: &mut Window, cx: &mut Context<Self>) {
+        match self.dragged {
+            Some(Slider::Volume) => {
+                self.set_volume(to * self.max_volume(cx), false, window, cx);
+            }
+            Some(Slider::Speed) => {
+                self.speed = speed_at(to); // applied once released
+                cx.notify();
+            }
+            // Applied once released: each change cuts the sound.
+            Some(Slider::AudioDelay) => {
+                self.audio_delay = Some(options::delay_at(to));
+                cx.notify();
+            }
+            Some(Slider::Color(field)) => self.set_color(field, field.at(to), cx),
+            Some(Slider::Subtitles(slider)) => self.edit_subtitles(slider.at(to), window, cx),
+            Some(Slider::Timeline) => {
+                let duration = self.player.as_ref().and_then(|p| p.info().duration);
+                if let (Some(scrub), Some(duration)) = (&mut self.scrub, duration) {
+                    scrub.target = f64::from(to) * duration;
+                    self.show_bars(window, cx);
+                    self.tick(window, cx);
+                    cx.notify();
+                }
+            }
+            None => {}
+        }
+    }
+
+    fn end_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.dragged.take() == Some(Slider::Speed) {
+            self.set_speed(self.speed, window, cx);
+        }
+        if let Some(delay) = self.audio_delay.take() {
+            self.set_audio_delay(delay, window, cx);
+        }
+        if let Some(scrub) = self.scrub.take() {
+            self.command(window, cx, |player| {
+                if scrub.asked != scrub.target {
+                    player.seek(scrub.target);
+                }
+                if scrub.resume && player.state() != State::Ended {
+                    player.play();
+                }
+            });
+        }
+        self.show_bars(window, cx);
+        cx.notify();
+    }
+}
 
 impl PlayerView {
     fn render_main(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -1452,7 +1528,7 @@ impl PlayerView {
                             ),
                     ),
             )
-            .child(controls::progress(self.status().done()).h(px(6.0)))
+            .child(controls::progress(self.status(cx).done()).h(px(6.0)))
             .child(div().px_1().truncate().text_color(rgb(color)).child(name))
             .when_some(self.folder.clone(), |card, folder| {
                 card.child(

@@ -5,16 +5,17 @@ use std::collections::HashMap;
 use engine::VideoInfo;
 use gpui::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, ScrollHandle,
-    StatefulInteractiveElement as _, Styled as _, div, px, rgb,
+    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px, rgb,
 };
 
 use crate::audio_options::AudioOptions;
 use crate::icons::icon;
 use crate::playback::{Playback, Sleep};
+use crate::preferences::Page;
 use crate::subtitle_options::SubtitleOptions;
 use crate::tracks::{self, Tracks};
 use crate::video_options::VideoOptions;
-use crate::view::PlayerView;
+use crate::view::{PlayerEvent, PlayerView};
 use crate::{controls, theme};
 
 /// A page of the panel. Its tabs only lead to the others of the same group.
@@ -81,6 +82,17 @@ impl Tab {
             Self::Tracks(TracksTab::Subtitles) | Self::Settings(SettingsTab::Subtitles) => {
                 icon!("subtitles")
             }
+        }
+    }
+
+    /// The page of all the settings that goes further.
+    fn more(self) -> Option<Page> {
+        match self {
+            Self::Tracks(_) => None,
+            Self::Settings(SettingsTab::Playback) => Some(Page::Playback),
+            Self::Settings(SettingsTab::Video) => Some(Page::Video),
+            Self::Settings(SettingsTab::Audio) => Some(Page::Audio),
+            Self::Settings(SettingsTab::Subtitles) => Some(Page::Subtitles),
         }
     }
 
@@ -203,4 +215,26 @@ pub fn panel(
                 .py_2()
                 .children(rows),
         )
+        .when_some(active.more(), |panel, page| {
+            panel.child(
+                div()
+                    .id("more-settings")
+                    .flex_none()
+                    .h(px(40.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .border_t_1()
+                    .border_color(rgb(theme::BORDER))
+                    .text_color(rgb(theme::MUTED))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(rgb(theme::SURFACE_300)))
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(PlayerEvent::MoreSettings(page));
+                    }))
+                    .child(controls::glyph(icon!("settings"), theme::MUTED))
+                    .child("Open Advanced Settings"),
+            )
+        })
 }

@@ -15,6 +15,8 @@ use log::{debug, info, warn};
 use rtrb::Consumer;
 
 use crate::audio::clock::{AudioShared, Snapshot, heard_frames};
+use crate::audio::dynamics::{Limiter, NightMode};
+use crate::audio::equalizer::Processor;
 use crate::audio::stereo::{Mix, StereoMode};
 use crate::audio::{self, Card, DeviceFormat, Sink};
 use crate::control::Control;
@@ -193,13 +195,20 @@ struct Callback {
     gain: f32,
     /// The same for the stereo mode.
     mix: Mix,
+    night_mode: NightMode,
+    equalizer: Processor,
+    limiter: Limiter,
 }
 
 impl Callback {
     fn new(samples: Consumer<f32>, shared: Arc<AudioShared>) -> Self {
         let channels = usize::from(shared.format.channels).max(1);
+        let rate = shared.format.rate;
         Self {
             samples,
+            night_mode: NightMode::new(rate, channels),
+            equalizer: Processor::new(rate, channels),
+            limiter: Limiter::new(rate, channels),
             gain: shared.control.gain.get(),
             mix: shared.control.stereo.get().mix(),
             shared,
@@ -223,7 +232,13 @@ impl Callback {
             self.play(out, at, latency);
         }
         self.apply_mix(out);
+        let control = &self.shared.control;
+        (self.night_mode).apply(control.night_mode.load(Ordering::Relaxed), out);
+        self.equalizer.apply(&control.equalizer, out);
         self.apply_gain(out);
+        let is_louder =
+            self.gain > 1.0 || self.equalizer.is_active() || self.night_mode.is_active();
+        self.limiter.apply(is_louder, out);
         // If the clock is being read right now, skip. Published again even
         // when nothing changed, so a skipped update is never lost for good.
         if let Ok(mut snapshot) = self.shared.snapshot.try_lock() {

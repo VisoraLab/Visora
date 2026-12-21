@@ -1,9 +1,10 @@
 //! What the user chooses, and would want to find on another machine.
 
 use std::fmt;
+use std::rc::Rc;
 use std::str::FromStr;
 
-use engine::{ColorChange, StereoMode};
+use engine::{ColorChange, Equalizer, StereoMode};
 use gpui::SharedString;
 use serde::{Deserialize, Serialize};
 
@@ -15,12 +16,114 @@ use crate::{paths, theme};
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
+    pub window: WindowSettings,
+    pub history: HistorySettings,
+    pub controls: ControlSettings,
     pub library: LibrarySettings,
     pub repeat: Repeat,
     pub playback: PlaybackSettings,
+    pub video: VideoSettings,
     pub picture: PictureSettings,
     pub audio: AudioSettings,
     pub subtitles: SubtitleSettings,
+}
+
+/// Changes any of the [`Settings`].
+#[derive(Clone)]
+pub struct Change(Rc<dyn Fn(&mut Settings)>);
+
+impl Change {
+    pub fn new(change: impl Fn(&mut Settings) + 'static) -> Self {
+        Self(Rc::new(change))
+    }
+
+    pub fn apply(&self, settings: &mut Settings) {
+        (self.0)(settings);
+    }
+}
+
+impl fmt::Debug for Change {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("Change")
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WindowSettings {
+    /// Opens it as it was when it was closed.
+    pub remember_bounds: bool,
+    /// Goes to full screen for a video, unless another one was playing.
+    pub fullscreen: bool,
+    /// Seconds without a move of the mouse before the controls disappear.
+    pub hide_after: u32,
+}
+
+impl Default for WindowSettings {
+    fn default() -> Self {
+        Self {
+            remember_bounds: true,
+            fullscreen: false,
+            hide_after: 3,
+        }
+    }
+}
+
+/// What to do with the positions where the user stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HistorySettings {
+    /// Keeps them.
+    pub remember: bool,
+    /// Plays a video from there.
+    pub resume: bool,
+}
+
+impl Default for HistorySettings {
+    fn default() -> Self {
+        Self {
+            remember: true,
+            resume: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ControlSettings {
+    /// A click on the video plays or pauses.
+    pub click_plays: bool,
+    /// Two clicks on it go to full screen.
+    pub double_click_fullscreen: bool,
+    pub wheel: Wheel,
+    pub wheel_reversed: bool,
+    /// How far the left and right keys go, in seconds.
+    pub short_skip: u32,
+    /// The same for the up and down keys.
+    pub long_skip: u32,
+}
+
+impl Default for ControlSettings {
+    fn default() -> Self {
+        Self {
+            click_plays: false,
+            double_click_fullscreen: true,
+            wheel: Wheel::Volume,
+            wheel_reversed: false,
+            short_skip: 10,
+            long_skip: 60,
+        }
+    }
+}
+
+/// What the wheel of the mouse changes over the video.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Wheel {
+    Volume,
+    /// As far as [`ControlSettings::short_skip`].
+    Position,
+    Nothing,
 }
 
 /// What to play again at the end of a media.
@@ -46,14 +149,48 @@ impl Repeat {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PlaybackSettings {
+    /// That of the first media, until the user changes it.
+    pub speed: f64,
+    /// Goes on with the next media at the end of one.
+    pub play_next: bool,
     /// Marks on the timeline where there are subtitles.
     pub subtitle_timeline: bool,
     /// Writes what the engine is doing over the video.
     pub statistics: bool,
     pub visualizer: Visualizer,
+}
+
+impl Default for PlaybackSettings {
+    fn default() -> Self {
+        Self {
+            speed: 1.0,
+            play_next: true,
+            subtitle_timeline: false,
+            statistics: false,
+            visualizer: Visualizer::Disabled,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VideoSettings {
+    /// Decodes on the GPU if it can.
+    pub hardware: bool,
+    /// The screen does not turn off during a video.
+    pub keep_screen_on: bool,
+}
+
+impl Default for VideoSettings {
+    fn default() -> Self {
+        Self {
+            hardware: true,
+            keep_screen_on: true,
+        }
+    }
 }
 
 /// How to draw the sound.
@@ -104,26 +241,62 @@ impl PictureSettings {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AudioSettings {
     /// Played when a media has it. `None` for what the media asks for.
     pub language: Option<Language>,
     pub stereo: Speakers,
+    /// The loudest that the user can choose, in percent. Above 100, the sound is
+    /// louder than in the media.
+    pub max_volume: u32,
+    /// What a notch of the mouse wheel changes, in percent.
+    pub volume_step: u32,
+    /// Starts with the volume of the last time.
+    pub remember_volume: bool,
+    /// Makes loud sounds quieter and voices louder.
+    pub night_mode: bool,
+    pub equalizer: EqualizerSettings,
 }
 
-/// Another value for one of the [`AudioSettings`].
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum AudioChange {
-    Language(Option<Language>),
-    Stereo(Speakers),
+impl Default for AudioSettings {
+    fn default() -> Self {
+        Self {
+            language: None,
+            stereo: Speakers::Stereo,
+            max_volume: 100,
+            volume_step: 5,
+            remember_volume: true,
+            night_mode: false,
+            equalizer: EqualizerSettings::default(),
+        }
+    }
 }
 
-impl AudioChange {
-    pub fn apply(self, settings: &mut AudioSettings) {
-        match self {
-            Self::Language(language) => settings.language = language,
-            Self::Stereo(stereo) => settings.stereo = stereo,
+/// How much louder to play each range of notes, in decibels.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct EqualizerSettings {
+    pub enabled: bool,
+    pub preamp: f32,
+    /// Around each of [`Equalizer::FREQUENCIES`].
+    pub bands: [f32; 10],
+}
+
+impl EqualizerSettings {
+    /// What to ask the engine.
+    pub fn applied(self) -> Equalizer {
+        match self.enabled {
+            true => self.values(),
+            false => Equalizer::default(),
+        }
+    }
+
+    /// Those chosen, even if they are not applied.
+    pub fn values(self) -> Equalizer {
+        Equalizer {
+            preamp: self.preamp,
+            bands: self.bands,
         }
     }
 }
@@ -173,6 +346,10 @@ impl Speakers {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SubtitleSettings {
+    /// Shows some as soon as a media is opened.
+    pub enabled: bool,
+    /// Also lists the files that go with a media.
+    pub load_files: bool,
     /// Shown when a media has it. `None` for what the media asks for.
     pub language: Option<Language>,
     /// `None` for that of the application.
@@ -190,6 +367,8 @@ pub struct SubtitleSettings {
 impl Default for SubtitleSettings {
     fn default() -> Self {
         Self {
+            enabled: true,
+            load_files: true,
             language: None,
             font: None,
             color: Color(theme::SUBTITLE),
@@ -414,6 +593,17 @@ pub fn open(access: Access) -> Store<Settings> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_fields_take_their_default_value() {
+        let read: Settings = serde_json::from_str(r#"{ "audio": { "stereo": "mono" } }"#).unwrap();
+        let expected = AudioSettings {
+            stereo: Speakers::Mono,
+            ..AudioSettings::default()
+        };
+        assert_eq!(read.audio, expected);
+        assert!(read.history.remember);
+    }
 
     #[test]
     fn subtitles_are_read_as_written() {

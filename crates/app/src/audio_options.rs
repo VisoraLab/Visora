@@ -6,9 +6,10 @@ use gpui::{
 };
 
 use crate::controls::Slider;
+use crate::language::Language;
 use crate::menu::Item;
 use crate::options::{self, Typed, Typing, row, section, separator};
-use crate::settings::{AudioChange, AudioSettings, Speakers};
+use crate::settings::{AudioSettings, Speakers};
 use crate::shell::Command;
 use crate::view::PlayerView;
 
@@ -22,14 +23,16 @@ pub struct AudioOptions {
 
 impl AudioOptions {
     pub fn rows(&self, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
-        let AudioSettings { language, stereo } = self.settings;
+        let AudioSettings {
+            language, stereo, ..
+        } = self.settings;
         vec![
             section("Defaults").into_any_element(),
             row("Audio Language")
                 .child(options::language(
                     "audio-language",
                     language,
-                    |language| Command::Audio(AudioChange::Language(language)),
+                    audio_language,
                     cx,
                 ))
                 .into_any_element(),
@@ -63,9 +66,15 @@ impl AudioOptions {
     }
 }
 
+/// Chooses the language of the sound.
+pub fn audio_language(language: Option<Language>) -> Command {
+    Command::change(move |settings| settings.audio.language = language)
+}
+
 fn stereo_modes(current: Speakers) -> Vec<Item> {
     let choice = |mode: Speakers| {
-        Item::new(mode.name(), Command::Audio(AudioChange::Stereo(mode))).checked(mode == current)
+        let command = Command::change(move |settings| settings.audio.stereo = mode);
+        Item::new(mode.name(), command).checked(mode == current)
     };
     Speakers::ALL.map(choice).into()
 }

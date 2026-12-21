@@ -131,7 +131,7 @@ fn step_at<T: Copy>(steps: &[T], place: f32) -> T {
     steps[((place * last as f32).round() as usize).min(last)]
 }
 
-fn place_of<T: PartialEq>(steps: &[T], value: &T) -> f32 {
+pub fn place_of<T: PartialEq>(steps: &[T], value: &T) -> f32 {
     let index = steps.iter().position(|step| step == value).unwrap_or(0);
     index as f32 / (steps.len() - 1) as f32
 }
@@ -200,6 +200,8 @@ impl SubtitleOptions {
 
     fn appearance(&self, cx: &mut Context<PlayerView>) -> Div {
         let SubtitleSettings {
+            enabled: _,
+            load_files: _,
             language: _,
             font,
             color,
@@ -275,9 +277,9 @@ impl SubtitleOptions {
 }
 
 /// The font of the application.
-const DEFAULT_FONT: &str = "Default";
+pub const DEFAULT_FONT: &str = "Default";
 
-fn fonts(current: Option<&SharedString>, cx: &App) -> Vec<Item> {
+pub fn fonts(current: Option<&SharedString>, cx: &App) -> Vec<Item> {
     let choice = |name: SharedString, font: Option<SharedString>| {
         let checked = font.as_ref() == current;
         Item::new(name, Command::Subtitles(SubtitleChange::Font(font))).checked(checked)
@@ -295,7 +297,8 @@ fn fonts(current: Option<&SharedString>, cx: &App) -> Vec<Item> {
         .collect()
 }
 
-fn colors(
+/// The menu of a colour.
+pub fn colors(
     current: Color,
     change: fn(Color) -> SubtitleChange,
 ) -> impl Fn(&App) -> Vec<Item> + 'static {

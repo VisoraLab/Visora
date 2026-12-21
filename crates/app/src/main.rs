@@ -9,6 +9,7 @@ mod audio_options;
 mod awake;
 mod controls;
 mod dialog;
+mod equalizer;
 mod framing;
 mod history;
 mod icons;
@@ -22,6 +23,7 @@ mod options;
 mod panel;
 mod paths;
 mod playback;
+mod preferences;
 mod settings;
 mod shell;
 mod state;
@@ -38,6 +40,7 @@ mod tracks;
 mod video_options;
 mod view;
 mod visualizer;
+mod window_bounds;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -45,9 +48,7 @@ use std::sync::Arc;
 use gpui::TaskExt as _;
 #[cfg(target_os = "linux")]
 use gpui::WindowDecorations;
-use gpui::{
-    App, AppContext as _, BgraImage, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size,
-};
+use gpui::{App, AppContext as _, BgraImage, TitlebarOptions, WindowOptions};
 use instance::{Request, Role};
 use shell::{Shell, Target};
 use store::Access;
@@ -101,10 +102,10 @@ fn main() {
         })
         .detach();
 
-        let bounds = Bounds::centered(None, size(px(1280.0), px(720.0)), cx);
+        let saved = (state.data().window).filter(|_| settings.data().window.remember_bounds);
         let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(640.0), px(360.0))),
+            window_bounds: Some(window_bounds::initial(saved, cx)),
+            window_min_size: Some(window_bounds::SMALLEST),
             titlebar: Some(TitlebarOptions {
                 title: Some(NAME.into()),
                 ..Default::default()
