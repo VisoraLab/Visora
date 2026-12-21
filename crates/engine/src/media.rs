@@ -1,6 +1,10 @@
-//! Recognizes media files by their name, without opening them.
+//! What can be known of a media file without playing it.
 
 use std::path::Path;
+
+use ffmpeg_next::{self as ffmpeg, format::context::Input};
+
+use crate::{Error, Result};
 
 const VIDEO: [&str; 25] = [
     "3g2", "3gp", "asf", "avi", "divx", "f4v", "flv", "m2ts", "m2v", "m4v", "mkv", "mov", "mp4",
@@ -29,6 +33,23 @@ impl MediaKind {
             None
         }
     }
+}
+
+/// How long the media at `path` is, in seconds. `None` if it does not say.
+/// Nothing is decoded, but this reads the disk: it blocks.
+pub fn duration(path: impl AsRef<Path>) -> Result<Option<f64>> {
+    let path = path.as_ref();
+    ffmpeg::init().map_err(Error::Init)?;
+    let input = ffmpeg::format::input(path).map_err(|source| Error::Open {
+        path: path.to_owned(),
+        source,
+    })?;
+    Ok(duration_of(&input))
+}
+
+pub(crate) fn duration_of(input: &Input) -> Option<f64> {
+    let duration = input.duration(); // not positive if unknown
+    (duration > 0).then(|| duration as f64 / f64::from(ffmpeg::ffi::AV_TIME_BASE))
 }
 
 pub(crate) fn has_extension(path: &Path, extensions: &[&str]) -> bool {

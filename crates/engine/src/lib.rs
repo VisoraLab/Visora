@@ -16,6 +16,7 @@
 
 mod aspect;
 mod audio;
+mod chapters;
 mod clock;
 mod color;
 mod control;
@@ -37,9 +38,10 @@ mod video;
 use std::time::Instant;
 
 pub use audio::track::{AudioTrack, AudioTrackId};
+pub use chapters::Chapter;
 pub use error::{Error, Result};
 pub use label::Label;
-pub use media::MediaKind;
+pub use media::{MediaKind, duration};
 pub use player::Player;
 #[cfg(target_os = "linux")]
 pub use surface::{GpuSurface, Plane, SurfaceFormat};
@@ -151,6 +153,8 @@ pub struct MediaInfo {
     pub audio: Option<AudioInfo>,
     /// Duration in seconds, if the container knows it.
     pub duration: Option<f64>,
+    /// In the order they are played. Most media have none.
+    pub chapters: Vec<Chapter>,
     pub clock: ClockKind,
 }
 

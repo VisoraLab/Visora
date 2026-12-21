@@ -18,12 +18,13 @@ use crate::audio::{self, Change, OpenCard};
 use crate::clock::{Clock, WallClock};
 use crate::control::Control;
 use crate::demux::{Demuxer, Role, Route, Seek};
+use crate::media::duration_of;
 use crate::packets::{self, QueuedBytes};
 use crate::subtitles::{Cue, SubtitleFile, Subtitles, Track, TrackId, decode};
 use crate::timeline::{self, Timeline};
 use crate::{
     AudioInfo, AudioMode, ClockKind, Error, HwMode, MediaInfo, Options, Poll, Result, State,
-    VideoFrame, VideoInfo, aspect, present, video,
+    VideoFrame, VideoInfo, aspect, chapters, present, video,
 };
 
 /// Decoded frames buffered ahead of presentation. Small on purpose: a 4K
@@ -199,12 +200,11 @@ impl Player {
             _ => None,
         };
 
-        let duration = (input.duration() > 0)
-            .then(|| input.duration() as f64 / f64::from(ffmpeg::ffi::AV_TIME_BASE));
         let info = MediaInfo {
             video: video.as_ref().map(|(_, _, info)| info.clone()),
             audio: audio.as_ref().map(|a| a.info.clone()),
-            duration,
+            duration: duration_of(&input),
+            chapters: chapters::list(&input, origin),
             clock: if audio.is_some() {
                 ClockKind::Audio
             } else {
