@@ -16,6 +16,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use gpui::TaskExt as _;
+#[cfg(target_os = "linux")]
+use gpui::WindowDecorations;
 use gpui::{
     App, AppContext as _, BgraImage, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size,
 };
@@ -63,6 +65,9 @@ fn main() {
             }),
             app_id: Some(APP_ID.into()),
             icon: window_icon(cx),
+            // Our title bar also holds buttons: ask not to have a second one.
+            #[cfg(target_os = "linux")]
+            window_decorations: Some(WindowDecorations::Client),
             ..Default::default()
         };
         cx.open_window(options, move |window, cx| {

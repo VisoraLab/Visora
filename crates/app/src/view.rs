@@ -18,12 +18,16 @@ use crate::awake::Awake;
 use crate::controls::{self, Slider, Status};
 use crate::{layout, theme};
 
-/// The bars and the cursor disappear after that long without a move.
+/// The cursor, and in full screen the bar, disappear after that long without a move.
 const HIDE_AFTER: Duration = Duration::from_secs(3);
 /// Volume change for one notch of the mouse wheel.
 const WHEEL_STEP: f32 = 0.05;
 /// How many pixels of a touchpad are worth one notch.
 const WHEEL_PIXELS: f32 = 40.0;
+/// Space between the video and the edges of the window.
+const FRAME: Pixels = px(6.0);
+/// Radius of the corners of the video.
+const CORNER: Pixels = px(8.0);
 
 /// The picture on screen.
 #[derive(Clone)]
@@ -56,6 +60,8 @@ pub struct PlayerView {
     focus: FocusHandle,
     player: Option<Player>,
     title: SharedString,
+    /// Name of the folder of the file.
+    folder: Option<SharedString>,
     picture: Option<Picture>,
     /// The file being opened. Opening another one cancels it.
     opening: Option<Task<()>>,
@@ -89,6 +95,7 @@ impl PlayerView {
             focus,
             player: None,
             title: crate::NAME.into(),
+            folder: None,
             picture: None,
             opening: None,
             message: None,
@@ -156,6 +163,10 @@ impl PlayerView {
         self.dragged = None;
         let name = path.file_name().unwrap_or(path.as_os_str());
         self.title = name.to_string_lossy().into_owned().into();
+        self.folder = std::path::absolute(path)
+            .ok()
+            .and_then(|path| Some(path.parent()?.file_name()?.to_string_lossy().into_owned()))
+            .map(Into::into);
         window.set_window_title(&format!("{} - {}", self.title, crate::NAME));
         self.show_bars(window, cx);
         self.tick(window, cx);
@@ -573,14 +584,17 @@ impl Render for PlayerView {
             (None, Some(_)) if !has_picture => Some((self.title.clone(), theme::INK)),
             _ => None,
         };
-        let own_borders = controls::needs_title_bar(window);
-        let bars = self.bars_visible || !has_picture;
+        let owns_frame = controls::owns_frame(window);
+        let fullscreen = window.is_fullscreen();
+        let bottom_bar = !fullscreen || self.bars_visible || !has_picture;
 
         div()
             .track_focus(&self.focus)
             .size_full()
             .relative()
-            .bg(rgb(theme::SURFACE_100))
+            .flex()
+            .flex_col()
+            .bg(rgb(theme::SURFACE_200))
             .on_key_down(cx.listener(Self::key_pressed))
             .on_mouse_move(cx.listener(Self::mouse_moved))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::clicked))
@@ -590,34 +604,63 @@ impl Render for PlayerView {
                     view.open(path.clone(), window, cx);
                 }
             }))
-            .child(video.absolute().size_full())
-            .when_some(note, |root, (note, color)| {
-                root.child(
-                    div()
-                        .absolute()
-                        .size_full()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .p_8()
-                        .child(
+            .when(!fullscreen, |root| {
+                root.child(controls::title_bar(
+                    self.title.clone(),
+                    self.folder.clone(),
+                    window,
+                    cx,
+                ))
+            })
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .w_full()
+                    .child(
+                        div()
+                            .absolute()
+                            .inset(if fullscreen { Pixels::ZERO } else { FRAME })
+                            .bg(rgb(theme::SURFACE_100))
+                            .child(video.size_full()),
+                    )
+                    .when(!fullscreen, |area| {
+                        // Pictures have square corners: this covers them.
+                        area.child(
                             div()
-                                .px_4()
-                                .py_2()
-                                .rounded(px(12.0))
-                                .bg(rgba(theme::PANEL))
-                                .text_color(rgb(color))
-                                .child(note),
-                        ),
-                )
-            })
-            .when(bars && own_borders, |root| {
-                root.child(controls::title_bar(self.title.clone(), window, cx))
-            })
-            .when(bars, |root| {
+                                .absolute()
+                                .size_full()
+                                .border(FRAME)
+                                .rounded(FRAME + CORNER)
+                                .border_color(rgb(theme::SURFACE_200)),
+                        )
+                    })
+                    .when_some(note, |area, (note, color)| {
+                        area.child(
+                            div()
+                                .absolute()
+                                .size_full()
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .p_8()
+                                .child(
+                                    div()
+                                        .px_4()
+                                        .py_2()
+                                        .rounded(px(12.0))
+                                        .bg(rgba(theme::PANEL))
+                                        .text_color(rgb(color))
+                                        .child(note),
+                                ),
+                        )
+                    }),
+            )
+            .when(bottom_bar, |root| {
                 root.child(controls::bottom_bar(&self.status(), window, cx))
             })
-            .when(own_borders && !window.is_maximized(), |root| {
+            .when(owns_frame && !window.is_maximized(), |root| {
                 root.children(controls::resize_borders())
             })
     }

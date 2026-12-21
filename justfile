@@ -2,10 +2,11 @@ set windows-shell := ["powershell.exe", "-NoLogo", "-Command"]
 
 rootdir := ''
 prefix := home_directory() / '.local'
-debug := '0'
+debug := '1'
 name := 'visora'
 appid := 'io.github.wiiznokes.visora'
 cargo-target-dir := env('CARGO_TARGET_DIR', 'target')
+profile-flag := if debug == '1' { '' } else { '--release' }
 bin-src := cargo-target-dir / if debug == '1' { 'debug' / name } else { 'release' / name }
 base-dir := absolute_path(clean(rootdir / prefix))
 share-dst := base-dir / 'share'
@@ -14,15 +15,15 @@ desktop-dst := share-dst / 'applications' / appid + '.desktop'
 metainfo-dst := share-dst / 'metainfo' / appid + '.metainfo.xml'
 icon-dst := share-dst / 'icons/hicolor/scalable/apps' / appid + '.svg'
 
-default: build-release
+default: build
 
 pull: fix test
 
-build-debug *args:
-    cargo build {{ args }}
+build *args:
+    cargo build {{ profile-flag }} {{ args }}
 
-build-release *args:
-    cargo build --release {{ args }}
+run *args: build
+    {{ bin-src }} {{ args }}
 
 install:
     install -Dm0755 {{ bin-src }} {{ bin-dst }}

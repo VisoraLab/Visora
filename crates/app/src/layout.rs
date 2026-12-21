@@ -21,15 +21,11 @@ pub fn fraction(x: Pixels, bounds: Bounds<Pixels>) -> f32 {
     ((x - bounds.origin.x) / bounds.size.width).clamp(0.0, 1.0)
 }
 
-/// `1:02:03`, or `2:03` under an hour.
+/// `01:02:03`
 pub fn time(seconds: f64) -> String {
     let total = seconds.max(0.0) as u64;
     let (h, m, s) = (total / 3600, total / 60 % 60, total % 60);
-    if h > 0 {
-        format!("{h}:{m:02}:{s:02}")
-    } else {
-        format!("{m}:{s:02}")
-    }
+    format!("{h:02}:{m:02}:{s:02}")
 }
 
 #[cfg(test)]
@@ -61,8 +57,8 @@ mod tests {
 
     #[test]
     fn times() {
-        assert_eq!(time(-1.0), "0:00");
-        assert_eq!(time(63.9), "1:03");
-        assert_eq!(time(3723.0), "1:02:03");
+        assert_eq!(time(-1.0), "00:00:00");
+        assert_eq!(time(63.9), "00:01:03");
+        assert_eq!(time(3723.0), "01:02:03");
     }
 }

@@ -44,9 +44,10 @@ engine → ffmpeg, cpal
 
 ## Règles
 
-- **Réutiliser avant de construire.** Regarder d'abord `controls.rs`, `layout.rs` et `icons.rs` dans `crates/app/src`, et étendre l'existant plutôt que d'écrire un jumeau.
+- **Réutiliser avant de construire.** Regarder d'abord `controls.rs` et `layout.rs` dans `crates/app/src`, et `assets/icons`, et étendre l'existant plutôt que d'écrire un jumeau.
 - **Rester portable.** Cibles : Linux, Windows et macOS, plus tard Android. Tout choix (dépendance, API système, rendu) doit rester compatible avec elles. Le code propre à une plateforme est isolé derrière `#[cfg(...)]`, avec un repli portable (par exemple le décodage sur CPU).
 - **Aucune couleur en dur.** Passer par `crates/app/src/theme.rs`. Couleurs et logo viennent du système de design de l'application (artifact claude.ai), thème sombre.
+- **Les icônes passent par la macro `icon!`.** `icon!("volume-high")` embarque `assets/icons/volume-high.svg` à la compilation : un nom faux ne compile pas. Jamais de chemin d'icône lu à l'exécution.
 - **Pas d'async dans le moteur.** Threads OS et canaux (`crossbeam-channel` ou `std::sync::mpsc`).
 - **Ne jamais bloquer le thread de l'interface.** L'ouverture d'un fichier et tout appel système lent passent par `cx.background_spawn` ou un thread, et le résultat est appliqué dans `update`, terminé par `cx.notify()`. Garder la `Task` dans un champ si une nouvelle demande doit annuler l'ancienne.
 - **Pas d'`unwrap()` sur une erreur d'exécution** (fichier illisible, flux corrompu…).
@@ -67,12 +68,12 @@ engine → ffmpeg, cpal
 
 ```sh
 cargo build                              # tout le workspace
-cargo run --release -p app -- <fichier>  # lancer l'application
+just run <fichier>                       # lancer l'application
 cargo run -p play -- <fichier>           # lancer le lecteur de dev
 cargo fmt
 cargo clippy --all-targets -- -D warnings
 cargo test
-just                                     # compiler en release
+just                                     # compiler en debug (`just debug=0` : en release)
 just install                             # installer ce qui est compilé (Linux), dans ~/.local par défaut
 just metainfo-check                      # valider le metainfo
 ```

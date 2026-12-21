@@ -2,22 +2,26 @@
 //!
 //! `0xRRGGBB`, or `0xRRGGBBAA` for what lets the video show through.
 
-/// The play button and the filled part of the sliders.
+/// The play button, the volume and the current position.
 pub const BRAND: u32 = 0xF26B1D;
 /// The play button under the mouse.
 pub const BRAND_STRONG: u32 = 0xFF8A3D;
+/// The part of the timeline already played.
+pub const BRAND_DIM: u32 = 0xF26B1D40;
 /// Icons on top of `BRAND`.
 pub const ON_BRAND: u32 = 0x17120E;
-/// Behind everything.
+/// Behind the video, and the empty part of the sliders.
 pub const SURFACE_100: u32 = 0x121010;
-/// Bars and panels: `surface-200`, slightly transparent.
+/// The window around the video.
+pub const SURFACE_200: u32 = 0x1E1A17;
+/// What is over the video: `SURFACE_200`, slightly transparent.
 pub const PANEL: u32 = 0x1E1A17D9;
 /// What is under the mouse.
 pub const SURFACE_300: u32 = 0x2A2420;
 pub const INK: u32 = 0xF5EFE9;
 /// Secondary text.
 pub const MUTED: u32 = 0xA39A92;
-/// The empty part of the sliders.
+/// Separators.
 pub const BORDER: u32 = 0x3A332E;
 /// Errors only.
 pub const DANGER: u32 = 0xFF6B5B;

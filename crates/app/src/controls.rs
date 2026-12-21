@@ -1,18 +1,28 @@
-//! The bars drawn over the video, and their buttons and sliders.
+//! The bars around the video, and their buttons and sliders.
+
+use std::sync::{Arc, LazyLock};
 
 use gpui::{
     AnyElement, App, Context, CursorStyle, Decorations, DispatchPhase, Div, ElementId, Entity,
-    HitboxBehavior, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, ResizeEdge, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Svg, Window, canvas, div,
-    prelude::FluentBuilder as _, px, relative, rgb, rgba, svg,
+    HitboxBehavior, Image, ImageFormat, InteractiveElement as _, IntoElement, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, PathBuilder, Pixels,
+    ResizeEdge, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Svg, Window,
+    canvas, div, img, point, prelude::FluentBuilder as _, px, relative, rgb, rgba, svg,
 };
 
+use crate::icons::icon;
 use crate::view::PlayerView;
-use crate::{icons, layout, theme};
+use crate::{layout, theme};
 
 /// Thickness of the invisible borders that resize the window.
 const EDGE: Pixels = px(6.0);
+/// Side of a button.
+const BUTTON: Pixels = px(24.0);
+/// Width of the mark at the current position of the timeline.
+const HANDLE: Pixels = px(5.0);
+
+static LOGO: LazyLock<Arc<Image>> =
+    LazyLock::new(|| Arc::new(Image::from_bytes(ImageFormat::SVG, crate::ICON.to_vec())));
 
 /// What the mouse can drag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,44 +47,55 @@ fn button(
     cx: &mut Context<PlayerView>,
     action: impl Fn(&mut PlayerView, &mut Window, &mut Context<PlayerView>) + 'static,
 ) -> Stateful<Div> {
-    div()
+    icon_box(icon, theme::INK)
         .id(id)
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(theme::SURFACE_300)))
+        .on_click(cx.listener(move |view, _, window, cx| action(view, window, cx)))
+}
+
+/// Holds the place of a button whose feature does not exist yet.
+fn unavailable(icon: &'static [u8]) -> Div {
+    icon_box(icon, theme::MUTED).opacity(0.5)
+}
+
+fn icon_box(icon: &'static [u8], color: u32) -> Div {
+    div()
         .flex_none()
-        .size(px(32.0))
+        .size(BUTTON)
         .flex()
         .items_center()
         .justify_center()
         .rounded(px(6.0))
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_300)))
-        .on_click(cx.listener(move |view, _, window, cx| action(view, window, cx)))
-        .child(glyph(icon, theme::INK))
+        .child(glyph(icon, color))
 }
 
 fn glyph(icon: &'static [u8], color: u32) -> Svg {
-    svg().data(icon).size(px(20.0)).text_color(rgb(color))
+    svg()
+        .data(icon)
+        .flex_none()
+        .size(px(20.0))
+        .text_color(rgb(color))
 }
 
-/// The main button: round, in the colour of the brand.
+/// The main button, in the colour of the brand.
 fn play_button(playing: bool, cx: &mut Context<PlayerView>) -> Stateful<Div> {
-    let icon = if playing { icons::PAUSE } else { icons::PLAY };
-    div()
+    let icon = if playing {
+        icon!("pause")
+    } else {
+        icon!("play")
+    };
+    icon_box(icon, theme::ON_BRAND)
         .id("play")
-        .flex_none()
-        .size(px(32.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_full()
+        .w(px(40.0))
         .cursor_pointer()
         .bg(rgb(theme::BRAND))
         .hover(|style| style.bg(rgb(theme::BRAND_STRONG)))
         .on_click(cx.listener(|view, _, window, cx| view.toggle_play(window, cx)))
-        .child(glyph(icon, theme::ON_BRAND))
 }
 
-/// A horizontal slider at `value`, from 0 to 1.
-fn slider(kind: Slider, value: f32, view: Entity<PlayerView>) -> Div {
+/// Turns `look` into a slider that follows the mouse.
+fn slider(kind: Slider, look: impl IntoElement, view: Entity<PlayerView>) -> Div {
     let mouse = canvas(
         |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
         move |bounds, hitbox, window, _| {
@@ -119,34 +140,72 @@ fn slider(kind: Slider, value: f32, view: Entity<PlayerView>) -> Div {
     );
     div()
         .relative()
-        .h(px(24.0))
+        .h(BUTTON)
         .flex()
         .items_center()
         .cursor_pointer()
-        .child(
-            div()
-                .w_full()
-                .h(px(4.0))
-                .rounded_full()
-                .bg(rgb(theme::BORDER))
-                .child(
-                    div()
-                        .h_full()
-                        .w(relative(value))
-                        .rounded_full()
-                        .bg(rgb(theme::BRAND)),
-                ),
-        )
-        .child(
-            div()
-                .absolute()
-                .left(relative(value))
-                .ml(px(-6.0))
-                .size(px(12.0))
-                .rounded_full()
-                .bg(rgb(theme::INK)),
-        )
+        .child(look)
         .child(mouse.absolute().size_full())
+}
+
+/// The timeline, played up to `done`, from 0 to 1. `None` without a duration.
+fn timeline(done: Option<f32>) -> Div {
+    div()
+        .w_full()
+        .h(px(16.0))
+        .rounded(px(4.0))
+        .bg(rgb(theme::SURFACE_100))
+        .when_some(done, |track, done| {
+            track.child(
+                div()
+                    .h_full()
+                    .w(relative(done))
+                    .min_w(HANDLE)
+                    .flex()
+                    .justify_end()
+                    .rounded(px(4.0))
+                    .bg(rgba(theme::BRAND_DIM))
+                    .child(
+                        div()
+                            .h_full()
+                            .w(HANDLE)
+                            .rounded(px(2.0))
+                            .bg(rgb(theme::BRAND)),
+                    ),
+            )
+        })
+}
+
+/// A wedge that opens to the right, filled up to `volume`, from 0 to 1.
+fn volume_wedge(volume: f32) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            for (to, color) in [(1.0, theme::SURFACE_100), (volume, theme::BRAND)] {
+                if to <= 0.0 {
+                    continue;
+                }
+                let [start, end] = [0.0, to].map(|at| {
+                    let x = bounds.origin.x + bounds.size.width * at;
+                    let half = bounds.size.height * (0.15 + 0.35 * at);
+                    let middle = bounds.center().y;
+                    [point(x, middle - half), point(x, middle + half)]
+                });
+                let mut path = PathBuilder::fill();
+                path.move_to(start[0]);
+                path.line_to(end[0]);
+                path.line_to(end[1]);
+                path.line_to(start[1]);
+                path.close();
+                match path.build() {
+                    Ok(path) => window.paint_path(path, rgb(color)),
+                    Err(e) => log::warn!("cannot draw the volume: {e}"),
+                }
+            }
+        },
+    )
+    .w_full()
+    .h(px(16.0))
 }
 
 /// Common to both bars: stays visible while the mouse is over it, and keeps
@@ -154,113 +213,185 @@ fn slider(kind: Slider, value: f32, view: Entity<PlayerView>) -> Div {
 fn bar(id: &'static str, cx: &mut Context<PlayerView>) -> Stateful<Div> {
     div()
         .id(id)
-        .absolute()
+        .flex_none()
+        .w_full()
+        .px_2()
         .flex()
         .items_center()
-        .gap_2()
-        .bg(rgba(theme::PANEL))
-        .text_color(rgb(theme::INK))
-        .text_sm()
+        .text_color(rgb(theme::MUTED))
+        .text_xs()
         .occlude()
         .on_hover(cx.listener(|view, over: &bool, window, cx| view.set_over_bar(*over, window, cx)))
 }
 
+/// Below the video, or over it in full screen.
 pub fn bottom_bar(status: &Status, window: &Window, cx: &mut Context<PlayerView>) -> AnyElement {
     let view = cx.entity();
-    let position = status.position.unwrap_or(0.0);
-    let done = match status.duration {
-        Some(duration) if duration > 0.0 => (position / duration).clamp(0.0, 1.0) as f32,
-        _ => 0.0,
+    let done = match (status.position, status.duration) {
+        (Some(position), Some(duration)) if duration > 0.0 => {
+            Some((position / duration).clamp(0.0, 1.0) as f32)
+        }
+        _ => None,
     };
     let clock = |seconds: Option<f64>| {
         div()
             .flex_none()
-            .child(seconds.map_or("--:--".into(), layout::time))
+            // Digits have different widths: keep the timeline still.
+            .min_w(px(56.0))
+            .flex()
+            .justify_center()
+            .child(seconds.map_or("--:--:--".into(), layout::time))
+    };
+    let volume = if status.muted { 0.0 } else { status.volume };
+    let speaker = match volume {
+        v if v <= 0.0 => icon!("volume-none"),
+        v if v < 0.34 => icon!("volume-low"),
+        v if v < 0.67 => icon!("volume-medium"),
+        _ => icon!("volume-high"),
     };
     bar("controls", cx)
-        .bottom_3()
-        .left_3()
-        .right_3()
-        .h(px(48.0))
-        .px_2()
-        .rounded(px(12.0))
-        .child(play_button(status.playing, cx))
-        .child(clock(status.position))
-        .child(slider(Slider::Timeline, done, view.clone()).flex_1().mx_2())
-        .child(clock(status.duration).text_color(rgb(theme::MUTED)))
-        .child(button(
-            "mute",
-            if status.muted || status.volume == 0.0 {
-                icons::MUTED
-            } else {
-                icons::VOLUME
-            },
-            cx,
-            PlayerView::toggle_mute,
-        ))
-        .child(
-            slider(
-                Slider::Volume,
-                if status.muted { 0.0 } else { status.volume },
-                view,
-            )
-            .flex_none()
-            .w(px(80.0))
-            .mr_2(),
-        )
-        .child(button("open", icons::OPEN, cx, PlayerView::ask_file))
-        .child(button(
-            "fullscreen",
+        .h(px(36.0))
+        .gap_2()
+        .map(|bar| {
             if window.is_fullscreen() {
-                icons::WINDOWED
+                bar.absolute()
+                    .bottom_0()
+                    .left_0()
+                    .bg(rgba(theme::PANEL))
+                    .h(px(44.0))
             } else {
-                icons::FULLSCREEN
-            },
-            cx,
-            |_, window, _| window.toggle_fullscreen(),
-        ))
+                bar
+            }
+        })
+        .child(unavailable(icon!("previous")))
+        .child(play_button(status.playing, cx))
+        .child(unavailable(icon!("next")))
+        .child(clock(status.position))
+        .child(
+            slider(Slider::Timeline, timeline(done), view.clone())
+                .flex_1()
+                .min_w_0(),
+        )
+        .child(clock(status.duration))
+        .child(button("mute", speaker, cx, PlayerView::toggle_mute))
+        .child(
+            slider(Slider::Volume, volume_wedge(volume), view)
+                .flex_none()
+                .w(px(56.0)),
+        )
+        .child(unavailable(icon!("audio")))
+        .child(unavailable(icon!("subtitles")))
+        .child(unavailable(icon!("playback-settings")))
+        .child(unavailable(icon!("lists")))
+        .when(window.is_fullscreen(), |bar| {
+            bar.child(button(
+                "windowed",
+                icon!("fullscreen-active"),
+                cx,
+                |_, window, _| window.toggle_fullscreen(),
+            ))
+        })
         .into_any_element()
 }
 
-/// Whether the window has no title bar unless we draw it, as on GNOME.
-pub fn needs_title_bar(window: &Window) -> bool {
+/// Whether we draw the borders and the buttons of the window ourselves.
+pub fn owns_frame(window: &Window) -> bool {
     matches!(window.window_decorations(), Decorations::Client { .. }) && !window.is_fullscreen()
 }
 
-pub fn title_bar(title: SharedString, window: &Window, cx: &mut Context<PlayerView>) -> AnyElement {
+/// Our title bar. Where the system draws one, a toolbar below it.
+pub fn title_bar(
+    title: SharedString,
+    folder: Option<SharedString>,
+    window: &Window,
+    cx: &mut Context<PlayerView>,
+) -> AnyElement {
+    let owns_frame = owns_frame(window);
     let supported = window.window_controls();
-    bar("title", cx)
-        .top_0()
-        .left_0()
-        .right_0()
-        .h(px(40.0))
-        .px_2()
-        .on_mouse_down(MouseButton::Left, |event, window, _| {
-            if event.click_count == 2 {
-                window.zoom_window();
-            } else {
-                window.start_window_move();
-            }
-        })
-        .child(div().flex_1().min_w_0().px_2().truncate().child(title))
+    let folder_button = div()
+        .id("open")
+        .min_w_0()
+        .h(BUTTON)
+        .pr_2()
+        .flex()
+        .items_center()
+        .gap_1()
+        .rounded(px(6.0))
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(theme::SURFACE_300)))
+        .on_click(cx.listener(|view, _, window, cx| view.ask_file(window, cx)))
+        .child(glyph(icon!("folder"), theme::INK))
         .child(
             div()
-                .flex()
-                // Not a place to grab the window from.
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .when(supported.minimize, |buttons| {
-                    buttons.child(button("minimize", icons::MINIMIZE, cx, |_, window, _| {
-                        window.minimize_window();
-                    }))
-                })
-                .when(supported.maximize, |buttons| {
-                    buttons.child(button("maximize", icons::MAXIMIZE, cx, |_, window, _| {
-                        window.zoom_window();
-                    }))
-                })
-                .child(button("close", icons::CLOSE, cx, |_, window, _| {
-                    window.remove_window();
-                })),
+                .min_w_0()
+                .truncate()
+                .child(folder.unwrap_or_else(|| "Open".into())),
+        );
+    // Both sides are as wide, to centre the title.
+    let side = || div().flex_1().min_w_0().flex().items_center().gap_1();
+    // Not places to grab the window from.
+    let buttons = || {
+        div()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .gap_1()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+    };
+    bar("title", cx)
+        .h(px(30.0))
+        .when(owns_frame, |bar| {
+            bar.on_mouse_down(MouseButton::Left, |event, window, _| {
+                if event.click_count == 2 {
+                    window.zoom_window();
+                } else {
+                    window.start_window_move();
+                }
+            })
+        })
+        .child(
+            side()
+                .child(img(LOGO.clone()).flex_none().size(px(18.0)).mx_1())
+                .child(unavailable(icon!("more")))
+                .child(unavailable(icon!("sidebar-left")))
+                .child(
+                    div()
+                        .flex_none()
+                        .w(px(1.0))
+                        .h(px(14.0))
+                        .mx_1()
+                        .bg(rgb(theme::BORDER)),
+                )
+                .child(buttons().child(folder_button)),
+        )
+        .when(owns_frame, |bar| {
+            bar.child(div().max_w(relative(0.5)).px_2().truncate().child(title))
+        })
+        .child(
+            side().justify_end().child(
+                buttons()
+                    .when(owns_frame && supported.minimize, |buttons| {
+                        buttons.child(button("minimize", icon!("minimize"), cx, |_, window, _| {
+                            window.minimize_window();
+                        }))
+                    })
+                    .when(owns_frame && supported.maximize, |buttons| {
+                        buttons.child(button("maximize", icon!("maximize"), cx, |_, window, _| {
+                            window.zoom_window();
+                        }))
+                    })
+                    .child(button(
+                        "fullscreen",
+                        icon!("fullscreen"),
+                        cx,
+                        |_, window, _| window.toggle_fullscreen(),
+                    ))
+                    .when(owns_frame, |buttons| {
+                        buttons.child(button("close", icon!("close"), cx, |_, window, _| {
+                            window.remove_window();
+                        }))
+                    }),
+            ),
         )
         .into_any_element()
 }
