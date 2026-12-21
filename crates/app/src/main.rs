@@ -9,6 +9,8 @@ mod awake;
 mod controls;
 mod icons;
 mod layout;
+#[cfg(target_os = "linux")]
+mod surface;
 mod view;
 
 use std::path::PathBuf;

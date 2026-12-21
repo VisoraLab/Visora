@@ -34,6 +34,8 @@ impl Default for Gain {
 pub(crate) struct Control {
     /// Applied by the sound card's callback, whichever card it is.
     pub gain: Gain,
+    /// The front-end wants pictures left in GPU memory.
+    pub gpu_pictures: AtomicBool,
     stop: AtomicBool,
     generation: AtomicU64,
     /// Why reading stopped, with the generation it happened in.

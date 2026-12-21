@@ -42,6 +42,45 @@ impl Colors {
         }
     }
 
+    /// Rows of the matrix from `(y, u, v, 1)` to red, green and blue, all from 0
+    /// to 1, for values of `bits` bits.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn matrix(self, bits: u32) -> [[f64; 4]; 3] {
+        // Share of red and blue in the luma, which defines each standard.
+        let (red, blue) = match self.matrix {
+            ffi::SWS_CS_ITU709 => (0.2126, 0.0722),
+            ffi::SWS_CS_SMPTE240M => (0.212, 0.087),
+            ffi::SWS_CS_BT2020 => (0.2627, 0.0593),
+            _ => (0.299, 0.114),
+        };
+        let green = 1.0 - red - blue;
+        // Limited range is 16-235 for luma and 16-240 for chroma in 8 bits,
+        // and these times 4 in 10 bits. "No colour" is the middle, 128.
+        let unit = f64::from(1 << (bits - 8));
+        let max = f64::from((1 << bits) - 1);
+        let (black, luma, chroma) = if self.full_range {
+            (0.0, 1.0, 1.0)
+        } else {
+            (
+                16.0 * unit / max,
+                max / (219.0 * unit),
+                max / (224.0 * unit),
+            )
+        };
+        let middle = 128.0 * unit / max;
+
+        let (u_blue, v_red) = (2.0 * (1.0 - blue), 2.0 * (1.0 - red));
+        let row = |u: f64, v: f64| {
+            let (u, v) = (u * chroma, v * chroma);
+            [luma, u, v, -black * luma - middle * (u + v)]
+        };
+        [
+            row(0.0, v_red),
+            row(-u_blue * blue / green, -v_red * red / green),
+            row(u_blue, 0.0),
+        ]
+    }
+
     /// Makes `scaler`, which converts YUV to RGB, use these colours.
     pub(crate) fn apply(self, scaler: &mut scaling::Context) {
         const UNCHANGED: i32 = 1 << 16; // 1.0 in 16.16 fixed point

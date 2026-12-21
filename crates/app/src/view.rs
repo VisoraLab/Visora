@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use engine::{Player, State};
+use engine::{Options, Player, State, VideoFrame};
 use gpui::{
     AppContext as _, Context, Corners, ExternalPaths, FocusHandle, ImageFrame,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
@@ -28,9 +28,18 @@ const WHEEL_PIXELS: f32 = 40.0;
 /// The picture on screen.
 #[derive(Clone)]
 struct Picture {
-    image: Arc<RenderImage>,
+    source: Source,
     /// Its proportions once displayed.
     size: Size<f32>,
+}
+
+#[derive(Clone)]
+enum Source {
+    /// In main memory, copied to the GPU once.
+    Image(Arc<RenderImage>),
+    /// Decoded by the GPU, and never copied.
+    #[cfg(target_os = "linux")]
+    Surface(Arc<gpui::DmaBufFrame>),
 }
 
 /// The timeline being dragged.
@@ -107,7 +116,13 @@ impl PlayerView {
         self.message = None;
         let opening = cx.background_spawn({
             let path = path.clone();
-            async move { Player::open(&path) }
+            async move {
+                let options = Options {
+                    gpu_pictures: true,
+                    ..Options::default()
+                };
+                Player::open_with(&path, options)
+            }
         });
         self.opening = Some(cx.spawn_in(window, async move |view, cx| {
             let result = opening.await;
@@ -154,7 +169,49 @@ impl PlayerView {
         cx: &mut Context<Self>,
     ) {
         if let Some(old) = std::mem::replace(&mut self.picture, picture) {
-            cx.drop_image(old.image, Some(window));
+            match old.source {
+                Source::Image(image) => cx.drop_image(image, Some(window)),
+                #[cfg(target_os = "linux")]
+                Source::Surface(_) => {} // GPUI knows when it is done with it
+            }
+        }
+    }
+
+    /// Makes a frame ready to be drawn. `None` if that is not possible.
+    fn picture(&mut self, frame: VideoFrame, window: &Window) -> Option<Picture> {
+        let (width, height) = (frame.width, frame.height);
+        let pixels = match frame.picture {
+            engine::Picture::Pixels(pixels) => Ok(pixels),
+            #[cfg(target_os = "linux")]
+            engine::Picture::Surface(surface) => {
+                match crate::surface::share(&surface, width, height) {
+                    Ok(shared) if window.prepare_surface(&shared) => {
+                        return Some(Picture {
+                            source: Source::Surface(shared),
+                            size: display_size(width, height, frame.pixel_aspect),
+                        });
+                    }
+                    Ok(_) => info!("this window cannot draw the decoder's pictures, copying them"),
+                    Err(e) => warn!("cannot share a picture with the window, copying them: {e}"),
+                }
+                if let Some(player) = &mut self.player {
+                    player.stop_gpu_pictures();
+                }
+                surface.read()
+            }
+        };
+        let image = pixels
+            .map_err(anyhow::Error::from)
+            .and_then(|pixels| ImageFrame::from_bgra(width, height, pixels, Duration::ZERO));
+        match image {
+            Ok(image) => Some(Picture {
+                source: Source::Image(Arc::new(RenderImage::from_frames([image]))),
+                size: display_size(width, height, frame.pixel_aspect),
+            }),
+            Err(e) => {
+                warn!("cannot show a picture: {e:#}");
+                None
+            }
         }
     }
 
@@ -202,17 +259,9 @@ impl PlayerView {
         }
 
         if let Some(frame) = frame {
-            let size = size(
-                frame.width as f32 * frame.pixel_aspect as f32,
-                frame.height as f32,
-            );
-            match ImageFrame::from_bgra(frame.width, frame.height, frame.data, Duration::ZERO) {
-                Ok(image) => {
-                    let image = Arc::new(RenderImage::from_frames([image]));
-                    self.show_picture(Some(Picture { image, size }), window, cx);
-                    cx.notify();
-                }
-                Err(e) => warn!("cannot show a picture: {e}"),
+            if let Some(picture) = self.picture(frame, window) {
+                self.show_picture(Some(picture), window, cx);
+                cx.notify();
             }
         } else if !has_video && quarter != self.shown_quarter {
             cx.notify();
@@ -488,6 +537,11 @@ impl PlayerView {
     }
 }
 
+/// Proportions of a picture once displayed.
+fn display_size(width: u32, height: u32, pixel_aspect: f64) -> Size<f32> {
+    size(width as f32 * pixel_aspect as f32, height as f32)
+}
+
 impl Render for PlayerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let picture = self.picture.clone();
@@ -495,13 +549,20 @@ impl Render for PlayerView {
         let video = canvas(
             |_, _, _| (),
             move |bounds, (), window, _| {
-                if let Some(Picture { image, size }) = picture {
-                    let area = layout::fit(size, bounds);
-                    if let Err(e) =
-                        window.paint_image(area, area, Corners::default(), image, 0, false)
-                    {
-                        warn!("cannot draw the picture: {e:#}");
+                let Some(Picture { source, size }) = picture else {
+                    return;
+                };
+                let area = layout::fit(size, bounds);
+                match source {
+                    Source::Image(image) => {
+                        if let Err(e) =
+                            window.paint_image(area, area, Corners::default(), image, 0, false)
+                        {
+                            warn!("cannot draw the picture: {e:#}");
+                        }
                     }
+                    #[cfg(target_os = "linux")]
+                    Source::Surface(frame) => window.paint_surface(area, frame),
                 }
             },
         );

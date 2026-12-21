@@ -50,7 +50,12 @@ const NO_AUDIO: Options = Options {
     audio: AudioMode::Disabled,
     // Same results on every machine.
     hw: HwMode::Disabled,
+    gpu_pictures: false,
 };
+
+fn pixels(frame: &VideoFrame) -> &[u8] {
+    frame.pixels().expect("in main memory")
+}
 
 fn open(path: &Path) -> Player {
     Player::open_with(path, NO_AUDIO).expect("must open")
@@ -67,7 +72,7 @@ fn play_all(player: &mut Player) -> Vec<(f64, u32, u32, usize)> {
         let poll = player.poll(now);
         if poll.changed {
             let f = poll.frame.expect("changed implies a frame");
-            shown.push((f.pts, f.width, f.height, f.data.len()));
+            shown.push((f.pts, f.width, f.height, pixels(f).len()));
         }
         if poll.ended {
             return shown;
@@ -129,7 +134,7 @@ fn frames_have_real_pixels() {
         std::thread::sleep(Duration::from_millis(1));
     };
     // testsrc is colourful: the frame is neither black nor uniform.
-    let pixels = frame.data.as_chunks::<4>().0;
+    let pixels = pixels(&frame).as_chunks::<4>().0;
     assert!(pixels.iter().any(|p| *p != pixels[0]));
     assert!(pixels.iter().all(|p| p[3] == 0xFF), "opaque");
     assert_eq!(frame.pixel_aspect, 1.0);
@@ -296,10 +301,9 @@ fn gpu_and_cpu_give_the_same_pictures() {
     }
     for (g, c) in gpu.iter().zip(&cpu) {
         assert_eq!((g.pts, g.width, g.height), (c.pts, c.width, c.height));
-        let worst = g
-            .data
+        let worst = pixels(g)
             .iter()
-            .zip(&c.data)
+            .zip(pixels(c))
             .map(|(a, b)| a.abs_diff(*b))
             .max();
         // The same YUV values, converted from two memory layouts.
@@ -338,7 +342,7 @@ fn hd_colors_are_right() {
             };
             for hw in [HwMode::Disabled, HwMode::Auto] {
                 let frame = &all_frames(&path, hw)[0];
-                let pixel = u32::from_le_bytes(frame.data.as_chunks().0[0]) & 0xFF_FFFF;
+                let pixel = u32::from_le_bytes(pixels(frame).as_chunks().0[0]) & 0xFF_FFFF;
                 let worst = pixel
                     .to_le_bytes()
                     .into_iter()
@@ -347,6 +351,95 @@ fn hd_colors_are_right() {
                     .max();
                 assert!(worst <= Some(4), "{name} {color} {hw:?}: {pixel:06x}");
             }
+        }
+    }
+}
+
+/// 2 s of 4:2:0 video, in the given pixel format.
+#[cfg(target_os = "linux")]
+fn yuv420(dir: &Path, format: &str) -> Option<PathBuf> {
+    let source = "testsrc2=size=640x360:rate=25:duration=2";
+    let name = format!("{format}.webm");
+    #[rustfmt::skip]
+    let args = [
+        "-f", "lavfi", "-i", source, "-pix_fmt", format,
+        "-c:v", "libvpx-vp9", "-deadline", "realtime", "-g", "10",
+    ];
+    generate(dir, &name, &args)
+}
+
+/// Pictures left in GPU memory are the same as those decoded by the CPU, and
+/// stay intact while they are held, however many the decoder has made since.
+#[cfg(target_os = "linux")]
+#[test]
+fn pictures_left_on_the_gpu_stay_intact() {
+    use engine::{GpuSurface, Picture, SurfaceFormat};
+    use std::sync::Arc;
+
+    let dir = tempfile::tempdir().unwrap();
+    for (pixel_format, surface_format) in [
+        ("yuv420p", SurfaceFormat::Nv12),
+        ("yuv420p10le", SurfaceFormat::P010),
+    ] {
+        let Some(path) = yuv420(dir.path(), pixel_format) else {
+            return;
+        };
+        let options = Options {
+            hw: HwMode::Auto,
+            gpu_pictures: true,
+            ..NO_AUDIO
+        };
+        let mut player = Player::open_with(&path, options).unwrap();
+        let expected = all_frames(&path, HwMode::Disabled);
+
+        let check = |index: usize, surface: &GpuSurface| {
+            let worst = surface
+                .read()
+                .unwrap()
+                .iter()
+                .zip(pixels(&expected[index]))
+                .map(|(a, b)| a.abs_diff(*b))
+                .max();
+            assert!(worst <= Some(4), "{pixel_format} {index}: off by {worst:?}");
+        };
+        // What the application holds: the picture on screen, and the previous
+        // ones until the GPU has drawn them.
+        let mut held: std::collections::VecDeque<(usize, Arc<GpuSurface>)> = Default::default();
+        let mut now = Instant::now();
+        let mut shown = 0;
+        loop {
+            let poll = player.poll(now);
+            let (changed, ended, starved) = (poll.changed, poll.ended, poll.starved);
+            let deadline = poll.next_deadline;
+            if changed {
+                let frame = player.take_frame().unwrap();
+                let Picture::Surface(surface) = frame.picture else {
+                    eprintln!("skipping {pixel_format}: no GPU able to decode and share it");
+                    break;
+                };
+                assert_eq!(surface.format(), surface_format);
+                let index = (frame.pts * 25.0).round() as usize;
+                held.push_back((index, surface));
+                if held.len() > 4 {
+                    let (index, surface) = held.pop_front().unwrap();
+                    check(index, &surface);
+                }
+                shown += 1;
+            }
+            if ended {
+                assert_eq!(shown, 50, "{pixel_format}");
+                break;
+            }
+            if starved {
+                std::thread::sleep(Duration::from_millis(1));
+            } else if let Some(deadline) = deadline {
+                now = deadline;
+            }
+        }
+        // The pictures outlive their decoder.
+        drop(player);
+        for (index, surface) in held {
+            check(index, &surface);
         }
     }
 }

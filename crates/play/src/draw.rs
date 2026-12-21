@@ -8,6 +8,8 @@ use engine::VideoFrame;
 pub fn fit(buf: &mut [u32], width: u32, height: u32, frame: Option<&VideoFrame>) {
     buf.fill(0);
     let Some(frame) = frame else { return };
+    // `play` never asks for pictures in GPU memory.
+    let Some(pixels) = frame.pixels() else { return };
     let Some(rect) = Rect::fit(frame.width, frame.height, width, height) else {
         return;
     };
@@ -17,7 +19,7 @@ pub fn fit(buf: &mut [u32], width: u32, height: u32, frame: Option<&VideoFrame>)
         .map(|x| (x as u64 * frame.width as u64 / rect.w as u64) as usize)
         .collect();
     let (fw, fh) = (frame.width as usize, frame.height as usize);
-    let pixels = frame.data.as_chunks::<4>().0;
+    let pixels = pixels.as_chunks::<4>().0;
 
     for y in 0..rect.h {
         let sy = (y as u64 * fh as u64 / rect.h as u64) as usize;
@@ -97,7 +99,7 @@ mod tests {
             height: 1,
             hardware: false,
             pixel_aspect: 1.0,
-            data: vec![0, 0, 0xFF, 0xFF, 0, 0xFF, 0, 0xFF],
+            picture: engine::Picture::Pixels(vec![0, 0, 0xFF, 0xFF, 0, 0xFF, 0, 0xFF]),
         };
         let mut buf = vec![7; 4 * 2];
         fit(&mut buf, 4, 2, Some(&frame));
