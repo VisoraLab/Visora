@@ -17,20 +17,34 @@ pub fn ask(
     wanted: Wanted,
     cx: &App,
 ) -> impl Future<Output = Result<Option<PathBuf>, SharedString>> + use<> {
+    let choice = prompt(wanted, false, cx);
+    async move { Ok(choice.await?.into_iter().next()) }
+}
+
+/// Lets the user choose one or more files. None if they cancel.
+pub fn ask_files(cx: &App) -> impl Future<Output = Result<Vec<PathBuf>, SharedString>> + use<> {
+    prompt(Wanted::File, true, cx)
+}
+
+fn prompt(
+    wanted: Wanted,
+    multiple: bool,
+    cx: &App,
+) -> impl Future<Output = Result<Vec<PathBuf>, SharedString>> + use<> {
     let choice = cx.prompt_for_paths(PathPromptOptions {
         files: wanted == Wanted::File,
         directories: wanted == Wanted::Folder,
-        multiple: false,
+        multiple,
         prompt: Some("Open".into()),
     });
     async move {
         match choice.await {
-            Ok(Ok(paths)) => Ok(paths.and_then(|paths| paths.into_iter().next())),
+            Ok(Ok(paths)) => Ok(paths.unwrap_or_default()),
             Ok(Err(e)) => {
                 error!("no file dialog: {e:#}");
                 Err("Cannot show the file dialog".into())
             }
-            Err(_) => Ok(None),
+            Err(_) => Ok(Vec::new()),
         }
     }
 }
