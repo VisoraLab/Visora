@@ -111,11 +111,35 @@ pub fn colored_button<V: 'static>(
     cx: &mut Context<V>,
     action: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
 ) -> Stateful<Div> {
-    icon_box(icon, color)
-        .id(id)
+    clickable(icon_box(icon, color).id(id), cx, action)
+}
+
+fn clickable<V: 'static>(
+    button: Stateful<Div>,
+    cx: &mut Context<V>,
+    action: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+) -> Stateful<Div> {
+    button
         .cursor_pointer()
         .hover(|style| style.bg(rgb(theme::SURFACE_300)))
         .on_click(cx.listener(move |view, _, window, cx| action(view, window, cx)))
+}
+
+/// A button whose icon turns once each time `turns` grows, to show that it
+/// did something. Still while `turns` is 0.
+pub fn turning_button<V: 'static>(
+    id: &'static str,
+    icon: &'static [u8],
+    turns: usize,
+    cx: &mut Context<V>,
+    action: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+) -> Stateful<Div> {
+    let icon = glyph(icon, theme::INK);
+    let icon = match turns {
+        0 => icon.into_any_element(),
+        _ => motion::turn((id, turns), icon).into_any_element(),
+    };
+    clickable(button_box().child(icon).id(id), cx, action)
 }
 
 /// Holds the place of a button whose feature does not exist yet.
@@ -124,6 +148,11 @@ pub fn unavailable(icon: &'static [u8]) -> Div {
 }
 
 fn icon_box(icon: &'static [u8], color: u32) -> Div {
+    button_box().child(glyph(icon, color))
+}
+
+/// The place of an icon in a button.
+fn button_box() -> Div {
     div()
         .flex_none()
         .size(BUTTON)
@@ -131,7 +160,6 @@ fn icon_box(icon: &'static [u8], color: u32) -> Div {
         .items_center()
         .justify_center()
         .rounded(px(6.0))
-        .child(glyph(icon, color))
 }
 
 pub fn glyph(icon: &'static [u8], color: u32) -> Svg {

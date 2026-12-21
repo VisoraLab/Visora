@@ -166,6 +166,8 @@ pub struct PlayerView {
     opening: Option<Task<()>>,
     /// Subtitle files being read for the current media.
     reading: Vec<Task<()>>,
+    /// How many times the subtitle files were looked for again, to show it.
+    subtitle_refreshes: usize,
     /// What the panel over the video shows, if it is open.
     panel_open: Option<Tab>,
     panel_memory: panel::Memory,
@@ -250,6 +252,7 @@ impl PlayerView {
             outdated: None,
             opening: None,
             reading: Vec::new(),
+            subtitle_refreshes: 0,
             panel_open: None,
             panel_memory: panel::Memory::default(),
             message: None,
@@ -683,12 +686,50 @@ impl PlayerView {
             }));
     }
 
+    /// Looks again for the subtitle files that go with the media, and lists
+    /// those that are not yet. The others are left as they are.
+    pub fn refresh_subtitles(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(media), Some(player)) = (self.media.clone(), &self.player) else {
+            return;
+        };
+        let known: Vec<PathBuf> = (player.subtitle_tracks())
+            .filter_map(|track| match &track.origin {
+                engine_subtitles::Origin::File(path) => Some(path.clone()),
+                engine_subtitles::Origin::Embedded(_) => None,
+            })
+            .collect();
+        let files = cx.background_spawn(async move {
+            let found = engine_subtitles::beside(&media);
+            (found.into_iter())
+                .filter(|path| !known.contains(path))
+                .filter_map(|path| {
+                    SubtitleFile::open(&path)
+                        .inspect_err(|e| warn!("ignoring subtitles: {e}"))
+                        .ok()
+                })
+                .collect::<Vec<_>>()
+        });
+        self.reading
+            .push(cx.spawn_in(window, async move |view, cx| {
+                let files = files.await;
+                let _ = view.update(cx, |view, cx| {
+                    if let Some(player) = &mut view.player {
+                        for file in files {
+                            player.add_subtitles(file);
+                        }
+                        view.subtitle_refreshes += 1;
+                        cx.notify();
+                    }
+                });
+            }));
+    }
+
     pub fn audio(&self) -> Tracks {
         Tracks::audio(self.player.as_ref())
     }
 
     pub fn subtitles(&self) -> Tracks {
-        Tracks::subtitles(self.player.as_ref())
+        Tracks::subtitles(self.player.as_ref(), self.subtitle_refreshes)
     }
 
     /// What the panel shows, if it is open.

@@ -8,12 +8,13 @@ use gpui::{
     prelude::FluentBuilder as _, px, rgb,
 };
 
-use crate::controls::{button, glyph, unavailable};
+use crate::controls::{button, glyph, turning_button, unavailable};
 use crate::icons::icon;
 use crate::language::Language;
 use crate::menu::Item;
 use crate::shell::Command;
 use crate::theme;
+use crate::tooltip::tooltip;
 use crate::view::PlayerView;
 
 /// The tracks of a kind, and the one being played.
@@ -31,6 +32,8 @@ pub enum Tracks {
         selected: Option<TrackId>,
         /// There is a media to add subtitles to.
         can_add: bool,
+        /// How many times the files were looked for again.
+        refreshes: usize,
     },
 }
 
@@ -46,13 +49,14 @@ impl Tracks {
         }
     }
 
-    pub fn subtitles(player: Option<&Player>) -> Self {
+    pub fn subtitles(player: Option<&Player>, refreshes: usize) -> Self {
         Self::Subtitles {
             list: (player.into_iter())
                 .flat_map(|player| player.subtitle_tracks().cloned())
                 .collect(),
             selected: player.and_then(Player::subtitle_track),
             can_add: player.is_some(),
+            refreshes,
         }
     }
 
@@ -101,7 +105,8 @@ impl Tracks {
                 list,
                 selected,
                 can_add,
-            } => subtitles(list, *selected, *can_add, cx),
+                refreshes,
+            } => subtitles(list, *selected, *can_add, *refreshes, cx),
         }
     }
 }
@@ -163,6 +168,7 @@ fn subtitles(
     list: &[Track],
     selected: Option<TrackId>,
     can_add: bool,
+    refreshes: usize,
     cx: &mut Context<PlayerView>,
 ) -> Vec<AnyElement> {
     let none = choice(
@@ -187,15 +193,29 @@ fn subtitles(
         );
         rows.push(row.into_any_element());
     }
-    let add = if can_add {
-        button("add-track", icon!("add"), cx, PlayerView::ask_subtitles).into_any_element()
+    let (refresh, add) = if can_add {
+        let refresh = turning_button(
+            "refresh-tracks",
+            icon!("refresh"),
+            refreshes,
+            cx,
+            PlayerView::refresh_subtitles,
+        );
+        let add = button("add-track", icon!("add"), cx, PlayerView::ask_subtitles);
+        (
+            refresh.tooltip(tooltip("Refresh Files")).into_any_element(),
+            add.tooltip(tooltip("Add File")).into_any_element(),
+        )
     } else {
-        unavailable(icon!("add")).into_any_element()
+        (
+            unavailable(icon!("refresh")).into_any_element(),
+            unavailable(icon!("add")).into_any_element(),
+        )
     };
     let external = heading("External Tracks")
         .mt_3()
         .child(div().flex_1())
-        .child(unavailable(icon!("edit")))
+        .child(refresh)
         .child(add);
 
     let mut content = vec![

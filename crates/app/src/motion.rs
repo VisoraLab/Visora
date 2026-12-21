@@ -5,13 +5,15 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Animation, AnimationElement, AnimationExt as _, App, ElementId, Interpolate, IntoElement,
-    Pixels, SpringConfig, Styled, Window, px,
+    Pixels, SpringConfig, Styled, Svg, Transformation, Window, px, turns,
 };
 
 /// Long enough to be seen, too short to be waited for.
 const DURATION: Duration = Duration::from_millis(150);
 /// The same for what crosses the window, such as the video.
 const GLIDE: Duration = Duration::from_millis(250);
+/// One turn of an icon, to show that something was done.
+const TURN: Duration = Duration::from_millis(500);
 /// How far below its place something starts.
 const RISE: Pixels = px(8.0);
 /// For what the user moves from one place to another. Never goes past the end.
@@ -38,6 +40,14 @@ pub fn rise<E: Styled + IntoElement + 'static>(
 ) -> AnimationElement<E> {
     let animation = Animation::new(DURATION).with_easing(ease_out);
     element.with_animation(id, animation, risen)
+}
+
+/// Turns `icon` once when it is first drawn, and again for each new `id`.
+pub fn turn(id: impl Into<ElementId>, icon: Svg) -> AnimationElement<Svg> {
+    let animation = Animation::new(TURN).with_easing(ease_out);
+    icon.with_animation(id, animation, |icon, done| {
+        icon.with_transformation(Transformation::rotate(turns(done)))
+    })
 }
 
 /// Draws `element` on its way to its place: `shown` goes from 0 to 1.
