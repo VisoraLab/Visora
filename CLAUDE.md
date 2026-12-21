@@ -34,6 +34,7 @@ engine → ffmpeg, cpal
 - **Interface** : GPUI, depuis notre fork (voir « Modifier GPUI »).
 - **Vignettes en cache** : `image` (JPEG seulement).
 - **Fichiers de l'application** : `zconf` (JSON, toute modification est écrite) et `dirs` (dossiers de chaque système).
+- **Ligne de commande** : `clap` (`derive`).
 - **Instance unique** : `interprocess` (socket Unix, ou tube nommé sous Windows).
 - **Écran allumé pendant la lecture** : `keepawake` (GPUI n'empêche que la mise en veille, pas l'extinction de l'écran).
 
@@ -61,7 +62,7 @@ engine → ffmpeg, cpal
 - `visualizer.rs`, `statistics.rs` : ce qui se dessine sur la vidéo à la demande. Le son vient de `Player::sound`, aligné sur ce qui est entendu.
 - `store.rs` : des données et leur fichier JSON (`Store`, sur `zconf`). `update` est le seul moyen de les modifier, et écrit toujours le fichier, depuis un thread : l'interface n'attend jamais le disque. Les vues les partagent par `Entity` et les modifient avec `store::update`, qui prévient celles qui observent.
 - `instance.rs` : une seule application à la fois, car chacune réécrit ses fichiers en entier. La première tient un verrou dans le dossier d'état ; les suivantes lui envoient leur fichier par un socket et se ferment. Si elle ne répond pas, la nouvelle s'ouvre sans rien enregistrer (`Access::ReadOnly`).
-- `state.rs` : ce que l'application retient sur cette machine (dossiers de la library, positions de lecture de `history.rs`, queue, bookmarks, place de la fenêtre, volume), dans un seul `state.json`. `~/.local/state/visora` sous Linux, le dossier local de l'application ailleurs.
+- `state.rs` : ce que l'application retient sur cette machine (dossiers de la library, positions de lecture de `history.rs`, pistes et options choisies pour chaque vidéo de `choices.rs`, queue, bookmarks, place de la fenêtre, volume), dans un seul `state.json`. `~/.local/state/visora` sous Linux, le dossier local de l'application ailleurs.
 - `settings.rs` : ce que l'utilisateur choisit et voudrait retrouver sur une autre machine (tout ce que montre `preferences/`), dans `settings.json`, dans le dossier de configuration.
 - `paths.rs` : ces dossiers. En debug, ce sont `state/`, `settings/` et `cache/` à la racine du dépôt, ignorés par git.
 - `lists/` : le panneau à droite de la vidéo (`view.rs`), avec la queue (`queue.rs`), les bookmarks de chaque média et ses chapitres. Lire un média depuis l'extérieur amène ses voisins dans la queue (`series.rs` les reconnaît à leur nom) et remplace la série précédente, mais garde ce que l'utilisateur a ajouté (`Origin`). Le `Shell` choisit le prochain média, en sautant les fichiers disparus.

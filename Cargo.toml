@@ -27,6 +27,7 @@ gpui = { git = "https://github.com/wiiznokes/gpui", branch = "visora", default-f
 gpui_platform = { git = "https://github.com/wiiznokes/gpui", branch = "visora", default-features = false, features = ["wayland", "x11", "font-kit"] }
 keepawake = "0.6"
 anyhow = "1"
+clap = { version = "4.6", features = ["derive"] }
 env_logger = "0.11"
 embed-resource = "3"
 # Between two processes of the application: Unix sockets, or pipes on Windows.

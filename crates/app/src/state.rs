@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::choices::Choices;
 use crate::history::History;
 use crate::library::Folders;
 use crate::lists::{Bookmarks, Queue};
@@ -18,6 +19,7 @@ use crate::window_bounds::SavedBounds;
 pub struct State {
     pub folders: Folders,
     pub history: History,
+    pub choices: Choices,
     pub queue: Queue,
     pub bookmarks: Bookmarks,
     /// Where the window was when it was closed.

@@ -73,8 +73,8 @@ impl Language {
 
     /// From the name of a subtitle file of `media`, such as `movie.fr.srt` or
     /// `2_English.srt`.
-    pub fn of_file(name: &str, media: &Path) -> Option<Self> {
-        let name = Path::new(name).file_stem()?.to_str()?;
+    pub fn of_file(file: &Path, media: &Path) -> Option<Self> {
+        let name = file.file_stem()?.to_str()?;
         let media = media.file_stem()?.to_string_lossy();
         let (rest, is_named_like_it) = match name.strip_prefix(&*media) {
             Some(rest) => (rest, true),
@@ -113,7 +113,7 @@ mod tests {
     #[test]
     fn language_of_a_file() {
         let media = Path::new("/videos/Make.It.mkv");
-        let of = |name| Language::of_file(name, media).map(Language::name);
+        let of = |name| Language::of_file(Path::new(name), media).map(Language::name);
         assert_eq!(of("Make.It.srt"), None, "part of the title");
         assert_eq!(of("Make.It.fr.srt"), Some("French"));
         assert_eq!(of("Make.It.forced.pt-BR.srt"), Some("Portuguese"));

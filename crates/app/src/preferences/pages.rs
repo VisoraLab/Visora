@@ -161,9 +161,9 @@ impl Builder<'_, '_> {
             "History",
             vec![
                 self.switch("Remember Playback Positions", |s| &mut s.history.remember)
-                    .note("Also fills Recent in the library. Videos only, on this computer"),
+                    .note("With the tracks and options chosen for each video, on this computer. Also fills Recent in the library"),
                 Line::beside("Clear History", self.erases("Clear", Erase::History))
-                    .note("Forgets where you stopped and what you watched"),
+                    .note("Forgets where you stopped, what you watched and what you chose for each video"),
             ],
         )]
     }

@@ -1,7 +1,5 @@
 //! Dev player: opens a media file and shows its video in a bare window.
 //!
-//! Usage: `play [--no-hw] <media file>`; `--no-hw` decodes on the CPU.
-//!
 //! No UI at all, only keys: Space plays and pauses, Left and Right move by
 //! 10 s, Down and Up by 1 min, Home goes back to the start. Escape or closing
 //! the window quits.
@@ -15,6 +13,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, anyhow};
+use clap::Parser;
 use engine::{HwMode, Options, Player, State};
 use log::{debug, error, info};
 use winit::application::ApplicationHandler;
@@ -28,6 +27,17 @@ use winit::window::{Window, WindowId};
 const AUDIO_ONLY_SIZE: PhysicalSize<u32> = PhysicalSize::new(640, 360);
 /// How often the A/V offset is logged (at debug level).
 const STATS_PERIOD: Duration = Duration::from_secs(1);
+
+/// Opens a media file and shows its video in a bare window.
+#[derive(Debug, Parser)]
+#[command(version)]
+struct Cli {
+    /// Decode on the CPU
+    #[arg(long)]
+    no_hw: bool,
+    /// The media file to play
+    path: PathBuf,
+}
 
 type Surface = softbuffer::Surface<Rc<Window>, Rc<Window>>;
 
@@ -203,18 +213,13 @@ impl ApplicationHandler for App {
 }
 
 fn main() -> Result<()> {
+    let Cli { no_hw, path } = Cli::parse();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
     let mut options = Options::default();
-    let mut path = None;
-    for arg in std::env::args_os().skip(1) {
-        if arg == "--no-hw" {
-            options.hw = HwMode::Disabled;
-        } else {
-            path = Some(PathBuf::from(arg));
-        }
+    if no_hw {
+        options.hw = HwMode::Disabled;
     }
-    let path = path.ok_or_else(|| anyhow!("usage: play [--no-hw] <media file>"))?;
 
     let player = Player::open_with(&path, options)?;
     let title = format!(

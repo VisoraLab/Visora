@@ -21,6 +21,7 @@ use super::folders::Folders;
 use super::listing::{self, Entry, Kind};
 use super::selection::Selection;
 use super::thumbnails::{self, Thumbnails};
+use crate::choices::Chosen;
 use crate::controls::{self, button, colored_button, glyph, unavailable};
 use crate::dialog::{self, Wanted};
 use crate::history::{History, Progress};
@@ -470,8 +471,19 @@ impl Library {
         }
     }
 
-    /// Forgets how far all media were played.
+    /// Keeps what the user chose for `media`, like how far it was played.
+    pub fn remember_choices(&self, media: &Path, chosen: &Chosen, cx: &mut Context<Self>) {
+        let wanted = self.settings.read(cx).data().history.remember;
+        if wanted && History::accepts(media) {
+            store::update(&self.state, cx, |state| {
+                state.choices.set(media, chosen.clone());
+            });
+        }
+    }
+
+    /// Forgets how far all media were played, and what was chosen for them.
     pub fn clear_history(&mut self, cx: &mut Context<Self>) {
+        store::update(&self.state, cx, |state| state.choices.clear());
         self.change_history(History::clear, cx);
     }
 
@@ -483,8 +495,12 @@ impl Library {
         self.clear_selection(cx);
     }
 
-    /// Forgets that they were played, and where the user stopped.
+    /// Forgets that they were played, where the user stopped and what was chosen
+    /// for them.
     pub fn forget(&mut self, media: &[PathBuf], cx: &mut Context<Self>) {
+        store::update(&self.state, cx, |state| {
+            media.iter().for_each(|path| state.choices.forget(path));
+        });
         self.change_history(
             |history| media.iter().for_each(|path| history.forget(path)),
             cx,

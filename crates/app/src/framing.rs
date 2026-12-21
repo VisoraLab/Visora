@@ -2,12 +2,16 @@
 
 use engine::Orientation;
 use gpui::{Bounds, Interpolate, Pixels, Size, point, px, size};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 
+use crate::choices::OrientationFields;
 use crate::layout;
 
 /// Only for one media: it makes up for what is wrong in its file.
-#[derive(Debug, Clone, Copy, Default, PartialEq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Framing {
+    #[serde(with = "OrientationFields")]
     pub orientation: Orientation,
     pub zoom: Zoom,
     /// Forced on the whole picture. `None` for what the media says.
@@ -36,7 +40,8 @@ impl FramingChange {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Zoom {
     /// As large as possible.
     #[default]
@@ -72,7 +77,7 @@ impl Zoom {
     }
 }
 
-/// The width for a height, as people write it.
+/// The width for a height, as people write it. Saved as its name.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Ratio {
     pub name: &'static str,
@@ -96,6 +101,21 @@ impl Ratio {
         ratio("2.35:1", 2.35, 1.0),
         ratio("2.39:1", 2.39, 1.0),
     ];
+}
+
+impl Serialize for Ratio {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.name)
+    }
+}
+
+// Not derived: that would only read names that are `'static`.
+impl<'de> Deserialize<'de> for Ratio {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(deserializer)?;
+        let known = Self::ALL.into_iter().find(|ratio| ratio.name == name);
+        known.ok_or_else(|| D::Error::custom(format!("unknown ratio {name:?}")))
+    }
 }
 
 /// Where to draw a picture.

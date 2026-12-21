@@ -7,6 +7,7 @@
 mod about;
 mod audio_options;
 mod awake;
+mod choices;
 mod controls;
 mod dialog;
 mod equalizer;
@@ -43,9 +44,11 @@ mod view;
 mod visualizer;
 mod window_bounds;
 
-use std::path::Path;
+use std::ffi::OsString;
+use std::path::PathBuf;
 use std::sync::Arc;
 
+use clap::Parser;
 use gpui::TaskExt as _;
 #[cfg(target_os = "linux")]
 use gpui::WindowDecorations;
@@ -58,6 +61,18 @@ const NAME: &str = "Visora";
 /// Also names the launcher and the icon, in `assets/linux`.
 const APP_ID: &str = "io.github.wiiznokes.visora";
 const ICON: &[u8] = include_bytes!("../../../assets/linux/io.github.wiiznokes.visora.svg");
+
+/// A media player.
+#[derive(Debug, Parser)]
+#[command(name = "visora", version)]
+struct Cli {
+    /// The file or the folder to open
+    path: Option<PathBuf>,
+    /// Ignored: systems can give several files at once, and an error would not
+    /// be seen without a terminal.
+    #[arg(hide = true)]
+    _others: Vec<OsString>,
+}
 
 /// The icon of the window, which only X11 takes from us: Windows reads it from
 /// the executable, Wayland from the launcher (`assets/linux`).
@@ -75,11 +90,10 @@ fn window_icon(cx: &App) -> Option<Arc<BgraImage>> {
 }
 
 fn main() {
+    let cli = Cli::parse();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     // Before the window exists: these read the disk.
-    let target = std::env::args_os()
-        .nth(1)
-        .map(|arg| Target::at(Path::new(&arg)));
+    let target = cli.path.map(|path| Target::at(&path));
     let request = Request {
         open: (target.as_ref()).map(|target| target.path().as_os_str().to_owned()),
         // GPUI removes it from the environment.
@@ -124,4 +138,16 @@ fn main() {
         .detach_and_log_err(cx);
         cx.activate(true);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opens_the_first_of_several_files() {
+        let cli = Cli::try_parse_from(["visora", "a.mkv", "b.mkv", "c.mkv"]).unwrap();
+        assert_eq!(cli.path, Some("a.mkv".into()));
+        assert_eq!(Cli::try_parse_from(["visora"]).unwrap().path, None);
+    }
 }

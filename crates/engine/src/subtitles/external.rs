@@ -24,14 +24,13 @@ const MAX_BYTES: u64 = 32 * 1024 * 1024;
 /// A subtitle file, fully read.
 #[derive(Debug)]
 pub struct SubtitleFile {
-    pub(super) name: String,
+    pub(super) path: PathBuf,
     pub(super) cues: Cues,
 }
 
 impl SubtitleFile {
-    /// Without its folder.
-    pub fn name(&self) -> &str {
-        &self.name
+    pub fn path(&self) -> &Path {
+        &self.path
     }
 
     /// Reads the whole file: to be called away from the UI thread.
@@ -50,7 +49,7 @@ impl SubtitleFile {
             return Err(not_subtitles());
         }
         let name = path.file_name().unwrap_or(path.as_os_str());
-        let name = name.to_string_lossy().into_owned();
+        let name = name.to_string_lossy();
         let cues = read(&bytes, &name).map_err(|e| {
             warn!("cannot read {name} as subtitles: {e}");
             not_subtitles()
@@ -58,7 +57,10 @@ impl SubtitleFile {
         if cues.0.is_empty() {
             return Err(not_subtitles());
         }
-        Ok(Self { name, cues })
+        Ok(Self {
+            path: path.to_owned(),
+            cues,
+        })
     }
 }
 

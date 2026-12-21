@@ -358,8 +358,10 @@ impl Shell {
     fn start(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.stepping = None;
         let position = self.library.read(cx).resume_at(&path, cx);
-        self.player
-            .update(cx, |player, cx| player.open(path, position, window, cx));
+        let chosen = self.state.read(cx).data().choices.of(&path);
+        self.player.update(cx, |player, cx| {
+            player.open(path, position, chosen, window, cx);
+        });
     }
 
     /// Plays the first of these entries of the queue that is still there.
@@ -800,6 +802,11 @@ impl Shell {
             PlayerEvent::Progress(position) => {
                 self.library
                     .update(cx, |library, cx| library.remember(position, cx));
+            }
+            PlayerEvent::Chosen { media, chosen } => {
+                self.library.update(cx, |library, cx| {
+                    library.remember_choices(media, chosen, cx);
+                });
             }
             // The library stays where the user was, beside the video.
             PlayerEvent::Expand => self.show(Screen::Player { panel: true }, window, cx),

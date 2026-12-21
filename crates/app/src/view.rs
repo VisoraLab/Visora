@@ -20,6 +20,7 @@ use log::{error, info, warn};
 
 use crate::audio_options::AudioOptions;
 use crate::awake::Awake;
+use crate::choices::{AudioChoice, Chosen, SubtitleChoice};
 use crate::controls::{self, Drags, Slider, Status, glyph};
 use crate::dialog::{self, Wanted};
 use crate::framing::{Framing, FramingChange, Placed, Zoom};
@@ -89,6 +90,11 @@ pub enum PlayerEvent {
     MediaChanged,
     /// Playback moved on: sent from time to time, and when it stops.
     Progress(Position),
+    /// The user chose something for this media only: all that is now chosen.
+    Chosen {
+        media: PathBuf,
+        chosen: Chosen,
+    },
     /// The user wants to leave [`Placement::Mini`].
     Expand,
     /// The media was played to its end.
@@ -141,8 +147,8 @@ pub struct PlayerView {
     /// Name of the folder of the file.
     folder: Option<SharedString>,
     picture: Option<Picture>,
-    /// Of the current media.
-    framing: Framing,
+    /// For the current media.
+    chosen: Chosen,
     /// When the look of pictures was changed, if the one on screen is older.
     outdated: Option<Instant>,
     /// The file being opened. Opening another one cancels it.
@@ -226,7 +232,7 @@ impl PlayerView {
             title: crate::NAME.into(),
             folder: None,
             picture: None,
-            framing: Framing::default(),
+            chosen: Chosen::default(),
             outdated: None,
             opening: None,
             reading: Vec::new(),
@@ -378,11 +384,12 @@ impl PlayerView {
     }
 
     /// Opens `path` in the background, then replaces what is playing. Starts
-    /// from `position`, in seconds.
+    /// from `position`, in seconds, with what was `chosen` for it.
     pub fn open(
         &mut self,
         path: PathBuf,
         position: Option<f64>,
+        chosen: Chosen,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -411,7 +418,7 @@ impl PlayerView {
                         if let Some(position) = position {
                             player.seek(position);
                         }
-                        view.start(player, &path, window, cx);
+                        view.start(player, &path, chosen, window, cx);
                     }
                     Err(e) => {
                         error!("cannot open {}: {e}", path.display());
@@ -429,6 +436,7 @@ impl PlayerView {
         &mut self,
         mut player: Player,
         path: &Path,
+        chosen: Chosen,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -450,7 +458,12 @@ impl PlayerView {
         if let Some(track) = (audio.language).and_then(|wanted| tracks::audio_in(wanted, &player)) {
             player.select_audio(Some(track));
         }
-        self.framing = Framing::default();
+        if let Some(audio) = chosen.audio {
+            audio.apply(&mut player);
+        }
+        player.set_audio_delay(chosen.audio_delay);
+        player.set_subtitle_timing(chosen.subtitle_timing);
+        self.chosen = chosen;
         self.outdated = None;
         let look = self.look(cx);
         if look != Look::default() {
@@ -465,8 +478,8 @@ impl PlayerView {
         self.dragged = None;
         self.audio_delay = None;
         self.reading.clear(); // meant for the previous media
-        self.choose_subtitles(path, window, cx);
         let media = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+        self.choose_subtitles(&media, window, cx);
         self.set_names(&media);
         self.media = Some(media);
         cx.emit(PlayerEvent::MediaChanged);
@@ -475,8 +488,8 @@ impl PlayerView {
         self.tick(window, cx);
     }
 
-    /// Shows the subtitles in the language that the user wants, if there are
-    /// some, and lists the files that go with `media`.
+    /// Shows the subtitles that were chosen for `media`, or those in the language
+    /// that the user wants, if there are some. Lists the files that go with it.
     fn choose_subtitles(&mut self, media: &Path, window: &mut Window, cx: &mut Context<Self>) {
         let settings = &self.settings.read(cx).data().subtitles;
         let (enabled, load_files) = (settings.enabled, settings.load_files);
@@ -492,21 +505,46 @@ impl PlayerView {
             player.select_subtitles(Some(track));
             wanted = None;
         }
-        if !load_files {
+        let mut wanted_file = None;
+        if let Some(player) = &mut self.player {
+            match &self.chosen.subtitles {
+                Some(SubtitleChoice::Off) => {
+                    player.select_subtitles(None);
+                    wanted = None;
+                }
+                Some(SubtitleChoice::Embedded(index)) => {
+                    let track = (player.subtitle_tracks())
+                        .find(|track| track.id.index() == *index && track.supported)
+                        .map(|track| track.id);
+                    if track.is_some() {
+                        player.select_subtitles(track);
+                        wanted = None;
+                    }
+                }
+                Some(SubtitleChoice::File(path)) => wanted_file = Some(path.clone()),
+                None => {}
+            }
+        }
+        if !load_files && wanted_file.is_none() {
             return;
         }
         let before = self.player.as_ref().and_then(Player::subtitle_track);
         let media = media.to_owned();
         let files = cx.background_spawn({
-            let media = media.clone();
+            let (media, wanted_file) = (media.clone(), wanted_file.clone());
             async move {
                 let open = |path: PathBuf| {
                     SubtitleFile::open(&path)
                         .inspect_err(|e| warn!("ignoring subtitles: {e}"))
                         .ok()
                 };
-                let found = engine_subtitles::beside(&media).into_iter();
-                found.filter_map(open).collect::<Vec<_>>()
+                let mut found = match load_files {
+                    true => engine_subtitles::beside(&media),
+                    false => Vec::new(),
+                };
+                // The user may have found it anywhere.
+                found.extend(wanted_file.filter(|file| !found.contains(file)));
+                found.into_iter().filter_map(open).collect::<Vec<_>>()
             }
         });
         self.reading
@@ -514,15 +552,22 @@ impl PlayerView {
                 let files = files.await;
                 let _ = view.update(cx, |view, cx| {
                     if let Some(player) = &mut view.player {
-                        // Unless the user chose something in the meantime.
-                        let mut wanted = wanted.filter(|_| player.subtitle_track() == before);
+                        let (mut chosen, mut in_language) = (None, None);
                         for file in files {
-                            let language = Language::of_file(file.name(), &media);
+                            let is_chosen = wanted_file.as_deref() == Some(file.path());
+                            let language = Language::of_file(file.path(), &media);
                             let track = player.add_subtitles(file);
-                            if wanted.is_some() && wanted == language {
-                                player.select_subtitles(Some(track));
-                                wanted = None;
+                            if is_chosen {
+                                chosen = Some(track);
                             }
+                            if wanted.is_some() && wanted == language {
+                                in_language = in_language.or(Some(track));
+                            }
+                        }
+                        let track = chosen.or(in_language);
+                        // Unless the user chose something in the meantime.
+                        if track.is_some() && player.subtitle_track() == before {
+                            player.select_subtitles(track);
                         }
                         cx.notify();
                     }
@@ -532,6 +577,7 @@ impl PlayerView {
 
     /// Reads a subtitle file and shows it.
     pub fn open_subtitles(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let path = crate::library::absolute(&path); // to find it again next time
         let file = cx.background_spawn(async move { SubtitleFile::open(path) });
         self.reading
             .push(cx.spawn_in(window, async move |view, cx| {
@@ -575,7 +621,7 @@ impl PlayerView {
             }),
             Tab::Settings(SettingsTab::Video) => Content::VideoOptions(VideoOptions {
                 framing: (player.filter(|player| player.info().video.is_some()))
-                    .map(|_| self.framing),
+                    .map(|_| self.chosen.framing),
                 picture: self.settings.read(cx).data().picture,
                 typing: self.typing(window, cx),
             }),
@@ -603,6 +649,10 @@ impl PlayerView {
         match selection {
             Selection::Audio(track) => {
                 self.command(window, cx, |player| player.select_audio(track));
+                // It may not be possible.
+                if (self.player.as_ref()).is_some_and(|player| player.audio_track() == track) {
+                    self.choose(cx, |chosen| chosen.audio = Some(AudioChoice::of(track)));
+                }
             }
             Selection::Subtitles(track) => self.select_subtitles(track, window, cx),
         }
@@ -615,6 +665,28 @@ impl PlayerView {
         cx: &mut Context<Self>,
     ) {
         self.command(window, cx, |player| player.select_subtitles(track));
+        if let Some(player) = &self.player
+            && player.subtitle_track() == track
+        {
+            let choice = SubtitleChoice::of(track, player);
+            self.choose(cx, |chosen| chosen.subtitles = choice);
+        }
+    }
+
+    /// Changes what is chosen for this media, and tells it for it to be
+    /// remembered.
+    fn choose(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Chosen)) {
+        let before = self.chosen.clone();
+        change(&mut self.chosen);
+        // Sliders often stay on the same value.
+        if let Some(media) = &self.media
+            && self.chosen != before
+        {
+            cx.emit(PlayerEvent::Chosen {
+                media: media.clone(),
+                chosen: self.chosen.clone(),
+            });
+        }
     }
 
     /// Opens the panel on a tab, or closes it.
@@ -940,7 +1012,7 @@ impl PlayerView {
     /// How the user wants the pictures of the current media.
     fn look(&self, cx: &App) -> Look {
         Look {
-            orientation: self.framing.orientation,
+            orientation: self.chosen.framing.orientation,
             colors: self.settings.read(cx).data().picture.change(),
         }
     }
@@ -955,7 +1027,7 @@ impl PlayerView {
         if self.player.is_none() {
             return;
         }
-        change.apply(&mut self.framing);
+        self.choose(cx, |chosen| change.apply(&mut chosen.framing));
         self.update_look(window, cx);
         cx.notify();
     }
@@ -974,15 +1046,26 @@ impl PlayerView {
     /// Only for this media.
     fn set_audio_delay(&mut self, delay: f64, window: &mut Window, cx: &mut Context<Self>) {
         self.command(window, cx, |player| player.set_audio_delay(delay));
+        if let Some(player) = &self.player
+            && player.can_delay_audio()
+        {
+            let delay = player.audio_delay();
+            self.choose(cx, |chosen| chosen.audio_delay = delay);
+        }
         cx.notify();
     }
 
     /// Changes an option of subtitles, for this media or for all of them.
     fn edit_subtitles(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
         match edit {
-            Edit::Timing(change) => self.command(window, cx, |player| {
-                player.set_subtitle_timing(change.apply(player.subtitle_timing()));
-            }),
+            Edit::Timing(change) => {
+                self.command(window, cx, |player| {
+                    player.set_subtitle_timing(change.apply(player.subtitle_timing()));
+                });
+                if let Some(timing) = self.player.as_ref().map(Player::subtitle_timing) {
+                    self.choose(cx, |chosen| chosen.subtitle_timing = timing);
+                }
+            }
             Edit::Settings(change) => {
                 let current = &self.settings.read(cx).data().subtitles;
                 let mut changed = current.clone();
@@ -1437,7 +1520,7 @@ impl PlayerView {
                     .bg(rgb(theme::SURFACE_100))
                     .child(video(
                         self.picture.clone(),
-                        self.framing,
+                        self.chosen.framing,
                         self.glide,
                         self.drawn.clone(),
                     )),
@@ -1565,7 +1648,7 @@ impl PlayerView {
                         Some(picture) => {
                             let framing = Framing {
                                 zoom: Zoom::Fit,
-                                ..self.framing
+                                ..self.chosen.framing
                             };
                             area.child(video(
                                 Some(picture.clone()),

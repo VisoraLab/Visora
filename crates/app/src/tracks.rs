@@ -296,7 +296,10 @@ fn audio_name(track: &AudioTrack) -> SharedString {
 fn subtitle_name(track: &Track) -> SharedString {
     match &track.origin {
         Origin::Embedded(label) => track_name(label, track.id.index(), track.supported),
-        Origin::File(name) => name.clone().into(),
+        Origin::File(path) => {
+            let name = path.file_name().unwrap_or(path.as_os_str());
+            name.to_string_lossy().into_owned().into()
+        }
     }
 }
 

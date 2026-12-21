@@ -10,6 +10,7 @@ mod external;
 pub(crate) mod scan;
 
 use std::ops::{Range, RangeInclusive};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -42,8 +43,8 @@ impl TrackId {
 pub enum Origin {
     /// The media itself.
     Embedded(Label),
-    /// A separate file, of that name.
-    File(String),
+    /// A separate file.
+    File(PathBuf),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -239,8 +240,8 @@ impl Subtitles {
     }
 
     pub(crate) fn add(&mut self, file: SubtitleFile) -> TrackId {
-        let SubtitleFile { name, cues } = file;
-        self.push(Origin::File(name), true, cues)
+        let SubtitleFile { path, cues } = file;
+        self.push(Origin::File(path), true, cues)
     }
 
     pub(crate) fn tracks(&self) -> impl Iterator<Item = &Track> {
