@@ -19,14 +19,14 @@ use crate::icons::icon;
 use crate::menu::Item;
 use crate::motion;
 use crate::options::{Form, Typing};
-use crate::settings::{EqualizerSettings, Settings};
+use crate::settings::{EqualizerSettings, PlaybackSettings, Settings};
 use crate::shell::Command;
 use crate::state::State;
 use crate::store::{self, Store};
 use crate::subtitle_options::{Edit, SubtitleField, SubtitleSlider};
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme;
-use pages::{Builder, Control, Group, Line};
+use pages::{Builder, Control, Group, Line, erase_button};
 use quantity::Quantity;
 use undo::Undo;
 
@@ -81,6 +81,42 @@ impl Page {
         }
     }
 
+    /// Gives their first value to the settings of the page. `None` for the page
+    /// that already resets all of them.
+    fn reset(self) -> Option<fn(&mut Settings)> {
+        Some(match self {
+            Self::General => return None,
+            Self::Interface => |settings| settings.window = Default::default(),
+            Self::Privacy => {
+                |settings| settings.history.remember = Settings::default().history.remember
+            }
+            Self::Playback => |settings| {
+                settings.history.resume = Settings::default().history.resume;
+                settings.repeat = Default::default();
+                settings.playback = PlaybackSettings {
+                    statistics: settings.playback.statistics, // on the general page
+                    visualizer: settings.playback.visualizer, // with the sound
+                    ..Default::default()
+                };
+            },
+            Self::Video => |settings| {
+                settings.video = Default::default();
+                settings.picture = Default::default();
+            },
+            Self::Audio => |settings| {
+                settings.audio = Default::default();
+                settings.playback.visualizer = Default::default();
+            },
+            Self::Subtitles => |settings| settings.subtitles = Default::default(),
+            Self::Controls => |settings| settings.controls = Default::default(),
+            Self::Library => |settings| {
+                let library = Settings::default().library;
+                settings.library.full = library.full;
+                settings.library.panel = library.panel;
+            },
+        })
+    }
+
     fn icon(self) -> &'static [u8] {
         match self {
             Self::General => icon!("settings"),
@@ -121,6 +157,8 @@ pub enum Step {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Erase {
     Settings,
+    /// Only those of a page.
+    Page(Page),
     History,
 }
 
@@ -323,6 +361,11 @@ impl Preferences {
         } else {
             match what {
                 Erase::Settings => self.change(cx, |settings| *settings = Settings::default()),
+                Erase::Page(page) => {
+                    if let Some(reset) = page.reset() {
+                        self.change(cx, reset);
+                    }
+                }
                 Erase::History => cx.emit(PreferencesEvent::Run(Command::ClearHistory)),
             }
         }
@@ -591,6 +634,11 @@ impl Render for Preferences {
             .map(|group| self.group(group, cx))
             .collect();
         let active = (!is_searching).then_some(self.page);
+        let reset = active.filter(|page| page.reset().is_some()).map(|page| {
+            let confirming = self.confirming.as_ref().map(|(what, _)| *what);
+            let button = erase_button("Reset to Default", Erase::Page(page), confirming, cx);
+            div().flex().justify_end().child(button)
+        });
         let title = active.map_or("Search Results", Page::name);
         div()
             .size_full()
@@ -622,15 +670,53 @@ impl Render for Preferences {
                             .py_4()
                             .child(motion::appear(
                                 title, // for each page
-                                div().flex().flex_col().gap_4().children(groups).when(
-                                    is_empty,
-                                    |body| {
+                                (div().flex().flex_col().gap_4())
+                                    .children(groups)
+                                    .children(reset)
+                                    .when(is_empty, |body| {
                                         let nothing = div().text_color(rgb(theme::MUTED));
                                         body.child(nothing.child("No setting has such a name"))
-                                    },
-                                ),
+                                    }),
                             )),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::equalizer::Preset;
+    use crate::settings::{Repeat, Visualizer};
+
+    #[test]
+    fn a_page_resets_only_its_settings() {
+        let mut settings = Settings {
+            repeat: Repeat::All,
+            ..Settings::default()
+        };
+        settings.history.remember = false;
+        settings.history.resume = false;
+        settings.playback.play_next = false;
+        settings.playback.statistics = true;
+        settings.playback.visualizer = Visualizer::Spectrum;
+        settings.audio.equalizer = Preset::Rock.settings();
+        let after = |page: Page| {
+            let mut settings = settings.clone();
+            page.reset().unwrap()(&mut settings);
+            settings
+        };
+
+        let playback = after(Page::Playback);
+        assert!(playback.history.resume && playback.playback.play_next);
+        assert_eq!(playback.repeat, Repeat::Off);
+        assert!(!playback.history.remember, "on the page about privacy");
+        assert!(playback.playback.statistics);
+        assert_eq!(playback.playback.visualizer, Visualizer::Spectrum);
+
+        let audio = after(Page::Audio);
+        assert_eq!(audio.audio, Default::default());
+        assert_eq!(audio.playback.visualizer, Visualizer::Disabled);
+        assert!(!audio.playback.play_next);
     }
 }

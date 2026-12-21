@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use engine::subtitles::{self as engine_subtitles, SubtitleFile, TrackId};
+use engine::subtitles::{self as engine_subtitles, SubtitleFile, Timing, TrackId};
 use engine::{Chapter, HwMode, Look, Options, Player, State, VideoFrame};
 use gpui::{
     AnyElement, App, AppContext as _, ContentMask, Context, Corners, Entity, EventEmitter,
@@ -1000,6 +1000,34 @@ impl PlayerView {
         self.command(window, cx, |player| {
             player.set_reversed(!player.is_reversed());
         });
+    }
+
+    /// Puts back everything that a tab of the panel shows, except the track.
+    pub fn reset(&mut self, tab: SettingsTab, window: &mut Window, cx: &mut Context<Self>) {
+        self.stop_typing(window, cx);
+        store::update(&self.settings, cx, |settings| tab.reset(settings));
+        match tab {
+            SettingsTab::Playback => {
+                self.set_sleep_timer(None, window, cx);
+                if self.player.as_ref().is_some_and(Player::is_reversed) {
+                    self.toggle_reversed(window, cx);
+                }
+                if self.speed != 1.0 {
+                    self.set_speed(1.0, window, cx);
+                }
+            }
+            SettingsTab::Video => {
+                self.choose(cx, |chosen| chosen.framing = Framing::default());
+                self.update_look(window, cx);
+            }
+            SettingsTab::Audio => self.set_audio_delay(0.0, window, cx),
+            SettingsTab::Subtitles => {
+                let timing = Timing::default();
+                self.command(window, cx, |player| player.set_subtitle_timing(timing));
+                self.choose(cx, |chosen| chosen.subtitle_timing = timing);
+            }
+        }
+        cx.notify();
     }
 
     /// Also applies to the next media.

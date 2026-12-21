@@ -4,14 +4,15 @@ use std::collections::HashMap;
 
 use engine::VideoInfo;
 use gpui::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, ScrollHandle,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px, rgb,
+    Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, ScrollHandle, Stateful,
+    StatefulInteractiveElement as _, Styled as _, div, px, rgb,
 };
 
 use crate::audio_options::AudioOptions;
 use crate::icons::icon;
 use crate::playback::{Playback, Sleep};
 use crate::preferences::Page;
+use crate::settings::{PictureSettings, PlaybackSettings, Settings, SubtitleSettings};
 use crate::subtitle_options::SubtitleOptions;
 use crate::tracks::{self, Tracks};
 use crate::video_options::VideoOptions;
@@ -40,6 +41,57 @@ pub enum SettingsTab {
     Video,
     Audio,
     Subtitles,
+}
+
+impl TracksTab {
+    /// How tracks of this kind are played, and what leads there.
+    fn settings(self) -> (SettingsTab, &'static str) {
+        match self {
+            Self::Video => (SettingsTab::Video, "Open Video Settings"),
+            Self::Audio => (SettingsTab::Audio, "Open Audio Settings"),
+            Self::Subtitles => (SettingsTab::Subtitles, "Open Subtitle Settings"),
+        }
+    }
+}
+
+impl SettingsTab {
+    /// The page of all the settings that goes further.
+    fn more(self) -> Page {
+        match self {
+            Self::Playback => Page::Playback,
+            Self::Video => Page::Video,
+            Self::Audio => Page::Audio,
+            Self::Subtitles => Page::Subtitles,
+        }
+    }
+
+    /// Gives their first value to the settings that this tab shows, and only to
+    /// them. The rest of the tab is up to the player.
+    pub fn reset(self, settings: &mut Settings) {
+        match self {
+            Self::Playback => {
+                let current = settings.playback;
+                settings.playback = PlaybackSettings {
+                    speed: current.speed, // that of the next start
+                    play_next: current.play_next,
+                    ..PlaybackSettings::default()
+                };
+            }
+            Self::Video => settings.picture = PictureSettings::default(),
+            Self::Audio => {
+                settings.audio.language = None;
+                settings.audio.stereo = Default::default();
+            }
+            Self::Subtitles => {
+                let current = &settings.subtitles;
+                settings.subtitles = SubtitleSettings {
+                    enabled: current.enabled,
+                    load_files: current.load_files,
+                    ..SubtitleSettings::default()
+                };
+            }
+        }
+    }
 }
 
 impl Tab {
@@ -82,17 +134,6 @@ impl Tab {
             Self::Tracks(TracksTab::Subtitles) | Self::Settings(SettingsTab::Subtitles) => {
                 icon!("subtitles")
             }
-        }
-    }
-
-    /// The page of all the settings that goes further.
-    fn more(self) -> Option<Page> {
-        match self {
-            Self::Tracks(_) => None,
-            Self::Settings(SettingsTab::Playback) => Some(Page::Playback),
-            Self::Settings(SettingsTab::Video) => Some(Page::Video),
-            Self::Settings(SettingsTab::Audio) => Some(Page::Audio),
-            Self::Settings(SettingsTab::Subtitles) => Some(Page::Subtitles),
         }
     }
 
@@ -223,27 +264,98 @@ pub fn panel(
                 // Again for each tab, as it is in an element with another id.
                 .child(motion::appear("tab-appears", div().children(rows))),
         )
-        .when_some(active.more(), |panel, page| {
-            panel.child(
-                div()
-                    .id("more-settings")
-                    .flex_none()
-                    .h(px(40.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .gap_2()
-                    .border_t_1()
-                    .border_color(rgb(theme::BORDER))
-                    .text_color(rgb(theme::MUTED))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(rgb(theme::SURFACE_300)))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.emit(PlayerEvent::MoreSettings(page));
-                    }))
-                    .child(controls::glyph(icon!("settings"), theme::MUTED))
-                    .child("Open Advanced Settings"),
-            )
-        });
+        .child(footer(active, cx));
     motion::rise("panel-rises", panel)
+}
+
+/// Where to go from a tab, and how to undo what was done there.
+fn footer(active: Tab, cx: &mut Context<PlayerView>) -> Div {
+    let footer = div()
+        .flex_none()
+        .h(px(40.0))
+        .flex()
+        .border_t_1()
+        .border_color(rgb(theme::BORDER))
+        .text_color(rgb(theme::MUTED));
+    match active {
+        Tab::Tracks(tab) => {
+            let (settings, name) = tab.settings();
+            footer.child(
+                footer_button("track-settings", icon!("playback-settings"), name).on_click(
+                    cx.listener(move |view, _, window, cx| {
+                        view.show_panel(Some(Tab::Settings(settings)), window, cx);
+                    }),
+                ),
+            )
+        }
+        Tab::Settings(tab) => {
+            let page = tab.more();
+            footer
+                .child(
+                    footer_button("reset-settings", icon!("replay"), "Reset to Default")
+                        .border_r_1()
+                        .border_color(rgb(theme::BORDER))
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            view.reset(tab, window, cx);
+                        })),
+                )
+                .child(
+                    footer_button("more-settings", icon!("settings"), "Open Advanced Settings")
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.emit(PlayerEvent::MoreSettings(page));
+                        })),
+                )
+        }
+    }
+}
+
+/// Takes its share of the bottom of the panel.
+fn footer_button(id: &'static str, icon: &'static [u8], name: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_auto()
+        .min_w_0()
+        .px_2()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .cursor_pointer()
+        .hover(|style| style.bg(rgb(theme::SURFACE_300)))
+        .child(controls::glyph(icon, theme::MUTED))
+        .child(div().min_w_0().truncate().child(name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::equalizer::Preset;
+
+    #[test]
+    fn reset_leaves_what_the_tab_does_not_show() {
+        let mut settings = Settings::default();
+        settings.playback.play_next = false;
+        settings.playback.speed = 1.5;
+        settings.audio.equalizer = Preset::Rock.settings();
+        settings.subtitles.enabled = false;
+        settings.subtitles.load_files = false;
+        let hidden = settings.clone();
+
+        settings.playback.statistics = true;
+        settings.picture.hue = 90;
+        settings.audio.stereo = crate::settings::Speakers::Mono;
+        settings.subtitles.offset = 20;
+        for tab in [
+            SettingsTab::Playback,
+            SettingsTab::Video,
+            SettingsTab::Audio,
+            SettingsTab::Subtitles,
+        ] {
+            tab.reset(&mut settings);
+        }
+        assert_eq!(settings.playback, hidden.playback);
+        assert_eq!(settings.picture, hidden.picture);
+        assert_eq!(settings.audio, hidden.audio);
+        assert_eq!(settings.subtitles, hidden.subtitles);
+    }
 }

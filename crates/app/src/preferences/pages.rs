@@ -566,12 +566,7 @@ impl Builder<'_, '_> {
     }
 
     fn erases(&mut self, name: &'static str, what: Erase) -> Stateful<Div> {
-        let button = if self.confirming == Some(what) {
-            push_button("Click Again to Confirm").text_color(rgb(theme::DANGER))
-        } else {
-            push_button(name)
-        };
-        button.on_click((self.cx).listener(move |view, _, _, cx| view.erase(what, cx)))
+        erase_button(name, what, self.confirming, self.cx)
     }
 
     fn shortcut(&self, name: impl Into<SharedString>, keys: &[Shortcut]) -> Line {
@@ -604,6 +599,21 @@ fn beside(slider: Div, value: impl IntoElement) -> Div {
         .gap_2()
         .child(slider.flex_1().min_w_0())
         .child(value)
+}
+
+/// A button that asks for a second click.
+pub fn erase_button(
+    name: &'static str,
+    what: Erase,
+    confirming: Option<Erase>,
+    cx: &mut Context<Preferences>,
+) -> Stateful<Div> {
+    let button = if confirming == Some(what) {
+        push_button("Click Again to Confirm").text_color(rgb(theme::DANGER))
+    } else {
+        push_button(name)
+    };
+    button.on_click(cx.listener(move |view, _, _, cx| view.erase(what, cx)))
 }
 
 fn push_button(name: &'static str) -> Stateful<Div> {

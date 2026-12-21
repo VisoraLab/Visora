@@ -147,6 +147,12 @@ fn run(
                 callback.fill(data, at, ts.playback.duration_since(ts.callback));
             },
             move |e| {
+                // Only silence is played: nothing can be heard of it.
+                let is_paused = failure.hold.load(Ordering::Acquire);
+                if e.kind() == ErrorKind::Xrun && is_paused {
+                    debug!("audio device, while paused: {e}");
+                    return;
+                }
                 warn!("audio device: {e}");
                 // The others are transient, or handled by cpal itself.
                 if matches!(
