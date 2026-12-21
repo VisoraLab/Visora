@@ -21,7 +21,7 @@ use crate::controls::{self, Slider, Status, glyph};
 use crate::dialog::{self, Wanted};
 use crate::icons::icon;
 use crate::menu::Item;
-use crate::panel::{self, Content, Tab};
+use crate::panel::{self, Content, SettingsTab, Tab, TracksTab};
 use crate::playback::{Playback, Sleep, SleepTimer, parse_speed, speed_at, speed_name};
 use crate::settings::{PlaybackSettings, Settings, Visualizer};
 use crate::store::{self, Store};
@@ -452,20 +452,27 @@ impl PlayerView {
     }
 
     /// What the panel shows, if it is open.
-    fn panel_content(&self, window: &Window, cx: &App) -> Option<Content> {
+    fn panel_content(&self, window: &Window, cx: &App) -> Option<(Tab, Content)> {
         let player = self.player.as_ref();
-        Some(match self.panel_open? {
-            Tab::Playback => Content::Playback(Playback {
+        let tab = self.panel_open?;
+        let content = match tab {
+            Tab::Settings(SettingsTab::Playback) => Content::Playback(Playback {
                 settings: self.settings(cx),
                 reversed: player.is_some_and(Player::is_reversed),
                 can_reverse: player.is_some_and(Player::can_reverse),
                 speed: self.speed,
                 typing: (self.is_typing(window, cx)).then(|| self.speed_field.clone()),
             }),
-            Tab::Video => Content::Video(player.and_then(|p| p.info().video.clone())),
-            Tab::Audio => Content::Audio(self.audio()),
-            Tab::Subtitles => Content::Subtitles(self.subtitles()),
-        })
+            Tab::Settings(SettingsTab::Video | SettingsTab::Audio | SettingsTab::Subtitles) => {
+                Content::Empty
+            }
+            Tab::Tracks(TracksTab::Video) => {
+                Content::Video(player.and_then(|p| p.info().video.clone()))
+            }
+            Tab::Tracks(TracksTab::Audio) => Content::Tracks(self.audio()),
+            Tab::Tracks(TracksTab::Subtitles) => Content::Tracks(self.subtitles()),
+        };
+        Some((tab, content))
     }
 
     pub fn select(&mut self, selection: Selection, window: &mut Window, cx: &mut Context<Self>) {
@@ -1127,7 +1134,7 @@ impl PlayerView {
                 )
             })
             .children(statistics.map(statistics::overlay))
-            .when_some(panel, |area, content| {
+            .when_some(panel, |area, (tab, content)| {
                 area.child(
                     div()
                         .absolute()
@@ -1139,7 +1146,7 @@ impl PlayerView {
                         .when(fullscreen, |area| {
                             area.pb(controls::BAR_OVER_VIDEO + px(12.0))
                         })
-                        .child(panel::panel(&content, self.sleep.as_ref(), cx)),
+                        .child(panel::panel(tab, &content, self.sleep.as_ref(), cx)),
                 )
             })
             .into_any_element()

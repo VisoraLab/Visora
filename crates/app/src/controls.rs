@@ -12,7 +12,7 @@ use gpui::{
 };
 
 use crate::icons::icon;
-use crate::panel::Tab;
+use crate::panel::{SettingsTab, Tab, TracksTab};
 use crate::view::{PlayerEvent, PlayerView};
 use crate::{layout, theme};
 
@@ -470,17 +470,28 @@ pub fn bottom_bar(
         )
         .children(
             [
-                (Tab::Audio, icon!("audio")),
-                (Tab::Subtitles, icon!("subtitles")),
-                (Tab::Playback, icon!("playback-settings")),
+                (
+                    "audio-tracks",
+                    icon!("audio"),
+                    Tab::Tracks(TracksTab::Audio),
+                    status.panel_open == Some(Tab::Tracks(TracksTab::Audio)),
+                ),
+                (
+                    "subtitle-tracks",
+                    icon!("subtitles"),
+                    Tab::Tracks(TracksTab::Subtitles),
+                    status.panel_open == Some(Tab::Tracks(TracksTab::Subtitles)),
+                ),
+                (
+                    "settings",
+                    icon!("playback-settings"),
+                    Tab::Settings(SettingsTab::Playback),
+                    matches!(status.panel_open, Some(Tab::Settings(_))),
+                ),
             ]
-            .map(|(tab, icon)| {
-                let is_open = match status.panel_open {
-                    Some(Tab::Video) => tab == Tab::Playback, // has no button
-                    open => open == Some(tab),
-                };
+            .map(|(id, icon, tab, is_open)| {
                 let color = if is_open { theme::BRAND } else { theme::INK };
-                colored_button(tab.name(), icon, color, cx, move |view, window, cx| {
+                colored_button(id, icon, color, cx, move |view, window, cx| {
                     let tab = (!is_open).then_some(tab);
                     view.show_panel(tab, window, cx);
                 })

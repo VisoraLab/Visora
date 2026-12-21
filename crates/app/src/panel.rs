@@ -12,9 +12,24 @@ use crate::tracks::{self, Tracks};
 use crate::view::PlayerView;
 use crate::{controls, theme};
 
-/// A part of the panel.
+/// A page of the panel. Its tabs only lead to the others of the same group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
+    Tracks(TracksTab),
+    Settings(SettingsTab),
+}
+
+/// What to choose from in the media.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TracksTab {
+    Video,
+    Audio,
+    Subtitles,
+}
+
+/// How the media is played, whatever its tracks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SettingsTab {
     Playback,
     Video,
     Audio,
@@ -22,57 +37,83 @@ pub enum Tab {
 }
 
 impl Tab {
-    const ALL: [Self; 4] = [Self::Playback, Self::Video, Self::Audio, Self::Subtitles];
+    const TRACKS: [Self; 3] = [
+        Self::Tracks(TracksTab::Video),
+        Self::Tracks(TracksTab::Audio),
+        Self::Tracks(TracksTab::Subtitles),
+    ];
+    const SETTINGS: [Self; 4] = [
+        Self::Settings(SettingsTab::Playback),
+        Self::Settings(SettingsTab::Video),
+        Self::Settings(SettingsTab::Audio),
+        Self::Settings(SettingsTab::Subtitles),
+    ];
 
-    pub fn name(self) -> &'static str {
+    /// Those shown together with this one, itself included.
+    fn group(self) -> &'static [Self] {
         match self {
-            Self::Playback => "Playback",
-            Self::Video => "Video",
-            Self::Audio => "Audio",
-            Self::Subtitles => "Subtitles",
+            Self::Tracks(_) => &Self::TRACKS,
+            Self::Settings(_) => &Self::SETTINGS,
         }
     }
 
-    pub fn icon(self) -> &'static [u8] {
+    fn name(self) -> &'static str {
         match self {
-            Self::Playback => icon!("playback"),
-            Self::Video => icon!("video"),
-            Self::Audio => icon!("audio"),
-            Self::Subtitles => icon!("subtitles"),
+            Self::Settings(SettingsTab::Playback) => "Playback",
+            Self::Tracks(TracksTab::Video) | Self::Settings(SettingsTab::Video) => "Video",
+            Self::Tracks(TracksTab::Audio) | Self::Settings(SettingsTab::Audio) => "Audio",
+            Self::Tracks(TracksTab::Subtitles) | Self::Settings(SettingsTab::Subtitles) => {
+                "Subtitles"
+            }
+        }
+    }
+
+    fn icon(self) -> &'static [u8] {
+        match self {
+            Self::Settings(SettingsTab::Playback) => icon!("playback"),
+            Self::Tracks(TracksTab::Video) | Self::Settings(SettingsTab::Video) => icon!("video"),
+            Self::Tracks(TracksTab::Audio) | Self::Settings(SettingsTab::Audio) => icon!("audio"),
+            Self::Tracks(TracksTab::Subtitles) | Self::Settings(SettingsTab::Subtitles) => {
+                icon!("subtitles")
+            }
+        }
+    }
+
+    /// Each has its own scroll position.
+    fn scroll_id(self) -> &'static str {
+        match self {
+            Self::Tracks(TracksTab::Video) => "video-list",
+            Self::Tracks(TracksTab::Audio) => "audio-list",
+            Self::Tracks(TracksTab::Subtitles) => "subtitle-list",
+            Self::Settings(SettingsTab::Playback) => "playback-options",
+            Self::Settings(SettingsTab::Video) => "video-options",
+            Self::Settings(SettingsTab::Audio) => "audio-options",
+            Self::Settings(SettingsTab::Subtitles) => "subtitle-options",
         }
     }
 }
 
 /// What a tab shows.
 pub enum Content {
-    Playback(Playback),
-    /// `None` if the media has none.
+    /// `None` if the media has no video.
     Video(Option<VideoInfo>),
-    Audio(Tracks),
-    Subtitles(Tracks),
-}
-
-impl Content {
-    fn tab(&self) -> Tab {
-        match self {
-            Self::Playback(_) => Tab::Playback,
-            Self::Video(_) => Tab::Video,
-            Self::Audio(_) => Tab::Audio,
-            Self::Subtitles(_) => Tab::Subtitles,
-        }
-    }
+    Tracks(Tracks),
+    Playback(Playback),
+    /// There are no options yet.
+    Empty,
 }
 
 pub fn panel(
+    active: Tab,
     content: &Content,
     sleep: Option<&Sleep>,
     cx: &mut Context<PlayerView>,
 ) -> impl IntoElement {
-    let active = content.tab();
     let rows = match content {
         Content::Playback(playback) => playback.rows(sleep, cx),
         Content::Video(info) => tracks::video(info.as_ref()),
-        Content::Audio(tracks) | Content::Subtitles(tracks) => tracks.rows(cx),
+        Content::Tracks(tracks) => tracks.rows(cx),
+        Content::Empty => Vec::new(),
     };
 
     div()
@@ -99,7 +140,7 @@ pub fn panel(
                 .px_3()
                 .flex()
                 .bg(rgb(theme::SURFACE_100))
-                .children(Tab::ALL.map(|tab| {
+                .children(active.group().iter().map(|&tab| {
                     controls::tab(
                         tab.name(),
                         tab.icon(),
@@ -113,13 +154,7 @@ pub fn panel(
         )
         .child(
             div()
-                // Each has its own scroll position.
-                .id(match active {
-                    Tab::Playback => "playback-options",
-                    Tab::Video => "video-list",
-                    Tab::Audio => "audio-list",
-                    Tab::Subtitles => "subtitle-list",
-                })
+                .id(active.scroll_id())
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
