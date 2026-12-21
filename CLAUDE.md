@@ -38,7 +38,8 @@ Il expose des frames décodées horodatées et accepte des commandes. Les front-
 - [x] **Phase 2, audio + synchro** : sortie `cpal`, horloge audio maîtresse, synchro A/V.
 - [ ] **Phase 3, contrôle** : pause, seek, fin de fichier, gestion des erreurs de flux.
 - [ ] **Phase 4, UI GPUI** : crate `app`, surface vidéo, barre de contrôle.
-- [ ] **Phase 5, performance** : décodage matériel (VAAPI), conversion YUV→RGB sur GPU au lieu de `swscale`.
+- [x] **Phase 5a, décodage matériel** : décodage VAAPI sur le GPU, retour automatique au CPU (`play --no-hw` pour forcer le CPU).
+- [ ] **Phase 5b, rendu GPU** : conversion YUV→RGB et affichage sur le GPU, sans repasser par le CPU (après la phase 4).
 - [ ] **Phase 6, fonctionnalités** : sous-titres, choix des pistes, playlists, flux réseau.
 
 Coche les cases au fur et à mesure.
@@ -49,7 +50,7 @@ Coche les cases au fur et à mesure.
 sudo dnf install ffmpeg-free-devel clang pkg-config
 ```
 
-`ffmpeg-free` ne contient pas les codecs brevetés (H.264, HEVC…). Pour tout lire, il faut installer `ffmpeg` et `ffmpeg-devel` depuis RPM Fusion.
+`ffmpeg-free` ne contient pas les codecs brevetés (H.264, HEVC…). Pour tout lire, il faut installer `ffmpeg` et `ffmpeg-devel` depuis RPM Fusion. Pour décoder le H.264 et le HEVC sur un GPU Intel, il faut aussi `intel-media-driver` (RPM Fusion nonfree).
 `clang` est nécessaire à `bindgen` (via `ffmpeg-sys-next`).
 
 ## Commandes
@@ -69,7 +70,7 @@ Avant de considérer une tâche finie : `cargo build`, `cargo clippy --all-targe
 - Edition 2024, `resolver = "3"`, dépendances partagées déclarées dans `[workspace.dependencies]`.
 - Code, identifiants et commentaires en anglais. Les échanges et ce fichier restent en français.
 - Erreurs : `thiserror` dans `engine`, `anyhow` dans les binaires. Pas d'`unwrap()` sur une erreur qui peut arriver à l'exécution (fichier illisible, flux corrompu…).
-- `unsafe` est interdit dans le workspace (`unsafe_code = "deny"`). Si un appel FFI direct devient inévitable : `#[allow(unsafe_code)]` local, avec un commentaire `// SAFETY:` qui justifie l'appel.
+- `unsafe` est interdit dans le workspace (`unsafe_code = "deny"`). Si un appel FFI direct devient inévitable : `#[allow(unsafe_code)]` local, avec un commentaire `// SAFETY:` qui justifie l'appel. Aujourd'hui, seul `engine/src/hw.rs` (VAAPI) en contient.
 - Concurrence : threads OS et canaux (`crossbeam-channel` ou `std::sync::mpsc`), pas d'async dans le moteur.
 - Pour les tests, générer de petits fichiers avec `ffmpeg -f lavfi -i testsrc=...` plutôt que d'ajouter de gros médias au dépôt.
 

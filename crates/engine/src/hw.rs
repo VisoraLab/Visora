@@ -1,0 +1,138 @@
+//! Hardware decoding through VAAPI, the Linux API to the GPU's video decoder.
+//!
+//! `ffmpeg-next` has no wrapper for FFmpeg's hardware contexts, so this module
+//! calls the C API directly. All the `unsafe` code of the engine lives here,
+//! behind safe functions.
+#![allow(unsafe_code)]
+
+use std::ptr;
+
+use ffmpeg_next::{self as ffmpeg, Codec, codec, ffi, format::Pixel, util::frame};
+use log::debug;
+
+const DEVICE_TYPE: ffi::AVHWDeviceType = ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_VAAPI;
+
+/// Whether FFmpeg can run `codec` on a VAAPI device.
+///
+/// Says nothing about the actual GPU: that is only known once decoding starts,
+/// and FFmpeg then falls back to the CPU by itself.
+pub(crate) fn supports(codec: &Codec) -> bool {
+    let method = ffi::AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX as i32;
+    (0..)
+        .map_while(|i| {
+            // SAFETY: `codec` points to a static codec description. The result
+            // is null past the last entry, or points to static data.
+            unsafe { ffi::avcodec_get_hw_config(codec.as_ptr(), i).as_ref() }
+        })
+        .any(|config| config.device_type == DEVICE_TYPE && config.methods & method != 0)
+}
+
+/// An open VAAPI device (a reference-counted `AVHWDeviceContext`).
+pub(crate) struct HwDevice(*mut ffi::AVBufferRef);
+
+// SAFETY: this is the only pointer to this `AVBufferRef`, whose reference
+// count is atomic, and it may be released from any thread.
+unsafe impl Send for HwDevice {}
+
+impl HwDevice {
+    /// Opens the default GPU.
+    pub(crate) fn open() -> Result<Self, ffmpeg::Error> {
+        let mut device = ptr::null_mut();
+        // SAFETY: `device` is a valid place to write the new reference to; null
+        // name and options mean "default".
+        let ret = unsafe {
+            ffi::av_hwdevice_ctx_create(&mut device, DEVICE_TYPE, ptr::null(), ptr::null_mut(), 0)
+        };
+        if ret < 0 {
+            return Err(ffmpeg::Error::from(ret));
+        }
+        Ok(Self(device))
+    }
+
+    /// Makes the decoder about to be opened from `context` use this device.
+    ///
+    /// FFmpeg's default format negotiation then picks the GPU when it can
+    /// decode the stream, and the CPU otherwise.
+    pub(crate) fn attach(&self, context: &mut codec::Context) -> Result<(), ffmpeg::Error> {
+        // SAFETY: `self.0` is a valid reference for as long as `self` lives.
+        let device = unsafe { ffi::av_buffer_ref(self.0) };
+        if device.is_null() {
+            return Err(ffmpeg::Error::from(ffi::AVERROR(ffi::ENOMEM)));
+        }
+        // SAFETY: the context is valid and exclusively borrowed. It takes over
+        // the new reference and releases it when freed; the previous one, if
+        // any, is released here (unref accepts a pointer to null).
+        unsafe {
+            let context = context.as_mut_ptr();
+            ffi::av_buffer_unref(&mut (*context).hw_device_ctx);
+            (*context).hw_device_ctx = device;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for HwDevice {
+    fn drop(&mut self) {
+        // SAFETY: we own this reference. Decoders using the device have theirs.
+        unsafe { ffi::av_buffer_unref(&mut self.0) };
+    }
+}
+
+/// Whether `frame` is a GPU surface, whose pixels the CPU cannot read.
+pub(crate) fn is_surface(frame: &frame::Video) -> bool {
+    frame.format() == Pixel::VAAPI
+}
+
+/// Makes the pixels of GPU surfaces readable by the CPU.
+#[derive(Default)]
+pub(crate) struct SurfaceReader {
+    /// Mapping failed once on this GPU: do not try again.
+    cannot_map: bool,
+}
+
+impl SurfaceReader {
+    /// Returns the pixels of `surface`, usually as NV12 (P010 for 10 bits).
+    ///
+    /// Only the pixels: timestamps stay on `surface`. Drop the result soon, as
+    /// it can keep the surface from being reused by the decoder.
+    pub(crate) fn read(&mut self, surface: &frame::Video) -> Result<frame::Video, ffmpeg::Error> {
+        if !self.cannot_map {
+            match map(surface) {
+                Ok(pixels) => return Ok(pixels),
+                Err(e) => {
+                    debug!("video: cannot map GPU surfaces, copying them instead: {e}");
+                    self.cannot_map = true;
+                }
+            }
+        }
+        download(surface)
+    }
+}
+
+/// Gives direct access to the memory of `surface`, without any copy.
+///
+/// `DIRECT` matters: without it the driver first copies the surface, which
+/// takes three times as much CPU on an Intel integrated GPU.
+fn map(surface: &frame::Video) -> Result<frame::Video, ffmpeg::Error> {
+    let mut pixels = frame::Video::empty();
+    let flags = ffi::AV_HWFRAME_MAP_READ as i32 | ffi::AV_HWFRAME_MAP_DIRECT as i32;
+    // SAFETY: both frames are valid, and `pixels` is empty as required. On
+    // success it holds its own reference to the surface, so the memory stays
+    // mapped until `pixels` is dropped. It is only ever read.
+    let ret = unsafe { ffi::av_hwframe_map(pixels.as_mut_ptr(), surface.as_ptr(), flags) };
+    if ret < 0 {
+        return Err(ffmpeg::Error::from(ret));
+    }
+    Ok(pixels)
+}
+
+/// Copies `surface` to main memory.
+fn download(surface: &frame::Video) -> Result<frame::Video, ffmpeg::Error> {
+    let mut pixels = frame::Video::empty();
+    // SAFETY: both frames are valid; FFmpeg allocates the empty one.
+    let ret = unsafe { ffi::av_hwframe_transfer_data(pixels.as_mut_ptr(), surface.as_ptr(), 0) };
+    if ret < 0 {
+        return Err(ffmpeg::Error::from(ret));
+    }
+    Ok(pixels)
+}
