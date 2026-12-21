@@ -1,2 +1,5 @@
 /target
 /.cargo/config.toml
+# Files of debug builds.
+/state/
+/settings/

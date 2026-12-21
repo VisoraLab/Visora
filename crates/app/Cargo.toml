@@ -17,6 +17,13 @@ keepawake.workspace = true
 anyhow.workspace = true
 env_logger.workspace = true
 log.workspace = true
+dirs.workspace = true
+serde.workspace = true
+zconf.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true
 
 [build-dependencies]
 embed-resource.workspace = true

@@ -1,4 +1,4 @@
-//! The window: shows the video and turns clicks and keys into commands.
+//! The player: shows the video and turns clicks and keys into commands.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -7,16 +7,18 @@ use std::time::{Duration, Instant};
 use engine::subtitles::{self as engine_subtitles, SubtitleFile, TrackId};
 use engine::{AudioTrackId, Options, Player, State, VideoFrame};
 use gpui::{
-    AppContext as _, Context, Corners, ExternalPaths, FocusHandle, ImageFrame,
+    AnyElement, AppContext as _, Context, Corners, EventEmitter, ImageFrame,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ParentElement as _, PathPromptOptions, Pixels, Point, Render, RenderImage,
-    ScrollDelta, ScrollEvent, SharedString, Size, Styled as _, Task, Window, canvas, div,
-    prelude::FluentBuilder as _, px, rgb, rgba, size,
+    MouseMoveEvent, ParentElement as _, Pixels, Point, Render, RenderImage, ScrollDelta,
+    ScrollEvent, SharedString, Size, StatefulInteractiveElement as _, Styled as _, Task, Window,
+    canvas, div, prelude::FluentBuilder as _, px, rgb, rgba, size,
 };
 use log::{error, info, warn};
 
 use crate::awake::Awake;
-use crate::controls::{self, Slider, Status};
+use crate::controls::{self, Slider, Status, glyph};
+use crate::dialog::{self, Wanted};
+use crate::icons::icon;
 use crate::tracks::{self, Tab, Tracks};
 use crate::{layout, subtitles, theme};
 
@@ -30,6 +32,9 @@ const WHEEL_PIXELS: f32 = 40.0;
 const FRAME: Pixels = px(6.0);
 /// Radius of the corners of the video.
 const CORNER: Pixels = px(8.0);
+const MINI_WIDTH: Pixels = px(292.0);
+/// At least the height of the card of [`Placement::Mini`], with its margins.
+pub const MINI_HEIGHT: Pixels = px(270.0);
 
 /// The picture on screen.
 #[derive(Clone)]
@@ -48,6 +53,22 @@ enum Source {
     Surface(Arc<gpui::DmaBufFrame>),
 }
 
+/// How the player is displayed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placement {
+    /// The main content of the window.
+    Main,
+    /// A small card, above the library.
+    Mini,
+}
+
+pub enum PlayerEvent {
+    /// Another media was opened, or it was closed: see [`PlayerView::media`].
+    MediaChanged,
+    /// The user wants to leave [`Placement::Mini`].
+    Expand,
+}
+
 /// The timeline being dragged.
 struct Scrub {
     /// Where the mouse is, in seconds.
@@ -59,8 +80,10 @@ struct Scrub {
 }
 
 pub struct PlayerView {
-    focus: FocusHandle,
+    placement: Placement,
     player: Option<Player>,
+    /// The file being played.
+    media: Option<PathBuf>,
     title: SharedString,
     /// Name of the folder of the file.
     folder: Option<SharedString>,
@@ -86,7 +109,8 @@ pub struct PlayerView {
     shown_quarter: i64,
 
     bars_visible: bool,
-    over_bar: bool,
+    /// The mouse is over the video, and not over something that covers it.
+    over_video: bool,
     hide: Option<Task<()>>,
     mouse: Point<Pixels>,
     dragged: Option<Slider>,
@@ -94,12 +118,11 @@ pub struct PlayerView {
 }
 
 impl PlayerView {
-    pub fn new(file: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let focus = cx.focus_handle();
-        window.focus(&focus, cx);
-        let mut view = Self {
-            focus,
+    pub fn new() -> Self {
+        Self {
+            placement: Placement::Main,
             player: None,
+            media: None,
             title: crate::NAME.into(),
             folder: None,
             picture: None,
@@ -114,20 +137,67 @@ impl PlayerView {
             awake: None,
             shown_quarter: 0,
             bars_visible: true,
-            over_bar: false,
+            over_video: false,
             hide: None,
             mouse: Point::default(),
             dragged: None,
             scrub: None,
-        };
-        if let Some(file) = file {
-            view.open(file, window, cx);
         }
-        view
+    }
+
+    pub fn media(&self) -> Option<&Path> {
+        self.media.as_deref()
+    }
+
+    pub fn title(&self) -> SharedString {
+        self.title.clone()
+    }
+
+    /// Name of the folder of the media.
+    pub fn folder(&self) -> Option<SharedString> {
+        self.folder.clone()
+    }
+
+    /// There is something to show in [`Placement::Mini`].
+    pub fn is_active(&self) -> bool {
+        self.player.is_some() || self.message.is_some()
+    }
+
+    /// Whether to show the bottom bar, which hides in full screen.
+    pub fn shows_bottom_bar(&self, window: &Window) -> bool {
+        !window.is_fullscreen() || self.bars_visible || self.picture.is_none()
+    }
+
+    pub fn set_placement(&mut self, placement: Placement, cx: &mut Context<Self>) {
+        self.placement = placement;
+        if placement == Placement::Mini {
+            self.tracks_open = None;
+        }
+        cx.notify();
+    }
+
+    /// Shows an error, until the next click or key.
+    pub fn show_error(&mut self, message: SharedString, cx: &mut Context<Self>) {
+        self.message = Some(message);
+        cx.notify();
+    }
+
+    /// Stops playback and forgets the media.
+    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.show_picture(None, window, cx);
+        *self = Self {
+            placement: self.placement,
+            volume: self.volume,
+            muted: self.muted,
+            ..Self::new()
+        };
+        window.set_window_title(crate::NAME);
+        cx.emit(PlayerEvent::MediaChanged);
+        cx.notify();
     }
 
     /// Opens `path` in the background, then replaces what is playing.
-    fn open(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.message = None;
         let opening = cx.background_spawn({
             let path = path.clone();
@@ -173,10 +243,11 @@ impl PlayerView {
         self.find_subtitles(path, window, cx);
         let name = path.file_name().unwrap_or(path.as_os_str());
         self.title = name.to_string_lossy().into_owned().into();
-        self.folder = std::path::absolute(path)
-            .ok()
+        self.media = std::path::absolute(path).ok();
+        self.folder = (self.media.as_deref())
             .and_then(|path| Some(path.parent()?.file_name()?.to_string_lossy().into_owned()))
             .map(Into::into);
+        cx.emit(PlayerEvent::MediaChanged);
         window.set_window_title(&format!("{} - {}", self.title, crate::NAME));
         self.show_bars(window, cx);
         self.tick(window, cx);
@@ -209,7 +280,7 @@ impl PlayerView {
     }
 
     /// Reads a subtitle file and shows it.
-    fn open_subtitles(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn open_subtitles(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let file = cx.background_spawn(async move { SubtitleFile::open(path) });
         self.reading
             .push(cx.spawn_in(window, async move |view, cx| {
@@ -260,15 +331,6 @@ impl PlayerView {
         self.tracks_open = tab;
         self.show_bars(window, cx);
         cx.notify();
-    }
-
-    /// Opens a file given by the user, whatever it holds.
-    fn open_any(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        if self.player.is_some() && engine_subtitles::is_subtitle_file(&path) {
-            self.open_subtitles(path, window, cx);
-        } else {
-            self.open(path, window, cx);
-        }
     }
 
     /// Replaces the picture on screen, and frees the memory of the old one.
@@ -449,43 +511,15 @@ impl PlayerView {
         cx.notify();
     }
 
-    /// Lets the user choose what to play.
-    pub fn ask_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.ask(Self::open_any, window, cx);
-    }
-
     /// Lets the user choose a subtitle file.
     pub fn ask_subtitles(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.ask(Self::open_subtitles, window, cx);
-    }
-
-    /// Gives `open` a file chosen with the system's dialog.
-    fn ask(
-        &mut self,
-        open: fn(&mut Self, PathBuf, &mut Window, &mut Context<Self>),
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let choice = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Open".into()),
-        });
+        let choice = dialog::ask(Wanted::File, cx);
         cx.spawn_in(window, async move |view, cx| {
             let result = choice.await;
             let _ = view.update_in(cx, |view, window, cx| match result {
-                Ok(Ok(Some(paths))) => {
-                    if let Some(path) = paths.into_iter().next() {
-                        open(view, path, window, cx);
-                    }
-                }
-                Ok(Ok(None)) | Err(_) => {} // cancelled
-                Ok(Err(e)) => {
-                    error!("no file dialog: {e:#}");
-                    view.message = Some("Cannot show the file dialog".into());
-                    cx.notify();
-                }
+                Ok(Some(path)) => view.open_subtitles(path, window, cx),
+                Ok(None) => {}
+                Err(message) => view.show_error(message, cx),
             });
         })
         .detach();
@@ -572,23 +606,24 @@ impl PlayerView {
     fn hide_bars(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let has_picture = self.picture.is_some();
         // GPUI believes the mouse is in the top left corner until it enters.
-        let over_bar = self.over_bar && window.is_window_hovered();
-        let busy = over_bar || self.tracks_open.is_some() || self.dragged.is_some();
-        if has_picture && self.is_playing() && !busy {
+        let elsewhere = !self.over_video && window.is_window_hovered();
+        let busy = elsewhere || self.tracks_open.is_some() || self.dragged.is_some();
+        if self.placement == Placement::Main && has_picture && self.is_playing() && !busy {
             self.bars_visible = false;
             cx.hide_cursor_until_mouse_moves();
             cx.notify();
         }
     }
 
-    pub fn set_over_bar(&mut self, over: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.over_bar = over;
-        self.show_bars(window, cx);
-    }
-
     // Events.
 
-    fn mouse_moved(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+    /// To be called for any move in the window.
+    pub fn mouse_moved(
+        &mut self,
+        event: &MouseMoveEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // Some systems repeat the position without any move.
         if event.position != self.mouse {
             self.mouse = event.position;
@@ -614,26 +649,18 @@ impl PlayerView {
         }
     }
 
-    fn key_pressed(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let keystroke = &event.keystroke;
-        let key = keystroke.key.as_str();
-        // Ctrl, or Cmd on a Mac.
-        if keystroke.modifiers.secondary(cx) {
-            match key {
-                "o" if !event.is_held => self.ask_file(window, cx),
-                "q" => cx.quit(),
-                _ => {}
-            }
-            return;
-        }
-        if keystroke.modifiers.modified() {
-            return;
-        }
+    /// Handles a key pressed without Ctrl or any other modifier.
+    pub fn key_pressed(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let had_message = self.message.take().is_some();
         if had_message {
             cx.notify();
         }
-        match key {
+        match event.keystroke.key.as_str() {
             "left" => self.seek_by(-10.0, window, cx),
             "right" => self.seek_by(10.0, window, cx),
             "down" => self.seek_by(-60.0, window, cx),
@@ -651,7 +678,7 @@ impl PlayerView {
         }
     }
 
-    fn status(&self) -> Status {
+    pub fn status(&self) -> Status {
         let player = self.player.as_ref();
         Status {
             playing: match &self.scrub {
@@ -675,142 +702,198 @@ fn display_size(width: u32, height: u32, pixel_aspect: f64) -> Size<f32> {
     size(width as f32 * pixel_aspect as f32, height as f32)
 }
 
-impl Render for PlayerView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let picture = self.picture.clone();
-        let has_picture = picture.is_some();
-        let video = canvas(
-            |_, _, _| (),
-            move |bounds, (), window, _| {
-                let Some(Picture { source, size }) = picture else {
-                    return;
-                };
-                let area = layout::fit(size, bounds);
-                match source {
-                    Source::Image(image) => {
-                        if let Err(e) =
-                            window.paint_image(area, area, Corners::default(), image, 0, false)
-                        {
-                            warn!("cannot draw the picture: {e:#}");
-                        }
+/// Draws a picture as large as possible, in the middle.
+fn video(picture: Option<Picture>) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let Some(Picture { source, size }) = picture else {
+                return;
+            };
+            let area = layout::fit(size, bounds);
+            match source {
+                Source::Image(image) => {
+                    if let Err(e) =
+                        window.paint_image(area, area, Corners::default(), image, 0, false)
+                    {
+                        warn!("cannot draw the picture: {e:#}");
                     }
-                    #[cfg(target_os = "linux")]
-                    Source::Surface(frame) => window.paint_surface(area, frame),
                 }
-            },
-        );
+                #[cfg(target_os = "linux")]
+                Source::Surface(frame) => window.paint_surface(area, frame),
+            }
+        },
+    )
+    .size_full()
+}
+
+impl EventEmitter<PlayerEvent> for PlayerView {}
+
+impl PlayerView {
+    fn render_main(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let note = match (&self.message, &self.player) {
             (Some(message), _) => Some((message.clone(), theme::DANGER)),
             (None, _) if self.opening.is_some() => None,
             (None, None) => Some(("Drop a file here, or press Ctrl+O".into(), theme::INK)),
-            (None, Some(_)) if !has_picture => Some((self.title.clone(), theme::INK)),
+            (None, Some(_)) if self.picture.is_none() => Some((self.title.clone(), theme::INK)),
             _ => None,
         };
-        let owns_frame = controls::owns_frame(window);
         let cues = self.player.as_ref().map_or(&[][..], Player::subtitles);
         let tracks = (self.tracks_open).map(|tab| Tracks::new(tab, self.player.as_ref()));
         let fullscreen = window.is_fullscreen();
-        let bottom_bar = !fullscreen || self.bars_visible || !has_picture;
 
         div()
-            .track_focus(&self.focus)
-            .size_full()
+            .id("video")
             .relative()
-            .flex()
-            .flex_col()
-            .bg(rgb(theme::SURFACE_200))
-            .on_key_down(cx.listener(Self::key_pressed))
-            .on_mouse_move(cx.listener(Self::mouse_moved))
+            .size_full()
+            .on_hover(cx.listener(|view, over: &bool, _, _| view.over_video = *over))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::clicked))
             .on_scroll(cx.listener(Self::scrolled))
-            .on_drop(cx.listener(|view, paths: &ExternalPaths, window, cx| {
-                if let Some(path) = paths.0.first() {
-                    view.open_any(path.clone(), window, cx);
-                }
-            }))
-            .when(!fullscreen, |root| {
-                root.child(controls::title_bar(
-                    self.title.clone(),
-                    self.folder.clone(),
-                    window,
-                    cx,
-                ))
+            .child(
+                div()
+                    .absolute()
+                    .inset(if fullscreen { Pixels::ZERO } else { FRAME })
+                    .bg(rgb(theme::SURFACE_100))
+                    .child(video(self.picture.clone())),
+            )
+            .when(!fullscreen, |area| {
+                // Pictures have square corners: this covers them.
+                area.child(
+                    div()
+                        .absolute()
+                        .size_full()
+                        .border(FRAME)
+                        .rounded(FRAME + CORNER)
+                        .border_color(rgb(theme::SURFACE_200)),
+                )
             })
+            .when(!cues.is_empty(), |area| {
+                // The bar covers the bottom of the video.
+                let raised = if fullscreen && self.shows_bottom_bar(window) {
+                    controls::BAR_OVER_VIDEO
+                } else {
+                    Pixels::ZERO
+                };
+                let height = window.viewport_size().height;
+                area.child(subtitles::overlay(cues, height, raised))
+            })
+            .when_some(note, |area, (note, color)| {
+                area.child(
+                    div()
+                        .absolute()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .p_8()
+                        .child(
+                            div()
+                                .px_4()
+                                .py_2()
+                                .rounded(px(12.0))
+                                .bg(rgba(theme::PANEL))
+                                .text_color(rgb(color))
+                                .child(note),
+                        ),
+                )
+            })
+            .when_some(tracks, |area, tracks| {
+                area.child(
+                    div()
+                        .absolute()
+                        .size_full()
+                        .flex()
+                        .items_end()
+                        .justify_end()
+                        .p_3()
+                        .when(fullscreen, |area| {
+                            area.pb(controls::BAR_OVER_VIDEO + px(12.0))
+                        })
+                        .child(tracks::panel(&tracks, cx)),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// The video, how far it is, and its name. A click goes back to it.
+    fn render_mini(&self, cx: &mut Context<Self>) -> AnyElement {
+        let (name, color) = match &self.message {
+            Some(message) => (message.clone(), theme::DANGER),
+            None => (self.title.clone(), theme::INK),
+        };
+        div()
+            .id("mini")
+            .group("mini")
+            .w(MINI_WIDTH)
+            .p(FRAME)
+            .flex()
+            .flex_col()
+            .gap(FRAME)
+            .rounded(px(12.0))
+            .border_1()
+            .border_color(rgb(theme::BORDER))
+            .bg(rgb(theme::SURFACE_200))
+            .text_sm()
+            .occlude()
+            .cursor_pointer()
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(PlayerEvent::Expand)))
             .child(
                 div()
                     .relative()
-                    .flex_1()
-                    .min_h_0()
                     .w_full()
+                    .h((MINI_WIDTH - FRAME * 2.0) * (9.0 / 16.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .bg(rgb(theme::SURFACE_100))
+                    .map(|area| match &self.picture {
+                        Some(picture) => area.child(video(Some(picture.clone()))),
+                        None => area.child(glyph(icon!("music"), theme::MUTED).size(px(40.0))),
+                    })
                     .child(
                         div()
                             .absolute()
-                            .inset(if fullscreen { Pixels::ZERO } else { FRAME })
-                            .bg(rgb(theme::SURFACE_100))
-                            .child(video.size_full()),
-                    )
-                    .when(!fullscreen, |area| {
-                        // Pictures have square corners: this covers them.
-                        area.child(
-                            div()
-                                .absolute()
-                                .size_full()
-                                .border(FRAME)
-                                .rounded(FRAME + CORNER)
-                                .border_color(rgb(theme::SURFACE_200)),
-                        )
-                    })
-                    .when(!cues.is_empty(), |area| {
-                        // The bar covers the bottom of the video.
-                        let raised = if fullscreen && bottom_bar {
-                            controls::BAR_OVER_VIDEO
-                        } else {
-                            Pixels::ZERO
-                        };
-                        let height = window.viewport_size().height;
-                        area.child(subtitles::overlay(cues, height, raised))
-                    })
-                    .when_some(note, |area, (note, color)| {
-                        area.child(
-                            div()
-                                .absolute()
-                                .size_full()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .p_8()
-                                .child(
-                                    div()
-                                        .px_4()
-                                        .py_2()
-                                        .rounded(px(12.0))
-                                        .bg(rgba(theme::PANEL))
-                                        .text_color(rgb(color))
-                                        .child(note),
-                                ),
-                        )
-                    })
-                    .when_some(tracks, |area, tracks| {
-                        area.child(
-                            div()
-                                .absolute()
-                                .size_full()
-                                .flex()
-                                .items_end()
-                                .justify_end()
-                                .p_3()
-                                .when(fullscreen, |area| {
-                                    area.pb(controls::BAR_OVER_VIDEO + px(12.0))
-                                })
-                                .child(tracks::panel(&tracks, cx)),
-                        )
-                    }),
+                            .top_1()
+                            .right_1()
+                            .rounded(px(6.0))
+                            .bg(rgba(theme::PANEL))
+                            .invisible()
+                            .group_hover("mini", |style| style.visible())
+                            .child(
+                                div()
+                                    .id("close-media")
+                                    .child(glyph(icon!("close"), theme::INK))
+                                    .on_click(cx.listener(|view, _, window, cx| {
+                                        cx.stop_propagation();
+                                        view.close(window, cx);
+                                    })),
+                            ),
+                    ),
             )
-            .when(bottom_bar, |root| {
-                root.child(controls::bottom_bar(&self.status(), window, cx))
+            .child(controls::progress(self.status().done()).h(px(6.0)))
+            .child(div().px_1().truncate().text_color(rgb(color)).child(name))
+            .when_some(self.folder.clone(), |card, folder| {
+                card.child(
+                    div()
+                        .px_1()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .text_xs()
+                        .text_color(rgb(theme::MUTED))
+                        .child(glyph(icon!("folder"), theme::MUTED))
+                        .child(div().min_w_0().truncate().child(folder)),
+                )
             })
-            .when(owns_frame && !window.is_maximized(), |root| {
-                root.children(controls::resize_borders())
-            })
+            .into_any_element()
+    }
+}
+
+impl Render for PlayerView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        match self.placement {
+            Placement::Main => self.render_main(window, cx),
+            Placement::Mini => self.render_mini(cx),
+        }
     }
 }

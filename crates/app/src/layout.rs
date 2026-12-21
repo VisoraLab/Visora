@@ -21,6 +21,24 @@ pub fn fraction(x: Pixels, bounds: Bounds<Pixels>) -> f32 {
     ((x - bounds.origin.x) / bounds.size.width).clamp(0.0, 1.0)
 }
 
+/// Cards of the same size, side by side.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Grid {
+    pub columns: usize,
+    /// Width of a card.
+    pub card: Pixels,
+}
+
+/// As many cards as fit in `width`, `gap` apart and at least `smallest` wide.
+pub fn grid(width: Pixels, smallest: Pixels, gap: Pixels) -> Grid {
+    let columns = (((width + gap) / (smallest + gap)) as usize).max(1);
+    let card = (width - gap * (columns - 1) as f32) / columns as f32;
+    Grid {
+        columns,
+        card: card.max(Pixels::ZERO),
+    }
+}
+
 /// `01:02:03`
 pub fn time(seconds: f64) -> String {
     let total = seconds.max(0.0) as u64;
@@ -53,6 +71,20 @@ mod tests {
         assert_eq!(fraction(px(0.0), bounds), 0.0);
         assert_eq!(fraction(px(900.0), bounds), 1.0);
         assert_eq!(fraction(px(5.0), area(0.0, 0.0, 0.0, 0.0)), 0.0);
+    }
+
+    #[test]
+    fn cards_fill_the_width() {
+        let columns_of = |width| grid(px(width), px(200.0), px(10.0));
+        let two = Grid {
+            columns: 2,
+            card: px(200.0),
+        };
+        assert_eq!(columns_of(410.0), two);
+        assert_eq!(columns_of(409.0).columns, 1);
+        // Never without a column, even in a tiny window.
+        assert_eq!(columns_of(50.0).columns, 1);
+        assert_eq!(columns_of(-50.0).card, px(0.0));
     }
 
     #[test]

@@ -266,6 +266,7 @@ name = "app"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "dirs",
  "embed-resource",
  "engine",
  "env_logger",
@@ -273,6 +274,10 @@ dependencies = [
  "gpui_platform",
  "keepawake",
  "log",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "zconf",
 ]
 
 [[package]]
@@ -467,6 +472,17 @@ name = "atomic-waker"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
+
+[[package]]
+name = "atomicwrites"
+version = "0.4.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3ef1bb8d1b645fe38d51dfc331d720fb5fc2c94b440c76cc79c80ff265ca33e3"
+dependencies = [
+ "rustix 0.38.44",
+ "tempfile",
+ "windows-sys 0.52.0",
+]
 
 [[package]]
 name = "atspi"
@@ -6778,6 +6794,19 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2da34e7164b75d803c3197b86e6cf61b874106fbd472c5082575a8bc5fbd0907"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "zconf"
+version = "0.1.4-rc.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0084137efb991d51fd88a14780951f04164e64b20cbd78286500e536c6b785b9"
+dependencies = [
+ "anyhow",
+ "atomicwrites",
+ "log",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

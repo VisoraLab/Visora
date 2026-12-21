@@ -1,14 +1,11 @@
-//! The bars around the video, and their buttons and sliders.
-
-use std::sync::{Arc, LazyLock};
+//! The bar below the video, and the buttons and sliders.
 
 use gpui::{
-    AnyElement, App, Context, CursorStyle, Decorations, DispatchPhase, Div, ElementId, Entity,
-    HitboxBehavior, Image, ImageFormat, InteractiveElement as _, IntoElement, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, PathBuilder, Pixels,
-    ResizeEdge, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Svg, Window,
-    canvas, div, img, linear_color_stop, linear_gradient, point, prelude::FluentBuilder as _, px,
-    relative, rgb, rgba, svg,
+    AnyElement, App, Context, DispatchPhase, Div, ElementId, Entity, HitboxBehavior,
+    InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ParentElement as _, PathBuilder, Pixels, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Svg, Window, canvas, div, linear_color_stop,
+    linear_gradient, point, prelude::FluentBuilder as _, px, relative, rgb, rgba, svg,
 };
 
 use crate::icons::icon;
@@ -16,17 +13,12 @@ use crate::tracks::Tab;
 use crate::view::PlayerView;
 use crate::{layout, theme};
 
-/// Thickness of the invisible borders that resize the window.
-const EDGE: Pixels = px(6.0);
 /// Side of a button.
-const BUTTON: Pixels = px(24.0);
+pub const BUTTON: Pixels = px(24.0);
 /// Height of the bottom bar in full screen, where it covers the video.
 pub const BAR_OVER_VIDEO: Pixels = px(46.0);
 /// Width of the mark at the current position of the timeline.
 const HANDLE: Pixels = px(5.0);
-
-static LOGO: LazyLock<Arc<Image>> =
-    LazyLock::new(|| Arc::new(Image::from_bytes(ImageFormat::SVG, crate::ICON.to_vec())));
 
 /// What the mouse can drag.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,21 +39,33 @@ pub struct Status {
     pub tracks_open: Option<Tab>,
 }
 
-pub fn button(
+impl Status {
+    /// How much was played, from 0 to 1. `None` without a duration.
+    pub fn done(&self) -> Option<f32> {
+        match (self.position, self.duration) {
+            (Some(position), Some(duration)) if duration > 0.0 => {
+                Some((position / duration).clamp(0.0, 1.0) as f32)
+            }
+            _ => None,
+        }
+    }
+}
+
+pub fn button<V: 'static>(
     id: impl Into<ElementId>,
     icon: &'static [u8],
-    cx: &mut Context<PlayerView>,
-    action: impl Fn(&mut PlayerView, &mut Window, &mut Context<PlayerView>) + 'static,
+    cx: &mut Context<V>,
+    action: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
 ) -> Stateful<Div> {
     colored_button(id, icon, theme::INK, cx, action)
 }
 
-fn colored_button(
+pub fn colored_button<V: 'static>(
     id: impl Into<ElementId>,
     icon: &'static [u8],
     color: u32,
-    cx: &mut Context<PlayerView>,
-    action: impl Fn(&mut PlayerView, &mut Window, &mut Context<PlayerView>) + 'static,
+    cx: &mut Context<V>,
+    action: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
 ) -> Stateful<Div> {
     icon_box(icon, color)
         .id(id)
@@ -164,6 +168,23 @@ fn slider(kind: Slider, look: impl IntoElement, view: Entity<PlayerView>) -> Div
         .child(mouse.absolute().size_full())
 }
 
+/// How much was played, when it cannot be changed.
+pub fn progress(done: Option<f32>) -> Div {
+    div()
+        .w_full()
+        .rounded(px(2.0))
+        .bg(rgb(theme::SURFACE_100))
+        .when_some(done, |track, done| {
+            track.child(
+                div()
+                    .h_full()
+                    .w(relative(done))
+                    .rounded(px(2.0))
+                    .bg(rgb(theme::BRAND)),
+            )
+        })
+}
+
 /// The timeline, played up to `done`, from 0 to 1. `None` without a duration.
 fn timeline(done: Option<f32>) -> Div {
     div()
@@ -230,9 +251,8 @@ fn volume_wedge(volume: f32) -> impl IntoElement {
     .h(px(16.0))
 }
 
-/// Common to both bars: stays visible while the mouse is over it, and keeps
-/// clicks from reaching the video.
-fn bar(id: &'static str, cx: &mut Context<PlayerView>) -> Stateful<Div> {
+/// Common to both bars: keeps clicks from reaching what is below.
+pub fn bar(id: &'static str) -> Stateful<Div> {
     div()
         .id(id)
         .flex_none()
@@ -243,18 +263,11 @@ fn bar(id: &'static str, cx: &mut Context<PlayerView>) -> Stateful<Div> {
         .text_color(rgb(theme::MUTED))
         .text_xs()
         .occlude()
-        .on_hover(cx.listener(|view, over: &bool, window, cx| view.set_over_bar(*over, window, cx)))
 }
 
 /// Below the video, or over it in full screen.
 pub fn bottom_bar(status: &Status, window: &Window, cx: &mut Context<PlayerView>) -> AnyElement {
     let view = cx.entity();
-    let done = match (status.position, status.duration) {
-        (Some(position), Some(duration)) if duration > 0.0 => {
-            Some((position / duration).clamp(0.0, 1.0) as f32)
-        }
-        _ => None,
-    };
     let clock = |seconds: Option<f64>| {
         div()
             .flex_none()
@@ -271,7 +284,7 @@ pub fn bottom_bar(status: &Status, window: &Window, cx: &mut Context<PlayerView>
         v if v < 0.67 => icon!("volume-medium"),
         _ => icon!("volume-high"),
     };
-    bar("controls", cx)
+    bar("controls")
         .gap_3()
         .map(|bar| {
             if window.is_fullscreen() {
@@ -290,7 +303,7 @@ pub fn bottom_bar(status: &Status, window: &Window, cx: &mut Context<PlayerView>
         .child(unavailable(icon!("next")))
         .child(clock(status.position))
         .child(
-            slider(Slider::Timeline, timeline(done), view.clone())
+            slider(Slider::Timeline, timeline(status.done()), view.clone())
                 .flex_1()
                 .min_w_0(),
         )
@@ -328,142 +341,4 @@ pub fn bottom_bar(status: &Status, window: &Window, cx: &mut Context<PlayerView>
             ))
         })
         .into_any_element()
-}
-
-/// Whether we draw the borders and the buttons of the window ourselves.
-pub fn owns_frame(window: &Window) -> bool {
-    matches!(window.window_decorations(), Decorations::Client { .. }) && !window.is_fullscreen()
-}
-
-/// Our title bar. Where the system draws one, a toolbar below it.
-pub fn title_bar(
-    title: SharedString,
-    folder: Option<SharedString>,
-    window: &Window,
-    cx: &mut Context<PlayerView>,
-) -> AnyElement {
-    let owns_frame = owns_frame(window);
-    let supported = window.window_controls();
-    let folder_button = div()
-        .id("open")
-        .min_w_0()
-        .h(BUTTON)
-        .pr_2()
-        .flex()
-        .items_center()
-        .gap_1()
-        .rounded(px(6.0))
-        .cursor_pointer()
-        .hover(|style| style.bg(rgb(theme::SURFACE_300)))
-        .on_click(cx.listener(|view, _, window, cx| view.ask_file(window, cx)))
-        .child(glyph(icon!("folder"), theme::INK))
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .child(folder.unwrap_or_else(|| "Open".into())),
-        );
-    // Both sides are as wide, to centre the title.
-    let side = || div().flex_1().min_w_0().flex().items_center().gap_2();
-    // Not places to grab the window from.
-    let buttons = || {
-        div()
-            .min_w_0()
-            .flex()
-            .items_center()
-            .gap_2()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-    };
-    bar("title", cx)
-        .h(px(32.0))
-        .when(owns_frame, |bar| {
-            bar.on_mouse_down(MouseButton::Left, |event, window, _| {
-                if event.click_count == 2 {
-                    window.zoom_window();
-                } else {
-                    window.start_window_move();
-                }
-            })
-        })
-        .child(
-            side()
-                .child(img(LOGO.clone()).flex_none().size(px(18.0)).mx_1())
-                .child(unavailable(icon!("more")))
-                .child(unavailable(icon!("sidebar-left")))
-                .child(
-                    div()
-                        .flex_none()
-                        .w(px(1.0))
-                        .h(px(14.0))
-                        .mx_1()
-                        .bg(rgb(theme::BORDER)),
-                )
-                .child(buttons().child(folder_button)),
-        )
-        .when(owns_frame, |bar| {
-            bar.child(div().max_w(relative(0.5)).px_2().truncate().child(title))
-        })
-        .child(
-            side().justify_end().child(
-                buttons()
-                    .when(owns_frame && supported.minimize, |buttons| {
-                        buttons.child(button("minimize", icon!("minimize"), cx, |_, window, _| {
-                            window.minimize_window();
-                        }))
-                    })
-                    .when(owns_frame && supported.maximize, |buttons| {
-                        buttons.child(button("maximize", icon!("maximize"), cx, |_, window, _| {
-                            window.zoom_window();
-                        }))
-                    })
-                    .child(button(
-                        "fullscreen",
-                        icon!("fullscreen"),
-                        cx,
-                        |_, window, _| window.toggle_fullscreen(),
-                    ))
-                    .when(owns_frame, |buttons| {
-                        buttons.child(button("close", icon!("close"), cx, |_, window, _| {
-                            window.remove_window();
-                        }))
-                    }),
-            ),
-        )
-        .into_any_element()
-}
-
-/// Invisible borders to resize the window with, when it has no real ones.
-pub fn resize_borders() -> impl Iterator<Item = Div> {
-    use ResizeEdge::*;
-    // Corners last: they are above the sides.
-    [
-        (Top, CursorStyle::ResizeUpDown),
-        (Bottom, CursorStyle::ResizeUpDown),
-        (Left, CursorStyle::ResizeLeftRight),
-        (Right, CursorStyle::ResizeLeftRight),
-        (TopLeft, CursorStyle::ResizeUpLeftDownRight),
-        (BottomRight, CursorStyle::ResizeUpLeftDownRight),
-        (TopRight, CursorStyle::ResizeUpRightDownLeft),
-        (BottomLeft, CursorStyle::ResizeUpRightDownLeft),
-    ]
-    .into_iter()
-    .map(|(edge, cursor)| {
-        let area = div().absolute().occlude().cursor(cursor).on_mouse_down(
-            MouseButton::Left,
-            move |_, window, cx| {
-                cx.stop_propagation();
-                window.start_window_resize(edge);
-            },
-        );
-        match edge {
-            Top => area.top_0().left_0().w_full().h(EDGE),
-            Bottom => area.bottom_0().left_0().w_full().h(EDGE),
-            Left => area.top_0().left_0().h_full().w(EDGE),
-            Right => area.top_0().right_0().h_full().w(EDGE),
-            TopLeft => area.top_0().left_0().size(EDGE * 2.0),
-            TopRight => area.top_0().right_0().size(EDGE * 2.0),
-            BottomLeft => area.bottom_0().left_0().size(EDGE * 2.0),
-            BottomRight => area.bottom_0().right_0().size(EDGE * 2.0),
-        }
-    })
 }

@@ -1,20 +1,27 @@
-//! The media player. Takes the file to open as an optional argument.
+//! The media player. Takes the file or the folder to open as an optional
+//! argument.
 
 // No console window behind the player on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod awake;
 mod controls;
+mod dialog;
 mod icons;
 mod layout;
+mod library;
+mod menu;
+mod shell;
+mod state;
 mod subtitles;
 #[cfg(target_os = "linux")]
 mod surface;
 mod theme;
+mod title_bar;
 mod tracks;
 mod view;
 
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::Arc;
 
 use gpui::TaskExt as _;
@@ -23,7 +30,7 @@ use gpui::WindowDecorations;
 use gpui::{
     App, AppContext as _, BgraImage, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size,
 };
-use view::PlayerView;
+use shell::{Shell, Target};
 
 const NAME: &str = "Visora";
 /// Also names the launcher and the icon, in `assets/linux`.
@@ -47,7 +54,11 @@ fn window_icon(cx: &App) -> Option<Arc<BgraImage>> {
 
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
-    let file = std::env::args_os().nth(1).map(PathBuf::from);
+    // Before the window exists: these read the disk.
+    let target = std::env::args_os()
+        .nth(1)
+        .map(|arg| Target::at(Path::new(&arg)));
+    let state = state::open();
 
     gpui_platform::application().run(move |cx: &mut App| {
         cx.on_window_closed(|cx, _| {
@@ -73,7 +84,7 @@ fn main() {
             ..Default::default()
         };
         cx.open_window(options, move |window, cx| {
-            cx.new(|cx| PlayerView::new(file, window, cx))
+            cx.new(|cx| Shell::new(target, state, window, cx))
         })
         .detach_and_log_err(cx);
         cx.activate(true);

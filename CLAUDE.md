@@ -32,6 +32,7 @@ engine → ffmpeg, cpal
 - **Sortie audio** : `cpal`.
 - **Encodage des vieux sous-titres** : `chardetng` (le deviner) et `encoding_rs` (le convertir).
 - **Interface** : GPUI, depuis notre fork (voir « Modifier GPUI »).
+- **Fichiers de l'application** : `zconf` (JSON, toute modification est écrite) et `dirs` (dossiers de chaque système).
 - **Écran allumé pendant la lecture** : `keepawake` (GPUI n'empêche que la mise en veille, pas l'extinction de l'écran).
 
 ## Architecture du moteur (modèle `ffplay`)
@@ -43,6 +44,13 @@ engine → ffmpeg, cpal
 5. **Horloge maîtresse = l'audio** : la position de lecture est déduite de ce que la carte son a réellement consommé. S'il n'y a pas de piste audio, on se rabat sur l'horloge murale (`Instant`).
 6. **Présentation** : le front-end demande « quelle frame afficher maintenant ? ». Le moteur renvoie celle dont le PTS correspond à l'horloge et jette les frames en retard.
 7. **Commandes** (`play`, `pause`, `seek`) : elles prennent effet au `poll` suivant. Chaque seek ouvre une nouvelle *génération* : paquets, images et sons d'une génération passée sont jetés (`control.rs`). Les threads restent en vie à la fin du fichier, en attente d'un seek.
+
+## Architecture de l'application
+
+- `shell.rs` : la vue racine. Place le lecteur et la library selon `Screen`, reçoit le clavier, les fichiers déposés et les commandes du menu. Les deux autres vues ne se connaissent pas : elles lui envoient des événements (`PlayerEvent`, `LibraryEvent`).
+- `view.rs` : le lecteur, en grand ou en miniature (`Placement`).
+- `state.rs` : ce que l'application retient sur cette machine (dossiers de la library…), dans un seul fichier, `state.json`. `~/.local/state/visora` sous Linux, le dossier local de l'application ailleurs. Les réglages iront à part, dans un `settings.json` du dossier de configuration, car ils peuvent suivre l'utilisateur d'une machine à l'autre. En debug, ce sont les dossiers `state/` et `settings/` à la racine du dépôt, ignorés par git. Modifier l'état écrit le fichier dans le thread de l'interface : à réserver aux actions ponctuelles, jamais à chaque image ou mouvement de souris.
+- `library/` : les dossiers ajoutés (`folders.rs`), la lecture d'un dossier (`listing.rs`) et l'affichage (`view.rs`), en panneau ou en plein espace (`Display`). Sa vue est mise en cache par GPUI (`cached`), car chaque image de la vidéo redessine la fenêtre : tout changement visible doit appeler `cx.notify()`.
 
 ## Règles
 
@@ -150,6 +158,8 @@ Une ligne par puce, en anglais, en minuscules, à l'impératif, qui décrit le c
 - [ ] **Phase 6b, suite des sous-titres** : sous-titres en images (Blu-ray, DVD), rendu ASS complet avec `libass`, réglages.
 - [x] **Phase 6c, piste audio** : choix de la piste ou d'aucune, dans le même panneau que les sous-titres.
 - [ ] **Phase 6d, autres fonctionnalités** : choix de la sortie audio et de la piste vidéo, playlists, flux réseau.
+- [x] **Phase 7a, library** : dossiers ajoutés, navigation en plein espace ou en panneau, vidéo en miniature.
+- [ ] **Phase 7b, suite de la library** : vignettes, tri, grille ou liste, recherche, reprise de lecture.
 
 Coche les cases au fur et à mesure.
 
