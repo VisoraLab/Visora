@@ -7,7 +7,7 @@
 //! let mut player = engine::Player::open("movie.webm")?;
 //! loop {
 //!     let poll = player.poll(std::time::Instant::now());
-//!     if let Some(frame) = poll.frame { /* draw frame.data */ }
+//!     if let Some(frame) = poll.frame { /* draw frame.picture */ }
 //!     if poll.ended { break; }
 //!     // sleep until poll.next_deadline
 //! }
@@ -24,6 +24,8 @@ mod hw;
 mod packets;
 mod player;
 pub mod present;
+#[cfg(target_os = "linux")]
+mod surface;
 mod timeline;
 mod video;
 
@@ -31,8 +33,20 @@ use std::time::Instant;
 
 pub use error::{Error, Result};
 pub use player::Player;
+#[cfg(target_os = "linux")]
+pub use surface::{GpuSurface, Plane, SurfaceFormat};
 
-/// A decoded, converted video frame.
+/// The pixels of a [`VideoFrame`].
+#[derive(Debug, Clone)]
+pub enum Picture {
+    /// `width * height` opaque pixels, row by row, each the bytes B, G, R, A.
+    Pixels(Vec<u8>),
+    /// Still in GPU memory. Only with [`Options::gpu_pictures`].
+    #[cfg(target_os = "linux")]
+    Surface(std::sync::Arc<GpuSurface>),
+}
+
+/// A decoded video frame.
 #[derive(Debug, Clone)]
 pub struct VideoFrame {
     /// Presentation time, in seconds from the start of the media.
@@ -44,8 +58,18 @@ pub struct VideoFrame {
     /// Width of a pixel divided by its height. Not 1 for some videos, such as
     /// those of DVDs: they must be stretched when displayed.
     pub pixel_aspect: f64,
-    /// `width * height` opaque pixels, row by row, each the bytes B, G, R, A.
-    pub data: Vec<u8>,
+    pub picture: Picture,
+}
+
+impl VideoFrame {
+    /// The pixels, if they are in main memory.
+    pub fn pixels(&self) -> Option<&[u8]> {
+        match &self.picture {
+            Picture::Pixels(pixels) => Some(pixels),
+            #[cfg(target_os = "linux")]
+            Picture::Surface(_) => None,
+        }
+    }
 }
 
 impl present::Timed for VideoFrame {
@@ -78,6 +102,10 @@ pub enum HwMode {
 pub struct Options {
     pub audio: AudioMode,
     pub hw: HwMode,
+    /// Leave the pictures decoded by the GPU in its memory, which saves most
+    /// of the CPU work: see [`Picture::Surface`]. Others are not affected.
+    /// Linux only for now, ignored elsewhere.
+    pub gpu_pictures: bool,
 }
 
 /// Which clock drives playback.

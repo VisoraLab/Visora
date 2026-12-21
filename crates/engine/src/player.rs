@@ -134,16 +134,16 @@ impl Player {
             AudioMode::Device => Some(Box::new(audio::output::open_default)),
             AudioMode::Disabled => None,
         };
-        Self::open_on(path.as_ref(), options.hw, open_card)
+        Self::open_on(path.as_ref(), &options, open_card)
     }
 
-    fn open_on(path: &Path, hw: HwMode, open_card: Option<OpenCard>) -> Result<Self> {
+    fn open_on(path: &Path, options: &Options, open_card: Option<OpenCard>) -> Result<Self> {
         ffmpeg::init().map_err(Error::Init)?;
         let input = ffmpeg::format::input(path).map_err(|source| Error::Open {
             path: path.to_owned(),
             source,
         })?;
-        let player = Self::start(input, path, hw, open_card)?;
+        let player = Self::start(input, path, options, open_card)?;
         info!("opened {}: {:?}", path.display(), player.info);
         Ok(player)
     }
@@ -151,7 +151,7 @@ impl Player {
     fn start(
         input: ffmpeg::format::context::Input,
         path: &Path,
-        hw: HwMode,
+        options: &Options,
         open_card: Option<OpenCard>,
     ) -> Result<Self> {
         let video_stream = input.streams().best(media::Type::Video);
@@ -168,8 +168,11 @@ impl Player {
             .unwrap_or(0.0);
 
         let control = Arc::new(Control::default());
+        control
+            .gpu_pictures
+            .store(options.gpu_pictures, Ordering::Relaxed);
         let video = video_stream
-            .map(|s| open_video(&s, origin, hw, &control))
+            .map(|s| open_video(&s, origin, options, &control))
             .transpose()?;
         let audio = match (&audio_stream, open_card) {
             (Some(stream), Some(open)) => match open_audio(stream, origin, open, &control) {
@@ -371,6 +374,12 @@ impl Player {
     /// Until the next one, polling returns no frame.
     pub fn take_frame(&mut self) -> Option<VideoFrame> {
         self.current.take()
+    }
+
+    /// Undoes [`Options::gpu_pictures`], for when they cannot be drawn: the
+    /// next pictures are pixels, except a few that are already decoded.
+    pub fn stop_gpu_pictures(&mut self) {
+        self.control.gpu_pictures.store(false, Ordering::Relaxed);
     }
 
     /// The frame that should currently be on screen, as of the last [`poll`](Self::poll).
@@ -577,7 +586,7 @@ type VideoSetup = (usize, video::VideoDecoder, VideoInfo);
 fn open_video(
     stream: &ffmpeg::Stream,
     origin: f64,
-    hw: HwMode,
+    options: &Options,
     control: &Arc<Control>,
 ) -> Result<VideoSetup> {
     let source = video::Source {
@@ -587,8 +596,13 @@ fn open_video(
         time_base: stream.time_base(),
     };
     let timeline = Timeline::new(stream.time_base(), origin, stream.avg_frame_rate());
-    let video = video::VideoDecoder::open(source, timeline, hw == HwMode::Auto, control.clone())
-        .map_err(Error::Decoder)?;
+    let video = video::VideoDecoder::open(
+        source,
+        timeline,
+        options.hw == HwMode::Auto,
+        control.clone(),
+    )
+    .map_err(Error::Decoder)?;
     let decoder = video.decoder();
     let info = VideoInfo {
         width: decoder.width(),
@@ -653,6 +667,12 @@ mod tests {
     use std::process::Command;
     use std::sync::atomic::AtomicU64;
 
+    const ON_CPU: Options = Options {
+        audio: AudioMode::Disabled,
+        hw: HwMode::Disabled,
+        gpu_pictures: false,
+    };
+
     const MS: Duration = Duration::from_millis(1);
     const LATENCY: f64 = fake::LATENCY.as_millis() as f64 / 1000.0;
 
@@ -685,7 +705,7 @@ mod tests {
         let card = room.cloned().map(|room| -> OpenCard {
             Box::new(move |control: &Arc<Control>| fake::open(&room, control))
         });
-        Player::open_on(path, HwMode::Disabled, card).unwrap()
+        Player::open_on(path, &ON_CPU, card).unwrap()
     }
 
     /// Plays in real time until `done`, like a front-end. Returns the PTS of
@@ -970,7 +990,7 @@ mod tests {
         let io = ffmpeg::format::context::StreamIo::from_read_seek(disk).unwrap();
         let input = ffmpeg::format::input_from_stream(io, None, None).unwrap();
         limit.store(size / 2, Ordering::Relaxed);
-        let mut player = Player::start(input, &path, HwMode::Disabled, None).unwrap();
+        let mut player = Player::start(input, &path, &ON_CPU, None).unwrap();
 
         // What was read before the error is still played.
         let shown = run(&mut player, |p| p.state() == State::Failed);

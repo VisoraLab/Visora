@@ -38,6 +38,9 @@ pub enum Error {
         source: ffmpeg_next::Error,
     },
 
+    #[error("cannot read a picture from the GPU: {0}")]
+    Surface(#[source] ffmpeg_next::Error),
+
     #[error("cannot spawn a thread: {0}")]
     Thread(#[source] std::io::Error),
 }

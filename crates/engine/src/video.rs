@@ -1,7 +1,8 @@
 //! Video decode thread: packets → frames → BGRA → timed `VideoFrame`s.
 //!
 //! Decoding runs on the GPU when possible. The CPU then reads its frames from
-//! GPU memory and converts them like those it decodes itself.
+//! GPU memory and converts them like those it decodes itself, unless the
+//! front-end wants them left there.
 
 use crossbeam_channel::Sender;
 use ffmpeg_next::{
@@ -14,20 +15,23 @@ use ffmpeg_next::{
 use log::{debug, info, warn};
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
-use crate::VideoFrame;
 use crate::color::Colors;
 use crate::control::Control;
 use crate::hw::{self, HwDevice, SurfaceReader};
 use crate::packets::{Message, PacketRx};
 use crate::present::TOLERANCE;
+#[cfg(target_os = "linux")]
+use crate::surface::GpuSurface;
 use crate::timeline::Timeline;
+use crate::{Picture, VideoFrame};
 
 /// Lazily (re)built converter from the decoder's pixel format to BGRA.
 ///
 /// Rebuilt whenever the input format, size or colours change, which some streams do
 /// mid-way (resolution switches in adaptive streams, for instance).
-struct Converter {
+pub(crate) struct Converter {
     key: (Pixel, u32, u32, Colors),
     /// First step for NV12, what GPUs output: split its interleaved U and V
     /// into separate planes. swscale has a fast path from YUV420P to BGRA but
@@ -38,7 +42,7 @@ struct Converter {
 }
 
 impl Converter {
-    fn convert(
+    pub(crate) fn convert(
         slot: &mut Option<Self>,
         input: &frame::Video,
         colors: Colors,
@@ -132,14 +136,18 @@ pub(crate) struct Source {
 }
 
 impl Source {
-    fn open(&self, device: Option<&HwDevice>) -> Result<decoder::Video, ffmpeg::Error> {
+    fn open(
+        &self,
+        device: Option<&HwDevice>,
+        keep_surfaces: bool,
+    ) -> Result<decoder::Video, ffmpeg::Error> {
         let mut ctx = codec::Context::from_parameters(self.parameters.clone())?;
         // Let FFmpeg decode several frames in parallel (count 0 = one thread per core).
         ctx.set_threading(codec::threading::Config::kind(
             codec::threading::Type::Frame,
         ));
         if let Some(device) = device {
-            device.attach(&mut ctx)?;
+            device.attach(&mut ctx, keep_surfaces)?;
         }
         let mut decoder = ctx.decoder();
         // Tells the decoder the unit of packet timestamps, so the timestamps it
@@ -187,14 +195,14 @@ impl VideoDecoder {
             .flatten()
             .and_then(|device| {
                 source
-                    .open(Some(&device))
+                    .open(Some(&device), control.gpu_pictures.load(Ordering::Relaxed))
                     .inspect_err(|e| warn!("video: cannot decode on the GPU: {e}"))
                     .ok()
             });
         let hardware = on_gpu.is_some();
         let decoder = match on_gpu {
             Some(decoder) => decoder,
-            None => source.open(None)?,
+            None => source.open(None, false)?,
         };
         Ok(Self {
             decoder,
@@ -213,7 +221,7 @@ impl VideoDecoder {
 
     /// Decodes until the demuxer is gone.
     pub(crate) fn run(mut self, messages: PacketRx, frames: Sender<Output>) {
-        let mut state = State::new(frames);
+        let mut state = State::new(frames, self.control.clone());
         for (generation, message) in messages {
             if self.control.is_stale(generation) {
                 continue; // from before a seek
@@ -295,7 +303,7 @@ impl VideoDecoder {
         warn!("video: the GPU keeps failing, decoding on the CPU from the next key frame");
         self.hardware = false; // try only once, even if this fails
         self.failures = 0;
-        match self.source.open(None) {
+        match self.source.open(None, false) {
             Ok(decoder) => {
                 self.decoder = decoder;
                 self.wait_for_key = true;
@@ -319,6 +327,10 @@ enum Emit {
 pub(crate) type Output = (u64, Option<VideoFrame>);
 
 struct State {
+    control: Arc<Control>,
+    /// Surfaces cannot be shared on this GPU: do not try again.
+    #[cfg(target_os = "linux")]
+    cannot_export: bool,
     surfaces: SurfaceReader,
     converter: Option<Converter>,
     last_pts: Option<f64>,
@@ -334,8 +346,11 @@ struct State {
 }
 
 impl State {
-    fn new(frames: Sender<Output>) -> Self {
+    fn new(frames: Sender<Output>, control: Arc<Control>) -> Self {
         Self {
+            control,
+            #[cfg(target_os = "linux")]
+            cannot_export: false,
             surfaces: SurfaceReader::default(),
             converter: None,
             last_pts: None,
@@ -393,7 +408,7 @@ impl State {
         self.show(decoded, pts)
     }
 
-    /// Converts a frame and sends it to the player.
+    /// Sends a frame to the player.
     fn show(&mut self, decoded: &frame::Video, pts: f64) -> Emit {
         let hardware = hw::is_surface(decoded);
         if self.last_hardware != Some(hardware) {
@@ -401,6 +416,52 @@ impl State {
             info!("video: decoding on the {place}");
             self.last_hardware = Some(hardware);
         }
+        let picture = match self.export(decoded, hardware) {
+            Some(picture) => picture,
+            None => match self.convert(decoded, hardware) {
+                Some(pixels) => Picture::Pixels(pixels),
+                None => return Emit::Failed,
+            },
+        };
+        let frame = VideoFrame {
+            pts,
+            width: decoded.width(),
+            height: decoded.height(),
+            hardware,
+            pixel_aspect: pixel_aspect(decoded),
+            picture,
+        };
+        // Blocks while the frame queue is full (back-pressure).
+        match self.frames.send((self.generation, Some(frame))) {
+            Ok(()) => Emit::Sent,
+            Err(_) => Emit::Closed,
+        }
+    }
+
+    /// Shares a surface as is, if the front-end wants that and the GPU can.
+    #[cfg(target_os = "linux")]
+    fn export(&mut self, decoded: &frame::Video, hardware: bool) -> Option<Picture> {
+        let wanted = self.control.gpu_pictures.load(Ordering::Relaxed);
+        if !hardware || !wanted || self.cannot_export {
+            return None;
+        }
+        match GpuSurface::export(decoded) {
+            Ok(surface) => Some(Picture::Surface(Arc::new(surface))),
+            Err(e) => {
+                info!("video: cannot share GPU surfaces, copying them instead: {e}");
+                self.cannot_export = true;
+                None
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn export(&mut self, _: &frame::Video, _: bool) -> Option<Picture> {
+        None
+    }
+
+    /// Converts a frame to BGRA pixels in main memory.
+    fn convert(&mut self, decoded: &frame::Video, hardware: bool) -> Option<Vec<u8>> {
         let mapped;
         let pixels = if hardware {
             match self.surfaces.read(decoded) {
@@ -410,33 +471,16 @@ impl State {
                 }
                 Err(e) => {
                     warn!("video: cannot read a frame from the GPU, dropping it: {e}");
-                    return Emit::Failed;
+                    return None;
                 }
             }
         } else {
             decoded
         };
 
-        let data = match Converter::convert(&mut self.converter, pixels, Colors::of(decoded)) {
-            Ok(data) => data,
-            Err(e) => {
-                warn!("video: pixel conversion failed, dropping frame: {e}");
-                return Emit::Failed;
-            }
-        };
-        let frame = VideoFrame {
-            pts,
-            width: pixels.width(),
-            height: pixels.height(),
-            hardware,
-            pixel_aspect: pixel_aspect(decoded),
-            data,
-        };
-        // Blocks while the frame queue is full (back-pressure).
-        match self.frames.send((self.generation, Some(frame))) {
-            Ok(()) => Emit::Sent,
-            Err(_) => Emit::Closed,
-        }
+        Converter::convert(&mut self.converter, pixels, Colors::of(decoded))
+            .inspect_err(|e| warn!("video: pixel conversion failed, dropping frame: {e}"))
+            .ok()
     }
 }
 
@@ -477,7 +521,7 @@ mod tests {
         let timeline = Timeline::new(stream.time_base(), 0.0, stream.avg_frame_rate());
         let mut video = VideoDecoder::open(source, timeline, true, Arc::default()).unwrap();
         let (frames, decoded) = crossbeam_channel::unbounded();
-        let mut state = State::new(frames);
+        let mut state = State::new(frames, Arc::default());
 
         let mut switched_at = 0;
         for i in 0.. {

@@ -1,8 +1,7 @@
 //! Hardware decoding through VAAPI, the Linux API to the GPU's video decoder.
 //!
 //! `ffmpeg-next` has no wrapper for FFmpeg's hardware contexts, so this module
-//! calls the C API directly. All the `unsafe` code of the engine lives here,
-//! behind safe functions.
+//! calls the C API directly. All of that is behind safe functions.
 #![allow(unsafe_code)]
 
 use std::ptr;
@@ -11,6 +10,10 @@ use ffmpeg_next::{self as ffmpeg, Codec, codec, ffi, format::Pixel, util::frame}
 use log::debug;
 
 const DEVICE_TYPE: ffi::AVHWDeviceType = ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_VAAPI;
+
+/// Pictures a front-end drawing with the GPU keeps from the decoder: waiting
+/// to be shown (about 7, see `FRAME_QUEUE`), on screen, and still being drawn.
+const HELD_SURFACES: i32 = 12;
 
 /// Whether FFmpeg can run `codec` on a VAAPI device.
 ///
@@ -53,7 +56,12 @@ impl HwDevice {
     ///
     /// FFmpeg's default format negotiation then picks the GPU when it can
     /// decode the stream, and the CPU otherwise.
-    pub(crate) fn attach(&self, context: &mut codec::Context) -> Result<(), ffmpeg::Error> {
+    /// `keep_surfaces`: its pictures will stay in GPU memory until displayed.
+    pub(crate) fn attach(
+        &self,
+        context: &mut codec::Context,
+        keep_surfaces: bool,
+    ) -> Result<(), ffmpeg::Error> {
         // SAFETY: `self.0` is a valid reference for as long as `self` lives.
         let device = unsafe { ffi::av_buffer_ref(self.0) };
         if device.is_null() {
@@ -66,6 +74,9 @@ impl HwDevice {
             let context = context.as_mut_ptr();
             ffi::av_buffer_unref(&mut (*context).hw_device_ctx);
             (*context).hw_device_ctx = device;
+            if keep_surfaces {
+                (*context).extra_hw_frames = HELD_SURFACES;
+            }
         }
         Ok(())
     }
