@@ -22,16 +22,22 @@ pub struct Progress {
     duration: f64,
     /// Seconds since 1970.
     last_played: u64,
+    /// The user said so, however far it was really played.
+    #[serde(default)]
+    watched: bool,
 }
 
 impl Progress {
     /// From 0 to 1.
     pub fn done(&self) -> f32 {
+        if self.watched {
+            return 1.0; // the duration may not be known
+        }
         (self.position / self.duration).clamp(0.0, 1.0) as f32
     }
 
     pub fn is_finished(&self) -> bool {
-        self.position >= self.duration * FINISHED
+        self.watched || self.position >= self.duration * FINISHED
     }
 }
 
@@ -58,13 +64,25 @@ impl History {
     }
 
     pub fn record(&mut self, media: &Path, position: f64, duration: f64) {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH);
         let progress = Progress {
             position,
             duration,
-            last_played: now.map_or(0, |now| now.as_secs()),
+            last_played: now(),
+            watched: false,
         };
         self.insert(media, progress);
+    }
+
+    /// Does as if `media` was played to its end.
+    pub fn mark_watched(&mut self, media: &Path) {
+        let played = self.get(media).copied();
+        let progress = Progress {
+            position: played.map_or(0.0, |played| played.position),
+            duration: played.map_or(0.0, |played| played.duration),
+            last_played: now(),
+            watched: true,
+        };
+        self.keep(media, progress);
     }
 
     fn insert(&mut self, media: &Path, progress: Progress) {
@@ -78,6 +96,11 @@ impl History {
             }
             return;
         }
+        self.keep(media, progress);
+    }
+
+    /// Makes room for it if needed.
+    fn keep(&mut self, media: &Path, progress: Progress) {
         self.0.insert(media.to_owned(), progress);
         while self.0.len() > MAX_KEPT {
             let oldest = (self.0.iter()).min_by_key(|(_, progress)| progress.last_played);
@@ -91,6 +114,12 @@ impl History {
     pub fn forget(&mut self, media: &Path) {
         self.0.remove(media);
     }
+}
+
+/// In seconds since 1970.
+fn now() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.map_or(0, |now| now.as_secs())
 }
 
 #[cfg(test)]
@@ -112,6 +141,21 @@ mod tests {
     }
 
     #[test]
+    fn watched_without_being_played() {
+        let mut history = History::default();
+        let film = Path::new("film.mkv");
+        let is_finished = |history: &History| history.get(film).is_some_and(Progress::is_finished);
+        history.mark_watched(film);
+        assert!(is_finished(&history));
+        history.record(film, 2.0, 1000.0);
+        assert!(is_finished(&history), "only had a look");
+        history.record(film, 400.0, 1000.0);
+        assert_eq!(history.resume_at(film), Some(400.0), "watched again");
+        history.mark_watched(film);
+        assert_eq!(history.resume_at(film), None);
+    }
+
+    #[test]
     fn forgets_the_oldest() {
         let mut history = History::default();
         for i in 0..MAX_KEPT as u64 + 1 {
@@ -119,6 +163,7 @@ mod tests {
                 position: 50.0,
                 duration: 100.0,
                 last_played: 1_000_000 - i,
+                watched: false,
             };
             history.insert(Path::new(&format!("{i}.mkv")), progress);
         }
