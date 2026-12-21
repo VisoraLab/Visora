@@ -22,6 +22,7 @@ mod demux;
 mod error;
 mod hw;
 mod label;
+mod media;
 mod packets;
 mod player;
 pub mod present;
@@ -36,6 +37,7 @@ use std::time::Instant;
 pub use audio::track::{AudioTrack, AudioTrackId};
 pub use error::{Error, Result};
 pub use label::Label;
+pub use media::MediaKind;
 pub use player::Player;
 #[cfg(target_os = "linux")]
 pub use surface::{GpuSurface, Plane, SurfaceFormat};

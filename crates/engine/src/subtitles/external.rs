@@ -12,16 +12,12 @@ use log::{debug, warn};
 
 use super::Cues;
 use super::decode::TextDecoder;
+use crate::media::{MediaKind, has_extension};
 use crate::{Error, Result};
 
 const EXTENSIONS: [&str; 4] = ["srt", "ass", "ssa", "vtt"];
 /// Usual names of the folders that hold the subtitles of a video.
 const FOLDERS: [&str; 4] = ["sub", "subs", "subtitle", "subtitles"];
-/// To tell whether a folder holds several videos.
-const VIDEOS: [&str; 14] = [
-    "avi", "flv", "m2ts", "m4v", "mkv", "mov", "mp4", "mpeg", "mpg", "ogv", "ts", "vob", "webm",
-    "wmv",
-];
 /// The largest file to read: far more than any real one.
 const MAX_BYTES: u64 = 32 * 1024 * 1024;
 
@@ -108,14 +104,6 @@ pub fn is_subtitle_file(path: &Path) -> bool {
     has_extension(path, &EXTENSIONS)
 }
 
-fn has_extension(path: &Path, extensions: &[&str]) -> bool {
-    path.extension().is_some_and(|ext| {
-        extensions
-            .iter()
-            .any(|known| ext.eq_ignore_ascii_case(known))
-    })
-}
-
 /// The subtitle files that go with `media`:
 ///
 /// - next to it and named like it, possibly with a language: `movie.fr.srt`;
@@ -140,9 +128,9 @@ pub fn beside(media: &Path) -> Vec<PathBuf> {
     };
 
     let entries = list(folder);
-    let only_video = !entries
-        .iter()
-        .any(|path| has_extension(path, &VIDEOS) && path.file_name() != media.file_name());
+    let only_video = !entries.iter().any(|path| {
+        MediaKind::of(path) == Some(MediaKind::Video) && path.file_name() != media.file_name()
+    });
     let is_subtitles = |path: &PathBuf| is_subtitle_file(path) && path.is_file();
     let mut found: Vec<_> = (entries.iter())
         .filter(|path| is_subtitles(path) && is_named_like_it(path))
