@@ -107,7 +107,7 @@ fn decodes_every_frame_in_order() {
             (pts - i as f64 * 0.1).abs() < 1e-3,
             "frame {i} has pts {pts}"
         );
-        assert_eq!((w, h, len), (320, 240, 320 * 240));
+        assert_eq!((w, h, len), (320, 240, 320 * 240 * 4));
     }
 }
 
@@ -128,10 +128,11 @@ fn frames_have_real_pixels() {
         assert!(!poll.ended, "no frame decoded");
         std::thread::sleep(Duration::from_millis(1));
     };
-    // testsrc is colourful: the frame is neither black nor uniform, and the
-    // alpha byte is cleared.
-    assert!(frame.data.iter().any(|&p| p != frame.data[0]));
-    assert!(frame.data.iter().all(|&p| p >> 24 == 0));
+    // testsrc is colourful: the frame is neither black nor uniform.
+    let pixels = frame.data.as_chunks::<4>().0;
+    assert!(pixels.iter().any(|p| *p != pixels[0]));
+    assert!(pixels.iter().all(|p| p[3] == 0xFF), "opaque");
+    assert_eq!(frame.pixel_aspect, 1.0);
 }
 
 #[test]
@@ -299,8 +300,7 @@ fn gpu_and_cpu_give_the_same_pictures() {
             .data
             .iter()
             .zip(&c.data)
-            .flat_map(|(a, b)| a.to_le_bytes().into_iter().zip(b.to_le_bytes()))
-            .map(|(a, b)| a.abs_diff(b))
+            .map(|(a, b)| a.abs_diff(*b))
             .max();
         // The same YUV values, converted from two memory layouts.
         assert!(worst <= Some(4), "pts {}: off by {worst:?}", g.pts);
@@ -338,7 +338,7 @@ fn hd_colors_are_right() {
             };
             for hw in [HwMode::Disabled, HwMode::Auto] {
                 let frame = &all_frames(&path, hw)[0];
-                let pixel: u32 = frame.data[frame.data.len() / 2];
+                let pixel = u32::from_le_bytes(frame.data.as_chunks().0[0]) & 0xFF_FFFF;
                 let worst = pixel
                     .to_le_bytes()
                     .into_iter()

@@ -1,0 +1,90 @@
+# Builds and tests on every desktop system we support. No machine here has a
+# screen or a GPU: this catches what does not compile, not what looks wrong.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  check:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    container: ${{ matrix.container }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-latest
+            container: fedora:45
+          - name: macOS
+            os: macos-latest
+          - name: Windows
+            os: windows-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: VLC2
+    steps:
+      - name: Install dependencies (Linux)
+        if: runner.os == 'Linux'
+        working-directory: /
+        run: >
+          dnf install -y git gcc gcc-c++ cmake clang pkg-config rustup
+          ffmpeg-free ffmpeg-free-devel alsa-lib-devel
+          fontconfig-devel libxkbcommon-x11-devel wayland-devel
+
+      # The fork of GPUI is expected next to this repository.
+      - uses: actions/checkout@v7
+        with:
+          path: VLC2
+      - uses: actions/checkout@v7
+        with:
+          repository: wiiznokes/gpui
+          ref: vlc2
+          path: gpui
+
+      - name: Install dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg pkgconf
+
+      - name: Install dependencies (Windows)
+        if: runner.os == 'Windows'
+        env:
+          FFMPEG: ffmpeg-n9.1-latest-win64-gpl-shared-9.1
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/ffmpeg.zip" \
+            "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/$FFMPEG.zip"
+          7z x -o"$RUNNER_TEMP" "$RUNNER_TEMP/ffmpeg.zip" > /dev/null
+          echo "FFMPEG_DIR=$RUNNER_TEMP\\$FFMPEG" >> "$GITHUB_ENV"
+          echo "LIBCLANG_PATH=C:\\Program Files\\LLVM\\bin" >> "$GITHUB_ENV"
+          echo "$RUNNER_TEMP\\$FFMPEG\\bin" >> "$GITHUB_PATH"
+
+      - name: Install Rust
+        run: |
+          if command -v rustup-init > /dev/null; then rustup-init -y --profile minimal; fi
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.cargo/bin:$PATH"
+          rustup toolchain install stable --profile minimal -c clippy -c rustfmt
+          rustup default stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: VLC2
+
+      - if: runner.os == 'Linux'
+        run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace

@@ -1,9 +1,29 @@
 //! State shared by the player and its threads.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use crate::Error;
+
+/// What sound samples are multiplied by, from 0 to 1.
+#[derive(Debug)]
+pub(crate) struct Gain(AtomicU32);
+
+impl Gain {
+    pub(crate) fn set(&self, gain: f32) {
+        self.0.store(gain.to_bits(), Ordering::Relaxed);
+    }
+
+    pub(crate) fn get(&self) -> f32 {
+        f32::from_bits(self.0.load(Ordering::Relaxed))
+    }
+}
+
+impl Default for Gain {
+    fn default() -> Self {
+        Self(AtomicU32::new(1.0_f32.to_bits()))
+    }
+}
 
 /// Lets the player redirect its threads at any moment.
 ///
@@ -12,6 +32,8 @@ use crate::Error;
 /// thrown away: nothing from the old position can show up after a seek.
 #[derive(Debug, Default)]
 pub(crate) struct Control {
+    /// Applied by the sound card's callback, whichever card it is.
+    pub gain: Gain,
     stop: AtomicBool,
     generation: AtomicU64,
     /// Why reading stopped, with the generation it happened in.

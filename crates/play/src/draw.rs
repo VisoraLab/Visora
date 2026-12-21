@@ -17,14 +17,16 @@ pub fn fit(buf: &mut [u32], width: u32, height: u32, frame: Option<&VideoFrame>)
         .map(|x| (x as u64 * frame.width as u64 / rect.w as u64) as usize)
         .collect();
     let (fw, fh) = (frame.width as usize, frame.height as usize);
+    let pixels = frame.data.as_chunks::<4>().0;
 
     for y in 0..rect.h {
         let sy = (y as u64 * fh as u64 / rect.h as u64) as usize;
-        let src = &frame.data[sy * fw..(sy + 1) * fw];
+        let src = &pixels[sy * fw..(sy + 1) * fw];
         let start = (rect.y + y) as usize * width as usize + rect.x as usize;
         let dst = &mut buf[start..start + rect.w as usize];
         for (d, &sx) in dst.iter_mut().zip(&src_x) {
-            *d = src[sx];
+            // `softbuffer` wants 0x00RRGGBB.
+            *d = u32::from_le_bytes(src[sx]) & 0x00FF_FFFF;
         }
     }
 }
@@ -94,7 +96,8 @@ mod tests {
             width: 2,
             height: 1,
             hardware: false,
-            data: vec![0xFF0000, 0x00FF00],
+            pixel_aspect: 1.0,
+            data: vec![0, 0, 0xFF, 0xFF, 0, 0xFF, 0, 0xFF],
         };
         let mut buf = vec![7; 4 * 2];
         fit(&mut buf, 4, 2, Some(&frame));

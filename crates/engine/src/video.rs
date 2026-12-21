@@ -42,7 +42,7 @@ impl Converter {
         slot: &mut Option<Self>,
         input: &frame::Video,
         colors: Colors,
-    ) -> Result<Vec<u32>, ffmpeg::Error> {
+    ) -> Result<Vec<u8>, ffmpeg::Error> {
         let key = (input.format(), input.width(), input.height(), colors);
         let conv = match slot {
             Some(c) if c.key == key => c,
@@ -61,11 +61,12 @@ impl Converter {
                 slot.insert(Converter { key, planar, bgra })
             }
         };
+        let opaque = !has_alpha(input.format());
         let input = match &mut conv.planar {
             Some(step) => step.run(input)?,
             None => input,
         };
-        Ok(to_0rgb(conv.bgra.run(input)?))
+        Ok(pack(conv.bgra.run(input)?, opaque))
     }
 }
 
@@ -89,27 +90,36 @@ impl Step {
     }
 }
 
-/// Packs a BGRA frame into one `u32` per pixel, `0x00RRGGBB`.
-///
-/// BGRA in memory is the bytes B, G, R, A; read as a little-endian `u32` that
-/// is `0xAARRGGBB`. Masking out the alpha byte gives the `0RGB` layout that
-/// `softbuffer` expects. Rows are `stride` bytes apart, which can be more than
-/// `width * 4` because FFmpeg pads rows for SIMD alignment.
-fn to_0rgb(frame: &frame::Video) -> Vec<u32> {
+/// Copies a BGRA frame without the padding FFmpeg adds after each row for
+/// SIMD alignment: rows are `stride` bytes apart, which can be more than
+/// `width * 4`.
+fn pack(frame: &frame::Video, opaque: bool) -> Vec<u8> {
     let (w, h) = (frame.width() as usize, frame.height() as usize);
-    let stride = frame.stride(0);
-    let data = frame.data(0);
-    let mut out = Vec::with_capacity(w * h);
-    for row in data.chunks(stride).take(h) {
-        out.extend(
-            row[..w * 4]
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|&p| u32::from_le_bytes(p) & 0x00FF_FFFF),
-        );
+    let mut out = Vec::with_capacity(w * h * 4);
+    for row in frame.data(0).chunks(frame.stride(0)).take(h) {
+        out.extend_from_slice(&row[..w * 4]);
+    }
+    if !opaque {
+        for pixel in out.as_chunks_mut::<4>().0 {
+            pixel[3] = 0xFF;
+        }
     }
     out
+}
+
+/// Whether pixels of this format can be transparent.
+fn has_alpha(format: Pixel) -> bool {
+    format == Pixel::PAL8 || format.descriptor().is_none_or(|d| d.nb_components() == 4)
+}
+
+/// Shape of the pixels of `frame`; square if it does not say.
+fn pixel_aspect(frame: &frame::Video) -> f64 {
+    let ratio = f64::from(frame.aspect_ratio());
+    if ratio.is_finite() && ratio > 0.0 {
+        ratio
+    } else {
+        1.0
+    }
 }
 
 /// Consecutive GPU failures after which the CPU takes over.
@@ -419,6 +429,7 @@ impl State {
             width: pixels.width(),
             height: pixels.height(),
             hardware,
+            pixel_aspect: pixel_aspect(decoded),
             data,
         };
         // Blocks while the frame queue is full (back-pressure).

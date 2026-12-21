@@ -8,8 +8,16 @@ Le moteur de lecture est construit sur FFmpeg, l'interface sur GPUI.
 - **Décodage, démuxage** : FFmpeg via `ffmpeg-next` (version alignée sur FFmpeg 9.x). C'est l'essentiel de ce que VLC utilise lui-même pour décoder.
 - **Conversion** : `swscale` (vidéo, vers RGBA/BGRA) et `swresample` (audio, vers le format de la carte son), fournis par FFmpeg.
 - **Sortie audio** : `cpal`.
-- **Interface** : GPUI (le framework de Zed, crate `gpui`). Elle viendra en phase 4 ; jusque-là, on utilise le lecteur de dev `play`.
+- **Interface** : GPUI (le framework de Zed), depuis notre fork, branche `vlc2` de `https://github.com/wiiznokes/gpui`. Il doit être cloné à côté de ce dépôt (`../gpui`).
+- **Écran allumé pendant la lecture** : `keepawake` (GPUI n'empêche que la mise en veille, pas l'extinction de l'écran).
 - **Lecteur de dev** (`play`) : `winit` + `softbuffer`, une fenêtre nue sans aucune UI.
+
+## Plateformes
+
+- **Visées** : Linux, Windows et macOS. **Plus tard** : Android.
+- Tout choix (dépendance, API système, rendu) doit rester compatible avec ces cibles. Le code propre à une plateforme est isolé derrière `#[cfg(...)]`, avec un repli portable (par exemple le décodage sur CPU).
+- **CI** : `.github/workflows/ci.yml` compile et teste sous Linux, Windows et macOS. Elle utilise la branche `vlc2` du fork : la pousser avant ce dépôt.
+- **Fork de GPUI** : accepté si une modification est nécessaire. Garder les patchs petits et isolés, pour pouvoir suivre les nouvelles versions.
 
 ## Workspace
 
@@ -17,7 +25,7 @@ Le moteur de lecture est construit sur FFmpeg, l'interface sur GPUI.
 crates/
   engine/   bibliothèque : moteur de lecture, indépendant de toute UI
   play/     binaire de dev : ouvre un fichier et l'affiche, sans interface
-  app/      (phase 4) l'application GPUI
+  app/      l'application GPUI (binaire `vlc2`)
 ```
 
 Règle d'architecture : `engine` ne dépend d'aucune bibliothèque d'UI ni de fenêtrage.
@@ -47,7 +55,7 @@ Coche les cases au fur et à mesure.
 ## Prérequis système (Fedora)
 
 ```bash
-sudo dnf install ffmpeg-free-devel clang pkg-config
+sudo dnf install ffmpeg-free-devel clang pkg-config fontconfig-devel libxkbcommon-x11-devel
 ```
 
 `ffmpeg-free` ne contient pas les codecs brevetés (H.264, HEVC…). Pour tout lire, il faut installer `ffmpeg` et `ffmpeg-devel` depuis RPM Fusion. Pour décoder le H.264 et le HEVC sur un GPU Intel, il faut aussi `intel-media-driver` (RPM Fusion nonfree).
@@ -57,6 +65,7 @@ sudo dnf install ffmpeg-free-devel clang pkg-config
 
 ```bash
 cargo build                       # tout le workspace
+cargo run --release -p app -- <fichier>  # lancer l'application
 cargo run -p play -- <fichier>    # lancer le lecteur de dev
 cargo test
 cargo clippy --all-targets -- -D warnings
@@ -77,4 +86,6 @@ Avant de considérer une tâche finie : `cargo build`, `cargo clippy --all-targe
 ## Notes pour Claude
 
 - Le développeur est expérimenté en Rust mais découvre la programmation multimédia : explique les concepts propres au domaine (PTS, time_base, pixel formats, horloge maîtresse…) quand ils apparaissent.
+- Compiler avec tous les threads, mais jamais deux compilations en parallèle.
+- Interface : ne pas simuler un bureau pour la tester. Donner au développeur une commande et la liste des points à essayer.
 - Avancer phase par phase. Pour une phase ou un changement d'architecture, proposer un plan avant de coder.

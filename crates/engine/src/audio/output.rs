@@ -188,6 +188,8 @@ struct Callback {
     played: u64,
     /// Last snapshot made, published or not.
     last: Snapshot,
+    /// Gain at the end of the previous buffer.
+    gain: f32,
 }
 
 impl Callback {
@@ -195,6 +197,7 @@ impl Callback {
         let channels = usize::from(shared.format.channels).max(1);
         Self {
             samples,
+            gain: shared.control.gain.get(),
             shared,
             channels,
             generation: 0,
@@ -215,11 +218,27 @@ impl Callback {
             }
             self.play(out, at, latency);
         }
+        self.apply_gain(out);
         // If the clock is being read right now, skip. Published again even
         // when nothing changed, so a skipped update is never lost for good.
         if let Ok(mut snapshot) = self.shared.snapshot.try_lock() {
             *snapshot = self.last;
         }
+    }
+
+    /// Moves to the wanted gain over the buffer: jumping there would click.
+    fn apply_gain(&mut self, out: &mut [f32]) {
+        let target = self.shared.control.gain.get();
+        if self.gain == 1.0 && target == 1.0 {
+            return;
+        }
+        let frames = (out.len() / self.channels).max(1) as f32;
+        let step = (target - self.gain) / frames;
+        for (i, frame) in out.chunks_mut(self.channels).enumerate() {
+            let gain = self.gain + step * (i + 1) as f32;
+            frame.iter_mut().for_each(|sample| *sample *= gain);
+        }
+        self.gain = target;
     }
 
     /// Throws away the sound of the previous generation.
