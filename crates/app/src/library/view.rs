@@ -579,7 +579,7 @@ impl Library {
 
     // Elements.
 
-    /// The parts of the library, most of which do not exist yet.
+    /// The parts of the library.
     fn sections(&self, cx: &mut Context<Self>) -> Div {
         let display = self.display;
         let none_yet = |icon, name| section(display, icon, theme::MUTED, name).opacity(0.5);
@@ -605,11 +605,7 @@ impl Library {
             .flex_col()
             .gap_2()
             .overflow_hidden()
-            .child(none_yet(icon!("home"), "Home"))
             .child(videos)
-            .child(none_yet(icon!("songs"), "Music"))
-            .child(none_yet(icon!("streaming"), "Network"))
-            .child(none_yet(icon!("playlist"), "Playlists"))
             .child(none_yet(icon!("recent"), "Recent"))
             .child(add)
     }
