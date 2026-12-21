@@ -4,11 +4,12 @@ use std::path::{Path, PathBuf};
 
 use engine::subtitles::is_subtitle_file;
 use gpui::{
-    App, AppContext as _, Context, Entity, ExternalPaths, FocusHandle, InteractiveElement as _,
-    IntoElement, KeyDownEvent, Modifiers, MouseButton, ParentElement as _, Pixels, Point, Render,
-    SharedString, StyleRefinement, Styled as _, Subscription, Task, Window, div,
-    prelude::FluentBuilder as _, px, rgb,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, ExternalPaths, FocusHandle,
+    InteractiveElement as _, IntoElement, KeyDownEvent, Modifiers, MouseButton, ParentElement as _,
+    Pixels, Point, Render, SharedString, StyleRefinement, Styled as _, Subscription, Task, Window,
+    WindowHandle, div, prelude::FluentBuilder as _, px, rgb,
 };
+use log::error;
 
 use crate::controls::Around;
 use crate::dialog::{self, Wanted};
@@ -19,6 +20,7 @@ use crate::library::{self, Display, Library, LibraryEvent, Place};
 use crate::lists::{self, Lists, ListsEvent, Opened};
 use crate::menu::{self, Item, Menu, Shortcut};
 use crate::motion::{self, Presence};
+use crate::pip::Pip;
 use crate::playback::SleepTimer;
 use crate::preferences::{self, Page, Preferences, PreferencesEvent, Step};
 use crate::settings::{Change, Repeat, Settings, SortBy, SubtitleChange};
@@ -27,7 +29,7 @@ use crate::store::{self, Store};
 use crate::title_bar::{self, PanelButton};
 use crate::tracks::Selection;
 use crate::view::{Placement, PlayerEvent, PlayerView};
-use crate::window_bounds::SavedBounds;
+use crate::window_bounds::{self, SavedBounds};
 use crate::{about, controls, layout, theme};
 
 /// Space around the lists.
@@ -108,6 +110,8 @@ pub enum Command {
     /// Writes what the engine is doing over the video, or not anymore.
     ToggleStatistics,
     ToggleFullscreen,
+    /// Plays the video in a small window above the others.
+    PictureInPicture,
     /// Shows only the video, or everything again.
     ToggleUi,
     /// Shows all the settings, from the last page or this one.
@@ -171,7 +175,13 @@ pub struct Shell {
     finding: Option<Task<()>>,
     /// Looks for the next media that is still there.
     stepping: Option<Task<()>>,
-    _events: [Subscription; 7],
+    /// Shows the video alone, while the window of the shell is closed.
+    pip: Option<WindowHandle<Pip>>,
+    /// The window where the shell or the picture in picture is.
+    window: AnyWindowHandle,
+    _events: [Subscription; 2],
+    /// Those that end with [`Self::window`].
+    attached: Vec<Subscription>,
 }
 
 impl Shell {
@@ -202,13 +212,6 @@ impl Shell {
             });
         }
         let events = [
-            cx.subscribe_in(&player, window, Self::player_event),
-            cx.subscribe_in(&library, window, Self::library_event),
-            cx.subscribe_in(&lists, window, Self::lists_event),
-            cx.subscribe_in(&preferences, window, Self::preferences_event),
-            cx.observe_window_bounds(window, |shell, window, _| {
-                shell.bounds = SavedBounds::of(window.window_bounds());
-            }),
             // For the buttons of the bottom bar.
             cx.observe(&state, |_, _, cx| cx.notify()),
             cx.observe(&settings, |_, settings, cx| {
@@ -238,8 +241,12 @@ impl Shell {
             looking: None,
             finding: None,
             stepping: None,
+            pip: None,
+            window: window.window_handle(),
             _events: events,
+            attached: Vec::new(),
         };
+        shell.attach(window, cx);
         // The window closes, or the application quits: both may come first.
         cx.on_release(|shell, cx| shell.save(cx)).detach();
         cx.on_app_quit(|shell, cx| {
@@ -248,14 +255,16 @@ impl Shell {
         })
         .detach();
         if let Some(requests) = requests {
-            cx.spawn_in(window, async move |shell, cx| {
+            // In whichever window there is then.
+            cx.spawn(async move |shell, cx| {
                 while let Ok(received) = requests.recv().await {
-                    let result = shell.update_in(cx, |shell, window, cx| {
-                        shell.requested(received, window, cx);
+                    let Ok(window) = shell.read_with(cx, |shell, _| shell.window) else {
+                        break; // the application quits
+                    };
+                    let shell = shell.clone();
+                    let _ = window.update(cx, |_, window, cx| {
+                        shell.update(cx, |shell, cx| shell.requested(received, window, cx))
                     });
-                    if result.is_err() {
-                        break; // the window is closed
-                    }
                 }
             })
             .detach();
@@ -270,8 +279,105 @@ impl Shell {
         shell
     }
 
+    /// Follows the events of the views in `window`, which takes the keys.
+    fn attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.window = window.window_handle();
+        let mut attached = vec![
+            cx.subscribe_in(&self.player, window, Self::player_event),
+            cx.subscribe_in(&self.library, window, Self::library_event),
+            cx.subscribe_in(&self.lists, window, Self::lists_event),
+            cx.subscribe_in(&self.preferences, window, Self::preferences_event),
+        ];
+        if self.pip.is_none() {
+            attached.push(cx.observe_window_bounds(window, |shell, window, _| {
+                shell.bounds = SavedBounds::of(window.window_bounds());
+            }));
+        }
+        self.attached = attached;
+        window.focus(&self.focus, cx);
+        self.player
+            .update(cx, |player, cx| player.attach(window, cx));
+        self.preferences
+            .update(cx, |preferences, cx| preferences.attach(window, cx));
+    }
+
+    /// Takes the keys of the window where it is shown.
+    pub fn focus_handle(&self) -> FocusHandle {
+        self.focus.clone()
+    }
+
+    /// Moves the video to a small window above the others, and closes this
+    /// one. Only for a video.
+    fn enter_pip(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(aspect) = self.player.read(cx).aspect() else {
+            return;
+        };
+        if self.pip.is_some() {
+            return;
+        }
+        self.popup = None;
+        let saved = self.state.read(cx).data().pip;
+        let (shell, player, main) = (cx.entity(), self.player.clone(), window.window_handle());
+        let opening = Pip::open(shell.clone(), player, saved, aspect, cx);
+        cx.spawn(async move |_, cx| {
+            let pip = match opening.await {
+                Ok(pip) => pip,
+                Err(e) => return error!("cannot open the picture in picture: {e:#}"),
+            };
+            let _ = pip.update(cx, |_, window, cx| {
+                shell.update(cx, |shell, cx| {
+                    shell.pip = Some(pip);
+                    shell.attach(window, cx);
+                    let screen = shell.screen;
+                    shell.show(screen, window, cx);
+                });
+            });
+            let _ = main.update(cx, |_, window, _| window.remove_window());
+        })
+        .detach();
+    }
+
+    /// Opens this window again where it was, and closes the picture in
+    /// picture. The video goes on.
+    pub fn leave_pip(&mut self, cx: &mut Context<Self>) {
+        let Some(pip) = self.pip else {
+            return;
+        };
+        let shell = cx.entity();
+        let bounds = window_bounds::initial(Some(self.bounds), cx);
+        let options = crate::window_options(bounds, cx);
+        let opening = cx.open_window(options, |window, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.remember_pip(cx);
+                shell.pip = None;
+                shell.attach(window, cx);
+                let screen = shell.screen;
+                shell.show(screen, window, cx);
+            });
+            shell
+        });
+        cx.spawn(async move |_, cx| match opening.await {
+            Ok(_) => {
+                let _ = pip.update(cx, |_, window, _| window.remove_window());
+            }
+            Err(e) => error!("cannot open the window again: {e:#}"),
+        })
+        .detach();
+    }
+
+    /// Writes where the picture in picture is, to open it there next time.
+    fn remember_pip(&mut self, cx: &mut App) {
+        let Some(bounds) = (self.pip).and_then(|pip| pip.read(cx).ok().map(Pip::bounds)) else {
+            return;
+        };
+        if self.state.read(cx).data().pip != Some(bounds) {
+            store::update(&self.state, cx, |state| state.pip = Some(bounds));
+        }
+    }
+
     /// Writes what is not yet, just before the end.
     fn save(&mut self, cx: &mut App) {
+        self.remember_pip(cx);
         let position = self.player.read(cx).position();
         self.library.update(cx, |library, cx| {
             if let Some(position) = position {
@@ -296,6 +402,7 @@ impl Shell {
         window.focus(&self.focus, cx); // what had it may disappear
         self.screen = screen;
         let (placement, display) = match screen {
+            _ if self.pip.is_some() => (Placement::Pip, None),
             Screen::Player { panel } => (Placement::Main, panel.then_some(Display::Panel)),
             Screen::Library => (Placement::Mini, Some(Display::Full)),
         };
@@ -518,6 +625,9 @@ impl Shell {
             Item::new("Fullscreen", Command::ToggleFullscreen)
                 .shortcut(Shortcut::Key("F"))
                 .checked(window.is_fullscreen()),
+            Item::new("Picture in Picture", Command::PictureInPicture)
+                .shortcut(Shortcut::Key("I"))
+                .enabled(player.aspect().is_some()),
         ];
         let mut audio = player.audio().items();
         audio.push(
@@ -706,6 +816,7 @@ impl Shell {
                 settings.playback.statistics = !settings.playback.statistics;
             }),
             Command::ToggleFullscreen => window.toggle_fullscreen(),
+            Command::PictureInPicture => self.enter_pip(window, cx),
             Command::ToggleUi => self.toggle_ui(window, cx),
             Command::Settings(page) => self.show_preferences(page, window, cx),
             Command::ClearHistory => self.library.update(cx, Library::clear_history),
@@ -826,6 +937,7 @@ impl Shell {
             PlayerEvent::Next => self.next(window, cx),
             PlayerEvent::ToggleLists => self.toggle_lists(cx),
             PlayerEvent::Menu => self.show_player_menu(window, cx),
+            PlayerEvent::LeavePip => self.leave_pip(cx),
             PlayerEvent::Choose { items, at } => self.show_items(items.clone(), *at, cx),
             PlayerEvent::Typed => window.focus(&self.focus, cx),
             PlayerEvent::MoreSettings(page) => self.show_preferences(Some(*page), window, cx),
@@ -951,9 +1063,18 @@ impl Shell {
         }));
     }
 
-    fn key_pressed(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn key_pressed(
+        &mut self,
+        event: &KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let keystroke = &event.keystroke;
         let key = keystroke.key.as_str();
+        if self.pip.is_some() {
+            self.key_in_pip(event, window, cx);
+            return;
+        }
         if self.popup.is_some() {
             if key == "escape" {
                 self.close_popup(cx);
@@ -998,7 +1119,8 @@ impl Shell {
             return;
         }
         match key {
-            "n" | "p" | "s" if event.is_held => return,
+            "n" | "p" | "s" | "i" if event.is_held => return,
+            "i" => return self.enter_pip(window, cx),
             "n" => return self.next(window, cx),
             "p" => return self.previous(window, cx),
             "s" if self.player.read(cx).media().is_some() => return self.stop(window, cx),
@@ -1020,6 +1142,28 @@ impl Shell {
                 self.show(Screen::Player { panel: false }, window, cx);
             }
             (Screen::Library, _) => {}
+        }
+    }
+
+    /// Only for what is seen there: the video.
+    fn key_in_pip(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let keystroke = &event.keystroke;
+        if keystroke.modifiers.secondary(cx) {
+            if keystroke.key == "q" {
+                cx.quit();
+            }
+            return;
+        }
+        match keystroke.key.as_str() {
+            _ if keystroke.modifiers.modified() => {}
+            "escape" | "i" | "n" | "p" if event.is_held => {}
+            "escape" if window.is_fullscreen() => window.toggle_fullscreen(),
+            "escape" | "i" => self.leave_pip(cx),
+            "n" => self.next(window, cx),
+            "p" => self.previous(window, cx),
+            _ => self
+                .player
+                .update(cx, |player, cx| player.key_pressed(event, window, cx)),
         }
     }
 
@@ -1083,6 +1227,7 @@ impl Render for Shell {
         let player = self.player.read(cx);
         let (title, folder) = (player.title(), player.folder());
         let is_active = player.is_active();
+        let has_video = player.aspect().is_some();
         let shows_bottom_bar = player.shows_bottom_bar(window);
         let hides_ui = player.hides_ui();
         let shows_panel = player.status(cx).panel_open.is_some();
@@ -1204,7 +1349,13 @@ impl Render for Shell {
             .on_drop(cx.listener(Self::dropped))
             // The library needs it to leave full screen.
             .when((!fullscreen || !in_player) && !hides_ui, |root| {
-                root.child(title_bar::title_bar(title, panel_button, window, cx))
+                root.child(title_bar::title_bar(
+                    title,
+                    panel_button,
+                    has_video,
+                    window,
+                    cx,
+                ))
             })
             .child(content.relative().flex_1().min_h(px(0.0)).w_full())
             .when(in_player && bar_shown > 0.0, |root| {

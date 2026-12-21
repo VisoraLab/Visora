@@ -9,10 +9,11 @@ use gpui::{
     prelude::FluentBuilder as _, px, relative, rgb,
 };
 
-use crate::controls::{BUTTON, bar, button, glyph};
+use crate::controls::{self, BUTTON, bar, button, glyph};
 use crate::icons::icon;
-use crate::shell::Shell;
+use crate::shell::{Command, Shell};
 use crate::theme;
+use crate::tooltip::tooltip;
 
 /// Thickness of the invisible borders that resize the window.
 const EDGE: Pixels = px(6.0);
@@ -46,7 +47,8 @@ fn panel_buttons(
     };
     let sidebar = button("panel", icon, cx, |shell, window, cx| {
         shell.toggle_panel(window, cx);
-    });
+    })
+    .tooltip(tooltip("Library"));
     let divider = div()
         .flex_none()
         .w(px(1.0))
@@ -89,7 +91,7 @@ fn menu_button(cx: &mut Context<Shell>) -> Div {
                 shell.update(cx, |shell, _| shell.set_menu_corner(below));
             }
         })
-        .child(button("menu", icon!("more"), cx, Shell::show_menu))
+        .child(button("menu", icon!("more"), cx, Shell::show_menu).tooltip(tooltip("Menu")))
 }
 
 /// Whether we draw the borders and the buttons of the window ourselves.
@@ -101,6 +103,7 @@ pub fn owns_frame(window: &Window) -> bool {
 pub fn title_bar(
     title: SharedString,
     panel: PanelButton,
+    has_video: bool,
     window: &Window,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
@@ -144,26 +147,44 @@ pub fn title_bar(
         .child(
             side().justify_end().child(
                 buttons()
+                    .when(has_video, |buttons| {
+                        buttons.child(
+                            button("pip", icon!("pip"), cx, |shell, window, cx| {
+                                shell.run(Command::PictureInPicture, window, cx);
+                            })
+                            .tooltip(tooltip("Picture in Picture (I)")),
+                        )
+                    })
                     .when(owns_frame && supported.minimize, |buttons| {
-                        buttons.child(button("minimize", icon!("minimize"), cx, |_, window, _| {
-                            window.minimize_window();
-                        }))
+                        buttons.child(
+                            button("minimize", icon!("minimize"), cx, |_, window, _| {
+                                window.minimize_window();
+                            })
+                            .tooltip(tooltip("Minimize")),
+                        )
                     })
                     .when(owns_frame && supported.maximize, |buttons| {
-                        buttons.child(button("maximize", icon!("maximize"), cx, |_, window, _| {
-                            window.zoom_window();
-                        }))
+                        buttons.child(
+                            button("maximize", icon!("maximize"), cx, |_, window, _| {
+                                window.zoom_window();
+                            })
+                            .tooltip(tooltip("Maximize")),
+                        )
                     })
-                    .child(button(
-                        "fullscreen",
-                        icon!("fullscreen"),
-                        cx,
-                        |_, window, _| window.toggle_fullscreen(),
-                    ))
+                    .child({
+                        let (icon, name) = controls::fullscreen_icon(window);
+                        button("fullscreen", icon, cx, |_, window, _| {
+                            window.toggle_fullscreen()
+                        })
+                        .tooltip(tooltip(name))
+                    })
                     .when(owns_frame, |buttons| {
-                        buttons.child(button("close", icon!("close"), cx, |_, window, _| {
-                            window.remove_window();
-                        }))
+                        buttons.child(
+                            button("close", icon!("close"), cx, |_, window, _| {
+                                window.remove_window();
+                            })
+                            .tooltip(tooltip("Close")),
+                        )
                     }),
             ),
         )

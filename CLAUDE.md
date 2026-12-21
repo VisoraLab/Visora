@@ -59,6 +59,7 @@ engine → ffmpeg, cpal
 - `motion.rs` : les animations, toutes coupées par un seul réglage. `appear` et `rise` pour ce qui apparaît, `Presence` pour ce qui doit rester dessiné pendant qu'il disparaît, `Glide` pour la vidéo qui passe d'une place à une autre.
 - `equalizer.rs` : les préréglages de l'égaliseur.
 - `window_bounds.rs` : où ouvrir la fenêtre, là où elle a été fermée.
+- `pip.rs` : la vidéo seule dans une petite fenêtre au-dessus des autres. La fenêtre principale est fermée pendant ce temps, puis rouverte : le `Shell` et ses vues sont gardés, et `attach` les rebranche sur la fenêtre qui existe (événements, minuteurs, images du GPU préparées pour elle).
 - `visualizer.rs`, `statistics.rs` : ce qui se dessine sur la vidéo à la demande. Le son vient de `Player::sound`, aligné sur ce qui est entendu.
 - `store.rs` : des données et leur fichier JSON (`Store`, sur `zconf`). `update` est le seul moyen de les modifier, et écrit toujours le fichier, depuis un thread : l'interface n'attend jamais le disque. Les vues les partagent par `Entity` et les modifient avec `store::update`, qui prévient celles qui observent.
 - `instance.rs` : une seule application à la fois, car chacune réécrit ses fichiers en entier. La première tient un verrou dans le dossier d'état ; les suivantes lui envoient leur fichier par un socket et se ferment. Si elle ne répond pas, la nouvelle s'ouvre sans rien enregistrer (`Access::ReadOnly`).

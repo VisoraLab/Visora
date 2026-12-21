@@ -14,6 +14,7 @@ use gpui::{
 use crate::icons::icon;
 use crate::panel::{SettingsTab, Tab, TracksTab};
 use crate::subtitle_options::SubtitleSlider;
+use crate::tooltip::tooltip;
 use crate::video_options::ColorField;
 use crate::view::{PlayerEvent, PlayerView};
 use crate::{layout, motion, theme};
@@ -191,15 +192,135 @@ pub fn tab<V: 'static>(
         .child(name)
 }
 
+/// Over the video, in the window of the picture in picture: the way back in
+/// the top right corner, playback in the middle, and a bar at the bottom.
+pub fn pip_controls(
+    status: &Status,
+    cues: Vec<Range<f32>>,
+    window: &Window,
+    cx: &mut Context<PlayerView>,
+) -> AnyElement {
+    let view = cx.entity();
+    let (speaker, filled) = speaker(status);
+    let leave = div()
+        .absolute()
+        .top_2()
+        .right_2()
+        .rounded(px(6.0))
+        .bg(rgba(theme::PANEL))
+        .occlude()
+        .child(
+            button("leave-pip", icon!("pip"), cx, |_, _, cx| {
+                cx.emit(PlayerEvent::LeavePip);
+            })
+            .tooltip(tooltip("Back to the Window (Esc)")),
+        );
+    let (play, play_name) = play_icon(status.playing);
+    let middle = div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            icon_box(play, theme::INK)
+                .id("play")
+                .size(px(48.0))
+                .rounded_full()
+                .bg(rgba(theme::PANEL))
+                .cursor_pointer()
+                .occlude()
+                .hover(|style| style.bg(rgb(theme::SURFACE_300)))
+                .tooltip(tooltip(play_name))
+                .on_click(cx.listener(|view, _, window, cx| view.toggle_play(window, cx))),
+        );
+    let (screen, screen_name) = fullscreen_icon(window);
+    let bar = bar("pip-controls")
+        .absolute()
+        .bottom_0()
+        .left_0()
+        .h(BAR_OVER_VIDEO)
+        .gap_2()
+        .bg(rgba(theme::PANEL))
+        .child(
+            div()
+                .flex_none()
+                .child(status.position.map_or("--:--".into(), layout::time)),
+        )
+        .child(
+            slider(
+                Slider::Timeline,
+                timeline(status.done(), cues),
+                view.clone(),
+            )
+            .flex_1()
+            .min_w_0(),
+        )
+        .child(
+            button("mute", speaker, cx, PlayerView::toggle_mute)
+                .tooltip(tooltip(mute_name(status))),
+        )
+        .child(
+            slider(Slider::Volume, volume_wedge(filled), view)
+                .flex_none()
+                .w(px(40.0)),
+        )
+        .child(
+            button("fullscreen", screen, cx, |_, window, _| {
+                window.toggle_fullscreen()
+            })
+            .tooltip(tooltip(screen_name)),
+        );
+    // Not a place to click: the window moves from the video below.
+    div()
+        .absolute()
+        .inset_0()
+        .child(middle)
+        .child(leave)
+        .child(bar)
+        .into_any_element()
+}
+
+fn play_icon(playing: bool) -> (&'static [u8], &'static str) {
+    match playing {
+        true => (icon!("pause"), "Pause (Space)"),
+        false => (icon!("play"), "Play (Space)"),
+    }
+}
+
+fn mute_name(status: &Status) -> &'static str {
+    match status.muted {
+        true => "Unmute (M)",
+        false => "Mute (M)",
+    }
+}
+
+/// To enter full screen, or leave it.
+pub fn fullscreen_icon(window: &Window) -> (&'static [u8], &'static str) {
+    match window.is_fullscreen() {
+        true => (icon!("fullscreen-active"), "Exit Fullscreen (F)"),
+        false => (icon!("fullscreen"), "Fullscreen (F)"),
+    }
+}
+
+/// The icon of the volume, and how much of the slider is filled.
+fn speaker(status: &Status) -> (&'static [u8], f32) {
+    let volume = if status.muted { 0.0 } else { status.volume };
+    let icon = match volume {
+        v if v <= 0.0 => icon!("volume-none"),
+        v if v < 0.34 => icon!("volume-low"),
+        v if v < 0.67 => icon!("volume-medium"),
+        _ => icon!("volume-high"),
+    };
+    (icon, volume / status.max_volume)
+}
+
 /// The main button, in the colour of the brand.
 fn play_button(playing: bool, cx: &mut Context<PlayerView>) -> Stateful<Div> {
-    let icon = if playing {
-        icon!("pause")
-    } else {
-        icon!("play")
-    };
+    let (icon, name) = play_icon(playing);
     icon_box(icon, theme::ON_BRAND)
         .id("play")
+        .tooltip(tooltip(name))
         .w(px(40.0))
         .cursor_pointer()
         .bg(rgb(theme::BRAND))
@@ -211,12 +332,15 @@ fn play_button(playing: bool, cx: &mut Context<PlayerView>) -> Stateful<Div> {
 fn step_button(
     id: &'static str,
     icon: &'static [u8],
+    name: &'static str,
     step: PlayerEvent,
     enabled: bool,
     cx: &mut Context<PlayerView>,
 ) -> AnyElement {
     if enabled {
-        button(id, icon, cx, move |_, _, cx| cx.emit(step.clone())).into_any_element()
+        button(id, icon, cx, move |_, _, cx| cx.emit(step.clone()))
+            .tooltip(tooltip(name))
+            .into_any_element()
     } else {
         unavailable(icon).into_any_element()
     }
@@ -539,14 +663,7 @@ pub fn bottom_bar(
             .justify_center()
             .child(seconds.map_or("--:--:--".into(), layout::time))
     };
-    let volume = if status.muted { 0.0 } else { status.volume };
-    let filled = volume / status.max_volume;
-    let speaker = match volume {
-        v if v <= 0.0 => icon!("volume-none"),
-        v if v < 0.34 => icon!("volume-low"),
-        v if v < 0.67 => icon!("volume-medium"),
-        _ => icon!("volume-high"),
-    };
+    let (speaker, filled) = speaker(status);
     bar("controls")
         .gap_3()
         .map(|bar| {
@@ -564,6 +681,7 @@ pub fn bottom_bar(
         .child(step_button(
             "previous",
             icon!("previous"),
+            "Previous (P)",
             PlayerEvent::Previous,
             around.has_previous,
             cx,
@@ -572,6 +690,7 @@ pub fn bottom_bar(
         .child(step_button(
             "next",
             icon!("next"),
+            "Next (N)",
             PlayerEvent::Next,
             around.has_next,
             cx,
@@ -587,7 +706,10 @@ pub fn bottom_bar(
             .min_w_0(),
         )
         .child(clock(status.duration))
-        .child(button("mute", speaker, cx, PlayerView::toggle_mute))
+        .child(
+            button("mute", speaker, cx, PlayerView::toggle_mute)
+                .tooltip(tooltip(mute_name(status))),
+        )
         .child(
             slider(Slider::Volume, volume_wedge(filled), view)
                 .flex_none()
@@ -598,48 +720,56 @@ pub fn bottom_bar(
                 (
                     "audio-tracks",
                     icon!("audio"),
+                    "Audio Tracks",
                     Tab::Tracks(TracksTab::Audio),
                     status.panel_open == Some(Tab::Tracks(TracksTab::Audio)),
                 ),
                 (
                     "subtitle-tracks",
                     icon!("subtitles"),
+                    "Subtitles",
                     Tab::Tracks(TracksTab::Subtitles),
                     status.panel_open == Some(Tab::Tracks(TracksTab::Subtitles)),
                 ),
                 (
                     "settings",
                     icon!("playback-settings"),
+                    "Quick Settings",
                     Tab::Settings(status.settings_tab),
                     matches!(status.panel_open, Some(Tab::Settings(_))),
                 ),
             ]
-            .map(|(id, icon, tab, is_open)| {
+            .map(|(id, icon, name, tab, is_open)| {
                 let color = if is_open { theme::BRAND } else { theme::INK };
                 colored_button(id, icon, color, cx, move |view, window, cx| {
                     let tab = (!is_open).then_some(tab);
                     view.show_panel(tab, window, cx);
                 })
+                .tooltip(tooltip(name))
             }),
         )
-        .child(colored_button(
-            "lists",
-            icon!("lists"),
-            if around.lists_open {
-                theme::BRAND
-            } else {
-                theme::INK
-            },
-            cx,
-            |_, _, cx| cx.emit(PlayerEvent::ToggleLists),
-        ))
-        .when(window.is_fullscreen(), |bar| {
-            bar.child(button(
-                "windowed",
-                icon!("fullscreen-active"),
+        .child(
+            colored_button(
+                "lists",
+                icon!("lists"),
+                if around.lists_open {
+                    theme::BRAND
+                } else {
+                    theme::INK
+                },
                 cx,
-                |_, window, _| window.toggle_fullscreen(),
-            ))
+                |_, _, cx| cx.emit(PlayerEvent::ToggleLists),
+            )
+            .tooltip(tooltip("Queue and Bookmarks")),
+        )
+        .when(window.is_fullscreen(), |bar| {
+            let (icon, name) = fullscreen_icon(window);
+            bar.child(
+                button("windowed", icon, cx, |_, window, _| {
+                    window.toggle_fullscreen()
+                })
+                .tooltip(tooltip(name)),
+            )
         })
         .into_any_element()
 }

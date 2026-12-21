@@ -229,6 +229,11 @@ impl Preferences {
         }
     }
 
+    /// Goes on in `window`, where it is now shown.
+    pub fn attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self._events[1] = cx.subscribe_in(&self.field, window, Self::value_typed);
+    }
+
     pub fn show(&mut self, page: Page, cx: &mut Context<Self>) {
         if page != self.page || self.is_searching(cx) {
             self.page = page;

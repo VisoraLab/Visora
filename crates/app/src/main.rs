@@ -24,6 +24,7 @@ mod motion;
 mod options;
 mod panel;
 mod paths;
+mod pip;
 mod playback;
 mod preferences;
 mod settings;
@@ -38,6 +39,7 @@ mod surface;
 mod text_field;
 mod theme;
 mod title_bar;
+mod tooltip;
 mod tracks;
 mod video_options;
 mod view;
@@ -52,7 +54,7 @@ use clap::Parser;
 use gpui::TaskExt as _;
 #[cfg(target_os = "linux")]
 use gpui::WindowDecorations;
-use gpui::{App, AppContext as _, BgraImage, TitlebarOptions, WindowOptions};
+use gpui::{App, AppContext as _, BgraImage, TitlebarOptions, WindowBounds, WindowOptions};
 use instance::{Request, Role};
 use shell::{Shell, Target};
 use store::Access;
@@ -89,6 +91,24 @@ fn window_icon(cx: &App) -> Option<Arc<BgraImage>> {
         .map(Arc::new)
 }
 
+/// Those of the main window.
+fn window_options(bounds: WindowBounds, cx: &App) -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(bounds),
+        window_min_size: Some(window_bounds::SMALLEST),
+        titlebar: Some(TitlebarOptions {
+            title: Some(NAME.into()),
+            ..Default::default()
+        }),
+        app_id: Some(APP_ID.into()),
+        icon: window_icon(cx),
+        // Our title bar also holds buttons: ask not to have a second one.
+        #[cfg(target_os = "linux")]
+        window_decorations: Some(WindowDecorations::Client),
+        ..Default::default()
+    }
+}
+
 fn main() {
     let cli = Cli::parse();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
@@ -118,20 +138,7 @@ fn main() {
         .detach();
 
         let saved = (state.data().window).filter(|_| settings.data().window.remember_bounds);
-        let options = WindowOptions {
-            window_bounds: Some(window_bounds::initial(saved, cx)),
-            window_min_size: Some(window_bounds::SMALLEST),
-            titlebar: Some(TitlebarOptions {
-                title: Some(NAME.into()),
-                ..Default::default()
-            }),
-            app_id: Some(APP_ID.into()),
-            icon: window_icon(cx),
-            // Our title bar also holds buttons: ask not to have a second one.
-            #[cfg(target_os = "linux")]
-            window_decorations: Some(WindowDecorations::Client),
-            ..Default::default()
-        };
+        let options = window_options(window_bounds::initial(saved, cx), cx);
         cx.open_window(options, move |window, cx| {
             cx.new(|cx| Shell::new(target, requests, state, settings, window, cx))
         })

@@ -35,17 +35,30 @@ impl SavedBounds {
 /// In the middle of the screen if nothing is saved, or if the screen where the
 /// window was is not there anymore.
 pub fn initial(saved: Option<SavedBounds>, cx: &App) -> WindowBounds {
+    let centered = |size, cx: &App| Bounds::centered(None, size, cx);
+    restore(saved, SMALLEST, centered(USUAL, cx), centered, cx)
+}
+
+/// Where `saved` says, at least `smallest`. Else at `first`, or placed by
+/// `elsewhere` if the screen where the window was is not there anymore.
+pub fn restore(
+    saved: Option<SavedBounds>,
+    smallest: Size<Pixels>,
+    first: Bounds<Pixels>,
+    elsewhere: impl FnOnce(Size<Pixels>, &App) -> Bounds<Pixels>,
+    cx: &App,
+) -> WindowBounds {
     let Some(saved) = saved else {
-        return WindowBounds::Windowed(Bounds::centered(None, USUAL, cx));
+        return WindowBounds::Windowed(first);
     };
     let bounds = Bounds::new(
         point(px(saved.x), px(saved.y)),
-        size(px(saved.width), px(saved.height)).max(&SMALLEST),
+        size(px(saved.width), px(saved.height)).max(&smallest),
     );
     let is_visible = (cx.displays().iter()).any(|display| display.bounds().intersects(&bounds));
     let bounds = match is_visible {
         true => bounds,
-        false => Bounds::centered(None, bounds.size, cx),
+        false => elsewhere(bounds.size, cx),
     };
     match saved.maximized {
         true => WindowBounds::Maximized(bounds),

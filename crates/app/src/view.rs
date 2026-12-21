@@ -82,6 +82,8 @@ pub enum Placement {
     Main,
     /// A small card, above the library.
     Mini,
+    /// Alone in a small window, above the other windows.
+    Pip,
 }
 
 #[derive(Debug, Clone)]
@@ -97,6 +99,8 @@ pub enum PlayerEvent {
     },
     /// The user wants to leave [`Placement::Mini`].
     Expand,
+    /// The user wants to leave [`Placement::Pip`].
+    LeavePip,
     /// The media was played to its end.
     Ended,
     /// The user wants to play, but there is no media.
@@ -348,15 +352,55 @@ impl PlayerView {
     }
 
     pub fn set_placement(&mut self, placement: Placement, cx: &mut Context<Self>) {
-        if placement != self.placement && self.picture.is_some() {
+        // From one window to another, the picture would come from elsewhere.
+        let same_window = ![placement, self.placement].contains(&Placement::Pip);
+        if placement != self.placement && self.picture.is_some() && same_window {
             self.glide = self.drawn.get().map(Glide::new);
         }
         self.placement = placement;
-        if placement == Placement::Mini {
-            self.panel_open = None;
-            self.hides_ui = false;
+        match placement {
+            Placement::Main => {}
+            Placement::Mini | Placement::Pip => {
+                self.panel_open = None;
+                self.hides_ui = false;
+            }
         }
         cx.notify();
+    }
+
+    /// The width of the video divided by its height. `None` without a picture.
+    pub fn aspect(&self) -> Option<f32> {
+        let size = self.picture.as_ref()?.size;
+        (size.height > 0.0).then(|| size.width / size.height)
+    }
+
+    /// Goes on in `window`, where it is now shown: what waited in another one
+    /// would never happen.
+    pub fn attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self._events = [
+            cx.subscribe_in(&self.field, window, Self::value_typed),
+            cx.observe_in(&self.settings, window, |view, _, window, cx| {
+                view.settings_changed(window, cx);
+            }),
+        ];
+        if let Some(sleep) = &mut self.sleep
+            && let Some(duration) = sleep.timer.duration()
+        {
+            let left = duration.saturating_sub(sleep.started.elapsed());
+            sleep._task = Some(Self::sleep_after(left, window, cx));
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(Picture {
+            source: Source::Surface(frame),
+            ..
+        }) = &self.picture
+            && !window.prepare_surface(frame)
+            && let Some(player) = &mut self.player
+        {
+            player.refresh(); // a picture that this window can draw
+        }
+        self.show_bars(window, cx);
+        self.tick(window, cx);
     }
 
     /// Shows an error, until the next click or key.
@@ -1174,14 +1218,16 @@ impl PlayerView {
         self.sleep = timer.map(|timer| Sleep {
             timer,
             started: Instant::now(),
-            _task: timer.duration().map(|duration| {
-                cx.spawn_in(window, async move |view, cx| {
-                    cx.background_executor().timer(duration).await;
-                    let _ = view.update_in(cx, |view, window, cx| view.sleep(window, cx));
-                })
-            }),
+            _task: (timer.duration()).map(|duration| Self::sleep_after(duration, window, cx)),
         });
         cx.notify();
+    }
+
+    fn sleep_after(duration: Duration, window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn_in(window, async move |view, cx| {
+            cx.background_executor().timer(duration).await;
+            let _ = view.update_in(cx, |view, window, cx| view.sleep(window, cx));
+        })
     }
 
     fn sleep(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1228,7 +1274,8 @@ impl PlayerView {
         // GPUI believes the mouse is in the top left corner until it enters.
         let elsewhere = !self.over_video && window.is_window_hovered();
         let busy = elsewhere || self.panel_open.is_some() || self.dragged.is_some();
-        if self.placement == Placement::Main && has_picture && self.is_playing() && !busy {
+        let is_big = matches!(self.placement, Placement::Main | Placement::Pip);
+        if is_big && has_picture && self.is_playing() && !busy {
             self.bars_visible = false;
             cx.hide_cursor_until_mouse_moves();
             cx.notify();
@@ -1616,6 +1663,42 @@ impl PlayerView {
             .into_any_element()
     }
 
+    /// The video over the whole window, which it moves. Its controls are over
+    /// it while the mouse moves there.
+    fn render_pip(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let shows_controls = self.bars_visible && window.is_window_hovered();
+        let status = self.status(cx);
+        let marks = self.cue_marks(cx);
+        let controls = shows_controls.then(|| controls::pip_controls(&status, marks, window, cx));
+        let cues = self.player.as_ref().map_or(&[][..], Player::subtitles);
+        let looks = &self.settings.read(cx).data().subtitles;
+        let height = window.viewport_size().height;
+        let subtitles =
+            (!cues.is_empty()).then(|| subtitles::overlay(cues, looks, height, Pixels::ZERO));
+        div()
+            .id("video")
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .bg(rgb(theme::SURFACE_100))
+            .on_hover(cx.listener(|view, over: &bool, _, _| view.over_video = *over))
+            .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+            // Where the system offers to keep it above the others, on Wayland.
+            .on_mouse_down(MouseButton::Right, |event, window, _| {
+                window.show_window_menu(event.position);
+            })
+            .on_scroll(cx.listener(Self::scrolled))
+            .child(video(
+                self.picture.clone(),
+                self.chosen.framing,
+                None,
+                self.drawn.clone(),
+            ))
+            .children(subtitles)
+            .children(controls)
+            .into_any_element()
+    }
+
     /// The video, how far it is, and its name. A click goes back to it.
     fn render_mini(&self, cx: &mut Context<Self>) -> AnyElement {
         let (name, color) = match &self.message {
@@ -1721,6 +1804,7 @@ impl Render for PlayerView {
         match self.placement {
             Placement::Main => self.render_main(window, cx),
             Placement::Mini => self.render_mini(cx),
+            Placement::Pip => self.render_pip(window, cx),
         }
     }
 }
