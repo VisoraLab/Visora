@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use engine::subtitles::{self as engine_subtitles, SubtitleFile, TrackId};
-use engine::{AudioTrackId, Chapter, Options, Player, State, VideoFrame};
+use engine::{Chapter, Options, Player, State, VideoFrame};
 use gpui::{
     AnyElement, AppContext as _, Context, Corners, EventEmitter, ImageFrame,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
@@ -19,7 +19,7 @@ use crate::awake::Awake;
 use crate::controls::{self, Slider, Status, glyph};
 use crate::dialog::{self, Wanted};
 use crate::icons::icon;
-use crate::tracks::{self, Tab, Tracks};
+use crate::tracks::{self, Selection, Tab, Tracks};
 use crate::{layout, subtitles, theme};
 
 /// The cursor, and in full screen the bar, disappear after that long without a move.
@@ -80,6 +80,8 @@ pub enum PlayerEvent {
     Next,
     /// The user wants to see the lists beside the video, or not anymore.
     ToggleLists,
+    /// The user wants the menu of the player, where the mouse is.
+    Menu,
 }
 
 /// How far a media was played, in seconds.
@@ -134,6 +136,8 @@ pub struct PlayerView {
     reported: f64,
 
     bars_visible: bool,
+    /// The user only wants the video, without anything around it.
+    hides_ui: bool,
     /// The mouse is over the video, and not over something that covers it.
     over_video: bool,
     hide: Option<Task<()>>,
@@ -164,6 +168,7 @@ impl PlayerView {
             shown_quarter: 0,
             reported: 0.0,
             bars_visible: true,
+            hides_ui: false,
             over_video: false,
             hide: None,
             mouse: Point::default(),
@@ -236,13 +241,24 @@ impl PlayerView {
 
     /// Whether to show the bottom bar, which hides in full screen.
     pub fn shows_bottom_bar(&self, window: &Window) -> bool {
-        !window.is_fullscreen() || self.bars_visible || self.picture.is_none()
+        !self.hides_ui && (!window.is_fullscreen() || self.bars_visible || self.picture.is_none())
+    }
+
+    /// Whether only the video is to be shown. Never in [`Placement::Mini`].
+    pub fn hides_ui(&self) -> bool {
+        self.hides_ui
+    }
+
+    pub fn toggle_ui(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.hides_ui = !self.hides_ui;
+        self.show_tracks(None, window, cx);
     }
 
     pub fn set_placement(&mut self, placement: Placement, cx: &mut Context<Self>) {
         self.placement = placement;
         if placement == Placement::Mini {
             self.tracks_open = None;
+            self.hides_ui = false;
         }
         cx.notify();
     }
@@ -254,7 +270,7 @@ impl PlayerView {
     }
 
     /// Stops playback and forgets the media.
-    fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.report(cx);
         self.show_picture(None, window, cx);
         *self = Self {
@@ -386,22 +402,27 @@ impl PlayerView {
             }));
     }
 
-    pub fn select_subtitles(
+    /// The tracks of the media, for one of the tabs.
+    pub fn tracks(&self, tab: Tab) -> Tracks {
+        Tracks::new(tab, self.player.as_ref())
+    }
+
+    pub fn select(&mut self, selection: Selection, window: &mut Window, cx: &mut Context<Self>) {
+        match selection {
+            Selection::Audio(track) => {
+                self.command(window, cx, |player| player.select_audio(track));
+            }
+            Selection::Subtitles(track) => self.select_subtitles(track, window, cx),
+        }
+    }
+
+    fn select_subtitles(
         &mut self,
         track: Option<TrackId>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.command(window, cx, |player| player.select_subtitles(track));
-    }
-
-    pub fn select_audio(
-        &mut self,
-        track: Option<AudioTrackId>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.command(window, cx, |player| player.select_audio(track));
     }
 
     /// Shows `tab` in the panel of tracks, or closes it if it already does.
@@ -588,7 +609,8 @@ impl PlayerView {
         self.command(window, cx, |player| player.seek(position));
     }
 
-    fn seek_by(&mut self, delta: f64, window: &mut Window, cx: &mut Context<Self>) {
+    /// Goes forward by `delta` seconds, or back.
+    pub fn seek_by(&mut self, delta: f64, window: &mut Window, cx: &mut Context<Self>) {
         self.command(window, cx, |player| {
             player.seek(player.position(Instant::now()) + delta);
         });
@@ -778,6 +800,7 @@ impl PlayerView {
                 self.show_tracks(None, window, cx);
             }
             "escape" if window.is_fullscreen() && !had_message => window.toggle_fullscreen(),
+            "escape" if self.hides_ui && !had_message => self.toggle_ui(window, cx),
             _ => {}
         }
     }
@@ -843,7 +866,7 @@ impl PlayerView {
             _ => None,
         };
         let cues = self.player.as_ref().map_or(&[][..], Player::subtitles);
-        let tracks = (self.tracks_open).map(|tab| Tracks::new(tab, self.player.as_ref()));
+        let tracks = self.tracks_open.map(|tab| self.tracks(tab));
         let fullscreen = window.is_fullscreen();
 
         div()
@@ -852,6 +875,10 @@ impl PlayerView {
             .size_full()
             .on_hover(cx.listener(|view, over: &bool, _, _| view.over_video = *over))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::clicked))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|_, _, _, cx| cx.emit(PlayerEvent::Menu)),
+            )
             .on_scroll(cx.listener(Self::scrolled))
             .child(
                 div()

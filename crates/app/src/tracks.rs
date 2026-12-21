@@ -10,6 +10,8 @@ use gpui::{
 
 use crate::controls::{self, button, glyph, unavailable};
 use crate::icons::icon;
+use crate::menu::Item;
+use crate::shell::Command;
 use crate::theme;
 use crate::view::PlayerView;
 
@@ -75,6 +77,39 @@ impl Tracks {
         }
     }
 
+    /// The same choices, for a menu.
+    pub fn items(&self) -> Vec<Item> {
+        let choose = |name: SharedString, selection| Item::new(name, Command::Select(selection));
+        match self {
+            Self::Audio {
+                list,
+                selected,
+                can_play,
+                can_disable,
+            } => {
+                let none = choose("None".into(), Selection::Audio(None))
+                    .checked(selected.is_none())
+                    .enabled(*can_disable);
+                let tracks = list.iter().map(|track| {
+                    choose(audio_name(track), Selection::Audio(Some(track.id)))
+                        .checked(*selected == Some(track.id))
+                        .enabled(*can_play && track.supported)
+                });
+                std::iter::once(none).chain(tracks).collect()
+            }
+            Self::Subtitles { list, selected, .. } => {
+                let none =
+                    choose("None".into(), Selection::Subtitles(None)).checked(selected.is_none());
+                let tracks = list.iter().map(|track| {
+                    choose(subtitle_name(track), Selection::Subtitles(Some(track.id)))
+                        .checked(*selected == Some(track.id))
+                        .enabled(track.supported)
+                });
+                std::iter::once(none).chain(tracks).collect()
+            }
+        }
+    }
+
     fn tab(&self) -> Tab {
         match self {
             Self::Audio { .. } => Tab::Audio,
@@ -83,9 +118,9 @@ impl Tracks {
     }
 }
 
-/// What a click on a line of the panel plays or shows.
+/// What the user chooses to play or to show.
 #[derive(Debug, Clone, Copy)]
-enum Selection {
+pub enum Selection {
     Audio(Option<AudioTrackId>),
     Subtitles(Option<TrackId>),
 }
@@ -187,7 +222,7 @@ fn audio(
     let rows = list.iter().map(|track| {
         choice(
             ("audio-track", track.id.index()),
-            track_name(&track.label, track.id.index(), track.supported),
+            audio_name(track),
             selected == Some(track.id),
             (can_play && track.supported).then_some(Selection::Audio(Some(track.id))),
             cx,
@@ -219,14 +254,13 @@ fn subtitles(
     );
     let (mut embedded, mut files) = (Vec::new(), Vec::new());
     for track in list {
-        let index = track.id.index();
-        let (name, rows) = match &track.origin {
-            Origin::Embedded(label) => (track_name(label, index, track.supported), &mut embedded),
-            Origin::File(name) => (name.clone().into(), &mut files),
+        let rows = match &track.origin {
+            Origin::Embedded(_) => &mut embedded,
+            Origin::File(_) => &mut files,
         };
         let row = choice(
-            ("track", index),
-            name,
+            ("track", track.id.index()),
+            subtitle_name(track),
             selected == Some(track.id),
             (track.supported).then_some(Selection::Subtitles(Some(track.id))),
             cx,
@@ -287,12 +321,22 @@ fn choice(
             Some(selection) => row
                 .cursor_pointer()
                 .hover(|style| style.bg(rgb(theme::SURFACE_300)))
-                .on_click(cx.listener(move |view, _, window, cx| match selection {
-                    Selection::Audio(track) => view.select_audio(track, window, cx),
-                    Selection::Subtitles(track) => view.select_subtitles(track, window, cx),
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    view.select(selection, window, cx);
                 })),
             None => row.text_color(rgb(theme::MUTED)).opacity(0.5),
         })
+}
+
+fn audio_name(track: &AudioTrack) -> SharedString {
+    track_name(&track.label, track.id.index(), track.supported)
+}
+
+fn subtitle_name(track: &Track) -> SharedString {
+    match &track.origin {
+        Origin::Embedded(label) => track_name(label, track.id.index(), track.supported),
+        Origin::File(name) => name.clone().into(),
+    }
 }
 
 fn track_name(label: &Label, index: usize, supported: bool) -> SharedString {

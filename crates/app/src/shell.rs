@@ -11,14 +11,16 @@ use gpui::{
 
 use crate::controls::Around;
 use crate::dialog::{self, Wanted};
+use crate::icons::icon;
 use crate::instance::{Received, Requests};
 use crate::library::{self, Display, Library, LibraryEvent, Place};
 use crate::lists::{self, Lists, ListsEvent, Opened};
-use crate::menu::{self, Item, Menu};
+use crate::menu::{self, Item, Menu, Shortcut};
 use crate::settings::{Repeat, Settings, SortBy};
 use crate::state::State;
 use crate::store::{self, Store};
 use crate::title_bar::{self, PanelButton};
+use crate::tracks::{Selection, Tab};
 use crate::view::{Placement, PlayerEvent, PlayerView};
 use crate::{controls, theme};
 
@@ -69,6 +71,25 @@ pub enum Command {
     PlayNext(PathBuf),
     /// Plays it after the whole queue.
     Enqueue(PathBuf),
+    TogglePlay,
+    /// Closes the media.
+    Stop,
+    Previous,
+    Next,
+    Restart,
+    /// Goes forward by that many seconds, or back.
+    SeekBy(f64),
+    Repeat(Repeat),
+    ToggleShuffle,
+    ToggleMute,
+    /// Changes the audio or the subtitles.
+    Select(Selection),
+    /// Asks for the file.
+    AddSubtitles,
+    ToggleFullscreen,
+    /// Shows only the video, or everything again.
+    ToggleUi,
+    ToggleLists,
     Quit,
 }
 
@@ -286,6 +307,35 @@ impl Shell {
         self.step(paths, window, cx);
     }
 
+    /// Closes the media, or gives up on opening one.
+    fn stop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.stepping = None;
+        self.player
+            .update(cx, |player, cx| player.close(window, cx));
+    }
+
+    /// Shows only the video, or everything again.
+    fn toggle_ui(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.player
+            .update(cx, |player, cx| player.toggle_ui(window, cx));
+        cx.notify();
+    }
+
+    fn toggle_lists(&mut self, cx: &mut Context<Self>) {
+        self.lists.update(cx, Lists::toggle);
+        cx.notify();
+    }
+
+    fn around(&self, cx: &App) -> Around {
+        let repeat = self.repeat(cx);
+        let queue = &self.state.read(cx).data().queue;
+        Around {
+            has_previous: queue.before(repeat).next().is_some(),
+            has_next: queue.after(repeat).next().is_some(),
+            lists_open: self.lists.read(cx).is_visible(),
+        }
+    }
+
     fn repeat(&self, cx: &App) -> Repeat {
         self.settings.read(cx).data().repeat
     }
@@ -327,17 +377,119 @@ impl Shell {
         self.followed = media;
     }
 
+    /// The menu of the title bar.
     pub fn show_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.menu = Some(Menu {
-            position: window.mouse_position(),
-            items: vec![
-                Item::new("Open File…", Command::OpenFile),
-                Item::new("Open Folder…", Command::OpenFolder),
-                Item::new("Add Folder to Library…", Command::AddFolder),
-                Item::new("Quit", Command::Quit),
-            ],
-        });
+        let mut items = open_items();
+        items.push(quit_item());
+        self.show_items(items, window, cx);
+    }
+
+    /// The menu of the video.
+    fn show_player_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let around = self.around(cx);
+        let player = self.player.read(cx);
+        let status = player.status();
+        let has_media = player.media().is_some();
+        let hides_ui = player.hides_ui();
+        let is_shuffled = self.state.read(cx).data().queue.is_shuffled();
+        let repeat = self.repeat(cx);
+
+        let seek = |name, by, key| {
+            Item::new(name, Command::SeekBy(by))
+                .shortcut(Shortcut::Key(key))
+                .enabled(has_media)
+        };
+        let repeat = |name, mode| Item::new(name, Command::Repeat(mode)).checked(repeat == mode);
+        let playback = vec![
+            Item::new("From the Beginning", Command::Restart)
+                .shortcut(Shortcut::Key("Home"))
+                .enabled(has_media),
+            seek("Forward 10 Seconds", 10.0, "→"),
+            seek("Back 10 Seconds", -10.0, "←"),
+            seek("Forward 1 Minute", 60.0, "↑"),
+            seek("Back 1 Minute", -60.0, "↓"),
+            repeat("Repeat Off", Repeat::Off).separated(),
+            repeat("Repeat All", Repeat::All),
+            repeat("Repeat One", Repeat::One),
+        ];
+        let video = vec![
+            Item::new("Fullscreen", Command::ToggleFullscreen)
+                .shortcut(Shortcut::Key("F"))
+                .checked(window.is_fullscreen()),
+        ];
+        let mut audio = player.tracks(Tab::Audio).items();
+        audio.push(
+            Item::new("Mute", Command::ToggleMute)
+                .shortcut(Shortcut::Key("M"))
+                .checked(status.muted)
+                .separated(),
+        );
+        let mut subtitles = player.tracks(Tab::Subtitles).items();
+        subtitles.push(
+            Item::new("Add Subtitles…", Command::AddSubtitles)
+                .enabled(has_media)
+                .separated(),
+        );
+        let playlist = vec![
+            Item::new("Show Playlist", Command::ToggleLists)
+                .checked(around.lists_open && !hides_ui),
+            Item::new("Shuffle", Command::ToggleShuffle).checked(is_shuffled),
+        ];
+
+        let (play, play_icon) = if status.playing {
+            ("Pause", icon!("pause-two-tone"))
+        } else {
+            ("Play", icon!("playback-two-tone"))
+        };
+        let items = vec![
+            Item::new(play, Command::TogglePlay)
+                .icon(play_icon)
+                .shortcut(Shortcut::Key("Space")),
+            Item::new("Stop", Command::Stop)
+                .icon(icon!("stop-two-tone"))
+                .shortcut(Shortcut::Key("S"))
+                .enabled(has_media),
+            Item::new("Previous Item", Command::Previous)
+                .icon(icon!("previous-two-tone"))
+                .shortcut(Shortcut::Key("P"))
+                .enabled(around.has_previous),
+            Item::new("Next Item", Command::Next)
+                .icon(icon!("next-two-tone"))
+                .shortcut(Shortcut::Key("N"))
+                .enabled(around.has_next),
+            Item::unavailable("Record").icon(icon!("record-two-tone")),
+            Item::new(
+                if hides_ui { "Show UI" } else { "Hide UI" },
+                Command::ToggleUi,
+            )
+            .icon(icon!("ui"))
+            .shortcut(Shortcut::Secondary("\\"))
+            .separated(),
+            Item::submenu("Playback", playback)
+                .icon(icon!("playback-selected-two-tone"))
+                .separated(),
+            Item::submenu("Video", video).icon(icon!("video-two-tone")),
+            Item::submenu("Audio", audio).icon(icon!("audio-two-tone")),
+            Item::submenu("Subtitle", subtitles).icon(icon!("subtitles-two-tone")),
+            Item::unavailable("More Settings")
+                .icon(icon!("settings-two-tone"))
+                .separated(),
+            Item::submenu("Playlist", playlist).icon(icon!("playlist-two-tone")),
+            Item::submenu("Open Media", open_items()).icon(icon!("file-two-tone")),
+            quit_item().icon(icon!("quit-two-tone")).separated(),
+        ];
+        self.show_items(items, window, cx);
+    }
+
+    /// Opens a menu where the mouse is.
+    fn show_items(&mut self, items: Vec<Item>, window: &Window, cx: &mut Context<Self>) {
+        self.menu = Some(Menu::new(window.mouse_position(), items));
         cx.notify();
+    }
+
+    /// The menu that is open.
+    pub fn menu(&mut self) -> Option<&mut Menu> {
+        self.menu.as_mut()
     }
 
     pub fn close_menu(&mut self, cx: &mut Context<Self>) {
@@ -350,6 +502,9 @@ impl Shell {
             Command::OpenFile => self.ask(Wanted::File, window, cx),
             Command::OpenFolder => self.ask(Wanted::Folder, window, cx),
             Command::AddFolder => {
+                if self.player.read(cx).hides_ui() {
+                    self.toggle_ui(window, cx);
+                }
                 if self.screen == (Screen::Player { panel: false }) {
                     self.show(Screen::Player { panel: true }, window, cx); // to see it
                 }
@@ -382,6 +537,44 @@ impl Shell {
             Command::Enqueue(path) => {
                 store::update(&self.state, cx, |state| state.queue.add(path));
                 self.offer_queue(cx);
+            }
+            Command::TogglePlay => self.player.update(cx, |player, cx| {
+                player.toggle_play(window, cx);
+            }),
+            Command::Stop => self.stop(window, cx),
+            Command::Previous => self.previous(window, cx),
+            Command::Next => self.next(window, cx),
+            Command::Restart => self.player.update(cx, |player, cx| {
+                player.seek_to(0.0, window, cx);
+            }),
+            Command::SeekBy(delta) => self.player.update(cx, |player, cx| {
+                player.seek_by(delta, window, cx);
+            }),
+            Command::Repeat(repeat) => {
+                store::update(&self.settings, cx, |settings| settings.repeat = repeat);
+            }
+            Command::ToggleShuffle => {
+                store::update(&self.state, cx, |state| state.queue.toggle_shuffle());
+            }
+            Command::ToggleMute => self.player.update(cx, |player, cx| {
+                player.toggle_mute(window, cx);
+            }),
+            Command::Select(selection) => self.player.update(cx, |player, cx| {
+                player.select(selection, window, cx);
+            }),
+            Command::AddSubtitles => self.player.update(cx, |player, cx| {
+                player.ask_subtitles(window, cx);
+            }),
+            Command::ToggleFullscreen => window.toggle_fullscreen(),
+            Command::ToggleUi => self.toggle_ui(window, cx),
+            Command::ToggleLists => {
+                let hides_ui = self.player.read(cx).hides_ui();
+                if hides_ui {
+                    self.toggle_ui(window, cx); // to see them
+                }
+                if !hides_ui || !self.lists.read(cx).is_visible() {
+                    self.toggle_lists(cx);
+                }
             }
             Command::Quit => cx.quit(),
         }
@@ -424,6 +617,7 @@ impl Shell {
     ) {
         match event {
             PlayerEvent::MediaChanged => {
+                self.menu = None; // it may list the tracks of the previous one
                 let media = player.read(cx).media().map(Path::to_owned);
                 self.library
                     .update(cx, |library, cx| library.set_playing(media.clone(), cx));
@@ -448,10 +642,8 @@ impl Shell {
             }
             PlayerEvent::Previous => self.previous(window, cx),
             PlayerEvent::Next => self.next(window, cx),
-            PlayerEvent::ToggleLists => {
-                self.lists.update(cx, Lists::toggle);
-                cx.notify();
-            }
+            PlayerEvent::ToggleLists => self.toggle_lists(cx),
+            PlayerEvent::Menu => self.show_player_menu(window, cx),
         }
     }
 
@@ -497,13 +689,7 @@ impl Shell {
             }
             LibraryEvent::SearchCancelled => window.focus(&self.focus, cx),
             LibraryEvent::Expand => self.show(Screen::Library, window, cx),
-            LibraryEvent::Menu(items) => {
-                self.menu = Some(Menu {
-                    position: window.mouse_position(),
-                    items: items.clone(),
-                });
-                cx.notify();
-            }
+            LibraryEvent::Menu(items) => self.show_items(items.clone(), window, cx),
         }
     }
 
@@ -565,6 +751,9 @@ impl Shell {
             match key {
                 "o" if !event.is_held => self.ask(Wanted::File, window, cx),
                 "q" => cx.quit(),
+                "\\" if !event.is_held && self.screen != Screen::Library => {
+                    self.toggle_ui(window, cx);
+                }
                 "f" if self.screen != (Screen::Player { panel: false }) => {
                     self.library
                         .update(cx, |library, cx| library.focus_search(window, cx));
@@ -578,9 +767,10 @@ impl Shell {
             return;
         }
         match key {
-            "n" | "p" if event.is_held => return,
+            "n" | "p" | "s" if event.is_held => return,
             "n" => return self.next(window, cx),
             "p" => return self.previous(window, cx),
+            "s" if self.player.read(cx).media().is_some() => return self.stop(window, cx),
             _ => {}
         }
         match (self.screen, key) {
@@ -600,27 +790,35 @@ impl Shell {
     }
 }
 
+/// Items to open something, or to add it to the library.
+fn open_items() -> Vec<Item> {
+    vec![
+        Item::new("Open File…", Command::OpenFile).shortcut(Shortcut::Secondary("O")),
+        Item::new("Open Folder…", Command::OpenFolder),
+        Item::new("Add Folder to Library…", Command::AddFolder),
+    ]
+}
+
+fn quit_item() -> Item {
+    Item::new("Quit", Command::Quit).shortcut(Shortcut::Secondary("Q"))
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let player = self.player.read(cx);
         let (title, folder) = (player.title(), player.folder());
         let is_active = player.is_active();
         let shows_bottom_bar = player.shows_bottom_bar(window);
+        let hides_ui = player.hides_ui();
         let shows_tracks = player.status().tracks_open.is_some();
         let fullscreen = window.is_fullscreen();
         // Redrawn only when it changes, and not for each picture of the video.
         let library = (self.library.clone()).cached(StyleRefinement::default().size_full());
 
-        let repeat = self.repeat(cx);
-        let queue = &self.state.read(cx).data().queue;
-        let around = Around {
-            has_previous: queue.before(repeat).next().is_some(),
-            has_next: queue.after(repeat).next().is_some(),
-            lists_open: self.lists.read(cx).is_visible(),
-        };
+        let around = self.around(cx);
         // In full screen, both panels would be over the same part of the video.
         let has_room = !fullscreen || (shows_bottom_bar && !shows_tracks);
-        let shows_lists = around.lists_open && has_room;
+        let shows_lists = around.lists_open && has_room && !hides_ui;
         let lists = div()
             .flex_none()
             .w(lists::PANEL_WIDTH)
@@ -635,7 +833,7 @@ impl Render for Shell {
                 },
                 div()
                     .flex()
-                    .when(panel && !fullscreen, |row| {
+                    .when(panel && !fullscreen && !hides_ui, |row| {
                         row.child(
                             div()
                                 .flex_none()
@@ -688,7 +886,7 @@ impl Render for Shell {
             }))
             .on_drop(cx.listener(Self::dropped))
             // The library needs it to leave full screen.
-            .when(!fullscreen || !in_player, |root| {
+            .when((!fullscreen || !in_player) && !hides_ui, |root| {
                 root.child(title_bar::title_bar(title, panel_button, window, cx))
             })
             .child(content.relative().flex_1().min_h(px(0.0)).w_full())
@@ -698,7 +896,7 @@ impl Render for Shell {
                 }))
             })
             .when_some(self.menu.as_ref(), |root, menu| {
-                root.child(menu::overlay(menu, cx))
+                root.child(menu::overlay(menu, window, cx))
             })
             .when(
                 title_bar::owns_frame(window) && !window.is_maximized(),

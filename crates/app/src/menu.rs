@@ -1,30 +1,102 @@
 //! A menu of commands, above everything else in the window.
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use gpui::{
-    Context, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Point,
-    StatefulInteractiveElement as _, Styled as _, anchored, div, prelude::FluentBuilder as _, px,
-    rgb,
+    Anchor, AnyElement, Bounds, Context, Image, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, Pixels, Point, ScrollHandle, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Task, Window, anchored, div, img, point, prelude::FluentBuilder as _, px, rgb,
+    size,
 };
 
 use crate::controls::glyph;
-use crate::icons::icon;
+use crate::icons::{icon, two_tone};
 use crate::shell::{Command, Shell};
 use crate::theme;
 
+/// Height of an item.
+const ROW: Pixels = px(28.0);
+/// Between a menu and the edges of the window.
+const MARGIN: Pixels = px(8.0);
+/// Around the items of a menu.
+const PADDING: Pixels = px(4.0);
+/// How long the mouse stays on another item before the submenu closes: it
+/// crosses some on its way to the submenu.
+const SWITCH_AFTER: Duration = Duration::from_millis(150);
+
+/// Keys that do the same as an item.
+#[derive(Debug, Clone, Copy)]
+pub enum Shortcut {
+    Key(&'static str),
+    /// With Ctrl, or Cmd on a Mac.
+    Secondary(&'static str),
+}
+
+impl Shortcut {
+    fn label(self, is_mac: bool) -> SharedString {
+        match self {
+            Self::Key(key) => key.into(),
+            Self::Secondary(key) if is_mac => format!("⌘{key}").into(),
+            Self::Secondary(key) => format!("Ctrl + {key}").into(),
+        }
+    }
+}
+
+/// What a click on an item does.
+#[derive(Debug, Clone)]
+enum Action {
+    Run(Command),
+    Open(Vec<Item>),
+    /// Nothing, for now or because the feature does not exist yet.
+    Unavailable,
+}
+
 #[derive(Debug, Clone)]
 pub struct Item {
-    name: &'static str,
-    command: Command,
+    name: SharedString,
+    action: Action,
+    icon: Option<Arc<Image>>,
+    shortcut: Option<Shortcut>,
     checked: bool,
+    separated: bool,
 }
 
 impl Item {
-    pub fn new(name: &'static str, command: Command) -> Self {
+    pub fn new(name: impl Into<SharedString>, command: Command) -> Self {
+        Self::with_action(name, Action::Run(command))
+    }
+
+    /// Opens other items beside this one.
+    pub fn submenu(name: impl Into<SharedString>, items: Vec<Item>) -> Self {
+        Self::with_action(name, Action::Open(items))
+    }
+
+    /// Holds the place of a feature that does not exist yet.
+    pub fn unavailable(name: impl Into<SharedString>) -> Self {
+        Self::with_action(name, Action::Unavailable)
+    }
+
+    fn with_action(name: impl Into<SharedString>, action: Action) -> Self {
         Self {
-            name,
-            command,
+            name: name.into(),
+            action,
+            icon: None,
+            shortcut: None,
             checked: false,
+            separated: false,
         }
+    }
+
+    /// Shows a two-tone icon before the name.
+    pub fn icon(mut self, icon: &'static [u8]) -> Self {
+        self.icon = Some(two_tone(icon));
+        self
+    }
+
+    pub fn shortcut(mut self, shortcut: Shortcut) -> Self {
+        self.shortcut = Some(shortcut);
+        self
     }
 
     /// Marks what is chosen or active.
@@ -32,41 +104,199 @@ impl Item {
         self.checked = checked;
         self
     }
+
+    /// Greys the item out if it would do nothing.
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        if !enabled {
+            self.action = Action::Unavailable;
+        }
+        self
+    }
+
+    /// Draws a line above, to start another group.
+    pub fn separated(mut self) -> Self {
+        self.separated = true;
+        self
+    }
 }
 
 pub struct Menu {
     /// Where its corner is, in the window.
-    pub position: Point<Pixels>,
-    pub items: Vec<Item>,
+    position: Point<Pixels>,
+    items: Vec<Item>,
+    /// The item whose submenu is open.
+    open: Option<usize>,
+    /// Closes the submenu, or opens another one, unless the mouse reaches it.
+    switching: Option<Task<()>>,
+    /// Knows where the items are.
+    scroll: ScrollHandle,
 }
 
-/// Covers the window: a click outside of the menu only closes it.
-pub fn overlay(menu: &Menu, cx: &mut Context<Shell>) -> impl IntoElement {
-    let rows = menu.items.iter().enumerate().map(|(i, item)| {
-        let command = item.command.clone();
-        div()
-            .id(("menu-item", i))
-            .h(px(28.0))
-            .px_3()
-            .flex()
-            .items_center()
-            .gap_2()
-            .rounded(px(6.0))
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::SURFACE_300)))
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                shell.close_menu(cx);
-                shell.run(command.clone(), window, cx);
+impl Menu {
+    pub fn new(position: Point<Pixels>, items: Vec<Item>) -> Self {
+        Self {
+            position,
+            items,
+            open: None,
+            switching: None,
+            scroll: ScrollHandle::new(),
+        }
+    }
+
+    /// The submenu of an item, if it has one.
+    fn submenu(&self, index: usize) -> Option<&[Item]> {
+        match &self.items.get(index)?.action {
+            Action::Open(items) => Some(items),
+            Action::Run(_) | Action::Unavailable => None,
+        }
+    }
+
+    /// Opens the submenu of an item instead of the current one. Only closes
+    /// the current one if the item has none.
+    pub fn open(&mut self, index: usize, cx: &mut Context<Shell>) {
+        self.switching = None;
+        self.open = self.submenu(index).is_some().then_some(index);
+        cx.notify();
+    }
+
+    /// The mouse is over an item of the menu, not of its submenu.
+    fn item_hovered(&mut self, index: usize, cx: &mut Context<Shell>) {
+        if self.open == Some(index) {
+            self.switching = None;
+        } else if self.open.is_none() {
+            self.open(index, cx);
+        } else {
+            self.switching = Some(cx.spawn(async move |shell, cx| {
+                cx.background_executor().timer(SWITCH_AFTER).await;
+                let _ = shell.update(cx, |shell, cx| {
+                    if let Some(menu) = shell.menu() {
+                        menu.open(index, cx);
+                    }
+                });
+            }));
+        }
+    }
+
+    /// Where an item was last drawn, in the window, as wide as the menu.
+    fn item_bounds(&self, index: usize) -> Option<Bounds<Pixels>> {
+        let item = self.scroll.bounds_for_item(index)?;
+        let menu = self.scroll.bounds();
+        // Without the line above it.
+        let top = item.bottom() - ROW + self.scroll.offset().y;
+        Some(Bounds::new(
+            point(menu.left(), top),
+            size(menu.size.width, ROW),
+        ))
+    }
+}
+
+/// Whether a list is the menu itself or what an item of it opened.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Level {
+    Menu,
+    Submenu,
+}
+
+/// An item of a list, and the line above it.
+fn row(
+    level: Level,
+    index: usize,
+    item: &Item,
+    is_open: bool,
+    cx: &mut Context<Shell>,
+) -> impl IntoElement {
+    let is_mac = cx.platform_info().is_mac();
+    let row = div()
+        .id(index)
+        .h(ROW)
+        .px_2()
+        .flex()
+        .items_center()
+        .gap_2()
+        .rounded(px(6.0))
+        .when(is_open, |row| row.bg(rgb(theme::SURFACE_300)))
+        .when(level == Level::Menu, |row| {
+            row.on_hover(cx.listener(move |shell, over: &bool, _, cx| {
+                if let (true, Some(menu)) = (*over, shell.menu()) {
+                    menu.item_hovered(index, cx);
+                }
             }))
-            .child(item.name)
-            .when(item.checked, |row| {
-                row.child(div().flex_1())
-                    .child(glyph(icon!("check-active"), theme::BRAND))
-            })
-    });
-    let list = div()
+        })
+        .map(|row| match &item.action {
+            Action::Unavailable => row.opacity(0.5),
+            Action::Run(command) => {
+                let command = command.clone();
+                row.cursor_pointer()
+                    .hover(|style| style.bg(rgb(theme::SURFACE_300)))
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        shell.close_menu(cx);
+                        shell.run(command.clone(), window, cx);
+                    }))
+            }
+            Action::Open(_) => row
+                .cursor_pointer()
+                .hover(|style| style.bg(rgb(theme::SURFACE_300)))
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    if let Some(menu) = shell.menu() {
+                        menu.open(index, cx);
+                    }
+                })),
+        })
+        .when_some(item.icon.clone(), |row, icon| {
+            row.child(img(icon).flex_none().size(px(20.0)))
+        })
+        .child(
+            div()
+                .flex_auto()
+                .min_w_0()
+                .truncate()
+                .child(item.name.clone()),
+        )
+        .when_some(item.shortcut, |row, shortcut| {
+            row.child(
+                div()
+                    .flex_none()
+                    .pl_4()
+                    .text_color(rgb(theme::MUTED))
+                    .child(shortcut.label(is_mac)),
+            )
+        })
+        .when(item.checked, |row| {
+            row.child(glyph(icon!("check-active"), theme::BRAND))
+        })
+        .when(matches!(item.action, Action::Open(_)), |row| {
+            row.child(glyph(icon!("chevron-right"), theme::MUTED))
+        });
+    div()
+        .when(item.separated, |group| {
+            group.child(div().h(px(1.0)).my_1().bg(rgb(theme::BORDER)))
+        })
+        .child(row)
+}
+
+fn list(
+    level: Level,
+    items: &[Item],
+    open: Option<usize>,
+    scroll: Option<&ScrollHandle>,
+    window: &Window,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    let rows: Vec<_> = (items.iter().enumerate())
+        .map(|(i, item)| row(level, i, item, open == Some(i), cx).into_any_element())
+        .collect();
+    div()
+        .id(match level {
+            Level::Menu => "menu",
+            Level::Submenu => "submenu",
+        })
         .min_w(px(180.0))
-        .p_1()
+        .max_w(px(320.0))
+        // It scrolls in a small window.
+        .max_h(window.viewport_size().height - MARGIN * 2.0)
+        .overflow_y_scroll()
+        .when_some(scroll, |list, scroll| list.track_scroll(scroll))
+        .p(PADDING)
         .rounded(px(8.0))
         .border_1()
         .border_color(rgb(theme::BORDER))
@@ -74,7 +304,32 @@ pub fn overlay(menu: &Menu, cx: &mut Context<Shell>) -> impl IntoElement {
         .text_color(rgb(theme::INK))
         .text_sm()
         .occlude()
-        .children(rows);
+        .when(level == Level::Submenu, |list| {
+            list.on_hover(cx.listener(|shell, over: &bool, _, _| {
+                if let (true, Some(menu)) = (*over, shell.menu()) {
+                    menu.switching = None; // the mouse made it there
+                }
+            }))
+        })
+        .children(rows)
+        .into_any_element()
+}
+
+/// Covers the window: a click outside of the menu only closes it.
+pub fn overlay(menu: &Menu, window: &Window, cx: &mut Context<Shell>) -> impl IntoElement {
+    let submenu = menu.open.and_then(|index| {
+        let items = menu.submenu(index)?;
+        let beside = menu.item_bounds(index)?;
+        let list = list(Level::Submenu, items, None, None, window, cx);
+        Some(
+            anchored()
+                .attach(beside, Anchor::TopRight)
+                // The first item is at the height of the one that opens it.
+                .offset(point(Pixels::ZERO, -PADDING - px(1.0)))
+                .snap_to_window_with_margin(MARGIN)
+                .child(list),
+        )
+    });
     div()
         .absolute()
         .inset_0()
@@ -90,7 +345,15 @@ pub fn overlay(menu: &Menu, cx: &mut Context<Shell>) -> impl IntoElement {
         .child(
             anchored()
                 .position(menu.position)
-                .snap_to_window_with_margin(px(8.0))
-                .child(list),
+                .snap_to_window_with_margin(MARGIN)
+                .child(list(
+                    Level::Menu,
+                    &menu.items,
+                    menu.open,
+                    Some(&menu.scroll),
+                    window,
+                    cx,
+                )),
         )
+        .children(submenu)
 }
