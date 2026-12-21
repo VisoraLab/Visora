@@ -20,6 +20,7 @@ use crate::audio::{self, Change, OpenCard};
 use crate::clock::{Clock, WallClock};
 use crate::control::Control;
 use crate::demux::{Demuxer, Feed, Role, Route, Seek};
+use crate::look::Look;
 use crate::media::duration_of;
 use crate::pace::{Direction, MAX_SPEED, MIN_SPEED, Pace};
 use crate::packets::{self, Message, PacketTx, QueuedBytes};
@@ -411,7 +412,7 @@ impl Player {
             Master::Wall(None) => {} // gets it when it starts
             Master::Wall(Some(clock)) => clock.set_rate(self.pace.rate(), Instant::now()),
             // What was prepared for the sound card is at the previous speed.
-            Master::Audio(_) => self.restart(),
+            Master::Audio(_) => self.refresh(),
         }
     }
 
@@ -442,7 +443,7 @@ impl Player {
 
     /// Reads everything again from the current position. Playback that had
     /// ended stays so.
-    fn restart(&mut self) {
+    pub fn refresh(&mut self) {
         let position = self.position(Instant::now());
         let error = self.error.take();
         let ended = self.ended.is_some();
@@ -451,6 +452,18 @@ impl Player {
             self.ended = Some(position);
             self.error = error;
         }
+    }
+
+    /// Changes the pictures decoded from now on. A few are always ready before
+    /// they are shown; [`refresh`](Self::refresh) also replaces those, and the one
+    /// on screen.
+    pub fn set_look(&mut self, look: Look) {
+        self.control.set_look(look);
+    }
+
+    /// Whether the video is more than a still picture, such as the cover of an album.
+    pub fn has_motion(&self) -> bool {
+        self.has_motion
     }
 
     /// Pauses playback. With a sound card, the picture stops with the last
@@ -638,7 +651,7 @@ impl Player {
         // First of all, so that no sound is decoded with the wrong delay.
         self.control.next_generation();
         let _ = audio.changes.send(Change::Delay(delay));
-        self.restart();
+        self.refresh();
     }
 
     /// Changes what each speaker plays. Heard at once.
@@ -677,7 +690,7 @@ impl Player {
         if let (Some(source), Some(audio)) = (source, &self.audio) {
             let _ = audio.changes.send(Change::Source(source));
         }
-        self.restart();
+        self.refresh();
     }
 
     /// The subtitle tracks: those of the media, then the files added.
@@ -1137,6 +1150,7 @@ fn open_audio(
 mod tests {
     use super::*;
     use crate::audio::output::fake::{self, Room};
+    use crate::look::Rotation;
     use std::io::{self, Read, SeekFrom};
     use std::path::PathBuf;
     use std::process::Command;
@@ -1648,6 +1662,38 @@ mod tests {
         run(&mut player, is_loud);
         run(&mut player, |p| p.state() == State::Ended);
         assert_eq!(player.position(Instant::now()), 0.0);
+    }
+
+    #[test]
+    fn a_paused_picture_can_be_turned() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(path) = generate(dir.path(), 4.0) else {
+            return;
+        };
+        let mut player = open(&path, None);
+        run(&mut player, |p| p.state() == State::Playing);
+        player.seek(1.5);
+        player.pause();
+        run(&mut player, |p| p.state() == State::Paused);
+        let before = player.take_frame().unwrap();
+
+        let mut look = Look::default();
+        look.orientation.rotation = Rotation::Half;
+        player.set_look(look);
+        player.refresh();
+        run(&mut player, |p| p.current_frame().is_some());
+        let after = player.take_frame().unwrap();
+        assert_eq!(after.pts, before.pts);
+        let mut turned = before.pixels().unwrap().as_chunks::<4>().0.to_vec();
+        turned.reverse();
+        assert!(after.pixels().unwrap() == turned.as_flattened());
+
+        look.orientation.rotation = Rotation::Quarter;
+        player.set_look(look);
+        player.refresh();
+        run(&mut player, |p| p.current_frame().is_some());
+        let frame = player.current_frame().unwrap();
+        assert_eq!((frame.width, frame.height), (120, 160));
     }
 
     #[test]

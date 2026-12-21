@@ -22,6 +22,7 @@ use crate::backward::BackwardReader;
 use crate::color::Colors;
 use crate::control::Control;
 use crate::hw::{self, HwDevice, SurfaceReader};
+use crate::look::Look;
 use crate::pace::Direction;
 use crate::packets::{Message, PacketRx};
 use crate::present::{TOLERANCE, Timed};
@@ -483,19 +484,23 @@ impl State {
             info!("video: decoding on the {place}");
             self.last_hardware = Some(hardware);
         }
-        let picture = match self.export(decoded, hardware) {
+        let look = self.control.look();
+        let (width, height) = look.size(decoded.width(), decoded.height());
+        let picture = match self.export(decoded, hardware, look) {
             Some(picture) => picture,
             None => match self.convert(decoded, hardware) {
-                Some(pixels) => Picture::Pixels(pixels),
+                Some(pixels) => {
+                    Picture::Pixels(look.apply(pixels, decoded.width(), decoded.height()))
+                }
                 None => return Emit::Failed,
             },
         };
         let frame = VideoFrame {
             pts,
-            width: decoded.width(),
-            height: decoded.height(),
+            width,
+            height,
             hardware,
-            pixel_aspect: aspect::of_frame(decoded, self.pixel_aspect),
+            pixel_aspect: look.pixel_aspect(aspect::of_frame(decoded, self.pixel_aspect)),
             picture,
         };
         self.send(frame, pts)
@@ -516,13 +521,15 @@ impl State {
                 return Emit::Failed;
             }
         };
+        let look = self.control.look();
+        let (width, height) = look.size(pixels.width(), pixels.height());
         let frame = VideoFrame {
             pts: *pts,
-            width: pixels.width(),
-            height: pixels.height(),
+            width,
+            height,
             hardware: *hardware,
-            pixel_aspect: *pixel_aspect,
-            picture: Picture::Pixels(bytes),
+            pixel_aspect: look.pixel_aspect(*pixel_aspect),
+            picture: Picture::Pixels(look.apply(bytes, pixels.width(), pixels.height())),
         };
         self.send(frame, due)
     }
@@ -537,12 +544,12 @@ impl State {
 
     /// Shares a surface as is, if the front-end wants that and the GPU can.
     #[cfg(target_os = "linux")]
-    fn export(&mut self, decoded: &frame::Video, hardware: bool) -> Option<Picture> {
+    fn export(&mut self, decoded: &frame::Video, hardware: bool, look: Look) -> Option<Picture> {
         let wanted = self.control.gpu_pictures.load(Ordering::Relaxed);
         if !hardware || !wanted || self.cannot_export {
             return None;
         }
-        match GpuSurface::export(decoded) {
+        match GpuSurface::export(decoded, look) {
             Ok(surface) => Some(Picture::Surface(Arc::new(surface))),
             Err(e) => {
                 info!("video: cannot share GPU surfaces, copying them instead: {e}");
@@ -553,7 +560,7 @@ impl State {
     }
 
     #[cfg(not(target_os = "linux"))]
-    fn export(&mut self, _: &frame::Video, _: bool) -> Option<Picture> {
+    fn export(&mut self, _: &frame::Video, _: bool, _: Look) -> Option<Picture> {
         None
     }
 

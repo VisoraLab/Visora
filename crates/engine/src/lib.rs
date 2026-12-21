@@ -25,6 +25,7 @@ mod demux;
 mod error;
 mod hw;
 mod label;
+mod look;
 mod media;
 mod pace;
 mod packets;
@@ -46,6 +47,7 @@ pub use audio::track::{AudioTrack, AudioTrackId};
 pub use chapters::Chapter;
 pub use error::{Error, Result};
 pub use label::Label;
+pub use look::{ColorChange, Flip, Look, Orientation, Rotation};
 pub use media::{MediaKind, duration};
 pub use pace::{MAX_SPEED, MIN_SPEED};
 pub use player::{Player, Stats};
@@ -69,6 +71,7 @@ pub enum Picture {
 pub struct VideoFrame {
     /// Presentation time, in seconds from the start of the media.
     pub pts: f64,
+    /// As displayed: see [`Orientation`].
     pub width: u32,
     pub height: u32,
     /// Decoded by the GPU rather than the CPU.

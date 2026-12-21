@@ -16,6 +16,7 @@ use ffmpeg_next::{self as ffmpeg, ffi, util::chroma, util::frame};
 
 use crate::color::Colors;
 use crate::hw::SurfaceReader;
+use crate::look::Look;
 use crate::video::Converter;
 
 /// How the pixels of a [`GpuSurface`] are stored: a plane of luma (Y), then a
@@ -55,11 +56,12 @@ pub struct GpuSurface {
     exported: frame::Video,
     format: SurfaceFormat,
     colors: Colors,
+    look: Look,
 }
 
 impl GpuSurface {
     /// Shares the memory of `surface`, once the GPU has finished decoding it.
-    pub(crate) fn export(surface: &frame::Video) -> Result<Self, ffmpeg::Error> {
+    pub(crate) fn export(surface: &frame::Video, look: Look) -> Result<Self, ffmpeg::Error> {
         let mut exported = frame::Video::empty();
         // Reading requires the picture to be complete: FFmpeg waits for that.
         let flags = ffi::AV_HWFRAME_MAP_READ as i32 | ffi::AV_HWFRAME_MAP_DIRECT as i32;
@@ -79,7 +81,22 @@ impl GpuSurface {
             exported,
             format,
             colors: Colors::of(surface),
+            look,
         })
+    }
+
+    /// Width and height of the luma plane, before any rotation.
+    pub fn size(&self) -> (u32, u32) {
+        (self.surface.width(), self.surface.height())
+    }
+
+    /// Rows of the matrix from `(x, y, 1)`, a place on screen, to the place of the
+    /// planes to show there. Both from 0 to 1, from the top left.
+    pub fn position_matrix(&self) -> [[f32; 3]; 2] {
+        self.look
+            .orientation
+            .matrix()
+            .map(|row| row.map(|value| value as f32))
     }
 
     pub fn format(&self) -> SurfaceFormat {
@@ -111,8 +128,9 @@ impl GpuSurface {
             SurfaceFormat::Nv12 => (8, 1.0),
             SurfaceFormat::P010 => (10, 65535.0 / (1023.0 * 64.0)),
         };
-        self.colors
-            .matrix(bits)
+        self.look
+            .colors
+            .after(self.colors.matrix(bits))
             .map(|[y, u, v, one]| [y * scale, u * scale, v * scale, one].map(|value| value as f32))
     }
 
@@ -128,14 +146,17 @@ impl GpuSurface {
         }
     }
 
-    /// Copies the picture to main memory, as `width * height` opaque pixels,
+    /// Copies the picture to main memory, as opaque pixels, oriented as displayed,
     /// each the bytes B, G, R, A. Slow: this is for when the GPU that draws
     /// cannot use the surface.
     pub fn read(&self) -> Result<Vec<u8>, crate::Error> {
         let pixels = SurfaceReader::default()
             .read(&self.surface)
             .map_err(crate::Error::Surface)?;
-        Converter::convert(&mut None, &pixels, self.colors).map_err(crate::Error::Surface)
+        let pixels =
+            Converter::convert(&mut None, &pixels, self.colors).map_err(crate::Error::Surface)?;
+        let (width, height) = self.size();
+        Ok(self.look.apply(pixels, width, height))
     }
 }
 

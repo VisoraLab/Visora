@@ -5,6 +5,7 @@ use std::sync::{Mutex, PoisonError};
 
 use crate::Error;
 use crate::audio::stereo::SharedMode;
+use crate::look::Look;
 
 /// What sound samples are multiplied by, from 0 to 1.
 #[derive(Debug)]
@@ -39,6 +40,7 @@ pub(crate) struct Control {
     pub stereo: SharedMode,
     /// The front-end wants pictures left in GPU memory.
     pub gpu_pictures: AtomicBool,
+    look: Mutex<Look>,
     /// Playback waits for the disk: whoever reads for something else must
     /// leave it alone.
     pub starved: AtomicBool,
@@ -56,6 +58,15 @@ impl Control {
     /// Starts a new generation and returns it.
     pub(crate) fn next_generation(&self) -> u64 {
         self.generation.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    /// For the pictures decoded from now on.
+    pub(crate) fn set_look(&self, look: Look) {
+        *self.look.lock().unwrap_or_else(PoisonError::into_inner) = look;
+    }
+
+    pub(crate) fn look(&self) -> Look {
+        *self.look.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub(crate) fn stop(&self) {
