@@ -1,6 +1,7 @@
 //! The player: runs the threads and decides what to show when.
 
 use std::collections::VecDeque;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -22,7 +23,7 @@ use crate::media::duration_of;
 use crate::pace::{Direction, MAX_SPEED, MIN_SPEED, Pace};
 use crate::packets::{self, QueuedBytes};
 use crate::spectrum::Sound;
-use crate::subtitles::{Cue, SubtitleFile, Subtitles, Track, TrackId, decode, scan};
+use crate::subtitles::{Cue, SubtitleFile, Subtitles, Timing, Track, TrackId, decode, scan};
 use crate::timeline::{self, Timeline};
 use crate::video::Queued;
 use crate::{
@@ -418,8 +419,7 @@ impl Player {
         let position = self.position(Instant::now());
         if reversed {
             self.pace.direction = Direction::Backward;
-            // Nothing else reads them then.
-            self.load_all_cues();
+            self.load_missing_cues();
         } else {
             self.pace.direction = Direction::Forward;
         }
@@ -570,6 +570,20 @@ impl Player {
     /// Shows another track, or none. Ignored if it is not text.
     pub fn select_subtitles(&mut self, track: Option<TrackId>) {
         self.subtitles.select(track);
+        self.load_missing_cues();
+    }
+
+    pub fn subtitle_timing(&self) -> Timing {
+        self.subtitles.timing()
+    }
+
+    /// Changes when subtitles are shown, whatever the track. Values out of
+    /// reason are brought back to the closest one that is not.
+    pub fn set_subtitle_timing(&mut self, timing: Timing) {
+        if let Some(timing) = timing.sanitized() {
+            self.subtitles.set_timing(timing);
+            self.load_missing_cues();
+        }
     }
 
     /// Adds a track, without showing it.
@@ -582,11 +596,19 @@ impl Player {
         self.subtitles.shown()
     }
 
-    /// All the subtitles known of the track being shown, by start time. Those of
-    /// the media itself are only known where it was read, unless
+    /// When the subtitles known of the track being shown are to be read, by start
+    /// time. Those of the media itself are only known where it was read, unless
     /// [`load_all_cues`](Self::load_all_cues) was called.
-    pub fn cues(&self) -> &[Arc<Cue>] {
-        self.subtitles.known()
+    pub fn cue_times(&self) -> impl Iterator<Item = Range<f64>> {
+        self.subtitles.times()
+    }
+
+    /// Reads all the subtitles if those around the current position are not
+    /// read with the pictures.
+    fn load_missing_cues(&mut self) {
+        if self.is_reversed() || self.subtitles.timing() != Timing::default() {
+            self.load_all_cues();
+        }
     }
 
     /// Reads all the subtitles of the media, in the background. Does nothing if

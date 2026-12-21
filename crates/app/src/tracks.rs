@@ -10,6 +10,7 @@ use gpui::{
 
 use crate::controls::{button, glyph, unavailable};
 use crate::icons::icon;
+use crate::language::Language;
 use crate::menu::Item;
 use crate::shell::Command;
 use crate::theme;
@@ -110,6 +111,23 @@ impl Tracks {
 pub enum Selection {
     Audio(Option<AudioTrackId>),
     Subtitles(Option<TrackId>),
+}
+
+/// The first track of the media in `language`. One that only translates signs is
+/// the last choice.
+pub fn subtitles_in(language: Language, player: &Player) -> Option<TrackId> {
+    let tracks = player.subtitle_tracks().filter(|track| track.supported);
+    let candidates = tracks.filter_map(|track| match &track.origin {
+        Origin::Embedded(Label {
+            language: Some(tag),
+            title,
+        }) if Language::from_tag(tag) == Some(language) => {
+            let is_forced = |title: &String| title.to_lowercase().contains("forced");
+            Some((track.id, title.as_ref().is_some_and(is_forced)))
+        }
+        Origin::Embedded(_) | Origin::File(_) => None,
+    });
+    (candidates.min_by_key(|(_, is_forced)| *is_forced)).map(|(id, _)| id)
 }
 
 /// The video being played: there is no choice yet.
@@ -280,35 +298,5 @@ fn track_name(label: &Label, index: usize, supported: bool) -> SharedString {
 
 /// The name of a language from its ISO 639 code, or the code if it is rare.
 fn language_name(code: &str) -> &str {
-    match code {
-        "ar" | "ara" => "Arabic",
-        "cs" | "cze" | "ces" => "Czech",
-        "da" | "dan" => "Danish",
-        "de" | "ger" | "deu" => "German",
-        "el" | "gre" | "ell" => "Greek",
-        "en" | "eng" => "English",
-        "es" | "spa" => "Spanish",
-        "fi" | "fin" => "Finnish",
-        "fr" | "fre" | "fra" => "French",
-        "he" | "heb" => "Hebrew",
-        "hi" | "hin" => "Hindi",
-        "hu" | "hun" => "Hungarian",
-        "id" | "ind" => "Indonesian",
-        "it" | "ita" => "Italian",
-        "ja" | "jpn" => "Japanese",
-        "ko" | "kor" => "Korean",
-        "nl" | "dut" | "nld" => "Dutch",
-        "no" | "nor" | "nob" => "Norwegian",
-        "pl" | "pol" => "Polish",
-        "pt" | "por" => "Portuguese",
-        "ro" | "rum" | "ron" => "Romanian",
-        "ru" | "rus" => "Russian",
-        "sv" | "swe" => "Swedish",
-        "th" | "tha" => "Thai",
-        "tr" | "tur" => "Turkish",
-        "uk" | "ukr" => "Ukrainian",
-        "vi" | "vie" => "Vietnamese",
-        "zh" | "chi" | "zho" => "Chinese",
-        _ => code,
-    }
+    Language::from_code(code).map_or(code, |language| language.name())
 }

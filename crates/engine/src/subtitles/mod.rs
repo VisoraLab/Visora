@@ -9,7 +9,7 @@ pub(crate) mod decode;
 mod external;
 pub(crate) mod scan;
 
-use std::ops::Range;
+use std::ops::{Range, RangeInclusive};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -77,6 +77,61 @@ pub struct Cue {
     pub text: Text,
 }
 
+/// Corrects when subtitles are shown, for a file that does not match the media.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Timing {
+    /// Seconds to wait before showing them, or to be ahead if negative.
+    pub delay: f64,
+    /// Above 1, they follow each other faster: for a file that is more and
+    /// more late.
+    pub speed: f64,
+    /// How long each is shown, for 1 in the file. A longer one still ends when
+    /// the next one starts.
+    pub duration: f64,
+}
+
+impl Default for Timing {
+    fn default() -> Self {
+        Self {
+            delay: 0.0,
+            speed: 1.0,
+            duration: 1.0,
+        }
+    }
+}
+
+impl Timing {
+    const MAX_DELAY: f64 = 3600.0;
+    const FACTORS: RangeInclusive<f64> = 0.1..=10.0;
+
+    /// The closest one that makes sense. `None` if a value is not a number.
+    pub(crate) fn sanitized(self) -> Option<Self> {
+        let Self {
+            delay,
+            speed,
+            duration,
+        } = self;
+        let (min, max) = (*Self::FACTORS.start(), *Self::FACTORS.end());
+        [delay, speed, duration]
+            .iter()
+            .all(|value| value.is_finite())
+            .then(|| Self {
+                delay: delay.clamp(-Self::MAX_DELAY, Self::MAX_DELAY),
+                speed: speed.clamp(min, max),
+                duration: duration.clamp(min, max),
+            })
+    }
+
+    /// The time in the subtitles for a position in the media.
+    fn in_track(&self, position: f64) -> f64 {
+        (position - self.delay) * self.speed
+    }
+
+    fn in_media(&self, time: f64) -> f64 {
+        time / self.speed + self.delay
+    }
+}
+
 /// The cues known of a track, by start time.
 #[derive(Debug, Default)]
 struct Cues(Vec<Arc<Cue>>);
@@ -101,27 +156,38 @@ impl Cues {
         &self.0[..self.0.partition_point(|c| c.start <= position)]
     }
 
-    fn at(&self, position: f64) -> impl Iterator<Item = &Arc<Cue>> {
+    /// When to stop showing `cue`, if it lasts `duration` times as long.
+    fn end(&self, cue: &Cue, duration: f64) -> f64 {
+        let end = cue.start + (cue.end - cue.start) * duration;
+        if end <= cue.end {
+            return end;
+        }
+        // Not over the next one, unless they already overlap.
+        let next = self.0.partition_point(|c| c.start < cue.end);
+        (self.0.get(next)).map_or(end, |next| end.min(next.start))
+    }
+
+    fn at(&self, position: f64, duration: f64) -> impl Iterator<Item = &Arc<Cue>> {
         self.started(position)
             .iter()
-            .filter(move |c| position < c.end)
+            .filter(move |c| position < self.end(c, duration))
     }
 
     /// When [`at`](Self::at) next gives something else.
-    fn next_change(&self, position: f64) -> Option<f64> {
+    fn next_change(&self, position: f64, duration: f64) -> Option<f64> {
         let next_start = self.0.get(self.started(position).len()).map(|c| c.start);
-        self.at(position)
-            .map(|c| c.end)
+        self.at(position, duration)
+            .map(|c| self.end(c, duration))
             .chain(next_start)
             .reduce(f64::min)
     }
 
     /// Like [`next_change`](Self::next_change), when playing backward.
-    fn previous_change(&self, position: f64) -> Option<f64> {
+    fn previous_change(&self, position: f64, duration: f64) -> Option<f64> {
         self.started(position)
             .iter()
-            .flat_map(|c| [c.start, c.end])
-            .filter(|at| (0.0..=position).contains(at) && *at > 0.0)
+            .flat_map(|c| [c.start, self.end(c, duration)])
+            .filter(|at| *at <= position)
             .reduce(f64::max)
     }
 }
@@ -134,6 +200,8 @@ pub(crate) struct Subtitles {
     /// Cues of the media, as they are decoded.
     incoming: Receiver<(TrackId, Cue)>,
     selected: Option<TrackId>,
+    /// Of all the tracks.
+    timing: Timing,
     shown: Vec<Arc<Cue>>,
     /// Set by a seek: when subtitles stop being expected, once polled.
     late: Late,
@@ -153,6 +221,7 @@ impl Subtitles {
             sender,
             incoming,
             selected: None,
+            timing: Timing::default(),
             shown: Vec::new(),
             late: Late::No,
         }
@@ -189,13 +258,27 @@ impl Subtitles {
         }
     }
 
+    pub(crate) fn timing(&self) -> Timing {
+        self.timing
+    }
+
+    pub(crate) fn set_timing(&mut self, timing: Timing) {
+        self.timing = timing;
+    }
+
     pub(crate) fn shown(&self) -> &[Arc<Cue>] {
         &self.shown
     }
 
-    /// All those known of the track being shown, by start time.
-    pub(crate) fn known(&self) -> &[Arc<Cue>] {
-        self.cues().map_or(&[], |cues| &cues.0)
+    /// When those known of the track being shown are, by start time.
+    pub(crate) fn times(&self) -> impl Iterator<Item = Range<f64>> {
+        let timing = self.timing;
+        self.cues().into_iter().flat_map(move |cues| {
+            cues.0.iter().map(move |cue| {
+                let end = cues.end(cue, timing.duration);
+                timing.in_media(cue.start)..timing.in_media(end)
+            })
+        })
     }
 
     /// Where to send cues of the media that were found otherwise.
@@ -223,8 +306,9 @@ impl Subtitles {
 
     /// Looks for what to show at `position`. Returns whether that changed.
     pub(crate) fn update(&mut self, position: f64) -> bool {
-        let cues = self.cues();
-        let now = || cues.into_iter().flat_map(|cues| cues.at(position));
+        let (cues, timing) = (self.cues(), self.timing);
+        let time = timing.in_track(position);
+        let now = || (cues.into_iter()).flat_map(|cues| cues.at(time, timing.duration));
         if now().eq(&self.shown) {
             return false;
         }
@@ -234,11 +318,14 @@ impl Subtitles {
 
     /// When what is shown changes after `position`, if nothing else is read.
     pub(crate) fn next_change(&self, position: f64, direction: Direction) -> Option<f64> {
-        let cues = self.cues()?;
+        let (cues, timing) = (self.cues()?, self.timing);
+        let time = timing.in_track(position);
         match direction {
-            Direction::Forward => cues.next_change(position),
-            Direction::Backward => cues.previous_change(position),
+            Direction::Forward => cues.next_change(time, timing.duration),
+            Direction::Backward => cues.previous_change(time, timing.duration),
         }
+        .map(|at| timing.in_media(at))
+        .filter(|at| *at > 0.0) // before the media
     }
 
     /// The media is about to be read from elsewhere.
@@ -282,7 +369,9 @@ mod tests {
     }
 
     fn texts(cues: &Cues, position: f64) -> Vec<&str> {
-        cues.at(position).map(|c| c.text.text.as_str()).collect()
+        cues.at(position, 1.0)
+            .map(|c| c.text.text.as_str())
+            .collect()
     }
 
     #[test]
@@ -301,17 +390,53 @@ mod tests {
         assert_eq!(texts(&cues, 3.0), ["long"]);
         assert!(texts(&cues, 4.0).is_empty());
 
-        assert_eq!(cues.next_change(0.0), Some(1.0));
-        assert_eq!(cues.next_change(1.0), Some(2.0));
-        assert_eq!(cues.next_change(2.5), Some(3.0));
-        assert_eq!(cues.next_change(3.5), Some(4.0));
-        assert_eq!(cues.next_change(5.5), Some(6.0));
-        assert_eq!(cues.next_change(6.0), None);
+        assert_eq!(cues.next_change(0.0, 1.0), Some(1.0));
+        assert_eq!(cues.next_change(1.0, 1.0), Some(2.0));
+        assert_eq!(cues.next_change(2.5, 1.0), Some(3.0));
+        assert_eq!(cues.next_change(3.5, 1.0), Some(4.0));
+        assert_eq!(cues.next_change(5.5, 1.0), Some(6.0));
+        assert_eq!(cues.next_change(6.0, 1.0), None);
 
-        assert_eq!(cues.previous_change(7.0), Some(6.0));
-        assert_eq!(cues.previous_change(4.5), Some(4.0));
-        assert_eq!(cues.previous_change(3.5), Some(3.0));
-        assert_eq!(cues.previous_change(1.5), Some(1.0));
-        assert_eq!(cues.previous_change(0.5), None);
+        assert_eq!(cues.previous_change(7.0, 1.0), Some(6.0));
+        assert_eq!(cues.previous_change(4.5, 1.0), Some(4.0));
+        assert_eq!(cues.previous_change(3.5, 1.0), Some(3.0));
+        assert_eq!(cues.previous_change(1.5, 1.0), Some(1.0));
+        assert_eq!(cues.previous_change(0.5, 1.0), None);
+    }
+
+    #[test]
+    fn longer_cues_leave_room_for_the_next_one() {
+        let mut cues = Cues::default();
+        cues.insert(cue(1.0, 2.0, "a"));
+        cues.insert(cue(2.5, 3.5, "b"));
+        cues.insert(cue(3.0, 4.0, "over b"));
+        assert_eq!(cues.next_change(1.5, 3.0), Some(2.5), "not up to 4.0");
+        assert_eq!(cues.next_change(3.0, 2.0), Some(4.5), "they overlap anyway");
+        assert_eq!(cues.next_change(1.0, 0.5), Some(1.5));
+        assert_eq!(cues.at(1.5, 0.5).count(), 0);
+    }
+
+    #[test]
+    fn timing_moves_what_is_shown() {
+        let (sender, incoming) = crossbeam_channel::unbounded();
+        let mut subtitles = Subtitles::new(sender, incoming);
+        let mut cues = Cues::default();
+        cues.insert(cue(10.0, 12.0, "a"));
+        let id = subtitles.push(Origin::File("a.srt".into()), true, cues);
+        subtitles.select(Some(id));
+        subtitles.set_timing(Timing {
+            delay: -1.0,
+            speed: 2.0,
+            duration: 1.0,
+        });
+        // From 10 / 2 - 1 to 12 / 2 - 1.
+        assert_eq!(subtitles.times().collect::<Vec<_>>(), [4.0..5.0]);
+        assert_eq!(subtitles.next_change(0.0, Direction::Forward), Some(4.0));
+        assert!(!subtitles.update(3.9));
+        assert!(subtitles.update(4.0));
+        assert_eq!(subtitles.next_change(4.5, Direction::Forward), Some(5.0));
+        assert_eq!(subtitles.next_change(4.5, Direction::Backward), Some(4.0));
+        assert!(subtitles.update(5.0));
+        assert!(subtitles.shown().is_empty());
     }
 }

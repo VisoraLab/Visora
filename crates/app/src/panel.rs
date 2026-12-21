@@ -8,6 +8,7 @@ use gpui::{
 
 use crate::icons::icon;
 use crate::playback::{Playback, Sleep};
+use crate::subtitle_options::SubtitleOptions;
 use crate::tracks::{self, Tracks};
 use crate::view::PlayerView;
 use crate::{controls, theme};
@@ -99,6 +100,7 @@ pub enum Content {
     Video(Option<VideoInfo>),
     Tracks(Tracks),
     Playback(Playback),
+    SubtitleOptions(SubtitleOptions),
     /// There are no options yet.
     Empty,
 }
@@ -113,6 +115,7 @@ pub fn panel(
         Content::Playback(playback) => playback.rows(sleep, cx),
         Content::Video(info) => tracks::video(info.as_ref()),
         Content::Tracks(tracks) => tracks.rows(cx),
+        Content::SubtitleOptions(options) => options.rows(cx),
         Content::Empty => Vec::new(),
     };
 

@@ -182,7 +182,7 @@ pub struct Poll<'a> {
     pub position: f64,
     /// [`Player::subtitles`] changed since the previous poll.
     pub subtitles_changed: bool,
-    /// [`Player::cues`] may have more than at the previous poll.
+    /// [`Player::cue_times`] may have more than at the previous poll.
     pub cues_changed: bool,
 }
 

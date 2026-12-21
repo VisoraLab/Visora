@@ -20,13 +20,16 @@ use crate::awake::Awake;
 use crate::controls::{self, Slider, Status, glyph};
 use crate::dialog::{self, Wanted};
 use crate::icons::icon;
+use crate::language::Language;
 use crate::menu::Item;
+use crate::options::{Typed, Typing};
 use crate::panel::{self, Content, SettingsTab, Tab, TracksTab};
 use crate::playback::{Playback, Sleep, SleepTimer, parse_speed, speed_at, speed_name};
 use crate::settings::{PlaybackSettings, Settings, Visualizer};
 use crate::store::{self, Store};
+use crate::subtitle_options::{Edit, SubtitleOptions};
 use crate::text_field::{FieldEvent, TextField};
-use crate::tracks::{Selection, Tracks};
+use crate::tracks::{self, Selection, Tracks};
 use crate::visualizer::Drawing;
 use crate::{layout, statistics, subtitles, theme};
 
@@ -143,9 +146,11 @@ pub struct PlayerView {
     settings: Entity<Store<Settings>>,
     /// Of every media until the user changes it.
     speed: f64,
-    /// Shown while the user types a speed.
-    speed_field: Entity<TextField>,
-    _speed_events: Subscription,
+    /// Shown while the user types a value.
+    field: Entity<TextField>,
+    _field_events: Subscription,
+    /// The last one typed: see [`Self::typing`].
+    typed: Typed,
     sleep: Option<Sleep>,
     /// Of the sound.
     drawing: Drawing,
@@ -178,13 +183,14 @@ impl PlayerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let speed_field = cx.new(|cx| TextField::new("1x", cx));
-        let speed_events = cx.subscribe_in(&speed_field, window, Self::speed_typed);
+        let field = cx.new(|cx| TextField::new("", cx));
+        let field_events = cx.subscribe_in(&field, window, Self::value_typed);
         Self {
             settings,
             speed: 1.0,
-            speed_field,
-            _speed_events: speed_events,
+            field,
+            _field_events: field_events,
+            typed: Typed::Speed,
             sleep: None,
             drawing: Drawing::default(),
             placement: Placement::Main,
@@ -384,7 +390,7 @@ impl PlayerView {
         self.scrub = None;
         self.dragged = None;
         self.reading.clear(); // meant for the previous media
-        self.find_subtitles(path, window, cx);
+        self.choose_subtitles(path, window, cx);
         let media = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
         self.set_names(&media);
         self.media = Some(media);
@@ -394,25 +400,44 @@ impl PlayerView {
         self.tick(window, cx);
     }
 
-    /// Lists the subtitle files that go with `media`, without showing them.
-    fn find_subtitles(&mut self, media: &Path, window: &mut Window, cx: &mut Context<Self>) {
+    /// Shows the subtitles in the language that the user wants, if there are
+    /// some, and lists the files that go with `media`.
+    fn choose_subtitles(&mut self, media: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let mut wanted = self.settings.read(cx).data().subtitles.language;
+        if let (Some(language), Some(player)) = (wanted, &mut self.player)
+            && let Some(track) = tracks::subtitles_in(language, player)
+        {
+            player.select_subtitles(Some(track));
+            wanted = None;
+        }
+        let before = self.player.as_ref().and_then(Player::subtitle_track);
         let media = media.to_owned();
-        let files = cx.background_spawn(async move {
-            let open = |path: PathBuf| {
-                SubtitleFile::open(&path)
-                    .inspect_err(|e| warn!("ignoring subtitles: {e}"))
-                    .ok()
-            };
-            let found = engine_subtitles::beside(&media).into_iter();
-            found.filter_map(open).collect::<Vec<_>>()
+        let files = cx.background_spawn({
+            let media = media.clone();
+            async move {
+                let open = |path: PathBuf| {
+                    SubtitleFile::open(&path)
+                        .inspect_err(|e| warn!("ignoring subtitles: {e}"))
+                        .ok()
+                };
+                let found = engine_subtitles::beside(&media).into_iter();
+                found.filter_map(open).collect::<Vec<_>>()
+            }
         });
         self.reading
             .push(cx.spawn_in(window, async move |view, cx| {
                 let files = files.await;
                 let _ = view.update(cx, |view, cx| {
                     if let Some(player) = &mut view.player {
+                        // Unless the user chose something in the meantime.
+                        let mut wanted = wanted.filter(|_| player.subtitle_track() == before);
                         for file in files {
-                            player.add_subtitles(file);
+                            let language = Language::of_file(file.name(), &media);
+                            let track = player.add_subtitles(file);
+                            if wanted.is_some() && wanted == language {
+                                player.select_subtitles(Some(track));
+                                wanted = None;
+                            }
                         }
                         cx.notify();
                     }
@@ -461,11 +486,14 @@ impl PlayerView {
                 reversed: player.is_some_and(Player::is_reversed),
                 can_reverse: player.is_some_and(Player::can_reverse),
                 speed: self.speed,
-                typing: (self.is_typing(window, cx)).then(|| self.speed_field.clone()),
+                typing: self.typing(window, cx),
             }),
-            Tab::Settings(SettingsTab::Video | SettingsTab::Audio | SettingsTab::Subtitles) => {
-                Content::Empty
-            }
+            Tab::Settings(SettingsTab::Video | SettingsTab::Audio) => Content::Empty,
+            Tab::Settings(SettingsTab::Subtitles) => Content::SubtitleOptions(SubtitleOptions {
+                settings: self.settings.read(cx).data().subtitles.clone(),
+                timing: player.map(Player::subtitle_timing),
+                typing: self.typing(window, cx),
+            }),
             Tab::Tracks(TracksTab::Video) => {
                 Content::Video(player.and_then(|p| p.info().video.clone()))
             }
@@ -756,10 +784,37 @@ impl PlayerView {
         cx.notify();
     }
 
-    /// Lets the user type a speed.
-    pub fn type_speed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let current = speed_name(self.speed);
-        self.speed_field.update(cx, |field, cx| {
+    /// Changes an option of subtitles, for this media or for all of them.
+    fn edit_subtitles(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
+        match edit {
+            Edit::Timing(change) => self.command(window, cx, |player| {
+                player.set_subtitle_timing(change.apply(player.subtitle_timing()));
+            }),
+            Edit::Settings(change) => {
+                let current = &self.settings.read(cx).data().subtitles;
+                let mut changed = current.clone();
+                change.apply(&mut changed);
+                // Sliders often stay on the same value.
+                if changed != *current {
+                    store::update(&self.settings, cx, |settings| settings.subtitles = changed);
+                    cx.notify();
+                }
+            }
+        }
+    }
+
+    /// Lets the user type a value.
+    pub fn type_value(&mut self, typed: Typed, window: &mut Window, cx: &mut Context<Self>) {
+        let current = match typed {
+            Typed::Speed => speed_name(self.speed),
+            Typed::Subtitles(value) => {
+                let timing = self.player.as_ref().map(Player::subtitle_timing);
+                let settings = &self.settings.read(cx).data().subtitles;
+                value.text(settings, timing.unwrap_or_default())
+            }
+        };
+        self.typed = typed;
+        self.field.update(cx, |field, cx| {
             field.set_text(current, cx);
             field.focus(window, cx);
         });
@@ -768,7 +823,14 @@ impl PlayerView {
 
     /// The user is typing: letters are not shortcuts.
     pub fn is_typing(&self, window: &Window, cx: &App) -> bool {
-        self.speed_field.read(cx).is_focused(window)
+        self.field.read(cx).is_focused(window)
+    }
+
+    fn typing(&self, window: &Window, cx: &App) -> Option<Typing> {
+        self.is_typing(window, cx).then(|| Typing {
+            typed: self.typed,
+            field: self.field.clone(),
+        })
     }
 
     fn stop_typing(&mut self, window: &Window, cx: &mut Context<Self>) {
@@ -777,7 +839,7 @@ impl PlayerView {
         }
     }
 
-    fn speed_typed(
+    fn value_typed(
         &mut self,
         field: &Entity<TextField>,
         event: &FieldEvent,
@@ -787,8 +849,18 @@ impl PlayerView {
         match event {
             FieldEvent::Changed => return,
             FieldEvent::Confirmed => {
-                if let Some(speed) = parse_speed(field.read(cx).text()) {
-                    self.set_speed(speed, window, cx);
+                let text = field.read(cx).text();
+                match self.typed {
+                    Typed::Speed => {
+                        if let Some(speed) = parse_speed(text) {
+                            self.set_speed(speed, window, cx);
+                        }
+                    }
+                    Typed::Subtitles(value) => {
+                        if let Some(edit) = value.parse(text) {
+                            self.edit_subtitles(edit, window, cx);
+                        }
+                    }
                 }
             }
             FieldEvent::Cancelled => {}
@@ -833,7 +905,7 @@ impl PlayerView {
                 if duration > 0.0 && self.settings(cx).subtitle_timeline =>
             {
                 let place = |at: f64| (at / duration).clamp(0.0, 1.0) as f32;
-                let cues = player.cues().iter();
+                let cues = player.cue_times();
                 layout::join(cues.map(|cue| place(cue.start)..place(cue.end)), MARKS_GAP)
             }
             _ => Vec::new(),
@@ -881,6 +953,7 @@ impl PlayerView {
                 self.speed = speed_at(to); // applied once released
                 cx.notify();
             }
+            Some(Slider::Subtitles(slider)) => self.edit_subtitles(slider.at(to), window, cx),
             Some(Slider::Timeline) => {
                 let duration = self.player.as_ref().and_then(|p| p.info().duration);
                 if let (Some(scrub), Some(duration)) = (&mut self.scrub, duration) {
@@ -1069,6 +1142,7 @@ impl PlayerView {
             _ => None,
         };
         let cues = self.player.as_ref().map_or(&[][..], Player::subtitles);
+        let looks = &self.settings.read(cx).data().subtitles;
         let panel = self.panel_content(window, cx);
         let fullscreen = window.is_fullscreen();
         // The bar covers the bottom of the video.
@@ -1111,7 +1185,7 @@ impl PlayerView {
             .children(self.drawing.overlay(settings.visualizer, raised))
             .when(!cues.is_empty(), |area| {
                 let height = window.viewport_size().height;
-                area.child(subtitles::overlay(cues, height, raised))
+                area.child(subtitles::overlay(cues, looks, height, raised))
             })
             .when_some(note, |area, (note, color)| {
                 area.child(

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use engine::subtitles::{Origin, SubtitleFile, TextStyle, TrackId, beside};
+use engine::subtitles::{Origin, SubtitleFile, TextStyle, Timing, TrackId, beside};
 use engine::{AudioMode, Error, HwMode, Label, Options, Player, State};
 
 const ENGLISH: &str = "1\n00:00:00,500 --> 00:00:01,000\nHello, <i>you</i>\n\n\
@@ -220,7 +220,7 @@ fn all_of_them_are_found_without_playing() {
     run(&mut player, |_| false);
     player.load_all_cues();
     run(&mut player, |_| false);
-    assert_eq!(player.cues().len(), 2, "each once");
+    assert_eq!(player.cue_times().count(), 2, "each once");
 }
 
 #[test]
@@ -246,4 +246,24 @@ fn subtitles_follow_the_clock_backward() {
         assert!((at - expected_at).abs() < 0.08, "{at} for {expected_at}");
         assert_eq!(texts, expected);
     }
+}
+
+#[test]
+fn delayed_subtitles_are_found_after_a_seek() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(path) = movie(dir.path()) else {
+        return;
+    };
+    let mut player = open(&path);
+    player.pause();
+    // The first one, that the pictures from there on do not come with.
+    player.seek(3.7);
+    run(&mut player, |_| false);
+    assert!(shown(&player).is_empty());
+    player.set_subtitle_timing(Timing {
+        delay: 3.0,
+        ..Timing::default()
+    });
+    run(&mut player, |_| false);
+    assert_eq!(shown(&player), ["Hello, you"]);
 }

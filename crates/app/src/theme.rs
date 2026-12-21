@@ -27,5 +27,16 @@ pub const MUTED: u32 = 0xA39A92;
 pub const BORDER: u32 = 0x3A332E;
 pub const SUBTITLE: u32 = 0xFFFFFF;
 pub const SUBTITLE_OUTLINE: u32 = 0x000000;
+/// Those offered for the subtitles.
+pub const SUBTITLE_CHOICES: [(&str, u32); 8] = [
+    ("White", SUBTITLE),
+    ("Light Gray", 0xB8B8B8),
+    ("Yellow", 0xFFE14D),
+    ("Orange", ACCENT),
+    ("Green", 0x7BE07B),
+    ("Cyan", 0x6FE3F0),
+    ("Dark Gray", 0x303030),
+    ("Black", SUBTITLE_OUTLINE),
+];
 /// Errors only.
 pub const DANGER: u32 = 0xFF6B5B;

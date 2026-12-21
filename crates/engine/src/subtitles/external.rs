@@ -29,6 +29,11 @@ pub struct SubtitleFile {
 }
 
 impl SubtitleFile {
+    /// Without its folder.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
     /// Reads the whole file: to be called away from the UI thread.
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
         let path = path.as_ref();

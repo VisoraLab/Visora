@@ -13,6 +13,7 @@ use gpui::{
 
 use crate::icons::icon;
 use crate::panel::{SettingsTab, Tab, TracksTab};
+use crate::subtitle_options::SubtitleSlider;
 use crate::view::{PlayerEvent, PlayerView};
 use crate::{layout, theme};
 
@@ -29,6 +30,7 @@ pub enum Slider {
     Timeline,
     Volume,
     Speed,
+    Subtitles(SubtitleSlider),
 }
 
 /// What the bottom bar shows.
@@ -250,8 +252,20 @@ pub fn progress(done: Option<f32>) -> Div {
 
 /// A thin line with a mark at `done`, from 0 to 1.
 pub fn track(done: f32) -> Div {
+    track_from(0.0, done)
+}
+
+/// The same, filled from `start`: the place of the value that changes nothing.
+pub fn track_from(start: f32, done: f32) -> Div {
     let knob = px(14.0);
-    progress(Some(done)).relative().h(px(4.0)).child(
+    let filled = div()
+        .absolute()
+        .h_full()
+        .left(relative(start.min(done)))
+        .w(relative((done - start).abs()))
+        .rounded(px(2.0))
+        .bg(rgb(theme::BRAND));
+    progress(None).relative().h(px(4.0)).child(filled).child(
         div()
             .absolute()
             .left(relative(done))

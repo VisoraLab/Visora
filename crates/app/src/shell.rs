@@ -18,7 +18,7 @@ use crate::library::{self, Display, Library, LibraryEvent, Place};
 use crate::lists::{self, Lists, ListsEvent, Opened};
 use crate::menu::{self, Item, Menu, Shortcut};
 use crate::playback::SleepTimer;
-use crate::settings::{Repeat, Settings, SortBy, Visualizer};
+use crate::settings::{Repeat, Settings, SortBy, SubtitleChange, Visualizer};
 use crate::state::State;
 use crate::store::{self, Store};
 use crate::title_bar::{self, PanelButton};
@@ -98,6 +98,7 @@ pub enum Command {
     /// `None` to cancel it.
     SleepTimer(Option<SleepTimer>),
     Visualizer(Visualizer),
+    Subtitles(SubtitleChange),
     ToggleFullscreen,
     /// Shows only the video, or everything again.
     ToggleUi,
@@ -623,6 +624,9 @@ impl Shell {
             }),
             Command::Visualizer(visualizer) => store::update(&self.settings, cx, |settings| {
                 settings.playback.visualizer = visualizer;
+            }),
+            Command::Subtitles(change) => store::update(&self.settings, cx, |settings| {
+                change.apply(&mut settings.subtitles);
             }),
             Command::ToggleFullscreen => window.toggle_fullscreen(),
             Command::ToggleUi => self.toggle_ui(window, cx),
