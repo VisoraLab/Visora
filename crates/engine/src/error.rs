@@ -3,7 +3,9 @@ use std::path::PathBuf;
 /// Errors reported by the engine when opening a media.
 ///
 /// Errors that happen during playback (a corrupt packet, a decoder hiccup)
-/// are not fatal: they are logged and the faulty data is skipped.
+/// are not fatal: they are logged and the faulty data is skipped. Neither are
+/// audio problems (no sound card, unsupported audio codec) when there is a
+/// video to show: it plays without sound.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("failed to initialize FFmpeg: {0}")]
@@ -16,14 +18,14 @@ pub enum Error {
         source: ffmpeg_next::Error,
     },
 
-    #[error("{0} has no video stream")]
-    NoVideoStream(PathBuf),
+    #[error("{0} has no video or audio stream")]
+    NoPlayableStream(PathBuf),
 
     #[error("cannot open the video decoder: {0}")]
     Decoder(#[source] ffmpeg_next::Error),
 
-    #[error("cannot set up pixel format conversion: {0}")]
-    Scaler(#[source] ffmpeg_next::Error),
+    #[error("cannot play the audio: {0}")]
+    Audio(String),
 
     #[error("cannot spawn a thread: {0}")]
     Thread(#[source] std::io::Error),

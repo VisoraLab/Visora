@@ -8,17 +8,22 @@ mod draw;
 use std::num::NonZeroU32;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, anyhow};
 use engine::Player;
-use log::{error, info};
+use log::{debug, error, info};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::{ElementState, KeyEvent, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, NamedKey};
 use winit::window::{Window, WindowId};
+
+/// Window size when there is no video.
+const AUDIO_ONLY_SIZE: PhysicalSize<u32> = PhysicalSize::new(640, 360);
+/// How often the A/V offset is logged (at debug level).
+const STATS_PERIOD: Duration = Duration::from_secs(1);
 
 type Surface = softbuffer::Surface<Rc<Window>, Rc<Window>>;
 
@@ -27,16 +32,20 @@ struct App {
     title: String,
     window: Option<(Rc<Window>, Surface)>,
     ended_reported: bool,
+    last_stats: Instant,
     /// First fatal error from the event loop, reported by `main`.
     error: Option<anyhow::Error>,
 }
 
 impl App {
     fn create_window(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
-        let info = self.player.info();
+        let size = match &self.player.info().video {
+            Some(v) => PhysicalSize::new(v.width.max(1), v.height.max(1)),
+            None => AUDIO_ONLY_SIZE,
+        };
         let attrs = Window::default_attributes()
             .with_title(&self.title)
-            .with_inner_size(PhysicalSize::new(info.width.max(1), info.height.max(1)));
+            .with_inner_size(size);
         let window = Rc::new(
             event_loop
                 .create_window(attrs)
@@ -120,7 +129,19 @@ impl ApplicationHandler for App {
     /// Called when the event loop is about to sleep: advance playback and
     /// decide when to wake up next.
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        let poll = self.player.poll(Instant::now());
+        let now = Instant::now();
+        let poll = self.player.poll(now);
+        if poll.changed
+            && now.duration_since(self.last_stats) >= STATS_PERIOD
+            && let (Some(frame), Some(position)) = (poll.frame, poll.position)
+        {
+            // How late the picture is, compared to the clock (sound).
+            debug!(
+                "clock {position:.3} s, video - clock = {:+.1} ms",
+                (frame.pts - position) * 1e3
+            );
+            self.last_stats = now;
+        }
         if poll.changed
             && let Some((window, _)) = &self.window
         {
@@ -165,6 +186,7 @@ fn main() -> Result<()> {
         title,
         window: None,
         ended_reported: false,
+        last_stats: Instant::now(),
         error: None,
     };
     event_loop.run_app(&mut app).context("event loop failed")?;
