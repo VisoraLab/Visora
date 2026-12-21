@@ -57,6 +57,8 @@ pub struct WindowSettings {
     pub fullscreen: bool,
     /// Seconds without a move of the mouse before the controls disappear.
     pub hide_after: u32,
+    /// Things move and fade instead of changing at once.
+    pub animations: bool,
 }
 
 impl Default for WindowSettings {
@@ -65,6 +67,7 @@ impl Default for WindowSettings {
             remember_bounds: true,
             fullscreen: false,
             hide_after: 3,
+            animations: true,
         }
     }
 }

@@ -140,6 +140,13 @@ impl Builder<'_, '_> {
                 ],
             ),
             (
+                "Motion",
+                vec![
+                    self.switch("Animations", |s| &mut s.window.animations)
+                        .note("Menus, panels and pages move and fade"),
+                ],
+            ),
+            (
                 "Playback Controls",
                 vec![
                     self.quantity("Hide After", Quantity::HideAfter)

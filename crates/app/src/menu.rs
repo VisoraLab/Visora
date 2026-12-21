@@ -4,14 +4,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    Anchor, AnyElement, Bounds, Context, Div, Image, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, Pixels, Point, ScrollHandle, SharedString,
+    Anchor, Bounds, Context, Div, Image, InteractiveElement as _, IntoElement, MouseButton,
+    ParentElement as _, Pixels, Point, ScrollHandle, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Task, Window, anchored, div, img, point,
     prelude::FluentBuilder as _, px, rgb, size,
 };
 
 use crate::controls::glyph;
 use crate::icons::{icon, two_tone};
+use crate::motion;
 use crate::shell::{Command, Shell};
 use crate::theme;
 
@@ -283,7 +284,7 @@ fn list(
     scroll: Option<&ScrollHandle>,
     window: &Window,
     cx: &mut Context<Shell>,
-) -> AnyElement {
+) -> Stateful<Div> {
     let rows: Vec<_> = (items.iter().enumerate())
         .map(|(i, item)| row(level, i, item, open == Some(i), cx).into_any_element())
         .collect();
@@ -314,7 +315,6 @@ fn list(
             }))
         })
         .children(rows)
-        .into_any_element()
 }
 
 /// Covers the window: a click outside of what is above only closes it.
@@ -338,7 +338,8 @@ pub fn overlay(menu: &Menu, window: &Window, cx: &mut Context<Shell>) -> impl In
                 // The first item is at the height of the one that opens it.
                 .offset(point(Pixels::ZERO, -PADDING - px(1.0)))
                 .snap_to_window_with_margin(MARGIN)
-                .child(list),
+                // Each submenu appears, even right after another one.
+                .child(motion::appear(("submenu-appears", index), list)),
         )
     });
     backdrop(cx)
@@ -346,13 +347,16 @@ pub fn overlay(menu: &Menu, window: &Window, cx: &mut Context<Shell>) -> impl In
             anchored()
                 .position(menu.position)
                 .snap_to_window_with_margin(MARGIN)
-                .child(list(
-                    Level::Menu,
-                    &menu.items,
-                    menu.open,
-                    Some(&menu.scroll),
-                    window,
-                    cx,
+                .child(motion::appear(
+                    "menu-appears",
+                    list(
+                        Level::Menu,
+                        &menu.items,
+                        menu.open,
+                        Some(&menu.scroll),
+                        window,
+                        cx,
+                    ),
                 )),
         )
         .children(submenu)

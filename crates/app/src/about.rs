@@ -7,7 +7,7 @@ use gpui::{
 
 use crate::shell::Shell;
 use crate::title_bar::LOGO;
-use crate::{menu, theme};
+use crate::{menu, motion, theme};
 
 /// Covers the window, until a click outside of the card.
 pub fn overlay(cx: &mut Context<Shell>) -> impl IntoElement {
@@ -35,5 +35,5 @@ pub fn overlay(cx: &mut Context<Shell>) -> impl IntoElement {
         .flex()
         .items_center()
         .justify_center()
-        .child(card)
+        .child(motion::rise("about-rises", card))
 }

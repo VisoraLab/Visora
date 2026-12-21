@@ -19,6 +19,7 @@ mod layout;
 mod library;
 mod lists;
 mod menu;
+mod motion;
 mod options;
 mod panel;
 mod paths;

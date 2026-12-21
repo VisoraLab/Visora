@@ -24,6 +24,7 @@ use crate::framing::{Framing, FramingChange, Placed, Zoom};
 use crate::icons::icon;
 use crate::language::Language;
 use crate::menu::Item;
+use crate::motion::{self, Presence};
 use crate::options::{self, Form, Typed, Typing};
 use crate::panel::{self, Content, SettingsTab, Tab, TracksTab};
 use crate::playback::{Playback, Sleep, SleepTimer, parse_speed, speed_at, speed_name};
@@ -177,6 +178,8 @@ pub struct PlayerView {
     reported: f64,
 
     bars_visible: bool,
+    /// How much of the bottom bar is over the video, in full screen.
+    bar: Presence,
     /// The user only wants the video, without anything around it.
     hides_ui: bool,
     /// The mouse is over the video, and not over something that covers it.
@@ -232,6 +235,7 @@ impl PlayerView {
             shown_quarter: 0,
             reported: 0.0,
             bars_visible: true,
+            bar: Presence::new(true),
             hides_ui: false,
             over_video: false,
             hide: None,
@@ -307,6 +311,16 @@ impl PlayerView {
     /// Whether to show the bottom bar, which hides in full screen.
     pub fn shows_bottom_bar(&self, window: &Window) -> bool {
         !self.hides_ui && (!window.is_fullscreen() || self.bars_visible || self.picture.is_none())
+    }
+
+    /// How much of the bottom bar to draw, from 0 to 1. It only slides over the
+    /// video.
+    pub fn bottom_bar(&mut self, window: &Window, cx: &App) -> f32 {
+        let shown = self.shows_bottom_bar(window);
+        if !window.is_fullscreen() || self.hides_ui {
+            self.bar.jump(shown);
+        }
+        self.bar.follow(shown, window, cx)
     }
 
     /// Whether only the video is to be shown. Never in [`Placement::Mini`].
@@ -1371,16 +1385,16 @@ impl PlayerView {
             (None, Some(_)) if self.picture.is_none() => Some((self.title.clone(), theme::INK)),
             _ => None,
         };
-        let cues = self.player.as_ref().map_or(&[][..], Player::subtitles);
-        let looks = &self.settings.read(cx).data().subtitles;
-        let panel = self.panel_content(window, cx);
         let fullscreen = window.is_fullscreen();
         // The bar covers the bottom of the video.
-        let raised = if fullscreen && self.shows_bottom_bar(window) {
-            controls::BAR_OVER_VIDEO
+        let raised = if fullscreen {
+            controls::BAR_OVER_VIDEO * self.bottom_bar(window, cx)
         } else {
             Pixels::ZERO
         };
+        let cues = self.player.as_ref().map_or(&[][..], Player::subtitles);
+        let looks = &self.settings.read(cx).data().subtitles;
+        let panel = self.panel_content(window, cx);
         let statistics = self.player.as_ref().filter(|_| settings.statistics);
 
         div()
@@ -1426,7 +1440,8 @@ impl PlayerView {
                         .items_center()
                         .justify_center()
                         .p_8()
-                        .child(
+                        .child(motion::appear(
+                            "note-appears",
                             div()
                                 .px_4()
                                 .py_2()
@@ -1434,7 +1449,7 @@ impl PlayerView {
                                 .bg(rgba(theme::PANEL))
                                 .text_color(rgb(color))
                                 .child(note),
-                        ),
+                        )),
                 )
             })
             .children(statistics.map(statistics::overlay))

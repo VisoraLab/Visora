@@ -1,0 +1,122 @@
+//! How things appear, move and disappear. All of it is immediate when the user
+//! turns animations off: see [`App::reduce_motion`].
+
+use std::time::{Duration, Instant};
+
+use gpui::{
+    Animation, AnimationElement, AnimationExt as _, App, ElementId, IntoElement, Pixels,
+    SpringConfig, Styled, Window, px,
+};
+
+/// Long enough to be seen, too short to be waited for.
+const DURATION: Duration = Duration::from_millis(150);
+/// How far below its place something starts.
+const RISE: Pixels = px(8.0);
+/// For what the user moves from one place to another. Never goes past the end.
+pub const SPRING: SpringConfig = SpringConfig::new(1200.0, 69.3, 1.0);
+
+/// Fast at first, to answer the user at once.
+fn ease_out(time: f32) -> f32 {
+    1.0 - (1.0 - time).powi(3)
+}
+
+/// Fades `element` in when it is first drawn, and again for each new `id`.
+pub fn appear<E: Styled + IntoElement + 'static>(
+    id: impl Into<ElementId>,
+    element: E,
+) -> AnimationElement<E> {
+    let animation = Animation::new(DURATION).with_easing(ease_out);
+    element.with_animation(id, animation, Styled::opacity)
+}
+
+/// The same, and moves it up to its place. Its position must be relative.
+pub fn rise<E: Styled + IntoElement + 'static>(
+    id: impl Into<ElementId>,
+    element: E,
+) -> AnimationElement<E> {
+    let animation = Animation::new(DURATION).with_easing(ease_out);
+    element.with_animation(id, animation, risen)
+}
+
+/// Draws `element` on its way to its place: `shown` goes from 0 to 1.
+pub fn risen<E: Styled>(element: E, shown: f32) -> E {
+    element.relative().top(RISE * (1.0 - shown)).opacity(shown)
+}
+
+/// How much of something is shown, which is still drawn while it disappears.
+pub struct Presence {
+    shown: bool,
+    /// How much of it was shown at the last change.
+    from: f32,
+    /// `None` once it does not move anymore.
+    changed: Option<Instant>,
+}
+
+impl Presence {
+    pub fn new(shown: bool) -> Self {
+        Self {
+            shown,
+            from: 0.0,
+            changed: None,
+        }
+    }
+
+    /// Shows it or hides it at once.
+    pub fn jump(&mut self, shown: bool) {
+        *self = Self::new(shown);
+    }
+
+    /// To be called for each picture of the window, with what is wanted. Returns
+    /// how much of it to draw, from 0 to 1, and asks for the next picture.
+    pub fn follow(&mut self, shown: bool, window: &Window, cx: &App) -> f32 {
+        if cx.reduce_motion() {
+            self.jump(shown);
+        }
+        let amount = self.step(shown, Instant::now());
+        if self.changed.is_some() {
+            window.request_animation_frame();
+        }
+        amount
+    }
+
+    fn step(&mut self, shown: bool, now: Instant) -> f32 {
+        if shown != self.shown {
+            self.from = self.at(now); // from where it is, even on its way
+            self.shown = shown;
+            self.changed = Some(now);
+        }
+        if (self.changed).is_some_and(|changed| now.duration_since(changed) >= DURATION) {
+            self.changed = None;
+        }
+        self.at(now)
+    }
+
+    fn at(&self, now: Instant) -> f32 {
+        let end = if self.shown { 1.0 } else { 0.0 };
+        let Some(changed) = self.changed else {
+            return end;
+        };
+        let time = now.duration_since(changed).as_secs_f32() / DURATION.as_secs_f32();
+        self.from + (end - self.from) * ease_out(time.min(1.0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn turns_back_from_where_it_is() {
+        let start = Instant::now();
+        let mut presence = Presence::new(false);
+        assert_eq!(presence.step(false, start), 0.0);
+        assert_eq!(presence.step(true, start), 0.0);
+        let half = start + DURATION / 2;
+        let reached = presence.step(true, half);
+        assert!(reached > 0.0 && reached < 1.0);
+        assert_eq!(presence.step(false, half), reached, "no jump");
+        // Exactly nothing at the end, for it not to be drawn anymore.
+        assert_eq!(presence.step(false, half + DURATION), 0.0);
+        assert!(presence.changed.is_none(), "asks for no more pictures");
+    }
+}

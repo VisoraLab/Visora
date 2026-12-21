@@ -3,12 +3,12 @@
 use std::ops::Range;
 
 use gpui::{
-    AnyElement, App, Bounds, Canvas, Context, DispatchPhase, Div, ElementId, Entity, Hitbox,
-    HitboxBehavior, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement as _, PathBuilder, Pixels, Point, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Svg, Window, canvas, div, fill,
-    linear_color_stop, linear_gradient, point, prelude::FluentBuilder as _, px, relative, rgb,
-    rgba, size, svg,
+    AnimationExt as _, AnimationPhase, AnyElement, App, Bounds, Canvas, Context, DispatchPhase,
+    Div, ElementId, Entity, Hitbox, HitboxBehavior, InteractiveElement as _, IntoElement,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, PathBuilder,
+    Pixels, Point, SpringAnimation, Stateful, StatefulInteractiveElement as _, Styled as _, Svg,
+    Window, canvas, div, fill, linear_color_stop, linear_gradient, point,
+    prelude::FluentBuilder as _, px, relative, rgb, rgba, size, svg,
 };
 
 use crate::icons::icon;
@@ -16,7 +16,7 @@ use crate::panel::{SettingsTab, Tab, TracksTab};
 use crate::subtitle_options::SubtitleSlider;
 use crate::video_options::ColorField;
 use crate::view::{PlayerEvent, PlayerView};
-use crate::{layout, theme};
+use crate::{layout, motion, theme};
 
 /// Side of a button.
 pub const BUTTON: Pixels = px(24.0);
@@ -356,31 +356,50 @@ pub fn vertical_track(done: f32, color: u32) -> Div {
 }
 
 /// Shows whether an option is on. The click is up to what contains it.
-pub fn switch(on: bool) -> Div {
-    let knob = div().flex_none().size(px(16.0)).rounded_full();
-    let name = div().flex_1().flex().justify_center();
-    let track = div()
-        .flex_none()
-        .w(px(48.0))
-        .h(px(20.0))
-        .p(px(2.0))
+/// It must be the only one in an element with an id: it slides when that one changes.
+pub fn switch(on: bool) -> impl IntoElement {
+    const KNOB: Pixels = px(16.0);
+    const MARGIN: Pixels = px(2.0);
+    const WIDTH: Pixels = px(48.0);
+    let beside_knob = KNOB + MARGIN;
+    let name = div()
+        .absolute()
+        .top_0()
+        .bottom_0()
         .flex()
         .items_center()
+        .justify_center()
+        .map(|name| match on {
+            true => name.left(MARGIN).right(beside_knob).child("ON"),
+            false => name.left(beside_knob).right(MARGIN).child("OFF"),
+        });
+    let slide = SpringAnimation::new(motion::SPRING)
+        .to(AnimationPhase::from(on))
+        .with_epsilon(0.01);
+    div()
+        .relative()
+        .flex_none()
+        .w(WIDTH)
+        .h(KNOB + MARGIN * 2.0)
         .rounded_full()
-        .text_xs();
-    if on {
-        track
-            .bg(rgb(theme::BRAND))
-            .text_color(rgb(theme::ON_BRAND))
-            .child(name.child("ON"))
-            .child(knob.bg(rgb(theme::ON_BRAND)))
-    } else {
-        track
-            .bg(rgb(theme::SURFACE_100))
-            .text_color(rgb(theme::MUTED))
-            .child(knob.bg(rgb(theme::MUTED)))
-            .child(name.child("OFF"))
-    }
+        .text_xs()
+        .child(name)
+        .with_spring("switch", slide, move |track, phase| {
+            let mix = |off, on| phase.interpolate_clamped(rgb(off), rgb(on));
+            let ink = mix(theme::MUTED, theme::ON_BRAND);
+            track
+                .bg(mix(theme::SURFACE_100, theme::BRAND))
+                .text_color(ink)
+                .child(
+                    div()
+                        .absolute()
+                        .top(MARGIN)
+                        .left(phase.interpolate_clamped(MARGIN, WIDTH - beside_knob))
+                        .size(KNOB)
+                        .rounded_full()
+                        .bg(ink),
+                )
+        })
 }
 
 /// Where there are subtitles, at the bottom of the timeline.

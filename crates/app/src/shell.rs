@@ -18,6 +18,7 @@ use crate::instance::{Received, Requests};
 use crate::library::{self, Display, Library, LibraryEvent, Place};
 use crate::lists::{self, Lists, ListsEvent, Opened};
 use crate::menu::{self, Item, Menu, Shortcut};
+use crate::motion::{self, Presence};
 use crate::playback::SleepTimer;
 use crate::preferences::{self, Page, Preferences, PreferencesEvent};
 use crate::settings::{Change, Repeat, Settings, SortBy, SubtitleChange};
@@ -152,6 +153,11 @@ pub struct Shell {
     preferences: Entity<Preferences>,
     /// The preferences are over the rest.
     shows_preferences: bool,
+    /// How much is shown of the library and the lists beside the video, and of
+    /// the preferences.
+    library_shown: Presence,
+    lists_shown: Presence,
+    preferences_shown: Presence,
     /// Where the window is, to open it there the next time.
     bounds: SavedBounds,
     /// The media whose folder the panel already went to.
@@ -205,8 +211,12 @@ impl Shell {
             }),
             // For the buttons of the bottom bar.
             cx.observe(&state, |_, _, cx| cx.notify()),
-            cx.observe(&settings, |_, _, cx| cx.notify()),
+            cx.observe(&settings, |_, settings, cx| {
+                apply_motion(&settings, cx);
+                cx.notify();
+            }),
         ];
+        apply_motion(&settings, cx);
         let mut shell = Self {
             focus,
             screen: Screen::Library,
@@ -217,6 +227,9 @@ impl Shell {
             lists,
             preferences,
             shows_preferences: false,
+            library_shown: Presence::new(false),
+            lists_shown: Presence::new(false),
+            preferences_shown: Presence::new(false),
             bounds: SavedBounds::of(window.window_bounds()),
             followed: None,
             popup: None,
@@ -1030,6 +1043,11 @@ impl Shell {
     }
 }
 
+fn apply_motion(settings: &Entity<Store<Settings>>, cx: &mut App) {
+    let animations = settings.read(cx).data().window.animations;
+    cx.set_reduce_motion(!animations);
+}
+
 /// Items to open something, or to add it to the library.
 fn open_items() -> Vec<Item> {
     vec![
@@ -1059,6 +1077,17 @@ impl Render for Shell {
         // In full screen, both panels would be over the same part of the video.
         let has_room = !fullscreen || (shows_bottom_bar && !shows_panel);
         let shows_lists = around.lists_open && has_room && !hides_ui;
+        // Only what the user opens or closes slides, not what follows from
+        // another view of the window.
+        if hides_ui {
+            self.lists_shown.jump(false);
+        }
+        if fullscreen || hides_ui || self.screen == Screen::Library {
+            self.library_shown.jump(false);
+        }
+        let lists_shown = self.lists_shown.follow(shows_lists, window, cx);
+        let bar_shown = (self.player).update(cx, |player, cx| player.bottom_bar(window, cx));
+        let preferences_shown = (self.preferences_shown).follow(self.shows_preferences, window, cx);
         let lists = div()
             .flex_none()
             .w(lists::PANEL_WIDTH)
@@ -1066,36 +1095,55 @@ impl Render for Shell {
             .child((self.lists.clone()).cached(StyleRefinement::default().size_full()));
 
         let (panel_button, content) = match self.screen {
-            Screen::Player { panel } => (
-                PanelButton::Shown {
-                    open: panel,
-                    folder,
-                },
-                div()
-                    .flex()
-                    .when(panel && !fullscreen && !hides_ui, |row| {
-                        row.child(
-                            div()
-                                .flex_none()
-                                .w(library::PANEL_WIDTH)
-                                .h_full()
-                                .child(library),
-                        )
-                    })
-                    .child(div().flex_1().min_w_0().h_full().child(self.player.clone()))
-                    .when(shows_lists, |row| {
-                        row.child(if fullscreen {
-                            // Over the video, like the bar.
-                            lists
-                                .absolute()
-                                .top_0()
-                                .right_0()
-                                .bottom(controls::BAR_OVER_VIDEO)
-                        } else {
-                            lists.h_full().pl_0()
+            Screen::Player { panel } => {
+                let library_shown =
+                    self.library_shown
+                        .follow(panel && !fullscreen && !hides_ui, window, cx);
+                (
+                    PanelButton::Shown {
+                        open: panel,
+                        folder,
+                    },
+                    div()
+                        .flex()
+                        .when(library_shown > 0.0, |row| {
+                            row.child(
+                                div()
+                                    .flex_none()
+                                    .w(library::PANEL_WIDTH * library_shown)
+                                    .h_full()
+                                    .flex()
+                                    .justify_end() // it comes from the left
+                                    .overflow_hidden()
+                                    .child(
+                                        div()
+                                            .flex_none()
+                                            .w(library::PANEL_WIDTH)
+                                            .h_full()
+                                            .child(library),
+                                    ),
+                            )
                         })
-                    }),
-            ),
+                        .child(div().flex_1().min_w_0().h_full().child(self.player.clone()))
+                        .when(lists_shown > 0.0, |row| {
+                            row.child(if fullscreen {
+                                // Over the video, like the bar.
+                                lists
+                                    .absolute()
+                                    .top_0()
+                                    .right(-lists::PANEL_WIDTH * (1.0 - lists_shown))
+                                    .bottom(controls::BAR_OVER_VIDEO)
+                            } else {
+                                div()
+                                    .flex_none()
+                                    .w(lists::PANEL_WIDTH * lists_shown)
+                                    .h_full()
+                                    .overflow_hidden()
+                                    .child(lists.h_full().pl_0())
+                            })
+                        }),
+                )
+            }
             Screen::Library => (
                 PanelButton::Hidden,
                 div().child(library).when(is_active, |area| {
@@ -1130,13 +1178,26 @@ impl Render for Shell {
                 root.child(title_bar::title_bar(title, panel_button, window, cx))
             })
             .child(content.relative().flex_1().min_h(px(0.0)).w_full())
-            .when(in_player && shows_bottom_bar, |root| {
-                root.child(self.player.update(cx, |player, cx| {
+            .when(in_player && bar_shown > 0.0, |root| {
+                let bar = self.player.update(cx, |player, cx| {
                     let cues = player.cue_marks(cx);
                     controls::bottom_bar(&player.status(cx), cues, &around, window, cx)
-                }))
+                });
+                root.child(if fullscreen {
+                    let height = controls::BAR_OVER_VIDEO;
+                    div()
+                        .absolute()
+                        .left_0()
+                        .bottom(-height * (1.0 - bar_shown))
+                        .w_full()
+                        .h(height)
+                        .child(bar)
+                        .into_any_element()
+                } else {
+                    bar
+                })
             })
-            .when(self.shows_preferences, |root| {
+            .when(preferences_shown > 0.0, |root| {
                 let card =
                     (self.preferences.clone()).cached(StyleRefinement::default().size_full());
                 root.child(
@@ -1153,7 +1214,7 @@ impl Render for Shell {
                             cx.listener(|shell, _, window, cx| shell.hide_preferences(window, cx)),
                         )
                         .child(
-                            div()
+                            motion::risen(div(), preferences_shown)
                                 .w_full()
                                 .h_full()
                                 .max_w(preferences::WIDTH)

@@ -16,6 +16,7 @@ use gpui::{
 use crate::controls::{Drags, button, glyph};
 use crate::icons::icon;
 use crate::menu::Item;
+use crate::motion;
 use crate::options::{Form, Typing};
 use crate::settings::Settings;
 use crate::shell::Command;
@@ -579,14 +580,16 @@ impl Render for Preferences {
                             .track_scroll(&self.scroll)
                             .px_6()
                             .py_4()
-                            .flex()
-                            .flex_col()
-                            .gap_4()
-                            .children(groups)
-                            .when(is_empty, |body| {
-                                let nothing = div().text_color(rgb(theme::MUTED));
-                                body.child(nothing.child("No setting has such a name"))
-                            }),
+                            .child(motion::appear(
+                                title, // for each page
+                                div().flex().flex_col().gap_4().children(groups).when(
+                                    is_empty,
+                                    |body| {
+                                        let nothing = div().text_color(rgb(theme::MUTED));
+                                        body.child(nothing.child("No setting has such a name"))
+                                    },
+                                ),
+                            )),
                     ),
             )
     }

@@ -16,7 +16,7 @@ use crate::subtitle_options::SubtitleOptions;
 use crate::tracks::{self, Tracks};
 use crate::video_options::VideoOptions;
 use crate::view::{PlayerEvent, PlayerView};
-use crate::{controls, theme};
+use crate::{controls, motion, theme};
 
 /// A page of the panel. Its tabs only lead to the others of the same group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -168,7 +168,7 @@ pub fn panel(
         Content::SubtitleOptions(options) => options.rows(cx),
     };
 
-    div()
+    let panel = div()
         .id("panel")
         .w(px(420.0))
         .h(px(400.0))
@@ -236,5 +236,6 @@ pub fn panel(
                     .child(controls::glyph(icon!("settings"), theme::MUTED))
                     .child("Open Advanced Settings"),
             )
-        })
+        });
+    motion::rise("panel-rises", panel)
 }

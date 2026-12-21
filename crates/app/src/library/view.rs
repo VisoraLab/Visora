@@ -34,7 +34,7 @@ use crate::state::State;
 use crate::store::{self, Store};
 use crate::text_field::{FieldEvent, TextField};
 use crate::view::Position;
-use crate::{paths, theme, view};
+use crate::{motion, paths, theme, view};
 
 /// Width of [`Display::Panel`].
 pub const PANEL_WIDTH: Pixels = px(320.0);
@@ -107,6 +107,10 @@ pub struct Library {
     selection: Selection,
     /// Reads the current place. Going elsewhere cancels it.
     reading: Option<Task<()>>,
+    /// The entries of the current place are not there yet.
+    arriving: bool,
+    /// How many times the entries of another place appeared.
+    arrivals: usize,
     /// An error to show, until the next move.
     message: Option<SharedString>,
     /// The media of the player.
@@ -139,6 +143,8 @@ impl Library {
             entries: Vec::new(),
             selection: Selection::default(),
             reading: None,
+            arriving: true,
+            arrivals: 0,
             message: None,
             playing: None,
             scroll: UniformListScrollHandle::default(),
@@ -205,6 +211,7 @@ impl Library {
     fn move_to(&mut self, place: Place, cx: &mut Context<Self>) {
         self.place = place;
         self.entries.clear();
+        self.arriving = true;
         self.selection.clear();
         self.message = None;
         self.scroll = UniformListScrollHandle::default();
@@ -230,6 +237,7 @@ impl Library {
                 self.entries = folders.iter().map(Entry::folder).collect();
                 listing::sort(&mut self.entries, sort);
                 self.reading = None;
+                self.arrived();
                 return;
             }
             Place::Root => Source::Below(folders.iter().map(Path::to_owned).collect()),
@@ -262,6 +270,7 @@ impl Library {
             let result = entries.await;
             let _ = library.update(cx, |library, cx| {
                 library.reading = None;
+                library.arrived();
                 match result {
                     Ok(entries) => {
                         library.entries = entries;
@@ -278,6 +287,13 @@ impl Library {
                 cx.notify();
             });
         }));
+    }
+
+    /// Entries were read: they fade in if they are those of another place.
+    fn arrived(&mut self) {
+        if std::mem::take(&mut self.arriving) {
+            self.arrivals += 1;
+        }
     }
 
     /// Makes the pictures that are visible, a few at a time.
@@ -1059,9 +1075,8 @@ impl Library {
                 )
             }
         };
-        list.track_scroll(&self.scroll)
-            .size_full()
-            .into_any_element()
+        let list = list.track_scroll(&self.scroll).size_full();
+        motion::appear(("entries-appear", self.arrivals), list).into_any_element()
     }
 }
 
