@@ -111,8 +111,9 @@ impl Page {
             Self::Controls => |settings| settings.controls = Default::default(),
             Self::Library => |settings| {
                 let library = Settings::default().library;
-                settings.library.full = library.full;
-                settings.library.panel = library.panel;
+                settings.library.folders_full = library.folders_full;
+                settings.library.folders_panel = library.folders_panel;
+                settings.library.recent = library.recent;
             },
         })
     }

@@ -539,9 +539,12 @@ impl Outline {
 #[serde(default)]
 pub struct LibrarySettings {
     pub sort: Sort,
-    /// How the folders are shown.
-    #[serde(flatten)]
-    pub folders: Arrangements,
+    /// How the folders are shown. Named before the media played lately
+    /// had their own.
+    #[serde(rename = "full")]
+    pub folders_full: Arrangement,
+    #[serde(rename = "panel")]
+    pub folders_panel: Arrangement,
     /// How the media played lately are shown.
     pub recent: Arrangements,
 }
@@ -550,25 +553,30 @@ impl Default for LibrarySettings {
     fn default() -> Self {
         Self {
             sort: Sort::default(),
-            folders: Arrangements {
-                full: Arrangement::Grid,
-                panel: Arrangement::List,
-            },
-            recent: Arrangements {
-                full: Arrangement::Grid,
-                panel: Arrangement::Grid,
-            },
+            folders_full: Arrangement::Grid,
+            folders_panel: Arrangement::List,
+            recent: Arrangements::default(),
         }
     }
 }
 
-/// How a part of the library is shown, in each place it can be.
+/// How the media played lately are shown, in each place they can be.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Arrangements {
     /// In the whole window.
     pub full: Arrangement,
     /// Beside the video.
     pub panel: Arrangement,
+}
+
+impl Default for Arrangements {
+    fn default() -> Self {
+        Self {
+            full: Arrangement::Grid,
+            panel: Arrangement::Grid,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -614,6 +622,19 @@ pub fn open(access: Access) -> Store<Settings> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The choice made before the media played lately had their own is kept
+    /// for the folders.
+    #[test]
+    fn arrangements_of_the_library() {
+        let before = r#"{ "library": { "full": "list", "panel": "grid" } }"#;
+        let read: Settings = serde_json::from_str(before).unwrap();
+        assert_eq!(read.library.folders_full, Arrangement::List);
+        assert_eq!(read.library.folders_panel, Arrangement::Grid);
+        assert_eq!(read.library.recent, LibrarySettings::default().recent);
+        let read: Settings = serde_json::from_str(r#"{ "library": { "full": "list" } }"#).unwrap();
+        assert_eq!(read.library.folders_panel, Arrangement::List);
+    }
 
     #[test]
     fn missing_fields_take_their_default_value() {

@@ -401,19 +401,15 @@ impl Library {
     // What the user chose.
 
     fn arrangement(&self, cx: &App) -> Arrangement {
-        let settings = &self.settings.read(cx).data().library;
-        match self.display {
-            Display::Panel => settings.panel,
-            Display::Full => settings.full,
-        }
+        let mut settings = self.settings.read(cx).data().library.clone();
+        *arrangement_of(&mut settings, &self.place, self.display)
     }
 
     fn toggle_arrangement(&mut self, cx: &mut Context<Self>) {
         let other = self.arrangement(cx).other();
-        let display = self.display;
-        store::update(&self.settings, cx, |settings| match display {
-            Display::Panel => settings.library.panel = other,
-            Display::Full => settings.library.full = other,
+        let (place, display) = (self.place.clone(), self.display);
+        store::update(&self.settings, cx, |settings| {
+            *arrangement_of(&mut settings.library, &place, display) = other;
         });
         self.scroll = UniformListScrollHandle::default();
         cx.notify();
@@ -1152,6 +1148,21 @@ struct CancelOnDrop(Arc<AtomicBool>);
 impl Drop for CancelOnDrop {
     fn drop(&mut self) {
         self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// How `place` is shown in `display`: the media played lately apart from the
+/// folders.
+fn arrangement_of<'a>(
+    settings: &'a mut LibrarySettings,
+    place: &Place,
+    display: Display,
+) -> &'a mut Arrangement {
+    match (place, display) {
+        (Place::Recent, Display::Full) => &mut settings.recent.full,
+        (Place::Recent, Display::Panel) => &mut settings.recent.panel,
+        (Place::Root | Place::Folder(_), Display::Full) => &mut settings.folders_full,
+        (Place::Root | Place::Folder(_), Display::Panel) => &mut settings.folders_panel,
     }
 }
 

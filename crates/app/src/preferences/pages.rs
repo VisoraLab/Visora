@@ -458,10 +458,10 @@ impl Builder<'_, '_> {
                 "Folders Display",
                 vec![
                     self.segments("In the Whole Window", arrangements, |s| {
-                        &mut s.library.folders.full
+                        &mut s.library.folders_full
                     }),
                     self.segments("Beside the Video", arrangements, |s| {
-                        &mut s.library.folders.panel
+                        &mut s.library.folders_panel
                     }),
                 ],
             ),
