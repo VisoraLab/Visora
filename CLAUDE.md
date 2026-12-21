@@ -54,7 +54,7 @@ engine → ffmpeg, cpal
 - `shell.rs` : la vue racine. Place le lecteur et la library selon `Screen`, reçoit le clavier, les fichiers déposés et les commandes du menu. Les deux autres vues ne se connaissent pas : elles lui envoient des événements (`PlayerEvent`, `LibraryEvent`).
 - `view.rs` : le lecteur, en grand ou en miniature (`Placement`).
 - `panel.rs` : le panneau au-dessus de la vidéo et ses onglets : options de lecture (`playback.rs`), pistes (`tracks.rs`).
-- `preferences/` : la page des réglages, une carte au-dessus de la fenêtre : `pages.rs` (ce que contient chaque page), `quantity.rs` (les réglages qui sont des nombres), `graph.rs` (l'égaliseur et sa courbe, calculée par le moteur). Elle ne fait que modifier `Settings` : le lecteur l'observe et applique ce qui change. Le panneau rapide y mène, sur la page de l'onglet ouvert.
+- `preferences/` : la page des réglages, une carte au-dessus de la fenêtre : `pages.rs` (ce que contient chaque page), `quantity.rs` (les réglages qui sont des nombres), `graph.rs` (l'égaliseur et sa courbe, calculée par le moteur), `undo.rs` (annuler dans l'égaliseur). Elle ne fait que modifier `Settings` : le lecteur l'observe et applique ce qui change. Le panneau rapide y mène, sur la page de l'onglet ouvert.
 - `options.rs` : les lignes communes au panneau et à la page des réglages, pour toute vue qui implémente `Form` (valeurs à taper, menus) et `Drags` (curseurs, `controls.rs`).
 - `motion.rs` : les animations, toutes coupées par un seul réglage. `appear` et `rise` pour ce qui apparaît, `Presence` pour ce qui doit rester dessiné pendant qu'il disparaît, `Glide` pour la vidéo qui passe d'une place à une autre.
 - `equalizer.rs` : les préréglages de l'égaliseur.

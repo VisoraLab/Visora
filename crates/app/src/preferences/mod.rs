@@ -3,6 +3,7 @@
 mod graph;
 mod pages;
 mod quantity;
+mod undo;
 
 use std::time::Duration;
 
@@ -18,7 +19,7 @@ use crate::icons::icon;
 use crate::menu::Item;
 use crate::motion;
 use crate::options::{Form, Typing};
-use crate::settings::Settings;
+use crate::settings::{EqualizerSettings, Settings};
 use crate::shell::Command;
 use crate::state::State;
 use crate::store::{self, Store};
@@ -27,6 +28,7 @@ use crate::text_field::{FieldEvent, TextField};
 use crate::theme;
 use pages::{Builder, Control, Group, Line};
 use quantity::Quantity;
+use undo::Undo;
 
 /// Width of the window that this card does not exceed.
 pub const WIDTH: Pixels = px(1048.0);
@@ -108,6 +110,13 @@ pub enum Typed {
     Subtitles(SubtitleField),
 }
 
+/// Where to go among the changes of the equalizer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    Undo,
+    Redo,
+}
+
 /// What cannot be undone: asks for a second click.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Erase {
@@ -139,6 +148,8 @@ pub struct Preferences {
     /// The last value typed.
     typed: Typed,
     dragged: Option<Slider>,
+    /// Whoever changed it, since the application started.
+    equalizer: Undo<EqualizerSettings>,
     /// What a second click erases, and the end of the time to do so.
     confirming: Option<(Erase, Task<()>)>,
     _events: [Subscription; 4],
@@ -158,9 +169,13 @@ impl Preferences {
         let events = [
             cx.subscribe(&search, Self::search_event),
             cx.subscribe_in(&field, window, Self::value_typed),
-            cx.observe(&settings, |_, _, cx| cx.notify()),
+            cx.observe(&settings, |view, _, cx| {
+                view.follow_equalizer(cx);
+                cx.notify();
+            }),
             cx.observe(&state, |_, _, cx| cx.notify()),
         ];
+        let equalizer = Undo::new(settings.read(cx).data().audio.equalizer);
         Self {
             settings,
             state,
@@ -170,6 +185,7 @@ impl Preferences {
             field,
             typed: Typed::Quantity(Quantity::Preamp),
             dragged: None,
+            equalizer,
             confirming: None,
             _events: events,
         }
@@ -217,6 +233,27 @@ impl Preferences {
 
     fn change(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
         store::update(&self.settings, cx, change);
+    }
+
+    fn follow_equalizer(&mut self, cx: &gpui::App) {
+        let equalizer = self.settings.read(cx).data().audio.equalizer;
+        self.equalizer.follow(equalizer);
+    }
+
+    /// Undoes the last change of the equalizer, or does it again. Only where the
+    /// user can see it, and not in the middle of another change.
+    pub fn step_equalizer(&mut self, step: Step, window: &Window, cx: &mut Context<Self>) {
+        let is_shown = self.page == Page::Audio || self.is_searching(cx);
+        if !is_shown || self.dragged.is_some() || self.field.read(cx).is_focused(window) {
+            return;
+        }
+        let value = match step {
+            Step::Undo => self.equalizer.undo(),
+            Step::Redo => self.equalizer.redo(),
+        };
+        if let Some(value) = value.copied() {
+            self.change(cx, |settings| settings.audio.equalizer = value);
+        }
     }
 
     fn set_quantity(&mut self, quantity: Quantity, value: f64, cx: &mut Context<Self>) {
@@ -503,6 +540,7 @@ impl Drags for Preferences {
             cx.emit(PreferencesEvent::Typed);
         }
         self.dragged = Some(slider);
+        self.equalizer.start_gesture();
         self.drag_to(to, window, cx);
     }
 
@@ -516,6 +554,8 @@ impl Drags for Preferences {
 
     fn end_drag(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.dragged = None;
+        self.follow_equalizer(cx); // the last move may not be known yet
+        self.equalizer.end_gesture();
         cx.notify();
     }
 }

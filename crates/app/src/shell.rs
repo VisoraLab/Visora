@@ -20,7 +20,7 @@ use crate::lists::{self, Lists, ListsEvent, Opened};
 use crate::menu::{self, Item, Menu, Shortcut};
 use crate::motion::{self, Presence};
 use crate::playback::SleepTimer;
-use crate::preferences::{self, Page, Preferences, PreferencesEvent};
+use crate::preferences::{self, Page, Preferences, PreferencesEvent, Step};
 use crate::settings::{Change, Repeat, Settings, SortBy, SubtitleChange};
 use crate::state::State;
 use crate::store::{self, Store};
@@ -1033,6 +1033,15 @@ impl Shell {
         let keystroke = &event.keystroke;
         let secondary = keystroke.modifiers.secondary(cx);
         match keystroke.key.as_str() {
+            "z" | "y" if secondary => {
+                let step = match keystroke.key.as_str() {
+                    "z" if !keystroke.modifiers.shift => Step::Undo,
+                    _ => Step::Redo,
+                };
+                self.preferences.update(cx, |preferences, cx| {
+                    preferences.step_equalizer(step, window, cx);
+                });
+            }
             _ if event.is_held => {}
             "f" if secondary => self.preferences.update(cx, |preferences, cx| {
                 preferences.focus_search(window, cx);
