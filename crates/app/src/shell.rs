@@ -99,6 +99,8 @@ pub enum Command {
     SleepTimer(Option<SleepTimer>),
     Visualizer(Visualizer),
     Subtitles(SubtitleChange),
+    /// Writes what the engine is doing over the video, or not anymore.
+    ToggleStatistics,
     ToggleFullscreen,
     /// Shows only the video, or everything again.
     ToggleUi,
@@ -500,6 +502,9 @@ impl Shell {
             Item::submenu("Video", video).icon(icon!("video-two-tone")),
             Item::submenu("Audio", audio).icon(icon!("audio-two-tone")),
             Item::submenu("Subtitle", subtitles).icon(icon!("subtitles-two-tone")),
+            Item::new("Show Statistics", Command::ToggleStatistics)
+                .icon(icon!("info-two-tone"))
+                .checked(self.settings.read(cx).data().playback.statistics),
             Item::unavailable("More Settings")
                 .icon(icon!("settings-two-tone"))
                 .separated(),
@@ -627,6 +632,9 @@ impl Shell {
             }),
             Command::Subtitles(change) => store::update(&self.settings, cx, |settings| {
                 change.apply(&mut settings.subtitles);
+            }),
+            Command::ToggleStatistics => store::update(&self.settings, cx, |settings| {
+                settings.playback.statistics = !settings.playback.statistics;
             }),
             Command::ToggleFullscreen => window.toggle_fullscreen(),
             Command::ToggleUi => self.toggle_ui(window, cx),
