@@ -162,6 +162,7 @@ impl SubtitleOptions {
         row("Subtitle Language").child(options::language(
             "subtitle-language",
             self.settings.language,
+            options::Unset::System,
             |language| Command::Subtitles(SubtitleChange::Language(language)),
             cx,
         ))

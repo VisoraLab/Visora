@@ -98,6 +98,7 @@ fn subtitles_follow_the_clock() {
     let japanese = Origin::Embedded(Label {
         language: Some("jpn".into()),
         title: Some("Full".into()),
+        ..Label::default()
     });
     assert_eq!(tracks[0].origin, japanese);
     // The media asks for the English one.

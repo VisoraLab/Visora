@@ -25,7 +25,6 @@ use crate::controls::{self, Drags, Slider, Status, glyph};
 use crate::dialog::{self, Wanted};
 use crate::framing::{Framing, FramingChange, Placed, Zoom};
 use crate::icons::icon;
-use crate::language::Language;
 use crate::menu::Item;
 use crate::motion::{self, Glide, Presence};
 use crate::options::{self, Form, Typed, Typing};
@@ -36,7 +35,8 @@ use crate::settings::{PlaybackSettings, Settings, Visualizer, Wheel};
 use crate::store::{self, Store};
 use crate::subtitle_options::{Edit, SubtitleOptions};
 use crate::text_field::{FieldEvent, TextField};
-use crate::tracks::{self, Selection, Tracks};
+use crate::track_choice::{self, DefaultSubtitles};
+use crate::tracks::{Selection, Tracks};
 use crate::video_options::{ColorField, VideoOptions};
 use crate::visualizer::Drawing;
 use crate::{layout, statistics, subtitles, theme};
@@ -531,7 +531,8 @@ impl PlayerView {
         {
             window.toggle_fullscreen();
         }
-        if let Some(track) = (audio.language).and_then(|wanted| tracks::audio_in(wanted, &player)) {
+        let track = track_choice::audio(audio.language, &player);
+        if let Some(track) = track {
             player.select_audio(Some(track));
         }
         if let Some(audio) = chosen.audio {
@@ -569,24 +570,32 @@ impl PlayerView {
     fn choose_subtitles(&mut self, media: &Path, window: &mut Window, cx: &mut Context<Self>) {
         let settings = &self.settings.read(cx).data().subtitles;
         let (enabled, load_files) = (settings.enabled, settings.load_files);
-        let mut wanted = settings.language.filter(|_| enabled);
+        let language = settings.language;
         if let Some(player) = &mut self.player
             && !enabled
         {
             player.select_subtitles(None);
         }
-        if let (Some(language), Some(player)) = (wanted, &mut self.player)
-            && let Some(track) = tracks::subtitles_in(language, player)
+        // The languages in which only a file may have subtitles, the preferred
+        // first.
+        let mut wanted = Vec::new();
+        if let Some(player) = &mut self.player
+            && enabled
         {
-            player.select_subtitles(Some(track));
-            wanted = None;
+            let plan = track_choice::subtitles(language, player);
+            match plan.embedded {
+                DefaultSubtitles::Show(track) => player.select_subtitles(Some(track)),
+                DefaultSubtitles::Hide => player.select_subtitles(None),
+                DefaultSubtitles::Unknown => {}
+            }
+            wanted = plan.files;
         }
         let mut wanted_file = None;
         if let Some(player) = &mut self.player {
             match &self.chosen.subtitles {
                 Some(SubtitleChoice::Off) => {
                     player.select_subtitles(None);
-                    wanted = None;
+                    wanted.clear();
                 }
                 Some(SubtitleChoice::Embedded(index)) => {
                     let track = (player.subtitle_tracks())
@@ -594,7 +603,7 @@ impl PlayerView {
                         .map(|track| track.id);
                     if track.is_some() {
                         player.select_subtitles(track);
-                        wanted = None;
+                        wanted.clear();
                     }
                 }
                 Some(SubtitleChoice::File(path)) => wanted_file = Some(path.clone()),
@@ -628,19 +637,18 @@ impl PlayerView {
                 let files = files.await;
                 let _ = view.update(cx, |view, cx| {
                     if let Some(player) = &mut view.player {
-                        let (mut chosen, mut in_language) = (None, None);
+                        let (mut chosen, mut in_language) = (None, Vec::new());
                         for file in files {
                             let is_chosen = wanted_file.as_deref() == Some(file.path());
-                            let language = Language::of_file(file.path(), &media);
+                            let rank = track_choice::file_rank(file.path(), &media, &wanted);
                             let track = player.add_subtitles(file);
                             if is_chosen {
                                 chosen = Some(track);
                             }
-                            if wanted.is_some() && wanted == language {
-                                in_language = in_language.or(Some(track));
-                            }
+                            in_language.extend(rank.map(|rank| (rank, track)));
                         }
-                        let track = chosen.or(in_language);
+                        let best = in_language.into_iter().min_by_key(|(rank, _)| *rank);
+                        let track = chosen.or(best.map(|(_, track)| track));
                         // Unless the user chose something in the meantime.
                         if track.is_some() && player.subtitle_track() == before {
                             player.select_subtitles(track);

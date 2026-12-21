@@ -256,8 +256,14 @@ impl Builder<'_, '_> {
                 ),
             },
         ];
-        let language =
-            options::language("audio-language", audio.language, audio_language, self.cx).w_full();
+        let language = options::language(
+            "audio-language",
+            audio.language,
+            options::Unset::Original,
+            audio_language,
+            self.cx,
+        )
+        .w_full();
         vec![
             (
                 "Volume",
@@ -302,6 +308,7 @@ impl Builder<'_, '_> {
         let language = options::language(
             "subtitle-language",
             subtitles.language,
+            options::Unset::System,
             |language| Command::Subtitles(SubtitleChange::Language(language)),
             self.cx,
         );
@@ -448,10 +455,25 @@ impl Builder<'_, '_> {
         vec![
             ("Folders", lines),
             (
-                "Display",
+                "Folders Display",
                 vec![
-                    self.segments("In the Whole Window", arrangements, |s| &mut s.library.full),
-                    self.segments("Beside the Video", arrangements, |s| &mut s.library.panel),
+                    self.segments("In the Whole Window", arrangements, |s| {
+                        &mut s.library.folders.full
+                    }),
+                    self.segments("Beside the Video", arrangements, |s| {
+                        &mut s.library.folders.panel
+                    }),
+                ],
+            ),
+            (
+                "Recent Display",
+                vec![
+                    self.segments("In the Whole Window", arrangements, |s| {
+                        &mut s.library.recent.full
+                    }),
+                    self.segments("Beside the Video", arrangements, |s| {
+                        &mut s.library.recent.panel
+                    }),
                 ],
             ),
         ]

@@ -52,6 +52,23 @@ const KNOWN: [Known; 28] = [
 pub struct Language(usize);
 
 impl Language {
+    /// That of the user, as the system tells it. `None` if it is not known.
+    pub fn of_system() -> Option<Self> {
+        Self::preferred().into_iter().next()
+    }
+
+    /// Those the user reads, the preferred first, as the system lists them:
+    /// `LANGUAGE=fr:en` on Linux, the list of the settings elsewhere.
+    pub fn preferred() -> Vec<Self> {
+        let mut languages = Vec::new();
+        for language in sys_locale::get_locales().filter_map(|tag| Self::from_tag(&tag)) {
+            if !languages.contains(&language) {
+                languages.push(language);
+            }
+        }
+        languages
+    }
+
     pub fn all() -> impl Iterator<Item = Self> {
         (0..KNOWN.len()).map(Self)
     }

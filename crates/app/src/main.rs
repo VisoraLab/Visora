@@ -40,6 +40,7 @@ mod text_field;
 mod theme;
 mod title_bar;
 mod tooltip;
+mod track_choice;
 mod tracks;
 mod video_options;
 mod view;

@@ -35,6 +35,7 @@ engine → ffmpeg, cpal
 - **Vignettes en cache** : `image` (JPEG seulement).
 - **Fichiers de l'application** : `zconf` (JSON, toute modification est écrite) et `dirs` (dossiers de chaque système).
 - **Ligne de commande** : `clap` (`derive`).
+- **Langue de l'utilisateur** (sous-titres par défaut) : `sys-locale`.
 - **Instance unique** : `interprocess` (socket Unix, ou tube nommé sous Windows).
 - **Écran allumé pendant la lecture** : `keepawake` (GPUI n'empêche que la mise en veille, pas l'extinction de l'écran).
 
@@ -55,6 +56,7 @@ engine → ffmpeg, cpal
 - `view.rs` : le lecteur, en grand ou en miniature (`Placement`).
 - `panel.rs` : le panneau au-dessus de la vidéo et ses onglets : options de lecture (`playback.rs`), pistes (`tracks.rs`).
 - `preferences/` : la page des réglages, une carte au-dessus de la fenêtre : `pages.rs` (ce que contient chaque page), `quantity.rs` (les réglages qui sont des nombres), `graph.rs` (l'égaliseur et sa courbe, calculée par le moteur), `undo.rs` (annuler dans l'égaliseur). Elle ne fait que modifier `Settings` : le lecteur l'observe et applique ce qui change. Le panneau rapide y mène, sur la page de l'onglet ouvert.
+- `track_choice/` : les pistes jouées quand rien n'a été choisi pour un média (VO, sous-titres dans les langues du système sauf si le son est déjà dans la première, pistes intégrées avant les fichiers). `variant.rs` : les variantes régionales (`fr-CA`, `pt-BR`…) ; `title.rs` : ce que dit le titre d'une piste. `view.rs` ne fait qu'appliquer le résultat.
 - `options.rs` : les lignes communes au panneau et à la page des réglages, pour toute vue qui implémente `Form` (valeurs à taper, menus) et `Drags` (curseurs, `controls.rs`).
 - `motion.rs` : les animations, toutes coupées par un seul réglage. `appear` et `rise` pour ce qui apparaît, `Presence` pour ce qui doit rester dessiné pendant qu'il disparaît, `Glide` pour la vidéo qui passe d'une place à une autre.
 - `equalizer.rs` : les préréglages de l'égaliseur.

@@ -247,7 +247,8 @@ impl PictureSettings {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AudioSettings {
-    /// Played when a media has it. `None` for what the media asks for.
+    /// Played when a media has it. `None` for the language the media was
+    /// made in.
     pub language: Option<Language>,
     pub stereo: Speakers,
     /// The loudest that the user can choose, in percent. Above 100, the sound is
@@ -353,7 +354,8 @@ pub struct SubtitleSettings {
     pub enabled: bool,
     /// Also lists the files that go with a media.
     pub load_files: bool,
-    /// Shown when a media has it. `None` for what the media asks for.
+    /// Shown when a media has it, unless the sound is in that language.
+    /// `None` for the language of the system.
     pub language: Option<Language>,
     /// `None` for that of the application.
     pub font: Option<SharedString>,
@@ -537,20 +539,36 @@ impl Outline {
 #[serde(default)]
 pub struct LibrarySettings {
     pub sort: Sort,
-    /// In the whole window.
-    pub full: Arrangement,
-    /// Beside the video.
-    pub panel: Arrangement,
+    /// How the folders are shown.
+    #[serde(flatten)]
+    pub folders: Arrangements,
+    /// How the media played lately are shown.
+    pub recent: Arrangements,
 }
 
 impl Default for LibrarySettings {
     fn default() -> Self {
         Self {
             sort: Sort::default(),
-            full: Arrangement::Grid,
-            panel: Arrangement::List,
+            folders: Arrangements {
+                full: Arrangement::Grid,
+                panel: Arrangement::List,
+            },
+            recent: Arrangements {
+                full: Arrangement::Grid,
+                panel: Arrangement::Grid,
+            },
         }
     }
+}
+
+/// How a part of the library is shown, in each place it can be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Arrangements {
+    /// In the whole window.
+    pub full: Arrangement,
+    /// Beside the video.
+    pub panel: Arrangement,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

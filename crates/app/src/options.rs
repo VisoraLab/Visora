@@ -230,17 +230,49 @@ pub fn dropdown<V: Form>(
 pub fn language<V: Form>(
     id: &'static str,
     current: Option<Language>,
+    unset: Unset,
     change: fn(Option<Language>) -> Command,
     cx: &mut Context<V>,
 ) -> Stateful<Div> {
-    const AUTO: &str = "Auto"; // what the media asks for
+    let unset = unset.name();
+    let name = current.map_or(unset.clone(), |language| language.name().into());
     let items = move |_: &App| {
-        let choice =
-            |name, language| Item::new(name, change(language)).checked(language == current);
-        let known = Language::all().map(|language| choice(language.name(), Some(language)));
-        std::iter::once(choice(AUTO, None)).chain(known).collect()
+        let choice = |name: SharedString, language| {
+            Item::new(name, change(language)).checked(language == current)
+        };
+        let known = Language::all().map(|language| choice(language.name().into(), Some(language)));
+        std::iter::once(choice(unset.clone(), None))
+            .chain(known)
+            .collect()
     };
-    dropdown(id, current.map_or(AUTO, Language::name).into(), items, cx)
+    dropdown(id, name, items, cx)
+}
+
+/// What a language that is not chosen means.
+#[derive(Debug, Clone, Copy)]
+pub enum Unset {
+    /// The language the media was made in.
+    Original,
+    /// That of the system.
+    System,
+}
+
+impl Unset {
+    fn name(self) -> SharedString {
+        match self {
+            Self::Original => "Original".into(),
+            Self::System => {
+                let names: Vec<_> = Language::preferred()
+                    .into_iter()
+                    .map(Language::name)
+                    .collect();
+                match names.is_empty() {
+                    true => "System".into(),
+                    false => format!("System ({})", names.join(", ")).into(),
+                }
+            }
+        }
+    }
 }
 
 /// Shows a colour, and opens a menu below once clicked.
