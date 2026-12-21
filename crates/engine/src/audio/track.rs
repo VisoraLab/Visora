@@ -125,6 +125,11 @@ impl AudioTracks {
         self.0.get(id.0).map(|(_, stream)| stream.index)
     }
 
+    /// Indexes of all of them in the file.
+    pub(crate) fn streams(&self) -> Vec<usize> {
+        self.0.iter().map(|(_, stream)| stream.index).collect()
+    }
+
     /// A new decoder for `id`. `None` for an unknown track.
     pub(crate) fn open(&self, id: AudioTrackId) -> Option<Result<Source, ffmpeg::Error>> {
         self.0.get(id.0).map(|(_, stream)| stream.open())

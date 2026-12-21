@@ -6,6 +6,7 @@ pub(crate) mod clock;
 pub(crate) mod decode;
 pub(crate) mod output;
 mod resample;
+pub(crate) mod stereo;
 mod stretch;
 pub(crate) mod track;
 
@@ -42,6 +43,8 @@ pub(crate) enum Change {
     Card(Sink),
     /// Decode another track.
     Source(Source),
+    /// Play it that many seconds later, or earlier if negative.
+    Delay(f64),
     /// Give up: there is no sound card left.
     Stop,
 }

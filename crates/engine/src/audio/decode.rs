@@ -33,6 +33,8 @@ pub(crate) struct AudioDecoder {
     /// Position where the sound must start: anything earlier is cut, and a
     /// late start is filled with silence.
     target: Option<f64>,
+    /// Added to the times of the track.
+    delay: f64,
     /// PTS following the last sample decoded.
     next_pts: Option<f64>,
     speed: f64,
@@ -60,6 +62,7 @@ impl AudioDecoder {
             control,
             generation: 0,
             target: Some(0.0),
+            delay: 0.0,
             next_pts: None,
             speed: 1.0,
             stretcher: None,
@@ -91,6 +94,7 @@ impl AudioDecoder {
                                 self.source = source;
                                 self.backward = None;
                             }
+                            Change::Delay(delay) => self.delay = delay,
                             Change::Stop => return,
                         }
                     }
@@ -157,12 +161,18 @@ impl AudioDecoder {
         match reader {
             Ok(mut reader) => {
                 let (generation, control) = (self.generation, self.control.clone());
-                let result =
-                    reader.play(position, generation, &control, |samples| self.push(samples));
+                let result = reader.play(position - self.delay, generation, &control, |samples| {
+                    self.push(samples)
+                });
                 if let Err(e) = result {
                     warn!("audio: silent, cannot play backward: {e}");
                 }
                 self.backward = Some(reader);
+                // A late track has not started yet at the start of the media.
+                let silence = self.delay.clamp(0.0, position);
+                if !self.push_silence((silence * f64::from(format.rate)).round() as usize) {
+                    return;
+                }
             }
             Err(e) => warn!("audio: silent, cannot read the file again: {e}"),
         }
@@ -228,7 +238,8 @@ impl AudioDecoder {
                 return true;
             }
         };
-        let pts = (input.timestamp()).map(|ts| self.source.timeline.seconds(ts) - before);
+        let late = self.delay - before;
+        let pts = (input.timestamp()).map(|ts| self.source.timeline.seconds(ts) + late);
         self.output(&output, pts)
     }
 

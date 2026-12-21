@@ -15,6 +15,7 @@ use log::{debug, info, warn};
 use rtrb::Consumer;
 
 use crate::audio::clock::{AudioShared, Snapshot, heard_frames};
+use crate::audio::stereo::{Mix, StereoMode};
 use crate::audio::{self, Card, DeviceFormat, Sink};
 use crate::control::Control;
 
@@ -190,6 +191,8 @@ struct Callback {
     last: Snapshot,
     /// Gain at the end of the previous buffer.
     gain: f32,
+    /// The same for the stereo mode.
+    mix: Mix,
 }
 
 impl Callback {
@@ -198,6 +201,7 @@ impl Callback {
         Self {
             samples,
             gain: shared.control.gain.get(),
+            mix: shared.control.stereo.get().mix(),
             shared,
             channels,
             generation: 0,
@@ -218,12 +222,36 @@ impl Callback {
             }
             self.play(out, at, latency);
         }
+        self.apply_mix(out);
         self.apply_gain(out);
         // If the clock is being read right now, skip. Published again even
         // when nothing changed, so a skipped update is never lost for good.
         if let Ok(mut snapshot) = self.shared.snapshot.try_lock() {
             *snapshot = self.last;
         }
+    }
+
+    /// Moves to the wanted stereo mode over the buffer, for the same reason as
+    /// the gain.
+    fn apply_mix(&mut self, out: &mut [f32]) {
+        let target = self.shared.control.stereo.get().mix();
+        let nothing = StereoMode::Stereo.mix();
+        if self.channels < 2 || self.mix == nothing && target == nothing {
+            return;
+        }
+        let frames = (out.len() / self.channels).max(1) as f32;
+        for (i, frame) in out.chunks_exact_mut(self.channels).enumerate() {
+            let done = (i + 1) as f32 / frames;
+            let (left, right) = (frame[0], frame[1]);
+            for (speaker, sample) in frame.iter_mut().take(2).enumerate() {
+                let part = |channel: usize| {
+                    let (from, to) = (self.mix[speaker][channel], target[speaker][channel]);
+                    from + (to - from) * done
+                };
+                *sample = left * part(0) + right * part(1);
+            }
+        }
+        self.mix = target;
     }
 
     /// Moves to the wanted gain over the buffer: jumping there would click.
@@ -465,6 +493,36 @@ mod tests {
         push(3.0, 10);
         callback.fill(&mut out, t + 40 * MS, Duration::ZERO);
         assert_eq!(out, [3.0; 10]);
+    }
+
+    #[test]
+    fn stereo_modes_change_without_a_jump() {
+        let format = DeviceFormat {
+            rate: 1000,
+            channels: 3,
+        };
+        let shared = AudioShared::new(format, Arc::default());
+        let (mut tx, rx) = rtrb::RingBuffer::new(100);
+        let mut callback = Callback::new(rx, shared.clone());
+        let mut play = || {
+            tx.push_entire_slice(&[1.0, 0.0, 0.7].repeat(4)).unwrap();
+            let mut out = [9.0; 12];
+            callback.fill(&mut out, Instant::now(), Duration::ZERO);
+            out.as_chunks::<3>().0.to_vec()
+        };
+        assert_eq!(play(), [[1.0, 0.0, 0.7]; 4]);
+        shared.control.stereo.set(StereoMode::Swapped);
+        let changing = [
+            [0.75, 0.25, 0.7],
+            [0.5, 0.5, 0.7],
+            [0.25, 0.75, 0.7],
+            [0.0, 1.0, 0.7],
+        ];
+        assert_eq!(play(), changing);
+        assert_eq!(play(), [[0.0, 1.0, 0.7]; 4]);
+        shared.control.stereo.set(StereoMode::Mono);
+        play();
+        assert_eq!(play(), [[0.5, 0.5, 0.7]; 4]);
     }
 
     #[test]

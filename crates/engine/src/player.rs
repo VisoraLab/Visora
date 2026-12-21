@@ -14,21 +14,22 @@ use log::{debug, info, warn};
 
 use crate::audio::clock::AudioClock;
 use crate::audio::decode::AudioDecoder;
+use crate::audio::stereo::StereoMode;
 use crate::audio::track::{AudioTrack, AudioTrackId, AudioTracks};
 use crate::audio::{self, Change, OpenCard};
 use crate::clock::{Clock, WallClock};
 use crate::control::Control;
-use crate::demux::{Demuxer, Role, Route, Seek};
+use crate::demux::{Demuxer, Feed, Role, Route, Seek};
 use crate::media::duration_of;
 use crate::pace::{Direction, MAX_SPEED, MIN_SPEED, Pace};
-use crate::packets::{self, QueuedBytes};
+use crate::packets::{self, Message, PacketTx, QueuedBytes};
 use crate::spectrum::Sound;
 use crate::subtitles::{Cue, SubtitleFile, Subtitles, Timing, Track, TrackId, decode, scan};
 use crate::timeline::{self, Timeline};
 use crate::video::Queued;
 use crate::{
     AudioInfo, AudioMode, ClockKind, Error, HwMode, MediaInfo, Options, Poll, Result, State,
-    VideoFrame, VideoInfo, aspect, chapters, present, video,
+    VideoFrame, VideoInfo, aspect, chapters, present, streams, video,
 };
 
 /// Decoded frames buffered ahead of presentation. Small on purpose: a 4K
@@ -42,6 +43,9 @@ const AUDIO_ONLY_POLL: Duration = Duration::from_millis(50);
 const SCAN_POLL: Duration = Duration::from_millis(250);
 /// A sound card silent for that long is considered gone.
 const CARD_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// In seconds.
+const MAX_AUDIO_DELAY: f64 = 60.0;
 
 /// The clock everything is synchronized to.
 enum Master {
@@ -100,6 +104,13 @@ struct Audio {
     track: Option<AudioTrackId>,
     /// Number of callbacks seen, and when it last changed.
     alive: (u64, Option<Instant>),
+    /// Seconds the sound is late on purpose, or early if negative.
+    delay: f64,
+    /// To the decoder.
+    queue: Option<PacketTx>,
+    /// Requests to the demuxer that only reads the sound. It exists once there
+    /// was a delay: sound and pictures are then not at the same place.
+    apart: Option<Sender<Seek>>,
 }
 
 /// How playback is doing, to show it to whoever is curious.
@@ -281,7 +292,7 @@ impl Player {
         if let Some((stream, decoder, _)) = video {
             let (queue, messages) = packets::queue(&queued);
             routes.push(Route {
-                stream: Some(stream),
+                feed: Feed::Stream(stream),
                 queue,
                 role: Role::Video,
             });
@@ -292,19 +303,22 @@ impl Player {
         if let Some(setup) = audio {
             let (queue, messages) = packets::queue(&queued);
             routes.push(Route {
-                stream: Some(setup.stream),
-                queue,
+                feed: Feed::Stream(setup.stream),
+                queue: queue.clone(),
                 role: Role::Audio,
             });
             player.master = Master::Audio(setup.clock);
-            player.audio = Some(setup.audio);
+            player.audio = Some(Audio {
+                queue: Some(queue),
+                ..setup.audio
+            });
             let decoder = setup.decoder;
             player.spawn("audio", move || decoder.run(messages))?;
         }
         if !subtitle_streams.is_empty() {
             let (queue, messages) = packets::queue(&queued);
             routes.extend(subtitle_streams.into_iter().map(|stream| Route {
-                stream: Some(stream),
+                feed: Feed::Stream(stream),
                 queue: queue.clone(),
                 role: Role::Subtitles,
             }));
@@ -466,16 +480,91 @@ impl Player {
         self.video_done = self.frames.is_none();
         self.loading = self.frames.is_some();
         self.subtitles.expect_more();
-        let request = Seek {
+        let stream = (self.audio_track()).and_then(|id| self.audio_tracks.stream(id));
+        let feed = stream.map_or(Feed::Nothing, Feed::Stream);
+        let mut request = Seek {
             generation,
             position,
+            read_from: position,
             pace: self.pace,
-            audio: (self.audio_track()).and_then(|id| self.audio_tracks.stream(id)),
+            audio: feed,
         };
+        // Backward, the decoder does the reading, delay included.
+        let delay = self.audio_delay();
+        let is_apart = delay != 0.0
+            && stream.is_some()
+            && self.pace.direction == Direction::Forward
+            && self.start_audio_demuxer();
+        if let Some(apart) = self.audio.as_ref().and_then(|audio| audio.apart.as_ref()) {
+            let end = self.info.duration.unwrap_or(f64::MAX);
+            let _ = apart.send(Seek {
+                read_from: (position - delay).clamp(0.0, end),
+                audio: if is_apart { feed } else { Feed::Elsewhere },
+                ..request
+            });
+        }
+        if is_apart {
+            request.audio = Feed::Elsewhere;
+        }
         // Without a demuxer (all decoders gone), there is nothing to play.
         if self.seeks.as_ref().is_none_or(|s| s.send(request).is_err()) {
             debug!("seek ignored: nothing is being read");
         }
+    }
+
+    /// Makes sure that something can read the sound apart from the pictures.
+    fn start_audio_demuxer(&mut self) -> bool {
+        let Some(audio) = &mut self.audio else {
+            return false;
+        };
+        if audio.apart.is_some() {
+            return true;
+        }
+        let Some(queue) = audio.queue.clone() else {
+            return false;
+        };
+        let (seek_tx, seeks) = unbounded();
+        audio.apart = Some(seek_tx);
+        let (path, origin) = (self.path.clone(), self.origin);
+        let (queued, control) = (self.queued.clone(), self.control.clone());
+        let sounds = self.audio_tracks.streams();
+        let started = self.spawn("demux-audio", move || {
+            let mut input = match ffmpeg::format::input(&path) {
+                Ok(input) => input,
+                Err(e) => {
+                    warn!("no sound while it is delayed: {e}");
+                    say_nothing(&seeks, &queue);
+                    return;
+                }
+            };
+            // Many files can only be searched by their pictures.
+            let video = input.streams().best(media::Type::Video);
+            let video = video.map(|stream| stream.index());
+            streams::read_only(&mut input, |index| {
+                sounds.contains(&index) || Some(index) == video
+            });
+            let demuxer = Demuxer {
+                input,
+                routes: vec![Route {
+                    feed: Feed::Elsewhere,
+                    queue,
+                    role: Role::Audio,
+                }],
+                queued,
+                seeks,
+                origin,
+                control,
+            };
+            demuxer.run_from_seek();
+        });
+        if let Err(e) = started {
+            warn!("the delay of the sound will leave gaps: {e}");
+            if let Some(audio) = &mut self.audio {
+                audio.apart = None;
+            }
+            return false;
+        }
+        true
     }
 
     /// From 0 to 1.
@@ -521,6 +610,40 @@ impl Player {
     /// Whether there is a sound card to play audio tracks on.
     pub fn has_sound_card(&self) -> bool {
         self.audio.is_some()
+    }
+
+    /// Whether [`set_audio_delay`](Self::set_audio_delay) works: only with both
+    /// sound and pictures.
+    pub fn can_delay_audio(&self) -> bool {
+        self.audio.is_some() && self.has_motion
+    }
+
+    /// Seconds the sound is late compared to the pictures, or early if negative.
+    pub fn audio_delay(&self) -> f64 {
+        self.audio.as_ref().map_or(0.0, |audio| audio.delay)
+    }
+
+    /// Changes when the sound is heard, whatever the track. Works like a
+    /// [`seek`](Self::seek) to the current position.
+    pub fn set_audio_delay(&mut self, delay: f64) {
+        if !delay.is_finite() || !self.can_delay_audio() {
+            return;
+        }
+        let delay = delay.clamp(-MAX_AUDIO_DELAY, MAX_AUDIO_DELAY);
+        let Some(audio) = &mut self.audio else { return };
+        if audio.delay == delay {
+            return;
+        }
+        audio.delay = delay;
+        // First of all, so that no sound is decoded with the wrong delay.
+        self.control.next_generation();
+        let _ = audio.changes.send(Change::Delay(delay));
+        self.restart();
+    }
+
+    /// Changes what each speaker plays. Heard at once.
+    pub fn set_stereo_mode(&mut self, mode: StereoMode) {
+        self.control.stereo.set(mode);
     }
 
     /// Whether something is left to play without any audio track.
@@ -779,7 +902,11 @@ impl Player {
     /// Whether nothing is left once all the pictures were shown.
     fn is_over(&mut self, now: Instant) -> bool {
         match (self.pace.direction, &self.master) {
-            (Direction::Forward, Master::Audio(clock)) => clock.finished(now),
+            (Direction::Forward, Master::Audio(clock)) => {
+                // Late sound would go on after the end of the media.
+                let end = self.info.duration.filter(|_| self.audio_delay() > 0.0);
+                clock.finished(now) || end.is_some_and(|end| clock.position(now) >= end)
+            }
             (Direction::Forward, Master::Wall(_)) => true,
             // The first picture stays until the start.
             (Direction::Backward, _) => {
@@ -900,6 +1027,28 @@ impl Drop for Player {
     }
 }
 
+/// Tells the audio decoder at each seek that there is nothing to expect.
+fn say_nothing(seeks: &Receiver<Seek>, queue: &PacketTx) {
+    for seek in seeks {
+        let Seek {
+            generation,
+            position,
+            read_from: _,
+            pace,
+            audio,
+        } = seek;
+        let sent = match audio {
+            Feed::Elsewhere => Ok(()),
+            Feed::Stream(_) | Feed::Nothing => queue
+                .send(generation, Message::Seek { position, pace })
+                .and_then(|()| queue.send(generation, Message::End)),
+        };
+        if sent.is_err() {
+            return; // no decoder left
+        }
+    }
+}
+
 type VideoSetup = (usize, video::VideoDecoder, VideoInfo);
 
 fn open_video(
@@ -975,6 +1124,9 @@ fn open_audio(
             changes: change_tx,
             track: Some(track),
             alive: (0, None),
+            delay: 0.0,
+            queue: None,
+            apart: None,
         },
         clock,
         info,
@@ -1423,6 +1575,79 @@ mod tests {
         assert_eq!(player.state(), State::Ended);
         player.seek(2.0);
         close(peak(&mut player).into(), 0.5, 0.02);
+    }
+
+    fn is_loud(player: &Player) -> bool {
+        let sound = player.sound(Instant::now(), 480).unwrap();
+        sound.samples.iter().any(|s| *s > 0.3)
+    }
+
+    #[test]
+    fn sound_can_be_late_or_early() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(path) = generate(dir.path(), 4.0) else {
+            return;
+        };
+        // The sound becomes loud at 2 s.
+        for (from, delay) in [(2.1, 0.5), (1.0, -0.6)] {
+            let room = Arc::new(Room::default());
+            let mut player = open(&path, Some(&room));
+            run(&mut player, |p| p.state() == State::Playing);
+            player.set_audio_delay(delay);
+            player.seek(from);
+            let shown = run(&mut player, is_loud);
+            close(player.position(Instant::now()), 2.0 + delay, 0.04);
+            assert!(shown.len() >= 3, "pictures go on: {shown:?}");
+
+            player.set_reversed(true);
+            player.seek(2.3 + delay);
+            run(&mut player, is_loud);
+            run(&mut player, |p| !is_loud(p));
+            close(player.position(Instant::now()), 2.0 + delay, 0.04);
+            player.set_reversed(false);
+
+            player.set_audio_delay(0.0);
+            player.seek(1.7);
+            run(&mut player, is_loud);
+            close(player.position(Instant::now()), 2.0, 0.04);
+        }
+    }
+
+    #[test]
+    fn late_sound_is_there_right_after_a_seek() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(path) = generate_two_tracks(dir.path()) else {
+            return;
+        };
+        let room = Arc::new(Room::default());
+        let mut player = open(&path, Some(&room));
+        let loud = player.audio_tracks().nth(1).unwrap().id;
+        player.set_audio_delay(1.0);
+        player.select_audio(Some(loud));
+        // Pictures are read from the key frame at 2 s, but this sound is that
+        // of 1.2 s.
+        player.seek(2.2);
+        run(&mut player, is_loud);
+        close(player.position(Instant::now()), 2.2, 0.06);
+
+        // The end stays where it is.
+        player.seek(3.8);
+        run(&mut player, |p| p.state() == State::Ended);
+        close(player.position(Instant::now()), 4.0, 0.06);
+
+        // Early, there is no sound left there.
+        player.set_audio_delay(-3.0);
+        player.seek(3.0);
+        let shown = run(&mut player, |p| p.state() == State::Ended);
+        assert_eq!(shown.len(), 10, "{shown:?}");
+
+        // Backward, a late sound leaves silence before the start.
+        player.set_audio_delay(1.0);
+        player.set_reversed(true);
+        player.seek(1.3);
+        run(&mut player, is_loud);
+        run(&mut player, |p| p.state() == State::Ended);
+        assert_eq!(player.position(Instant::now()), 0.0);
     }
 
     #[test]

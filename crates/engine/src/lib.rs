@@ -41,6 +41,7 @@ mod video;
 
 use std::time::Instant;
 
+pub use audio::stereo::StereoMode;
 pub use audio::track::{AudioTrack, AudioTrackId};
 pub use chapters::Chapter;
 pub use error::{Error, Result};

@@ -35,11 +35,29 @@ impl Role {
     }
 }
 
+/// What a demuxer gives to a decoder.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Feed {
+    /// The packets of that stream.
+    Stream(usize),
+    /// Only that there is nothing to expect: the user wants no sound.
+    Nothing,
+    /// Not even that: another demuxer takes care of it.
+    Elsewhere,
+}
+
+impl Feed {
+    fn is_stream(self) -> bool {
+        match self {
+            Feed::Stream(_) => true,
+            Feed::Nothing | Feed::Elsewhere => false,
+        }
+    }
+}
+
 /// Where to send the packets of one stream.
 pub(crate) struct Route {
-    /// `None` while the user wants no sound: the decoder is then told that
-    /// there is nothing to expect.
-    pub stream: Option<usize>,
+    pub feed: Feed,
     pub queue: PacketTx,
     pub role: Role,
 }
@@ -49,10 +67,12 @@ pub(crate) struct Route {
 pub(crate) struct Seek {
     pub generation: u64,
     pub position: f64,
+    /// Where to start reading: elsewhere for a sound that is late or early.
+    pub read_from: f64,
     /// Backward, the decoders do the reading.
     pub pace: Pace,
-    /// The audio stream to read from there on, if any.
-    pub audio: Option<usize>,
+    /// What the audio decoder gets from there on.
+    pub audio: Feed,
 }
 
 pub(crate) struct Demuxer {
@@ -71,13 +91,21 @@ impl Demuxer {
     /// or every decoder is gone.
     ///
     /// At the end of the file, or after an error, waits for a seek.
-    pub(crate) fn run(mut self) {
+    pub(crate) fn run(self) {
+        self.run_unless(false);
+    }
+
+    /// Like [`run`](Self::run), but reads nothing before the first seek.
+    pub(crate) fn run_from_seek(self) {
+        self.run_unless(true);
+    }
+
+    fn run_unless(mut self, mut at_end: bool) {
         let mut generation = 0;
-        let mut at_end = false;
         while self.routes.iter().any(|r| r.role.is_paced()) {
             let full = {
                 let paced =
-                    (self.routes.iter()).filter(|r| r.role.is_paced() && r.stream.is_some());
+                    (self.routes.iter()).filter(|r| r.role.is_paced() && r.feed.is_stream());
                 enough_buffered(paced.map(|r| r.queue.len()), self.queued.get())
             };
             let request = if at_end {
@@ -116,7 +144,10 @@ impl Demuxer {
             Ok(()) => {
                 let stream = packet.stream();
                 // Other streams are not played.
-                if let Some(i) = self.routes.iter().position(|r| r.stream == Some(stream))
+                if let Some(i) = self
+                    .routes
+                    .iter()
+                    .position(|r| r.feed == Feed::Stream(stream))
                     && self.routes[i]
                         .queue
                         .send(generation, Message::Packet(packet))
@@ -153,11 +184,15 @@ impl Demuxer {
         let Seek {
             generation,
             position,
+            read_from,
             pace,
             audio,
         } = seek;
-        debug!("demux: seeking to {position:.3} s");
-        let ts = container_time(position, self.origin);
+        debug!("demux: seeking to {read_from:.3} s");
+        for route in self.routes.iter_mut().filter(|r| r.role == Role::Audio) {
+            route.feed = audio;
+        }
+        let ts = container_time(read_from, self.origin);
         clear_io_error(&mut self.input);
         // FFmpeg takes the end of the range as included.
         // Some files have no key frame before their very first timestamps:
@@ -167,11 +202,8 @@ impl Demuxer {
             Direction::Backward => Ok(()),
         };
         self.broadcast(generation, || Message::Seek { position, pace });
-        for route in self.routes.iter_mut().filter(|r| r.role == Role::Audio) {
-            route.stream = audio;
-        }
         self.routes
-            .retain(|r| r.stream.is_some() || r.queue.send(generation, Message::End).is_ok());
+            .retain(|r| r.feed != Feed::Nothing || r.queue.send(generation, Message::End).is_ok());
         if let Err(source) = result {
             error!("demux: cannot seek to {position:.3} s: {source}");
             self.control
@@ -180,11 +212,11 @@ impl Demuxer {
             return false;
         }
         match pace.direction {
-            Direction::Forward => true,
+            Direction::Forward => self.routes.iter().any(|r| r.feed.is_stream()),
             Direction::Backward => {
                 self.routes.retain(|r| {
                     let message = Message::Backward(position);
-                    r.stream.is_none() || r.queue.send(generation, message).is_ok()
+                    !r.feed.is_stream() || r.queue.send(generation, message).is_ok()
                 });
                 false
             }
@@ -195,12 +227,12 @@ impl Demuxer {
     /// already know.
     fn end(&mut self, generation: u64) {
         self.routes
-            .retain(|r| r.stream.is_none() || r.queue.send(generation, Message::End).is_ok());
+            .retain(|r| !r.feed.is_stream() || r.queue.send(generation, Message::End).is_ok());
     }
 
     fn broadcast(&mut self, generation: u64, message: impl Fn() -> Message) {
         self.routes
-            .retain(|r| r.queue.send(generation, message()).is_ok());
+            .retain(|r| r.feed == Feed::Elsewhere || r.queue.send(generation, message()).is_ok());
     }
 }
 

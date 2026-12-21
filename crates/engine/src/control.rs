@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
 use crate::Error;
+use crate::audio::stereo::SharedMode;
 
 /// What sound samples are multiplied by, from 0 to 1.
 #[derive(Debug)]
@@ -34,6 +35,8 @@ impl Default for Gain {
 pub(crate) struct Control {
     /// Applied by the sound card's callback, whichever card it is.
     pub gain: Gain,
+    /// The same.
+    pub stereo: SharedMode,
     /// The front-end wants pictures left in GPU memory.
     pub gpu_pictures: AtomicBool,
     /// Playback waits for the disk: whoever reads for something else must
