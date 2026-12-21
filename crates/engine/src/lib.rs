@@ -16,6 +16,7 @@
 
 mod aspect;
 mod audio;
+mod backward;
 mod chapters;
 mod clock;
 mod color;
@@ -25,9 +26,12 @@ mod error;
 mod hw;
 mod label;
 mod media;
+mod pace;
 mod packets;
 mod player;
 pub mod present;
+mod spectrum;
+mod streams;
 pub mod subtitles;
 #[cfg(target_os = "linux")]
 mod surface;
@@ -42,7 +46,9 @@ pub use chapters::Chapter;
 pub use error::{Error, Result};
 pub use label::Label;
 pub use media::{MediaKind, duration};
-pub use player::Player;
+pub use pace::{MAX_SPEED, MIN_SPEED};
+pub use player::{Player, Stats};
+pub use spectrum::Sound;
 #[cfg(target_os = "linux")]
 pub use surface::{GpuSurface, Plane, SurfaceFormat};
 pub use thumbnail::Thumbnail;
@@ -80,12 +86,6 @@ impl VideoFrame {
             #[cfg(target_os = "linux")]
             Picture::Surface(_) => None,
         }
-    }
-}
-
-impl present::Timed for VideoFrame {
-    fn pts(&self) -> f64 {
-        self.pts
     }
 }
 
@@ -134,6 +134,8 @@ pub struct VideoInfo {
     pub height: u32,
     /// Name of the codec, e.g. `vp9`.
     pub codec: String,
+    /// Average number of frames per second, if the container says it.
+    pub frame_rate: Option<f64>,
 }
 
 #[derive(Debug, Clone)]
@@ -153,6 +155,8 @@ pub struct MediaInfo {
     pub audio: Option<AudioInfo>,
     /// Duration in seconds, if the container knows it.
     pub duration: Option<f64>,
+    /// Average size of a second, in bits, everything included.
+    pub bit_rate: Option<u64>,
     /// In the order they are played. Most media have none.
     pub chapters: Vec<Chapter>,
     pub clock: ClockKind,
@@ -178,6 +182,8 @@ pub struct Poll<'a> {
     pub position: f64,
     /// [`Player::subtitles`] changed since the previous poll.
     pub subtitles_changed: bool,
+    /// [`Player::cues`] may have more than at the previous poll.
+    pub cues_changed: bool,
 }
 
 /// What a [`Player`] is doing, as of the last [`Player::poll`].

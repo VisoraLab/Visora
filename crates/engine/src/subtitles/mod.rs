@@ -7,12 +7,15 @@
 mod ass;
 pub(crate) mod decode;
 mod external;
+pub(crate) mod scan;
 
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crossbeam_channel::Receiver;
+use crossbeam_channel::{Receiver, Sender};
+
+use crate::pace::Direction;
 
 pub use external::{SubtitleFile, beside, is_subtitle_file};
 
@@ -79,8 +82,9 @@ pub struct Cue {
 struct Cues(Vec<Arc<Cue>>);
 
 impl Cues {
-    /// Ignores a cue already there: seeking reads the same ones again.
-    fn insert(&mut self, cue: Cue) {
+    /// Ignores a cue already there: seeking reads the same ones again. Returns
+    /// whether it is a new one.
+    fn insert(&mut self, cue: Cue) -> bool {
         let at = self.0.partition_point(|c| c.start <= cue.start);
         let known = self.0[..at]
             .iter()
@@ -90,6 +94,7 @@ impl Cues {
         if !known {
             self.0.insert(at, Arc::new(cue));
         }
+        !known
     }
 
     fn started(&self, position: f64) -> &[Arc<Cue>] {
@@ -110,11 +115,22 @@ impl Cues {
             .chain(next_start)
             .reduce(f64::min)
     }
+
+    /// Like [`next_change`](Self::next_change), when playing backward.
+    fn previous_change(&self, position: f64) -> Option<f64> {
+        self.started(position)
+            .iter()
+            .flat_map(|c| [c.start, c.end])
+            .filter(|at| (0.0..=position).contains(at) && *at > 0.0)
+            .reduce(f64::max)
+    }
 }
 
 /// The tracks of a player, and which one is shown.
 pub(crate) struct Subtitles {
     tracks: Vec<(Track, Cues)>,
+    /// To `incoming`.
+    sender: Sender<(TrackId, Cue)>,
     /// Cues of the media, as they are decoded.
     incoming: Receiver<(TrackId, Cue)>,
     selected: Option<TrackId>,
@@ -131,9 +147,10 @@ enum Late {
 }
 
 impl Subtitles {
-    fn new(incoming: Receiver<(TrackId, Cue)>) -> Self {
+    fn new(sender: Sender<(TrackId, Cue)>, incoming: Receiver<(TrackId, Cue)>) -> Self {
         Self {
             tracks: Vec::new(),
+            sender,
             incoming,
             selected: None,
             shown: Vec::new(),
@@ -176,19 +193,36 @@ impl Subtitles {
         &self.shown
     }
 
+    /// All those known of the track being shown, by start time.
+    pub(crate) fn known(&self) -> &[Arc<Cue>] {
+        self.cues().map_or(&[], |cues| &cues.0)
+    }
+
+    /// Where to send cues of the media that were found otherwise.
+    pub(crate) fn sender(&self) -> Sender<(TrackId, Cue)> {
+        self.sender.clone()
+    }
+
+    /// The track being shown comes from the media itself.
+    pub(crate) fn is_embedded(&self) -> bool {
+        (self.selected).is_some_and(|id| matches!(self.tracks[id.0].0.origin, Origin::Embedded(_)))
+    }
+
     fn cues(&self) -> Option<&Cues> {
         self.selected.map(|id| &self.tracks[id.0].1)
     }
 
-    /// Takes what was decoded, and looks for what to show at `position`: the
-    /// same as before if `None`. Returns whether that changed.
-    pub(crate) fn update(&mut self, position: Option<f64>) -> bool {
+    /// Takes what was decoded. Returns whether the track being shown has more.
+    pub(crate) fn receive(&mut self) -> bool {
+        let mut more = false;
         for (id, cue) in self.incoming.try_iter() {
-            self.tracks[id.0].1.insert(cue);
+            more |= self.tracks[id.0].1.insert(cue) && self.selected == Some(id);
         }
-        let Some(position) = position else {
-            return false;
-        };
+        more
+    }
+
+    /// Looks for what to show at `position`. Returns whether that changed.
+    pub(crate) fn update(&mut self, position: f64) -> bool {
         let cues = self.cues();
         let now = || cues.into_iter().flat_map(|cues| cues.at(position));
         if now().eq(&self.shown) {
@@ -199,8 +233,12 @@ impl Subtitles {
     }
 
     /// When what is shown changes after `position`, if nothing else is read.
-    pub(crate) fn next_change(&self, position: f64) -> Option<f64> {
-        self.cues()?.next_change(position)
+    pub(crate) fn next_change(&self, position: f64, direction: Direction) -> Option<f64> {
+        let cues = self.cues()?;
+        match direction {
+            Direction::Forward => cues.next_change(position),
+            Direction::Backward => cues.previous_change(position),
+        }
     }
 
     /// The media is about to be read from elsewhere.
@@ -211,10 +249,7 @@ impl Subtitles {
     /// When to poll again though nothing moves. After a seek, the picture can
     /// be ready slightly before the subtitles that go with it.
     pub(crate) fn late_ones(&mut self, now: Instant) -> Option<Instant> {
-        let embedded = self
-            .selected
-            .is_some_and(|id| matches!(self.tracks[id.0].0.origin, Origin::Embedded(_)));
-        if !embedded {
+        if !self.is_embedded() {
             return None;
         }
         let until = match self.late {
@@ -272,5 +307,11 @@ mod tests {
         assert_eq!(cues.next_change(3.5), Some(4.0));
         assert_eq!(cues.next_change(5.5), Some(6.0));
         assert_eq!(cues.next_change(6.0), None);
+
+        assert_eq!(cues.previous_change(7.0), Some(6.0));
+        assert_eq!(cues.previous_change(4.5), Some(4.0));
+        assert_eq!(cues.previous_change(3.5), Some(3.0));
+        assert_eq!(cues.previous_change(1.5), Some(1.0));
+        assert_eq!(cues.previous_change(0.5), None);
     }
 }

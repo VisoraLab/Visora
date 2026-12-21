@@ -1,9 +1,9 @@
 //! The player: runs the threads and decides what to show when.
 
 use std::collections::VecDeque;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -19,9 +19,12 @@ use crate::clock::{Clock, WallClock};
 use crate::control::Control;
 use crate::demux::{Demuxer, Role, Route, Seek};
 use crate::media::duration_of;
+use crate::pace::{Direction, MAX_SPEED, MIN_SPEED, Pace};
 use crate::packets::{self, QueuedBytes};
-use crate::subtitles::{Cue, SubtitleFile, Subtitles, Track, TrackId, decode};
+use crate::spectrum::Sound;
+use crate::subtitles::{Cue, SubtitleFile, Subtitles, Track, TrackId, decode, scan};
 use crate::timeline::{self, Timeline};
+use crate::video::Queued;
 use crate::{
     AudioInfo, AudioMode, ClockKind, Error, HwMode, MediaInfo, Options, Poll, Result, State,
     VideoFrame, VideoInfo, aspect, chapters, present, video,
@@ -34,6 +37,8 @@ const FRAME_QUEUE: usize = 4;
 const STARVED_RETRY: Duration = Duration::from_millis(5);
 /// Poll period when only the end of the audio is awaited.
 const AUDIO_ONLY_POLL: Duration = Duration::from_millis(50);
+/// Poll period while the subtitles of the whole media are being read.
+const SCAN_POLL: Duration = Duration::from_millis(250);
 /// A sound card silent for that long is considered gone.
 const CARD_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -68,8 +73,9 @@ impl Master {
 impl Clock for Master {
     fn position(&self, now: Instant) -> f64 {
         match self {
-            Master::Wall(clock) => clock.map_or(0.0, |c| c.position(now)),
-            Master::Audio(clock) => clock.position(now),
+            // Backward, it can go a little too far.
+            Master::Wall(clock) => clock.map_or(0.0, |c| c.position(now)).max(0.0),
+            Master::Audio(clock) => clock.position(now).max(0.0),
         }
     }
 
@@ -95,6 +101,19 @@ struct Audio {
     alive: (u64, Option<Instant>),
 }
 
+/// How playback is doing, to show it to whoever is curious.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Stats {
+    /// Frames shown since the media was opened.
+    pub shown: u64,
+    /// Frames never shown because they were late.
+    pub dropped: u64,
+    /// The last frame was decoded by the GPU.
+    pub hardware: bool,
+    /// Read from the file and not decoded yet, in bytes.
+    pub buffered: usize,
+}
+
 /// A media being played.
 ///
 /// The front-end calls [`poll`](Self::poll) whenever `next_deadline` says so,
@@ -104,12 +123,17 @@ struct Audio {
 /// Dropping it stops the sound and joins the background threads.
 pub struct Player {
     info: MediaInfo,
+    path: PathBuf,
+    /// See [`Timeline`].
+    origin: f64,
+    pace: Pace,
+    queued: QueuedBytes,
     control: Arc<Control>,
     /// Requests to the demuxer; `None` only while dropping.
     seeks: Option<Sender<Seek>>,
     /// Frames from the video decoder; `None` without video.
     frames: Option<Receiver<video::Output>>,
-    queue: VecDeque<VideoFrame>,
+    queue: VecDeque<Queued>,
     current: Option<VideoFrame>,
     master: Master,
     audio: Option<Audio>,
@@ -124,7 +148,9 @@ pub struct Player {
     ended: Option<f64>,
     error: Option<Error>,
     video_done: bool,
-    dropped: u64,
+    stats: Stats,
+    /// Set once all the subtitles of the media are read. `None` if nobody asked.
+    scan: Option<Arc<AtomicBool>>,
     volume: f32,
     muted: bool,
     subtitles: Subtitles,
@@ -183,9 +209,9 @@ impl Player {
         let has_motion = (video_stream.as_ref())
             .is_some_and(|s| !s.disposition().contains(Disposition::ATTACHED_PIC));
         let video = video_stream
-            .map(|s| open_video(&s, origin, options, &control))
+            .map(|s| open_video(path, &s, origin, options, &control))
             .transpose()?;
-        let audio_tracks = AudioTracks::list(&input, origin);
+        let audio_tracks = AudioTracks::list(path, &input, origin);
         let audio = match (&audio_stream, open_card) {
             (Some(stream), Some(open)) => {
                 match open_audio(&audio_tracks, stream.index(), open, &control) {
@@ -204,6 +230,9 @@ impl Player {
             video: video.as_ref().map(|(_, _, info)| info.clone()),
             audio: audio.as_ref().map(|a| a.info.clone()),
             duration: duration_of(&input),
+            bit_rate: u64::try_from(input.bit_rate())
+                .ok()
+                .filter(|rate| *rate > 0),
             chapters: chapters::list(&input, origin),
             clock: if audio.is_some() {
                 ClockKind::Audio
@@ -218,8 +247,13 @@ impl Player {
         let (seek_tx, seek_rx) = unbounded();
         // Built before spawning anything, so an error leaves no thread behind
         // that `Drop` does not know about.
+        let queued = QueuedBytes::default();
         let mut player = Self {
             info,
+            path: path.to_owned(),
+            origin,
+            pace: Pace::default(),
+            queued: queued.clone(),
             control: control.clone(),
             seeks: Some(seek_tx),
             frames: None,
@@ -234,14 +268,14 @@ impl Player {
             ended: None,
             error: None,
             video_done: video.is_none(),
-            dropped: 0,
+            stats: Stats::default(),
+            scan: None,
             volume: 1.0,
             muted: false,
             subtitles,
             threads: Vec::new(),
         };
 
-        let queued = QueuedBytes::default();
         let mut routes = Vec::new();
         if let Some((stream, decoder, _)) = video {
             let (queue, messages) = packets::queue(&queued);
@@ -330,11 +364,78 @@ impl Player {
         self.paused
     }
 
-    /// Resumes playback, from the beginning if it had ended.
+    /// Resumes playback, from the beginning if it had ended. Backward, from
+    /// the end.
     pub fn play(&mut self) {
         self.paused = false;
-        if self.ended.is_some() {
-            self.seek(0.0);
+        if let Some(position) = self.ended {
+            self.seek(match self.pace.direction {
+                Direction::Forward => 0.0,
+                Direction::Backward => self.info.duration.unwrap_or(position),
+            });
+        }
+    }
+
+    /// 1 is the normal speed.
+    pub fn speed(&self) -> f64 {
+        self.pace.speed
+    }
+
+    /// Changes the speed, from [`MIN_SPEED`] to [`MAX_SPEED`]. The pitch of the
+    /// sound stays the same.
+    pub fn set_speed(&mut self, speed: f64) {
+        if !speed.is_finite() {
+            return;
+        }
+        let speed = speed.clamp(MIN_SPEED, MAX_SPEED);
+        if speed == self.pace.speed {
+            return;
+        }
+        self.pace.speed = speed;
+        match &mut self.master {
+            Master::Wall(None) => {} // gets it when it starts
+            Master::Wall(Some(clock)) => clock.set_rate(self.pace.rate(), Instant::now()),
+            // What was prepared for the sound card is at the previous speed.
+            Master::Audio(_) => self.restart(),
+        }
+    }
+
+    pub fn is_reversed(&self) -> bool {
+        self.pace.direction == Direction::Backward
+    }
+
+    /// Whether [`set_reversed`](Self::set_reversed) works: something must move or
+    /// be heard.
+    pub fn can_reverse(&self) -> bool {
+        self.has_motion || self.audio_track().is_some()
+    }
+
+    /// Plays backward, or forward again.
+    pub fn set_reversed(&mut self, reversed: bool) {
+        if reversed == self.is_reversed() || !self.can_reverse() {
+            return;
+        }
+        let position = self.position(Instant::now());
+        if reversed {
+            self.pace.direction = Direction::Backward;
+            // Nothing else reads them then.
+            self.load_all_cues();
+        } else {
+            self.pace.direction = Direction::Forward;
+        }
+        self.seek(position);
+    }
+
+    /// Reads everything again from the current position. Playback that had
+    /// ended stays so.
+    fn restart(&mut self) {
+        let position = self.position(Instant::now());
+        let error = self.error.take();
+        let ended = self.ended.is_some();
+        self.seek(position);
+        if ended {
+            self.ended = Some(position);
+            self.error = error;
         }
     }
 
@@ -354,9 +455,10 @@ impl Player {
         }
         let position = position.clamp(0.0, self.info.duration.unwrap_or(f64::MAX));
         let generation = self.control.next_generation();
+        let rate = self.pace.rate();
         match &mut self.master {
-            Master::Wall(clock) => *clock = Some(WallClock::stopped_at(position)),
-            Master::Audio(clock) => clock.seek(generation, position),
+            Master::Wall(clock) => *clock = Some(WallClock::stopped_at(position, rate)),
+            Master::Audio(clock) => clock.seek(generation, position, rate),
         }
         self.queue.clear();
         self.ended = None;
@@ -367,6 +469,7 @@ impl Player {
         let request = Seek {
             generation,
             position,
+            pace: self.pace,
             audio: (self.audio_track()).and_then(|id| self.audio_tracks.stream(id)),
         };
         // Without a demuxer (all decoders gone), there is nothing to play.
@@ -446,19 +549,12 @@ impl Player {
         };
         audio.track = track;
         self.info.audio = source.as_ref().map(|source| source.info());
-        let position = self.position(Instant::now());
         // First of all, so that the new decoder gets no packet of the old track.
         self.control.next_generation();
         if let (Some(source), Some(audio)) = (source, &self.audio) {
             let _ = audio.changes.send(Change::Source(source));
         }
-        let error = self.error.take();
-        let ended = self.ended.is_some();
-        self.seek(position);
-        if ended {
-            self.ended = Some(position);
-            self.error = error;
-        }
+        self.restart();
     }
 
     /// The subtitle tracks: those of the media, then the files added.
@@ -486,6 +582,42 @@ impl Player {
         self.subtitles.shown()
     }
 
+    /// All the subtitles known of the track being shown, by start time. Those of
+    /// the media itself are only known where it was read, unless
+    /// [`load_all_cues`](Self::load_all_cues) was called.
+    pub fn cues(&self) -> &[Arc<Cue>] {
+        self.subtitles.known()
+    }
+
+    /// Reads all the subtitles of the media, in the background. Does nothing if
+    /// that is already done, or if none of its tracks is shown.
+    pub fn load_all_cues(&mut self) {
+        if self.scan.is_some() || !self.subtitles.is_embedded() {
+            return;
+        }
+        let done = Arc::new(AtomicBool::new(false));
+        self.scan = Some(done.clone());
+        let (path, origin) = (self.path.clone(), self.origin);
+        let (cues, control) = (self.subtitles.sender(), self.control.clone());
+        if let Err(e) = self.spawn("cues", move || {
+            scan::run(&path, origin, cues, &control);
+            done.store(true, Ordering::Release);
+        }) {
+            warn!("some subtitles will be missing: {e}");
+        }
+    }
+
+    /// The `count` last samples that were heard. `None` if nothing plays sound.
+    pub fn sound(&self, now: Instant, count: usize) -> Option<Sound> {
+        match &self.master {
+            Master::Audio(clock) => Some(Sound {
+                samples: clock.heard(now, count),
+                rate: clock.shared().format.rate,
+            }),
+            Master::Wall(_) => None,
+        }
+    }
+
     /// Takes the current frame out of the player, which saves copying it.
     /// Until the next one, polling returns no frame.
     pub fn take_frame(&mut self) -> Option<VideoFrame> {
@@ -505,7 +637,20 @@ impl Player {
 
     /// Number of frames dropped because they were late.
     pub fn dropped_frames(&self) -> u64 {
-        self.dropped
+        self.stats.dropped
+    }
+
+    pub fn stats(&self) -> Stats {
+        Stats {
+            buffered: self.queued.get(),
+            ..self.stats
+        }
+    }
+
+    fn show(&mut self, frame: VideoFrame) {
+        self.stats.shown += 1;
+        self.stats.hardware = frame.hardware;
+        self.current = Some(frame);
     }
 
     fn is_running(&self) -> bool {
@@ -526,12 +671,12 @@ impl Player {
 
         let mut changed = false;
         if self.loading {
-            if let Some(first) = self.queue.pop_front() {
+            if let Some(Queued { frame: first, .. }) = self.queue.pop_front() {
                 if let Master::Wall(clock @ None) = &mut self.master {
-                    *clock = Some(WallClock::stopped_at(first.pts));
+                    *clock = Some(WallClock::stopped_at(first.pts, self.pace.rate()));
                 }
                 debug!("first frame at pts {:.3}", first.pts);
-                self.current = Some(first);
+                self.show(first);
                 changed = true;
                 self.loading = false;
             } else if self.video_done {
@@ -543,14 +688,17 @@ impl Player {
         let moving = self.is_moving(now);
         if moving {
             self.fill_queue(now);
-            let sel = present::select(self.queue.make_contiguous(), self.master.position(now));
+            let progress = self.pace.direction.progress(self.master.position(now));
+            let sel = present::select(self.queue.make_contiguous(), progress);
             if let Some(show) = sel.show {
-                self.dropped += show as u64;
-                self.current = self.queue.drain(..sel.consumed).next_back();
+                self.stats.dropped += show as u64;
+                let due = self.queue.drain(..sel.consumed).next_back();
+                if let Some(queued) = due {
+                    self.show(queued.frame);
+                }
                 changed = true;
             }
-            if self.is_running() && self.video_done && self.queue.is_empty() && self.audio_done(now)
-            {
+            if self.is_running() && self.video_done && self.queue.is_empty() && self.is_over(now) {
                 self.ended = Some(self.master.position(now));
                 self.error = self.error.take().or_else(|| self.control.take_error());
                 self.master.set_running(false, now);
@@ -559,14 +707,18 @@ impl Player {
 
         let position = self.position(now);
         // During a seek, the picture is still that of the old position.
-        let subtitles_changed = self.subtitles.update((!self.loading).then_some(position));
+        // Looked at first: the last ones may come in between.
+        let scanning = (self.scan.as_ref()).is_some_and(|done| !done.load(Ordering::Acquire));
+        let cues_changed = self.subtitles.receive();
+        let subtitles_changed = !self.loading && self.subtitles.update(position);
 
         let (mut next_deadline, starved) = if self.loading {
             (Some(now + STARVED_RETRY), true)
         } else if !moving || self.ended.is_some() {
             (None, false)
         } else if let Some(next) = self.queue.front() {
-            (Some(self.master.deadline(next.pts, now)), false)
+            let at = self.pace.direction.progress(next.due);
+            (Some(self.master.deadline(at, now)), false)
         } else if !self.video_done {
             // The decoder has not produced the next frame yet.
             (Some(now + STARVED_RETRY), true)
@@ -576,7 +728,7 @@ impl Player {
 
         if moving && !self.loading && self.ended.is_none() {
             // Pictures can be rarer than subtitles, or missing.
-            if let Some(at) = self.subtitles.next_change(position) {
+            if let Some(at) = self.subtitles.next_change(position, self.pace.direction) {
                 let at = self.master.deadline(at, now);
                 next_deadline = next_deadline.map(|deadline| deadline.min(at));
             }
@@ -584,6 +736,12 @@ impl Player {
             next_deadline = self.subtitles.late_ones(now);
         }
 
+        if scanning {
+            let at = now + SCAN_POLL;
+            next_deadline = Some(next_deadline.map_or(at, |deadline| deadline.min(at)));
+        }
+
+        self.control.starved.store(starved, Ordering::Relaxed);
         Poll {
             changed,
             next_deadline,
@@ -591,14 +749,21 @@ impl Player {
             starved,
             position,
             subtitles_changed,
+            cues_changed,
             frame: self.current.as_ref(),
         }
     }
 
-    fn audio_done(&self, now: Instant) -> bool {
-        match &self.master {
-            Master::Audio(clock) => clock.finished(now),
-            Master::Wall(_) => true,
+    /// Whether nothing is left once all the pictures were shown.
+    fn is_over(&mut self, now: Instant) -> bool {
+        match (self.pace.direction, &self.master) {
+            (Direction::Forward, Master::Audio(clock)) => clock.finished(now),
+            (Direction::Forward, Master::Wall(_)) => true,
+            // The first picture stays until the start.
+            (Direction::Backward, _) => {
+                self.error = self.error.take().or_else(|| self.control.take_error());
+                self.error.is_some() || self.master.position(now) <= 0.0
+            }
         }
     }
 
@@ -611,12 +776,12 @@ impl Player {
         if !self.loading && !self.is_moving(now) {
             return;
         }
-        let position = self.master.position(now);
+        let progress = self.pace.direction.progress(self.master.position(now));
         // While loading, one frame is enough: the first picture.
         while self
             .queue
             .back()
-            .is_none_or(|last| !self.loading && last.pts <= position)
+            .is_none_or(|last| !self.loading && last.due <= progress)
         {
             match rx.try_recv() {
                 Ok((generation, _)) if generation != self.control.generation() => {}
@@ -667,6 +832,7 @@ impl Player {
                     card.sink.shared.clone(),
                     self.control.generation(),
                     position,
+                    self.pace.rate(),
                 ));
                 audio.guard = Some(card.guard);
                 audio.alive = (0, None);
@@ -715,12 +881,15 @@ impl Drop for Player {
 type VideoSetup = (usize, video::VideoDecoder, VideoInfo);
 
 fn open_video(
+    path: &Path,
     stream: &ffmpeg::Stream,
     origin: f64,
     options: &Options,
     control: &Arc<Control>,
 ) -> Result<VideoSetup> {
     let source = video::Source {
+        path: path.to_owned(),
+        stream: stream.index(),
         // A deep copy: the original belongs to the file, which the demuxer
         // will be reading from another thread.
         parameters: stream.parameters().clone(),
@@ -736,10 +905,13 @@ fn open_video(
     )
     .map_err(Error::Decoder)?;
     let decoder = video.decoder();
+    let frame_rate = f64::from(stream.avg_frame_rate());
+    let is_cover = stream.disposition().contains(Disposition::ATTACHED_PIC);
     let info = VideoInfo {
         width: decoder.width(),
         height: decoder.height(),
         codec: decoder.id().name().to_owned(),
+        frame_rate: (frame_rate.is_finite() && frame_rate > 0.0 && !is_cover).then_some(frame_rate),
     };
     Ok((stream.index(), video, info))
 }
@@ -768,7 +940,7 @@ fn open_audio(
 
     let info = source.info();
     let card = open(control).map_err(Error::Audio)?;
-    let clock = AudioClock::new(card.sink.shared.clone(), 0, 0.0);
+    let clock = AudioClock::new(card.sink.shared.clone(), 0, 0.0, 1.0);
     // Nothing plays until the first poll.
     clock.set_running(false);
     let (change_tx, change_rx) = unbounded();
@@ -949,6 +1121,144 @@ mod tests {
             assert_eq!(player.state(), State::Paused, "stays paused");
             assert_eq!(shown.len(), 1, "{target}: {shown:?}");
             close(shown[0], picture, 1e-3);
+        }
+    }
+
+    #[test]
+    fn sound_and_pictures_change_speed_together() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(path) = generate(dir.path(), 4.0) else {
+            return;
+        };
+        for speed in [0.5, 2.0] {
+            let room = Arc::new(Room::default());
+            let mut player = open(&path, Some(&room));
+            player.seek(1.0);
+            player.set_speed(speed);
+            run(&mut player, |p| p.state() == State::Playing);
+            close(player.position(Instant::now()), 1.0, 0.05);
+            // The sound becomes loud at 2 s.
+            let started = Instant::now();
+            run(&mut player, |p| {
+                (p.sound(Instant::now(), 480).unwrap().samples.iter()).any(|s| *s > 0.3)
+            });
+            close(player.position(Instant::now()), 2.0, 0.06 * speed + 0.03);
+            let expected = LATENCY + 1.0 / speed;
+            close(started.elapsed().as_secs_f64(), expected, 0.1);
+            if speed > 1.0 {
+                run(&mut player, |p| p.state() == State::Ended);
+                close(player.position(Instant::now()), 4.0, 0.1);
+            }
+        }
+    }
+
+    #[test]
+    fn plays_backward_to_the_start_then_forward() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(path) = generate(dir.path(), 4.0) else {
+            return;
+        };
+        for room in [None, Some(Arc::new(Room::default()))] {
+            let mut player = open(&path, room.as_ref());
+            player.pause();
+            player.seek(2.55); // the second key frame is at 2.0
+            run(&mut player, |p| p.state() == State::Paused);
+            player.set_reversed(true);
+            player.set_speed(2.0);
+            player.play();
+            let shown = run(&mut player, |p| p.state() == State::Ended);
+            assert_eq!(
+                shown.len() as u64 + player.dropped_frames(),
+                26,
+                "{shown:?}"
+            );
+            assert!(shown.is_sorted_by(|a, b| a > b), "{shown:?}");
+            close(shown[0], 2.5, 1e-3);
+            close(shown[shown.len() - 1], 0.0, 1e-3);
+            assert_eq!(player.position(Instant::now()), 0.0);
+
+            player.set_reversed(false);
+            player.set_speed(1.0);
+            let shown = run(&mut player, |p| p.position(Instant::now()) > 0.35);
+            close(shown[0], 0.0, 1e-3);
+            close(shown[shown.len() - 1], 0.3, 1e-3);
+
+            // From the very end.
+            player.set_reversed(true);
+            player.seek(99.0);
+            let shown = run(&mut player, |p| p.state() != State::Loading);
+            close(shown[0], 3.9, 1e-3);
+        }
+    }
+
+    #[test]
+    fn sound_follows_the_pictures_backward() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(path) = generate(dir.path(), 4.0) else {
+            return;
+        };
+        for speed in [1.0, 2.0] {
+            let room = Arc::new(Room::default());
+            let mut player = open(&path, Some(&room));
+            player.pause();
+            player.set_speed(speed);
+            player.set_reversed(true);
+            player.seek(3.0);
+            run(&mut player, |p| p.state() == State::Paused);
+            player.play();
+            let is_loud = |p: &Player| {
+                let sound = p.sound(Instant::now(), 480).unwrap();
+                sound.samples.iter().any(|s| *s > 0.3)
+            };
+            run(&mut player, is_loud);
+            close(player.position(Instant::now()), 3.0, 0.1 * speed);
+            // It is silent before 2 s.
+            run(&mut player, |p| !is_loud(p));
+            close(player.position(Instant::now()), 2.0, 0.06 * speed + 0.03);
+            let picture = player.current_frame().unwrap().pts;
+            close(picture, 2.0, 0.1 * speed + 0.05);
+            run(&mut player, |p| p.state() == State::Ended);
+            assert_eq!(player.position(Instant::now()), 0.0);
+            assert!(room.peaks.lock().unwrap().iter().any(|p| *p > 0.3));
+        }
+    }
+
+    /// Without video, or with only a cover. The sound is shorter than asked.
+    #[test]
+    fn music_plays_backward() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(video) = generate(dir.path(), 1.0) else {
+            return;
+        };
+        let picture = dir.path().join("cover.jpg");
+        let mut command = Command::new("ffmpeg");
+        command.args(["-loglevel", "error", "-i"]).arg(&video);
+        command.args(["-frames:v", "1"]).arg(&picture);
+        assert!(command.status().unwrap().success());
+        for cover in [false, true] {
+            let path = dir.path().join(format!("music-{cover}.mp3"));
+            let mut command = Command::new("ffmpeg");
+            command.args(["-loglevel", "error", "-f", "lavfi"]);
+            command.args(["-i", "sine=frequency=440:duration=1"]);
+            if cover {
+                command.arg("-i").arg(&picture);
+                command.args(["-map", "0", "-map", "1", "-c:v", "copy"]);
+                command.args(["-disposition:v", "attached_pic"]);
+            }
+            command.args(["-c:a", "libmp3lame"]);
+            assert!(command.arg(&path).status().unwrap().success());
+
+            let room = Arc::new(Room::default());
+            let mut player = open(&path, Some(&room));
+            assert!(player.can_reverse());
+            player.set_reversed(true);
+            player.seek(99.0);
+            let started = Instant::now();
+            run(&mut player, |p| p.state() == State::Ended);
+            close(started.elapsed().as_secs_f64(), 1.0 + LATENCY, 0.3);
+            let peaks = room.peaks.lock().unwrap();
+            let loud = peaks.iter().filter(|p| **p > 0.05).count();
+            assert!((85..=110).contains(&loud), "{loud} loud periods of 10 ms");
         }
     }
 

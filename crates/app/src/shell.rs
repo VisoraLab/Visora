@@ -17,11 +17,12 @@ use crate::instance::{Received, Requests};
 use crate::library::{self, Display, Library, LibraryEvent, Place};
 use crate::lists::{self, Lists, ListsEvent, Opened};
 use crate::menu::{self, Item, Menu, Shortcut};
-use crate::settings::{Repeat, Settings, SortBy};
+use crate::playback::SleepTimer;
+use crate::settings::{Repeat, Settings, SortBy, Visualizer};
 use crate::state::State;
 use crate::store::{self, Store};
 use crate::title_bar::{self, PanelButton};
-use crate::tracks::{Selection, Tab};
+use crate::tracks::Selection;
 use crate::view::{Placement, PlayerEvent, PlayerView};
 use crate::{about, controls, theme};
 
@@ -94,6 +95,9 @@ pub enum Command {
     Select(Selection),
     /// Asks for the file.
     AddSubtitles,
+    /// `None` to cancel it.
+    SleepTimer(Option<SleepTimer>),
+    Visualizer(Visualizer),
     ToggleFullscreen,
     /// Shows only the video, or everything again.
     ToggleUi,
@@ -154,9 +158,9 @@ impl Shell {
     ) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        let player = cx.new(|_| PlayerView::new());
         let state = cx.new(|_| state);
         let settings = cx.new(|_| settings);
+        let player = cx.new(|cx| PlayerView::new(settings.clone(), window, cx));
         let library = cx.new(|cx| Library::new(state.clone(), settings.clone(), cx));
         let lists = cx.new(|cx| Lists::new(state.clone(), settings.clone(), cx));
         let events = [
@@ -447,14 +451,14 @@ impl Shell {
                 .shortcut(Shortcut::Key("F"))
                 .checked(window.is_fullscreen()),
         ];
-        let mut audio = player.tracks(Tab::Audio).items();
+        let mut audio = player.audio().items();
         audio.push(
             Item::new("Mute", Command::ToggleMute)
                 .shortcut(Shortcut::Key("M"))
                 .checked(status.muted)
                 .separated(),
         );
-        let mut subtitles = player.tracks(Tab::Subtitles).items();
+        let mut subtitles = player.subtitles().items();
         subtitles.push(
             Item::new("Add Subtitles…", Command::AddSubtitles)
                 .enabled(has_media)
@@ -614,6 +618,12 @@ impl Shell {
             Command::AddSubtitles => self.player.update(cx, |player, cx| {
                 player.ask_subtitles(window, cx);
             }),
+            Command::SleepTimer(timer) => self.player.update(cx, |player, cx| {
+                player.set_sleep_timer(timer, window, cx);
+            }),
+            Command::Visualizer(visualizer) => store::update(&self.settings, cx, |settings| {
+                settings.playback.visualizer = visualizer;
+            }),
             Command::ToggleFullscreen => window.toggle_fullscreen(),
             Command::ToggleUi => self.toggle_ui(window, cx),
             Command::About => self.show_about(cx),
@@ -701,6 +711,8 @@ impl Shell {
             PlayerEvent::Next => self.next(window, cx),
             PlayerEvent::ToggleLists => self.toggle_lists(cx),
             PlayerEvent::Menu => self.show_player_menu(window, cx),
+            PlayerEvent::Choose { items, at } => self.show_items(items.clone(), *at, cx),
+            PlayerEvent::Typed => window.focus(&self.focus, cx),
         }
     }
 
@@ -843,8 +855,10 @@ impl Shell {
             self.show_about(cx);
             return;
         }
-        // Letters are for the search, if the user is typing one.
-        if keystroke.modifiers.modified() || self.library.read(cx).is_searching(window, cx) {
+        // Letters are for the field in which the user is typing.
+        let is_typing = self.library.read(cx).is_searching(window, cx)
+            || self.player.read(cx).is_typing(window, cx);
+        if keystroke.modifiers.modified() || is_typing {
             return;
         }
         match key {
@@ -894,14 +908,14 @@ impl Render for Shell {
         let is_active = player.is_active();
         let shows_bottom_bar = player.shows_bottom_bar(window);
         let hides_ui = player.hides_ui();
-        let shows_tracks = player.status().tracks_open.is_some();
+        let shows_panel = player.status().panel_open.is_some();
         let fullscreen = window.is_fullscreen();
         // Redrawn only when it changes, and not for each picture of the video.
         let library = (self.library.clone()).cached(StyleRefinement::default().size_full());
 
         let around = self.around(cx);
         // In full screen, both panels would be over the same part of the video.
-        let has_room = !fullscreen || (shows_bottom_bar && !shows_tracks);
+        let has_room = !fullscreen || (shows_bottom_bar && !shows_panel);
         let shows_lists = around.lists_open && has_room && !hides_ui;
         let lists = div()
             .flex_none()
@@ -976,7 +990,8 @@ impl Render for Shell {
             .child(content.relative().flex_1().min_h(px(0.0)).w_full())
             .when(in_player && shows_bottom_bar, |root| {
                 root.child(self.player.update(cx, |player, cx| {
-                    controls::bottom_bar(&player.status(), &around, window, cx)
+                    let cues = player.cue_marks(cx);
+                    controls::bottom_bar(&player.status(), cues, &around, window, cx)
                 }))
             })
             .when_some(self.popup.as_ref(), |root, popup| match popup {

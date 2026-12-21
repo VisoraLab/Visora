@@ -1,15 +1,18 @@
 //! The bar below the video, and the buttons and sliders.
 
+use std::ops::Range;
+
 use gpui::{
-    AnyElement, App, Context, DispatchPhase, Div, ElementId, Entity, HitboxBehavior,
+    AnyElement, App, Bounds, Context, DispatchPhase, Div, ElementId, Entity, HitboxBehavior,
     InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent,
     MouseUpEvent, ParentElement as _, PathBuilder, Pixels, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Svg, Window, canvas, div, linear_color_stop,
-    linear_gradient, point, prelude::FluentBuilder as _, px, relative, rgb, rgba, svg,
+    StatefulInteractiveElement as _, Styled as _, Svg, Window, canvas, div, fill,
+    linear_color_stop, linear_gradient, point, prelude::FluentBuilder as _, px, relative, rgb,
+    rgba, size, svg,
 };
 
 use crate::icons::icon;
-use crate::tracks::Tab;
+use crate::panel::Tab;
 use crate::view::{PlayerEvent, PlayerView};
 use crate::{layout, theme};
 
@@ -25,6 +28,7 @@ const HANDLE: Pixels = px(5.0);
 pub enum Slider {
     Timeline,
     Volume,
+    Speed,
 }
 
 /// What the bottom bar shows.
@@ -35,8 +39,8 @@ pub struct Status {
     pub duration: Option<f64>,
     pub volume: f32,
     pub muted: bool,
-    /// What the panel of tracks shows, if it is open.
-    pub tracks_open: Option<Tab>,
+    /// What the panel over the video shows, if it is open.
+    pub panel_open: Option<Tab>,
 }
 
 /// What the bottom bar shows of the lists beside the video.
@@ -174,7 +178,7 @@ fn step_button(
 }
 
 /// Turns `look` into a slider that follows the mouse.
-fn slider(kind: Slider, look: impl IntoElement, view: Entity<PlayerView>) -> Div {
+pub fn slider(kind: Slider, look: impl IntoElement, view: Entity<PlayerView>) -> Div {
     let mouse = canvas(
         |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
         move |bounds, hitbox, window, _| {
@@ -244,9 +248,77 @@ pub fn progress(done: Option<f32>) -> Div {
         })
 }
 
+/// A thin line with a mark at `done`, from 0 to 1.
+pub fn track(done: f32) -> Div {
+    let knob = px(14.0);
+    progress(Some(done)).relative().h(px(4.0)).child(
+        div()
+            .absolute()
+            .left(relative(done))
+            .ml(-knob / 2.0)
+            .top(px(2.0) - knob / 2.0)
+            .size(knob)
+            .rounded_full()
+            .bg(rgb(theme::BRAND)),
+    )
+}
+
+/// Shows whether an option is on. The click is up to what contains it.
+pub fn switch(on: bool) -> Div {
+    let knob = div().flex_none().size(px(16.0)).rounded_full();
+    let name = div().flex_1().flex().justify_center();
+    let track = div()
+        .flex_none()
+        .w(px(48.0))
+        .h(px(20.0))
+        .p(px(2.0))
+        .flex()
+        .items_center()
+        .rounded_full()
+        .text_xs();
+    if on {
+        track
+            .bg(rgb(theme::BRAND))
+            .text_color(rgb(theme::ON_BRAND))
+            .child(name.child("ON"))
+            .child(knob.bg(rgb(theme::ON_BRAND)))
+    } else {
+        track
+            .bg(rgb(theme::SURFACE_100))
+            .text_color(rgb(theme::MUTED))
+            .child(knob.bg(rgb(theme::MUTED)))
+            .child(name.child("OFF"))
+    }
+}
+
+/// Where there are subtitles, at the bottom of the timeline.
+fn marks(ranges: Vec<Range<f32>>) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            for range in &ranges {
+                let left = bounds.left() + bounds.size.width * range.start;
+                let width = bounds.size.width * (range.end - range.start);
+                let mark = Bounds::new(
+                    point(left, bounds.top()),
+                    size(width.max(px(1.0)), bounds.size.height),
+                );
+                window.paint_quad(fill(mark, rgb(theme::ACCENT)));
+            }
+        },
+    )
+    .absolute()
+    .left_0()
+    .bottom_0()
+    .w_full()
+    .h(px(3.0))
+}
+
 /// The timeline, played up to `done`, from 0 to 1. `None` without a duration.
-fn timeline(done: Option<f32>) -> Div {
+/// `cues` is where to mark subtitles.
+fn timeline(done: Option<f32>, cues: Vec<Range<f32>>) -> Div {
     div()
+        .relative()
         .w_full()
         .h(px(20.0))
         .rounded(px(4.0))
@@ -270,6 +342,7 @@ fn timeline(done: Option<f32>) -> Div {
                     ),
             )
         })
+        .when(!cues.is_empty(), |track| track.child(marks(cues)))
 }
 
 /// A wedge that opens to the right, filled up to `volume`, from 0 to 1.
@@ -327,6 +400,7 @@ pub fn bar(id: &'static str) -> Stateful<Div> {
 /// Below the video, or over it in full screen.
 pub fn bottom_bar(
     status: &Status,
+    cues: Vec<Range<f32>>,
     around: &Around,
     window: &Window,
     cx: &mut Context<PlayerView>,
@@ -379,9 +453,13 @@ pub fn bottom_bar(
         ))
         .child(clock(status.position))
         .child(
-            slider(Slider::Timeline, timeline(status.done()), view.clone())
-                .flex_1()
-                .min_w_0(),
+            slider(
+                Slider::Timeline,
+                timeline(status.done(), cues),
+                view.clone(),
+            )
+            .flex_1()
+            .min_w_0(),
         )
         .child(clock(status.duration))
         .child(button("mute", speaker, cx, PlayerView::toggle_mute))
@@ -390,23 +468,24 @@ pub fn bottom_bar(
                 .flex_none()
                 .w(px(56.0)),
         )
-        .children([Tab::Audio, Tab::Subtitles].map(|tab| {
-            let color = if status.tracks_open == Some(tab) {
-                theme::BRAND
-            } else {
-                theme::INK
-            };
-            colored_button(
-                tab.name(),
-                tab.icon(),
-                color,
-                cx,
-                move |view, window, cx| {
-                    view.toggle_tracks(tab, window, cx);
-                },
-            )
-        }))
-        .child(unavailable(icon!("playback-settings")))
+        .children(
+            [
+                (Tab::Audio, icon!("audio")),
+                (Tab::Subtitles, icon!("subtitles")),
+                (Tab::Playback, icon!("playback-settings")),
+            ]
+            .map(|(tab, icon)| {
+                let is_open = match status.panel_open {
+                    Some(Tab::Video) => tab == Tab::Playback, // has no button
+                    open => open == Some(tab),
+                };
+                let color = if is_open { theme::BRAND } else { theme::INK };
+                colored_button(tab.name(), icon, color, cx, move |view, window, cx| {
+                    let tab = (!is_open).then_some(tab);
+                    view.show_panel(tab, window, cx);
+                })
+            }),
+        )
         .child(colored_button(
             "lists",
             icon!("lists"),

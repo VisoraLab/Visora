@@ -6,15 +6,13 @@ use std::thread;
 use std::time::Duration;
 
 use crossbeam_channel::Receiver;
-use ffmpeg_next::{
-    self as ffmpeg, ChannelLayout,
-    format::{Sample, sample::Type as SampleLayout},
-    software::resampling,
-    util::frame,
-};
+use ffmpeg_next::{self as ffmpeg, util::frame};
 use log::{debug, warn};
 
-use crate::audio::clock::{Anchor, AudioShared};
+use crate::audio::backward::BackwardSound;
+use crate::audio::clock::Anchor;
+use crate::audio::resample::{Resampler, name_speakers};
+use crate::audio::stretch::Stretcher;
 use crate::audio::track::Source;
 use crate::audio::{Change, Sink};
 use crate::control::Control;
@@ -24,9 +22,6 @@ use crate::packets::{Message, PacketRx};
 const RING_WAIT: Duration = Duration::from_millis(10);
 /// PTS jumps smaller than this are rounding noise, not gaps.
 const ANCHOR_SLACK: f64 = 0.002;
-
-/// Input format of the resampler; it is rebuilt when this changes.
-type SourceFormat = (Sample, u64, u16, u32);
 
 pub(crate) struct AudioDecoder {
     source: Source,
@@ -40,6 +35,15 @@ pub(crate) struct AudioDecoder {
     target: Option<f64>,
     /// PTS following the last sample decoded.
     next_pts: Option<f64>,
+    speed: f64,
+    /// `None` at normal speed, or if it cannot be opened.
+    stretcher: Option<Stretcher>,
+    /// Frames written before this generation.
+    base: u64,
+    /// Frames of this generation, before their speed was changed.
+    fed: u64,
+    /// Reads the current source. Opened the first time it is needed.
+    backward: Option<BackwardSound>,
 }
 
 impl AudioDecoder {
@@ -57,6 +61,11 @@ impl AudioDecoder {
             generation: 0,
             target: Some(0.0),
             next_pts: None,
+            speed: 1.0,
+            stretcher: None,
+            base: 0,
+            fed: 0,
+            backward: None,
         }
     }
 
@@ -74,11 +83,14 @@ impl AudioDecoder {
                     }
                     self.receive(&mut resampler);
                 }
-                Message::Seek(position) => {
+                Message::Seek { position, pace } => {
                     for change in self.changes.try_iter() {
                         match change {
                             Change::Card(sink) => self.sink = sink,
-                            Change::Source(source) => self.source = source,
+                            Change::Source(source) => {
+                                self.source = source;
+                                self.backward = None;
+                            }
                             Change::Stop => return,
                         }
                     }
@@ -88,10 +100,30 @@ impl AudioDecoder {
                     self.target = Some(position);
                     self.next_pts = None;
                     self.sink.shared.begin(generation);
+                    self.set_speed(pace.speed);
                 }
+                Message::Backward(position) => self.play_backward(position),
                 Message::End => self.drain(&mut resampler),
             }
         }
+    }
+
+    /// To be called at the start of a generation.
+    fn set_speed(&mut self, speed: f64) {
+        self.speed = speed;
+        self.base = self.sink.shared.written.load(Ordering::Relaxed);
+        self.fed = 0;
+        self.stretcher = None;
+        if speed != 1.0 {
+            self.stretcher = Stretcher::new(speed, self.sink.shared.format)
+                .inspect_err(|e| warn!("audio: silent, cannot change the speed: {e}"))
+                .ok();
+        }
+    }
+
+    /// Number that the next frame has, or will have, once written.
+    fn next_frame(&self) -> u64 {
+        self.base + (self.fed as f64 / self.speed).round() as u64
     }
 
     /// End of file: gets everything out of the decoder and the resampler.
@@ -100,12 +132,47 @@ impl AudioDecoder {
         if let Err(e) = self.source.decoder.send_eof() {
             warn!("audio: cannot flush decoder: {e}");
         }
-        if !self.receive(resampler) || !self.flush(resampler) {
+        if !self.receive(resampler) || !self.flush(resampler) || !self.finish_stretching() {
             return;
         }
         if let Some(target) = self.target.take() {
             self.anchor(target); // no sound at all from there on
         }
+        self.done();
+    }
+
+    /// Plays everything from `position` back to the start, unless another seek
+    /// comes.
+    fn play_backward(&mut self, position: f64) {
+        let frame = self.next_frame();
+        let anchor = Anchor {
+            frame,
+            pts: position,
+        };
+        self.sink.shared.push_anchor(anchor);
+        let format = self.sink.shared.format;
+        let reader = (self.backward.take())
+            .filter(|reader| reader.format() == format)
+            .map_or_else(|| BackwardSound::open(&self.source, format), Ok);
+        match reader {
+            Ok(mut reader) => {
+                let (generation, control) = (self.generation, self.control.clone());
+                let result =
+                    reader.play(position, generation, &control, |samples| self.push(samples));
+                if let Err(e) = result {
+                    warn!("audio: silent, cannot play backward: {e}");
+                }
+                self.backward = Some(reader);
+            }
+            Err(e) => warn!("audio: silent, cannot read the file again: {e}"),
+        }
+        if !self.control.is_stale(self.generation) && self.finish_stretching() {
+            self.done();
+        }
+    }
+
+    /// Everything of this generation was written.
+    fn done(&self) {
         let shared = &self.sink.shared;
         shared.decoder_done.store(true, Ordering::Release);
         debug!(
@@ -140,43 +207,28 @@ impl AudioDecoder {
     }
 
     fn resample(&mut self, slot: &mut Option<Resampler>, input: &mut frame::Audio) -> bool {
-        // Some files do not say which speaker each channel is for: assume the
-        // usual layout for that number of channels. Set it on the frame too,
-        // since swresample rejects frames that differ from its configuration.
-        let layout = input.channel_layout();
-        if layout.bits() == 0 {
-            input.set_channel_layout(ChannelLayout::default(layout.channels()));
-        }
-        let source = source_format(input);
-        if slot.as_ref().is_none_or(|r| r.source != source) {
+        name_speakers(input);
+        if slot.as_ref().is_none_or(|r| !r.accepts(input)) {
             if !self.flush(slot) {
                 return false;
             }
-            match Resampler::new(source, input.channel_layout(), &self.sink.shared) {
+            match Resampler::new(input, self.sink.shared.format) {
                 Ok(r) => *slot = Some(r),
                 Err(e) => {
-                    warn!("audio: cannot convert {source:?}: {e}");
+                    warn!("audio: cannot convert the sound: {e}");
                     return true;
                 }
             }
         }
         let Some(resampler) = slot else { return true };
-
-        // Samples still inside the resampler come out before this frame's.
-        let pending = resampler.context.delay().map_or(0, |d| d.output);
-        let rate = self.sink.shared.format.rate;
-        let pts = input
-            .timestamp()
-            .map(|ts| self.source.timeline.seconds(ts) - pending as f64 / f64::from(rate));
-
-        // Fresh output each time: `swr` fills at most the frame's capacity and
-        // keeps the rest, so a too small buffer would let its backlog grow.
-        let capacity = input.samples() as u64 * u64::from(rate) / u64::from(input.rate().max(1));
-        let mut output = resampler.output_frame(capacity as usize + 256);
-        if let Err(e) = resampler.context.run(input, &mut output) {
-            warn!("audio: conversion failed: {e}");
-            return true;
-        }
+        let (output, before) = match resampler.convert(input) {
+            Ok(converted) => converted,
+            Err(e) => {
+                warn!("audio: conversion failed: {e}");
+                return true;
+            }
+        };
+        let pts = (input.timestamp()).map(|ts| self.source.timeline.seconds(ts) - before);
         self.output(&output, pts)
     }
 
@@ -185,31 +237,21 @@ impl AudioDecoder {
         let Some(mut resampler) = slot.take() else {
             return true;
         };
-        loop {
-            let mut output = resampler.output_frame(4096);
-            match resampler.context.flush(&mut output) {
-                Ok(_) if output.samples() == 0 => return true,
-                Ok(_) => {
-                    if !self.output(&output, None) {
-                        return false;
-                    }
-                }
-                Err(e) => {
-                    debug!("audio: resampler flush: {e}");
-                    return true;
-                }
+        while let Some(output) = resampler.flush() {
+            if !self.output(&output, None) {
+                return false;
             }
         }
+        true
     }
 
     /// Records that the next sample pushed has presentation time `pts`,
     /// unless that is what continuity already implies.
     fn anchor(&self, pts: f64) {
-        let frame = self.sink.shared.written.load(Ordering::Relaxed);
+        let frame = self.next_frame();
+        let per_frame = self.speed / f64::from(self.sink.shared.format.rate);
         let expected =
-            self.sink.shared.last_anchor().map(|a| {
-                a.pts + (frame - a.frame) as f64 / f64::from(self.sink.shared.format.rate)
-            });
+            (self.sink.shared.last_anchor()).map(|a| a.pts + (frame - a.frame) as f64 * per_frame);
         if expected.is_none_or(|e| (e - pts).abs() > ANCHOR_SLACK) {
             debug!("audio: anchor at frame {frame}: pts {pts:.3}, expected {expected:?}");
             self.sink.shared.push_anchor(Anchor { frame, pts });
@@ -264,9 +306,46 @@ impl AudioDecoder {
         true
     }
 
-    /// Writes to the ring buffer, waiting for room. `false` means that a seek
-    /// or a stop made this work useless.
-    fn push(&mut self, mut samples: &[f32]) -> bool {
+    /// Plays samples at the current speed. `false` means that a seek or a stop
+    /// made this work useless.
+    fn push(&mut self, samples: &[f32]) -> bool {
+        let channels = usize::from(self.sink.shared.format.channels).max(1);
+        let before = self.next_frame();
+        self.fed += (samples.len() / channels) as u64;
+        if self.speed == 1.0 {
+            return self.write(samples);
+        }
+        let Some(stretcher) = &mut self.stretcher else {
+            let frames = (self.next_frame() - before) as usize;
+            return self.write(&vec![0.0; frames * channels]);
+        };
+        if let Err(e) = stretcher.feed(samples) {
+            warn!("audio: cannot change the speed: {e}");
+        }
+        self.write_stretched()
+    }
+
+    fn finish_stretching(&mut self) -> bool {
+        if let Some(stretcher) = &mut self.stretcher
+            && let Err(e) = stretcher.finish()
+        {
+            warn!("audio: cannot change the speed of the end: {e}");
+        }
+        self.write_stretched()
+    }
+
+    fn write_stretched(&mut self) -> bool {
+        while let Some(samples) = self.stretcher.as_mut().and_then(Stretcher::next) {
+            if !self.write(&samples) {
+                return false;
+            }
+        }
+        true
+    }
+
+    /// Writes to the ring buffer, waiting for room. `false` as in
+    /// [`push`](Self::push).
+    fn write(&mut self, mut samples: &[f32]) -> bool {
         let channels = usize::from(self.sink.shared.format.channels).max(1);
         while !samples.is_empty() {
             if self.control.is_stale(self.generation) {
@@ -274,6 +353,11 @@ impl AudioDecoder {
             }
             let free = self.sink.samples.slots();
             let n = (free - free % channels).min(samples.len());
+            let written = self.sink.shared.written.load(Ordering::Relaxed);
+            for (frame, samples) in (written..).zip(samples[..n].chunks(channels)) {
+                let mono = samples.iter().sum::<f32>() / channels as f32;
+                self.sink.shared.tap.set(frame, mono);
+            }
             if n == 0 || self.sink.samples.push_entire_slice(&samples[..n]).is_err() {
                 thread::sleep(RING_WAIT);
                 continue;
@@ -288,53 +372,14 @@ impl AudioDecoder {
     }
 }
 
-fn source_format(frame: &frame::Audio) -> SourceFormat {
-    let layout = frame.channel_layout();
-    (
-        frame.format(),
-        layout.bits(),
-        layout.channels() as u16,
-        frame.rate(),
-    )
-}
-
-struct Resampler {
-    source: SourceFormat,
-    context: resampling::Context,
-}
-
-impl Resampler {
-    fn new(
-        source: SourceFormat,
-        layout: ChannelLayout,
-        shared: &AudioShared,
-    ) -> Result<Self, ffmpeg::Error> {
-        let (format, _, _, rate) = source;
-        let context = resampling::Context::get(
-            format,
-            layout,
-            rate,
-            Sample::F32(SampleLayout::Packed),
-            ChannelLayout::default(i32::from(shared.format.channels)),
-            shared.format.rate,
-        )?;
-        debug!("audio: resampling {source:?} -> {:?}", shared.format);
-        Ok(Self { source, context })
-    }
-
-    fn output_frame(&self, samples: usize) -> frame::Audio {
-        let out = self.context.output();
-        frame::Audio::new(out.format, samples, out.channel_layout)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::audio::DeviceFormat;
+    use crate::audio::clock::AudioShared;
+    use crate::audio::track::AudioTracks;
     use crate::packets::{self, QueuedBytes};
-    use crate::timeline::Timeline;
-    use ffmpeg_next::{Packet, codec, media};
+    use ffmpeg_next::{Packet, media};
     use std::path::Path;
     use std::process::Command;
 
@@ -345,12 +390,8 @@ mod tests {
         let mut input = ffmpeg::format::input(path).unwrap();
         let stream = input.streams().best(media::Type::Audio).unwrap();
         let index = stream.index();
-        let timeline = Timeline::new(stream.time_base(), 0.0, stream.avg_frame_rate());
-        let decoder = codec::Context::from_parameters(stream.parameters())
-            .unwrap()
-            .decoder()
-            .audio()
-            .unwrap();
+        let tracks = AudioTracks::list(path, &input, 0.0);
+        let source = tracks.open(tracks.default(index).unwrap());
 
         let (tx, rx) = packets::queue(&QueuedBytes::default());
         loop {
@@ -374,7 +415,7 @@ mod tests {
             shared: shared.clone(),
         };
         AudioDecoder::new(
-            Source { decoder, timeline },
+            source.unwrap().unwrap(),
             sink,
             crossbeam_channel::never(),
             Arc::default(),

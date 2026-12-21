@@ -1,5 +1,6 @@
 //! The player: shows the video and turns clicks and keys into commands.
 
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -7,11 +8,11 @@ use std::time::{Duration, Instant};
 use engine::subtitles::{self as engine_subtitles, SubtitleFile, TrackId};
 use engine::{Chapter, Options, Player, State, VideoFrame};
 use gpui::{
-    AnyElement, AppContext as _, Context, Corners, EventEmitter, ImageFrame,
+    AnyElement, App, AppContext as _, Context, Corners, Entity, EventEmitter, ImageFrame,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, ParentElement as _, Pixels, Point, Render, RenderImage, ScrollDelta,
-    ScrollEvent, SharedString, Size, StatefulInteractiveElement as _, Styled as _, Task, Window,
-    canvas, div, prelude::FluentBuilder as _, px, rgb, rgba, size,
+    ScrollEvent, SharedString, Size, StatefulInteractiveElement as _, Styled as _, Subscription,
+    Task, Window, canvas, div, prelude::FluentBuilder as _, px, rgb, rgba, size,
 };
 use log::{error, info, warn};
 
@@ -19,8 +20,15 @@ use crate::awake::Awake;
 use crate::controls::{self, Slider, Status, glyph};
 use crate::dialog::{self, Wanted};
 use crate::icons::icon;
-use crate::tracks::{self, Selection, Tab, Tracks};
-use crate::{layout, subtitles, theme};
+use crate::menu::Item;
+use crate::panel::{self, Content, Tab};
+use crate::playback::{Playback, Sleep, SleepTimer, parse_speed, speed_at, speed_name};
+use crate::settings::{PlaybackSettings, Settings, Visualizer};
+use crate::store::{self, Store};
+use crate::text_field::{FieldEvent, TextField};
+use crate::tracks::{Selection, Tracks};
+use crate::visualizer::Drawing;
+use crate::{layout, statistics, subtitles, theme};
 
 /// The cursor, and in full screen the bar, disappear after that long without a move.
 const HIDE_AFTER: Duration = Duration::from_secs(3);
@@ -30,6 +38,8 @@ const REPORT_EVERY: f64 = 5.0;
 const WHEEL_STEP: f32 = 0.05;
 /// How many pixels of a touchpad are worth one notch.
 const WHEEL_PIXELS: f32 = 40.0;
+/// Marks of subtitles closer than that, for a timeline of 1, are not told apart.
+const MARKS_GAP: f32 = 0.0005;
 /// Space between the video and the edges of the window.
 const FRAME: Pixels = px(6.0);
 /// Radius of the corners of the video.
@@ -82,6 +92,13 @@ pub enum PlayerEvent {
     ToggleLists,
     /// The user wants the menu of the player, where the mouse is.
     Menu,
+    /// The user chooses one of those, in a menu with its corner there.
+    Choose {
+        items: Vec<Item>,
+        at: Point<Pixels>,
+    },
+    /// The user is done typing: keys are shortcuts again.
+    Typed,
 }
 
 /// How far a media was played, in seconds.
@@ -117,12 +134,21 @@ pub struct PlayerView {
     opening: Option<Task<()>>,
     /// Subtitle files being read for the current media.
     reading: Vec<Task<()>>,
-    /// What the panel of tracks shows, if it is open.
-    tracks_open: Option<Tab>,
+    /// What the panel over the video shows, if it is open.
+    panel_open: Option<Tab>,
     /// An error to show, until the next click or key.
     message: Option<SharedString>,
     volume: f32,
     muted: bool,
+    settings: Entity<Store<Settings>>,
+    /// Of every media until the user changes it.
+    speed: f64,
+    /// Shown while the user types a speed.
+    speed_field: Entity<TextField>,
+    _speed_events: Subscription,
+    sleep: Option<Sleep>,
+    /// Of the sound.
+    drawing: Drawing,
 
     /// Wakes up for the next picture.
     timer: Option<Task<()>>,
@@ -147,8 +173,20 @@ pub struct PlayerView {
 }
 
 impl PlayerView {
-    pub fn new() -> Self {
+    pub fn new(
+        settings: Entity<Store<Settings>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let speed_field = cx.new(|cx| TextField::new("1x", cx));
+        let speed_events = cx.subscribe_in(&speed_field, window, Self::speed_typed);
         Self {
+            settings,
+            speed: 1.0,
+            speed_field,
+            _speed_events: speed_events,
+            sleep: None,
+            drawing: Drawing::default(),
             placement: Placement::Main,
             player: None,
             media: None,
@@ -158,7 +196,7 @@ impl PlayerView {
             picture: None,
             opening: None,
             reading: Vec::new(),
-            tracks_open: None,
+            panel_open: None,
             message: None,
             volume: 1.0,
             muted: false,
@@ -251,13 +289,13 @@ impl PlayerView {
 
     pub fn toggle_ui(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.hides_ui = !self.hides_ui;
-        self.show_tracks(None, window, cx);
+        self.show_panel(None, window, cx);
     }
 
     pub fn set_placement(&mut self, placement: Placement, cx: &mut Context<Self>) {
         self.placement = placement;
         if placement == Placement::Mini {
-            self.tracks_open = None;
+            self.panel_open = None;
             self.hides_ui = false;
         }
         cx.notify();
@@ -277,7 +315,9 @@ impl PlayerView {
             placement: self.placement,
             volume: self.volume,
             muted: self.muted,
-            ..Self::new()
+            speed: self.speed,
+            sleep: self.sleep.take(),
+            ..Self::new(self.settings.clone(), window, cx)
         };
         window.set_window_title(crate::NAME);
         cx.emit(PlayerEvent::MediaChanged);
@@ -337,6 +377,7 @@ impl PlayerView {
         self.report(cx); // of the previous media
         player.set_volume(self.volume);
         player.set_muted(self.muted);
+        player.set_speed(self.speed);
         self.reported = player.position(Instant::now());
         self.player = Some(player);
         self.show_picture(None, window, cx);
@@ -402,9 +443,29 @@ impl PlayerView {
             }));
     }
 
-    /// The tracks of the media, for one of the tabs.
-    pub fn tracks(&self, tab: Tab) -> Tracks {
-        Tracks::new(tab, self.player.as_ref())
+    pub fn audio(&self) -> Tracks {
+        Tracks::audio(self.player.as_ref())
+    }
+
+    pub fn subtitles(&self) -> Tracks {
+        Tracks::subtitles(self.player.as_ref())
+    }
+
+    /// What the panel shows, if it is open.
+    fn panel_content(&self, window: &Window, cx: &App) -> Option<Content> {
+        let player = self.player.as_ref();
+        Some(match self.panel_open? {
+            Tab::Playback => Content::Playback(Playback {
+                settings: self.settings(cx),
+                reversed: player.is_some_and(Player::is_reversed),
+                can_reverse: player.is_some_and(Player::can_reverse),
+                speed: self.speed,
+                typing: (self.is_typing(window, cx)).then(|| self.speed_field.clone()),
+            }),
+            Tab::Video => Content::Video(player.and_then(|p| p.info().video.clone())),
+            Tab::Audio => Content::Audio(self.audio()),
+            Tab::Subtitles => Content::Subtitles(self.subtitles()),
+        })
     }
 
     pub fn select(&mut self, selection: Selection, window: &mut Window, cx: &mut Context<Self>) {
@@ -425,15 +486,10 @@ impl PlayerView {
         self.command(window, cx, |player| player.select_subtitles(track));
     }
 
-    /// Shows `tab` in the panel of tracks, or closes it if it already does.
-    pub fn toggle_tracks(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
-        let open = self.tracks_open != Some(tab);
-        self.show_tracks(open.then_some(tab), window, cx);
-    }
-
-    /// Opens the panel of tracks on a tab, or closes it.
-    pub fn show_tracks(&mut self, tab: Option<Tab>, window: &mut Window, cx: &mut Context<Self>) {
-        self.tracks_open = tab;
+    /// Opens the panel on a tab, or closes it.
+    pub fn show_panel(&mut self, tab: Option<Tab>, window: &mut Window, cx: &mut Context<Self>) {
+        self.panel_open = tab;
+        self.stop_typing(window, cx);
         self.show_bars(window, cx);
         cx.notify();
     }
@@ -509,9 +565,14 @@ impl PlayerView {
             player.seek(scrub.target);
         }
 
+        let marks_cues = self.settings.read(cx).data().playback.subtitle_timeline;
+        if marks_cues {
+            player.load_all_cues();
+        }
+
         let poll = player.poll(now);
         let (changed, mut deadline, ended) = (poll.changed, poll.next_deadline, poll.ended);
-        if poll.subtitles_changed {
+        if poll.subtitles_changed || poll.cues_changed && marks_cues {
             cx.notify();
         }
         let position = poll.position;
@@ -530,9 +591,14 @@ impl PlayerView {
                 self.message = Some(e.to_string().into());
             } else {
                 info!("end, {} late pictures dropped", player.dropped_frames());
-                // Not when the user only looks at the end.
-                if self.scrub.is_none() && !player.is_paused() {
-                    cx.emit(PlayerEvent::Ended);
+                // Not when the user only looks at the end, or is back at the start.
+                if self.scrub.is_none() && !player.is_paused() && !player.is_reversed() {
+                    let timer = self.sleep.as_ref().map(|sleep| sleep.timer);
+                    if timer == Some(SleepTimer::EndOfMedia) {
+                        self.sleep = None;
+                    } else {
+                        cx.emit(PlayerEvent::Ended);
+                    }
                 }
             }
             self.show_bars(window, cx);
@@ -651,6 +717,122 @@ impl PlayerView {
         .detach();
     }
 
+    // The options of playback.
+
+    fn settings(&self, cx: &App) -> PlaybackSettings {
+        self.settings.read(cx).data().playback
+    }
+
+    pub fn change_settings(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        change: impl FnOnce(&mut PlaybackSettings),
+    ) {
+        store::update(&self.settings, cx, |settings| {
+            change(&mut settings.playback)
+        });
+        self.tick(window, cx);
+        cx.notify();
+    }
+
+    pub fn toggle_reversed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.command(window, cx, |player| {
+            player.set_reversed(!player.is_reversed());
+        });
+    }
+
+    /// Also applies to the next media.
+    fn set_speed(&mut self, speed: f64, window: &mut Window, cx: &mut Context<Self>) {
+        self.speed = speed;
+        self.command(window, cx, |player| player.set_speed(speed));
+        cx.notify();
+    }
+
+    /// Lets the user type a speed.
+    pub fn type_speed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let current = speed_name(self.speed);
+        self.speed_field.update(cx, |field, cx| {
+            field.set_text(current, cx);
+            field.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    /// The user is typing: letters are not shortcuts.
+    pub fn is_typing(&self, window: &Window, cx: &App) -> bool {
+        self.speed_field.read(cx).is_focused(window)
+    }
+
+    fn stop_typing(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if self.is_typing(window, cx) {
+            cx.emit(PlayerEvent::Typed);
+        }
+    }
+
+    fn speed_typed(
+        &mut self,
+        field: &Entity<TextField>,
+        event: &FieldEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            FieldEvent::Changed => return,
+            FieldEvent::Confirmed => {
+                if let Some(speed) = parse_speed(field.read(cx).text()) {
+                    self.set_speed(speed, window, cx);
+                }
+            }
+            FieldEvent::Cancelled => {}
+        }
+        self.stop_typing(window, cx);
+    }
+
+    /// `None` cancels the current one.
+    pub fn set_sleep_timer(
+        &mut self,
+        timer: Option<SleepTimer>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.sleep = timer.map(|timer| Sleep {
+            timer,
+            started: Instant::now(),
+            _task: timer.duration().map(|duration| {
+                cx.spawn_in(window, async move |view, cx| {
+                    cx.background_executor().timer(duration).await;
+                    let _ = view.update_in(cx, |view, window, cx| view.sleep(window, cx));
+                })
+            }),
+        });
+        cx.notify();
+    }
+
+    fn sleep(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        info!("the sleep timer pauses playback");
+        self.sleep = None;
+        self.opening = None; // it would play
+        self.command(window, cx, Player::pause);
+        cx.notify();
+    }
+
+    /// Where to mark subtitles on the timeline, from 0 to 1.
+    pub fn cue_marks(&self, cx: &App) -> Vec<Range<f32>> {
+        let player = self.player.as_ref();
+        let duration = player.and_then(|player| player.info().duration);
+        match (player, duration) {
+            (Some(player), Some(duration))
+                if duration > 0.0 && self.settings(cx).subtitle_timeline =>
+            {
+                let place = |at: f64| (at / duration).clamp(0.0, 1.0) as f32;
+                let cues = player.cues().iter();
+                layout::join(cues.map(|cue| place(cue.start)..place(cue.end)), MARKS_GAP)
+            }
+            _ => Vec::new(),
+        }
+    }
+
     // Sliders.
 
     pub fn dragged(&self) -> Option<Slider> {
@@ -680,6 +862,7 @@ impl PlayerView {
                 resume,
             });
         }
+        self.stop_typing(window, cx);
         self.dragged = Some(slider);
         self.drag_to(to, window, cx);
     }
@@ -687,6 +870,10 @@ impl PlayerView {
     pub fn drag_to(&mut self, to: f32, window: &mut Window, cx: &mut Context<Self>) {
         match self.dragged {
             Some(Slider::Volume) => self.set_volume(to, false, window, cx),
+            Some(Slider::Speed) => {
+                self.speed = speed_at(to); // applied once released
+                cx.notify();
+            }
             Some(Slider::Timeline) => {
                 let duration = self.player.as_ref().and_then(|p| p.info().duration);
                 if let (Some(scrub), Some(duration)) = (&mut self.scrub, duration) {
@@ -701,7 +888,9 @@ impl PlayerView {
     }
 
     pub fn end_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.dragged = None;
+        if self.dragged.take() == Some(Slider::Speed) {
+            self.set_speed(self.speed, window, cx);
+        }
         if let Some(scrub) = self.scrub.take() {
             self.command(window, cx, |player| {
                 if scrub.asked != scrub.target {
@@ -733,7 +922,7 @@ impl PlayerView {
         let has_picture = self.picture.is_some();
         // GPUI believes the mouse is in the top left corner until it enters.
         let elsewhere = !self.over_video && window.is_window_hovered();
-        let busy = elsewhere || self.tracks_open.is_some() || self.dragged.is_some();
+        let busy = elsewhere || self.panel_open.is_some() || self.dragged.is_some();
         if self.placement == Placement::Main && has_picture && self.is_playing() && !busy {
             self.bars_visible = false;
             cx.hide_cursor_until_mouse_moves();
@@ -758,7 +947,7 @@ impl PlayerView {
     }
 
     fn clicked(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.message.take().is_some() || self.tracks_open.take().is_some() {
+        if self.message.take().is_some() || self.panel_open.take().is_some() {
             cx.notify();
         } else if event.click_count == 2 {
             window.toggle_fullscreen();
@@ -796,8 +985,8 @@ impl PlayerView {
             "space" => self.toggle_play(window, cx),
             "m" => self.toggle_mute(window, cx),
             "f" => window.toggle_fullscreen(),
-            "escape" if self.tracks_open.is_some() && !had_message => {
-                self.show_tracks(None, window, cx);
+            "escape" if self.panel_open.is_some() && !had_message => {
+                self.show_panel(None, window, cx);
             }
             "escape" if window.is_fullscreen() && !had_message => window.toggle_fullscreen(),
             "escape" if self.hides_ui && !had_message => self.toggle_ui(window, cx),
@@ -819,7 +1008,7 @@ impl PlayerView {
             duration: player.and_then(|p| p.info().duration),
             volume: self.volume,
             muted: self.muted,
-            tracks_open: self.tracks_open,
+            panel_open: self.panel_open,
         }
     }
 }
@@ -857,7 +1046,14 @@ fn video(picture: Option<Picture>) -> impl IntoElement {
 impl EventEmitter<PlayerEvent> for PlayerView {}
 
 impl PlayerView {
-    fn render_main(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+    fn render_main(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let settings = self.settings(cx);
+        self.drawing
+            .update(settings.visualizer, self.player.as_ref());
+        if settings.visualizer != Visualizer::Disabled && self.is_playing() {
+            window.request_animation_frame();
+        }
+
         let note = match (&self.message, &self.player) {
             (Some(message), _) => Some((message.clone(), theme::DANGER)),
             (None, _) if self.opening.is_some() => None,
@@ -866,8 +1062,15 @@ impl PlayerView {
             _ => None,
         };
         let cues = self.player.as_ref().map_or(&[][..], Player::subtitles);
-        let tracks = self.tracks_open.map(|tab| self.tracks(tab));
+        let panel = self.panel_content(window, cx);
         let fullscreen = window.is_fullscreen();
+        // The bar covers the bottom of the video.
+        let raised = if fullscreen && self.shows_bottom_bar(window) {
+            controls::BAR_OVER_VIDEO
+        } else {
+            Pixels::ZERO
+        };
+        let statistics = self.player.as_ref().filter(|_| settings.statistics);
 
         div()
             .id("video")
@@ -898,13 +1101,8 @@ impl PlayerView {
                         .border_color(rgb(theme::SURFACE_200)),
                 )
             })
+            .children(self.drawing.overlay(settings.visualizer, raised))
             .when(!cues.is_empty(), |area| {
-                // The bar covers the bottom of the video.
-                let raised = if fullscreen && self.shows_bottom_bar(window) {
-                    controls::BAR_OVER_VIDEO
-                } else {
-                    Pixels::ZERO
-                };
                 let height = window.viewport_size().height;
                 area.child(subtitles::overlay(cues, height, raised))
             })
@@ -928,7 +1126,8 @@ impl PlayerView {
                         ),
                 )
             })
-            .when_some(tracks, |area, tracks| {
+            .children(statistics.map(statistics::overlay))
+            .when_some(panel, |area, content| {
                 area.child(
                     div()
                         .absolute()
@@ -940,7 +1139,7 @@ impl PlayerView {
                         .when(fullscreen, |area| {
                             area.pb(controls::BAR_OVER_VIDEO + px(12.0))
                         })
-                        .child(tracks::panel(&tracks, cx)),
+                        .child(panel::panel(&content, self.sleep.as_ref(), cx)),
                 )
             })
             .into_any_element()

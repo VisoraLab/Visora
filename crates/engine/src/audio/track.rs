@@ -1,5 +1,7 @@
 //! The audio tracks of a media.
 
+use std::path::{Path, PathBuf};
+
 use ffmpeg_next::{
     self as ffmpeg, Rational,
     codec::{self, Parameters, decoder},
@@ -32,7 +34,9 @@ pub struct AudioTrack {
 }
 
 /// What it takes to decode a track, at any time and without the file.
+#[derive(Clone)]
 struct Stream {
+    path: PathBuf,
     index: usize,
     parameters: Parameters,
     time_base: Rational,
@@ -43,9 +47,25 @@ struct Stream {
 pub(crate) struct Source {
     pub decoder: decoder::Audio,
     pub timeline: Timeline,
+    stream: Stream,
 }
 
 impl Source {
+    /// The file it comes from.
+    pub(crate) fn path(&self) -> &Path {
+        &self.stream.path
+    }
+
+    /// Its index in the file.
+    pub(crate) fn stream(&self) -> usize {
+        self.stream.index
+    }
+
+    /// The same track, with another decoder.
+    pub(crate) fn reopen(&self) -> Result<Self, ffmpeg::Error> {
+        self.stream.open()
+    }
+
     pub(crate) fn info(&self) -> AudioInfo {
         AudioInfo {
             codec: self.decoder.id().name().to_owned(),
@@ -59,13 +79,14 @@ impl Source {
 pub(crate) struct AudioTracks(Vec<(AudioTrack, Stream)>);
 
 impl AudioTracks {
-    pub(crate) fn list(input: &Input, origin: f64) -> Self {
+    pub(crate) fn list(path: &Path, input: &Input, origin: f64) -> Self {
         let streams = input
             .streams()
             .filter(|stream| stream.parameters().medium() == media::Type::Audio);
         let tracks = streams.enumerate().map(|(id, stream)| {
             let time_base = stream.time_base();
             let source = Stream {
+                path: path.to_owned(),
                 index: stream.index(),
                 // A deep copy: the original belongs to the file.
                 parameters: stream.parameters().clone(),
@@ -117,6 +138,7 @@ impl Stream {
         Ok(Source {
             decoder: decoder.audio()?,
             timeline: self.timeline,
+            stream: self.clone(),
         })
     }
 }

@@ -12,6 +12,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use crossbeam_channel::{Receiver, SendError, Sender, unbounded};
 use ffmpeg_next::Packet;
 
+use crate::pace::Pace;
+
 /// Packets per stream considered "enough" to pause demuxing.
 const MIN_PACKETS: usize = 64;
 /// Memory held by all packet queues together above which demuxing pauses,
@@ -34,8 +36,14 @@ impl QueuedBytes {
 pub(crate) enum Message {
     Packet(Packet),
     /// The next packets come from around this position, in seconds: forget
-    /// everything before, and output nothing earlier than it.
-    Seek(f64),
+    /// everything before, and output nothing earlier than it. Backward,
+    /// `Backward` follows instead.
+    Seek {
+        position: f64,
+        pace: Pace,
+    },
+    /// Read the file without the demuxer, from this position back to its start.
+    Backward(f64),
     /// End of file: output what is left. A `Seek` may still follow.
     End,
 }

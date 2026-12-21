@@ -206,3 +206,44 @@ fn separate_files() {
     let error = SubtitleFile::open(dir.path().join("missing.srt")).unwrap_err();
     assert!(matches!(error, Error::ReadSubtitles { .. }), "{error}");
 }
+
+#[test]
+fn all_of_them_are_found_without_playing() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(path) = movie(dir.path()) else {
+        return;
+    };
+    let mut player = open(&path);
+    player.pause();
+    // The first one is before what is read, unless the seek came too late.
+    player.seek(2.5);
+    run(&mut player, |_| false);
+    player.load_all_cues();
+    run(&mut player, |_| false);
+    assert_eq!(player.cues().len(), 2, "each once");
+}
+
+#[test]
+fn subtitles_follow_the_clock_backward() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(path) = movie(dir.path()) else {
+        return;
+    };
+    let mut player = open(&path);
+    player.pause();
+    player.seek(3.9);
+    player.set_reversed(true);
+    player.play();
+    let changes = run(&mut player, |p| p.state() == State::Ended);
+    let expected: [(f64, &[&str]); 4] = [
+        (3.5, &["Two\nlines"]),
+        (2.0, &[]),
+        (1.0, &["Hello, you"]),
+        (0.5, &[]),
+    ];
+    assert_eq!(changes.len(), expected.len(), "{changes:?}");
+    for ((at, texts), (expected_at, expected)) in changes.iter().zip(expected) {
+        assert!((at - expected_at).abs() < 0.08, "{at} for {expected_at}");
+        assert_eq!(texts, expected);
+    }
+}

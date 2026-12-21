@@ -25,13 +25,22 @@ pub(crate) struct WallClock {
     /// Position at `since`, or now if the clock is stopped.
     position: f64,
     since: Option<Instant>,
+    /// Seconds of media per second: see [`Pace::rate`](crate::pace::Pace::rate).
+    rate: f64,
 }
 
 impl WallClock {
-    pub(crate) fn stopped_at(position: f64) -> Self {
+    pub(crate) fn set_rate(&mut self, rate: f64, now: Instant) {
+        self.position = self.position(now);
+        self.since = self.since.map(|_| now);
+        self.rate = rate;
+    }
+
+    pub(crate) fn stopped_at(position: f64, rate: f64) -> Self {
         Self {
             position,
             since: None,
+            rate,
         }
     }
 
@@ -49,14 +58,15 @@ impl Clock for WallClock {
         let elapsed = self
             .since
             .map_or(Duration::ZERO, |t| now.saturating_duration_since(t));
-        self.position + elapsed.as_secs_f64()
+        self.position + elapsed.as_secs_f64() * self.rate
     }
 
     fn deadline(&self, target: f64, now: Instant) -> Instant {
         match self.since {
             Some(since) => {
                 since
-                    + Duration::try_from_secs_f64(target - self.position).unwrap_or(Duration::ZERO)
+                    + Duration::try_from_secs_f64((target - self.position) / self.rate)
+                        .unwrap_or(Duration::ZERO)
             }
             None => now + RECHECK,
         }
@@ -72,7 +82,7 @@ mod tests {
     #[test]
     fn wall_clock_round_trip() {
         let t0 = Instant::now();
-        let mut clock = WallClock::stopped_at(2.0);
+        let mut clock = WallClock::stopped_at(2.0, 1.0);
         assert_eq!(clock.position(t0 + 100 * MS), 2.0, "not started");
         clock.set_running(true, t0);
         assert_eq!(clock.position(t0), 2.0);
@@ -84,9 +94,19 @@ mod tests {
     }
 
     #[test]
+    fn wall_clock_backward_at_half_speed() {
+        let t0 = Instant::now();
+        let mut clock = WallClock::stopped_at(2.0, -0.5);
+        clock.set_running(true, t0);
+        assert_eq!(clock.position(t0 + 1000 * MS), 1.5);
+        assert_eq!(clock.deadline(1.5, t0), t0 + 1000 * MS);
+        assert_eq!(clock.deadline(3.0, t0), t0, "already behind");
+    }
+
+    #[test]
     fn wall_clock_does_not_drift_over_pauses() {
         let t0 = Instant::now();
-        let mut clock = WallClock::stopped_at(0.0);
+        let mut clock = WallClock::stopped_at(0.0, 1.0);
         for i in 0..100 {
             // 10 ms of playback, 10 ms of pause.
             clock.set_running(true, t0 + 20 * i * MS);

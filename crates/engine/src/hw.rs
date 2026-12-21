@@ -137,8 +137,9 @@ fn map(surface: &frame::Video) -> Result<frame::Video, ffmpeg::Error> {
     Ok(pixels)
 }
 
-/// Copies `surface` to main memory.
-fn download(surface: &frame::Video) -> Result<frame::Video, ffmpeg::Error> {
+/// Copies `surface` to main memory. Unlike [`SurfaceReader::read`], the result can
+/// be kept.
+pub(crate) fn download(surface: &frame::Video) -> Result<frame::Video, ffmpeg::Error> {
     let mut pixels = frame::Video::empty();
     // SAFETY: both frames are valid; FFmpeg allocates the empty one.
     let ret = unsafe { ffi::av_hwframe_transfer_data(pixels.as_mut_ptr(), surface.as_ptr(), 0) };

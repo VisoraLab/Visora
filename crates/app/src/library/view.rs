@@ -309,9 +309,12 @@ impl Library {
     }
 
     fn search_event(&mut self, _: Entity<TextField>, event: &FieldEvent, cx: &mut Context<Self>) {
-        self.scroll = UniformListScrollHandle::default();
         match event {
-            FieldEvent::Changed => self.read(TYPING, cx),
+            FieldEvent::Changed => {
+                self.scroll = UniformListScrollHandle::default();
+                self.read(TYPING, cx);
+            }
+            FieldEvent::Confirmed => {} // the results are already there
             FieldEvent::Cancelled => self.close_search(cx),
         }
     }

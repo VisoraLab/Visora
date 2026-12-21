@@ -22,6 +22,8 @@ const CARET: Pixels = px(1.5);
 pub enum FieldEvent {
     /// The user changed the text.
     Changed,
+    /// The user pressed Enter.
+    Confirmed,
     /// The user pressed Escape.
     Cancelled,
 }
@@ -78,7 +80,12 @@ impl TextField {
 
     /// Empties the field, without an event.
     pub fn clear(&mut self, cx: &mut Context<Self>) {
-        self.text = SharedString::default();
+        self.set_text(SharedString::default(), cx);
+    }
+
+    /// Changes the text, without an event.
+    pub fn set_text(&mut self, text: SharedString, cx: &mut Context<Self>) {
+        self.text = text;
         self.selected = 0..0;
         self.reversed = false;
         self.marked = None;
@@ -189,6 +196,7 @@ impl TextField {
                 self.insert("", window, cx);
             }
             "escape" => cx.emit(FieldEvent::Cancelled),
+            "enter" => cx.emit(FieldEvent::Confirmed),
             _ => return,
         }
         cx.stop_propagation();

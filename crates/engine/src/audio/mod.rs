@@ -1,9 +1,12 @@
 //! Audio: decode → resample → ring buffer → sound card, and the clock
 //! derived from what the card has played.
 
+mod backward;
 pub(crate) mod clock;
 pub(crate) mod decode;
 pub(crate) mod output;
+mod resample;
+mod stretch;
 pub(crate) mod track;
 
 use std::sync::Arc;

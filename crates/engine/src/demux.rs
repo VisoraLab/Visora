@@ -9,7 +9,9 @@ use log::{debug, error, warn};
 
 use crate::Error;
 use crate::control::Control;
+use crate::pace::{Direction, Pace};
 use crate::packets::{Message, PacketTx, QueuedBytes, enough_buffered};
+use crate::timeline::container_time;
 
 /// How long to sleep when the queues are full enough (same as `ffplay`).
 const FULL_WAIT: Duration = Duration::from_millis(10);
@@ -47,6 +49,8 @@ pub(crate) struct Route {
 pub(crate) struct Seek {
     pub generation: u64,
     pub position: f64,
+    /// Backward, the decoders do the reading.
+    pub pace: Pace,
     /// The audio stream to read from there on, if any.
     pub audio: Option<usize>,
 }
@@ -144,24 +148,25 @@ impl Demuxer {
     }
 
     /// Moves to the last key frame before the requested position. Returns
-    /// `false` if that failed, and there is nothing to read.
+    /// `false` if there is nothing to read from there.
     fn seek(&mut self, seek: Seek) -> bool {
         let Seek {
             generation,
             position,
+            pace,
             audio,
         } = seek;
         debug!("demux: seeking to {position:.3} s");
-        let ts = ((position + self.origin) * f64::from(ffmpeg::ffi::AV_TIME_BASE)) as i64;
+        let ts = container_time(position, self.origin);
         clear_io_error(&mut self.input);
         // FFmpeg takes the end of the range as included.
         // Some files have no key frame before their very first timestamps:
         // then take the closest one.
-        let result = self
-            .input
-            .seek(ts, ..ts)
-            .or_else(|_| self.input.seek(ts, ..));
-        self.broadcast(generation, || Message::Seek(position));
+        let result = match pace.direction {
+            Direction::Forward => (self.input.seek(ts, ..ts)).or_else(|_| self.input.seek(ts, ..)),
+            Direction::Backward => Ok(()),
+        };
+        self.broadcast(generation, || Message::Seek { position, pace });
         for route in self.routes.iter_mut().filter(|r| r.role == Role::Audio) {
             route.stream = audio;
         }
@@ -174,7 +179,16 @@ impl Demuxer {
             self.end(generation);
             return false;
         }
-        true
+        match pace.direction {
+            Direction::Forward => true,
+            Direction::Backward => {
+                self.routes.retain(|r| {
+                    let message = Message::Backward(position);
+                    r.stream.is_none() || r.queue.send(generation, message).is_ok()
+                });
+                false
+            }
+        }
     }
 
     /// Tells the decoders that nothing follows. Those without a stream

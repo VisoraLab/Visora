@@ -46,15 +46,18 @@ engine → ffmpeg, cpal
 5. **Horloge maîtresse = l'audio** : la position de lecture est déduite de ce que la carte son a réellement consommé. S'il n'y a pas de piste audio, on se rabat sur l'horloge murale (`Instant`).
 6. **Présentation** : le front-end demande « quelle frame afficher maintenant ? ». Le moteur renvoie celle dont le PTS correspond à l'horloge et jette les frames en retard.
 7. **Commandes** (`play`, `pause`, `seek`) : elles prennent effet au `poll` suivant. Chaque seek ouvre une nouvelle *génération* : paquets, images et sons d'une génération passée sont jetés (`control.rs`). Les threads restent en vie à la fin du fichier, en attente d'un seek.
+8. **Allure** (`pace.rs`) : vitesse et sens. Changer la vitesse est un seek à la position courante : le thread audio étire alors le son sans en changer la hauteur (`audio/stretch.rs`, filtre `atempo`), et l'horloge en tient compte. À rebours, le démuxeur ne lit rien : les threads vidéo (`backward.rs`) et audio (`audio/backward.rs`) relisent chacun le fichier par segments, du dernier au premier, dont la mémoire est bornée. Le son reste l'horloge, qui recule. `Queued::due` est croissant dans les deux sens.
 
 ## Architecture de l'application
 
 - `shell.rs` : la vue racine. Place le lecteur et la library selon `Screen`, reçoit le clavier, les fichiers déposés et les commandes du menu. Les deux autres vues ne se connaissent pas : elles lui envoient des événements (`PlayerEvent`, `LibraryEvent`).
 - `view.rs` : le lecteur, en grand ou en miniature (`Placement`).
+- `panel.rs` : le panneau au-dessus de la vidéo et ses onglets : options de lecture (`playback.rs`), pistes (`tracks.rs`).
+- `visualizer.rs`, `statistics.rs` : ce qui se dessine sur la vidéo à la demande. Le son vient de `Player::sound`, aligné sur ce qui est entendu.
 - `store.rs` : des données et leur fichier JSON (`Store`, sur `zconf`). `update` est le seul moyen de les modifier, et écrit toujours le fichier, depuis un thread : l'interface n'attend jamais le disque. Les vues les partagent par `Entity` et les modifient avec `store::update`, qui prévient celles qui observent.
 - `instance.rs` : une seule application à la fois, car chacune réécrit ses fichiers en entier. La première tient un verrou dans le dossier d'état ; les suivantes lui envoient leur fichier par un socket et se ferment. Si elle ne répond pas, la nouvelle s'ouvre sans rien enregistrer (`Access::ReadOnly`).
 - `state.rs` : ce que l'application retient sur cette machine (dossiers de la library, positions de lecture de `history.rs`, queue, bookmarks), dans un seul `state.json`. `~/.local/state/visora` sous Linux, le dossier local de l'application ailleurs.
-- `settings.rs` : ce que l'utilisateur choisit et voudrait retrouver sur une autre machine (tri, grille ou liste, répétition), dans `settings.json`, dans le dossier de configuration.
+- `settings.rs` : ce que l'utilisateur choisit et voudrait retrouver sur une autre machine (tri, grille ou liste, répétition, options de lecture), dans `settings.json`, dans le dossier de configuration.
 - `paths.rs` : ces dossiers. En debug, ce sont `state/`, `settings/` et `cache/` à la racine du dépôt, ignorés par git.
 - `lists/` : le panneau à droite de la vidéo (`view.rs`), avec la queue (`queue.rs`), les bookmarks de chaque média et ses chapitres. Lire un média depuis l'extérieur amène ses voisins dans la queue (`series.rs` les reconnaît à leur nom) et remplace la série précédente, mais garde ce que l'utilisateur a ajouté (`Origin`). Le `Shell` choisit le prochain média, en sautant les fichiers disparus.
 - `text_field.rs` : le champ de texte. GPUI n'en a pas, seulement les briques et l'exemple `input.rs` dont il s'inspire. Tant qu'il a le focus, les lettres ne sont pas des raccourcis.
@@ -69,7 +72,7 @@ engine → ffmpeg, cpal
 - **Pas d'async dans le moteur.** Threads OS et canaux (`crossbeam-channel` ou `std::sync::mpsc`).
 - **Ne jamais bloquer le thread de l'interface.** L'ouverture d'un fichier et tout appel système lent passent par `cx.background_spawn` ou un thread, et le résultat est appliqué dans `update`, terminé par `cx.notify()`. Garder la `Task` dans un champ si une nouvelle demande doit annuler l'ancienne.
 - **Pas d'`unwrap()` sur une erreur d'exécution** (fichier illisible, flux corrompu…).
-- **`unsafe` est interdit** (`unsafe_code = "deny"`). Si un appel FFI direct devient inévitable : `#[allow(unsafe_code)]` local, avec un commentaire `// SAFETY:` qui justifie l'appel. Aujourd'hui, seuls `hw.rs` (VAAPI), `surface.rs` (dma-buf), `color.rs` (norme de couleur), `aspect.rs` (forme des pixels) et `demux.rs` (effacement d'une erreur de lecture) et `subtitles/decode.rs` (libération des sous-titres décodés) en contiennent.
+- **`unsafe` est interdit** (`unsafe_code = "deny"`). Si un appel FFI direct devient inévitable : `#[allow(unsafe_code)]` local, avec un commentaire `// SAFETY:` qui justifie l'appel. Aujourd'hui, seuls `hw.rs` (VAAPI), `surface.rs` (dma-buf), `color.rs` (norme de couleur), `aspect.rs` (forme des pixels) et `demux.rs` (effacement d'une erreur de lecture), `streams.rs` (flux à ignorer) et `subtitles/decode.rs` (libération des sous-titres décodés) en contiennent.
 - **Les fichiers générés sont régénérés, jamais modifiés.** L'icône de Windows vient de celle de Linux :
   ```sh
   magick -background none -density 384 assets/linux/io.github.wiiznokes.visora.svg -define icon:auto-resize=256,128,64,48,32,24,16 assets/windows/icon.ico
@@ -167,6 +170,7 @@ Une ligne par puce, en anglais, en minuscules, à l'impératif, qui décrit le c
 - [x] **Phase 6c, piste audio** : choix de la piste ou d'aucune, dans le même panneau que les sous-titres.
 - [ ] **Phase 6d, autres fonctionnalités** : choix de la sortie audio et de la piste vidéo, playlists, flux réseau.
 - [x] **Phase 6e, queue, bookmarks et chapitres** : panneau à droite de la vidéo, enchaînement des épisodes, queue retrouvée au redémarrage.
+- [x] **Phase 6f, options de lecture** : vitesse, lecture à rebours, minuterie, visualiseur, statistiques, sous-titres sur la timeline.
 - [x] **Phase 7a, library** : dossiers ajoutés, navigation en plein espace ou en panneau, vidéo en miniature, vignettes.
 - [x] **Phase 7b, suite de la library** : tri, grille ou liste, recherche, reprise de lecture.
 

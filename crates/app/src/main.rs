@@ -15,10 +15,13 @@ mod layout;
 mod library;
 mod lists;
 mod menu;
+mod panel;
 mod paths;
+mod playback;
 mod settings;
 mod shell;
 mod state;
+mod statistics;
 mod store;
 mod subtitles;
 #[cfg(target_os = "linux")]
@@ -28,6 +31,7 @@ mod theme;
 mod title_bar;
 mod tracks;
 mod view;
+mod visualizer;
 
 use std::path::Path;
 use std::sync::Arc;

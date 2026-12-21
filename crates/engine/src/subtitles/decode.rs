@@ -1,6 +1,6 @@
 //! Decodes subtitle packets into cues.
 
-use crossbeam_channel::{Sender, unbounded};
+use crossbeam_channel::{SendError, Sender, unbounded};
 use ffmpeg_next::{
     self as ffmpeg, Packet, Rational,
     codec::{self, Id, decoder, subtitle::Rect},
@@ -109,7 +109,7 @@ pub(crate) struct SubtitleDecoder {
 /// Lists the subtitle tracks of `input`. Shows the one the media asks for.
 pub(crate) fn open(input: &Input, origin: f64) -> (Subtitles, SubtitleDecoder) {
     let (cues, incoming) = unbounded();
-    let mut subtitles = Subtitles::new(incoming);
+    let mut subtitles = Subtitles::new(cues.clone(), incoming);
     let mut decoders = Vec::new();
     let (mut default, mut forced) = (None, None);
     for stream in input.streams() {
@@ -147,6 +147,24 @@ impl SubtitleDecoder {
         self.decoders.iter().map(|(stream, ..)| *stream).collect()
     }
 
+    /// Gives the cues to another player than that of [`open`].
+    pub(super) fn send_to(&mut self, cues: Sender<(TrackId, Cue)>) {
+        self.cues = cues;
+    }
+
+    /// Fails if the player is gone.
+    pub(super) fn decode(&mut self, packet: &Packet) -> Result<(), SendError<(TrackId, Cue)>> {
+        let stream = packet.stream();
+        let track = self.decoders.iter_mut().find(|(s, ..)| *s == stream);
+        let Some((_, id, decoder)) = track else {
+            return Ok(());
+        };
+        match decoder.decode(packet) {
+            Some(cue) => self.cues.send((*id, cue)),
+            None => Ok(()),
+        }
+    }
+
     /// Runs until the demuxer or the player is gone.
     ///
     /// Generations do not matter here: a cue is right wherever playback is.
@@ -154,25 +172,17 @@ impl SubtitleDecoder {
         for (_, message) in messages {
             match message {
                 Message::Packet(packet) => {
-                    let stream = packet.stream();
-                    let Some((_, id, decoder)) =
-                        self.decoders.iter_mut().find(|(s, ..)| *s == stream)
-                    else {
-                        continue;
-                    };
-                    if let Some(cue) = decoder.decode(&packet)
-                        && self.cues.send((*id, cue)).is_err()
-                    {
+                    if self.decode(&packet).is_err() {
                         debug!("subtitles: the player is gone");
                         return;
                     }
                 }
-                Message::Seek(_) => {
+                Message::Seek { .. } => {
                     for (.., decoder) in &mut self.decoders {
                         decoder.decoder.flush();
                     }
                 }
-                Message::End => {}
+                Message::Backward(_) | Message::End => {}
             }
         }
     }

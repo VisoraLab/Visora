@@ -36,6 +36,17 @@ impl Timeline {
     pub(crate) fn seconds(&self, ticks: i64) -> f64 {
         ticks as f64 * self.seconds_per_tick - self.origin
     }
+
+    /// Where to seek to in the container, in its own unit.
+    pub(crate) fn container_time(&self, position: f64) -> i64 {
+        container_time(position, self.origin)
+    }
+}
+
+/// Where to seek to in a container whose media starts at `origin`, in
+/// `AV_TIME_BASE` units.
+pub(crate) fn container_time(position: f64, origin: f64) -> i64 {
+    ((position + origin) * f64::from(ffmpeg::ffi::AV_TIME_BASE)) as i64
 }
 
 /// Start of a stream in seconds, `None` if the container does not say.

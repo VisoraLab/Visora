@@ -36,6 +36,9 @@ pub(crate) struct Control {
     pub gain: Gain,
     /// The front-end wants pictures left in GPU memory.
     pub gpu_pictures: AtomicBool,
+    /// Playback waits for the disk: whoever reads for something else must
+    /// leave it alone.
+    pub starved: AtomicBool,
     stop: AtomicBool,
     generation: AtomicU64,
     /// Why reading stopped, with the generation it happened in.
@@ -56,9 +59,14 @@ impl Control {
         self.stop.store(true, Ordering::Release);
     }
 
+    /// The player is gone.
+    pub(crate) fn is_stopped(&self) -> bool {
+        self.stop.load(Ordering::Acquire)
+    }
+
     /// Work done for `generation` is no longer wanted.
     pub(crate) fn is_stale(&self, generation: u64) -> bool {
-        self.stop.load(Ordering::Acquire) || self.generation() != generation
+        self.is_stopped() || self.generation() != generation
     }
 
     pub(crate) fn fail(&self, generation: u64, error: Error) {

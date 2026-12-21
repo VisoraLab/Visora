@@ -1,5 +1,7 @@
 //! Pure computations behind what is displayed.
 
+use std::ops::Range;
+
 use gpui::{Bounds, Pixels, Size, point, size};
 
 /// The largest area of the given proportions centred in `bounds`.
@@ -19,6 +21,18 @@ pub fn fraction(x: Pixels, bounds: Bounds<Pixels>) -> f32 {
         return 0.0;
     }
     ((x - bounds.origin.x) / bounds.size.width).clamp(0.0, 1.0)
+}
+
+/// Joins ranges, by order of start, that overlap or are less than `gap` apart.
+pub fn join(ranges: impl Iterator<Item = Range<f32>>, gap: f32) -> Vec<Range<f32>> {
+    let mut joined: Vec<Range<f32>> = Vec::new();
+    for range in ranges {
+        match joined.last_mut() {
+            Some(last) if range.start <= last.end + gap => last.end = last.end.max(range.end),
+            _ => joined.push(range),
+        }
+    }
+    joined
 }
 
 /// Cards of the same size, side by side.
@@ -97,6 +111,12 @@ mod tests {
         assert_eq!(fraction(px(0.0), bounds), 0.0);
         assert_eq!(fraction(px(900.0), bounds), 1.0);
         assert_eq!(fraction(px(5.0), area(0.0, 0.0, 0.0, 0.0)), 0.0);
+    }
+
+    #[test]
+    fn close_ranges_are_joined() {
+        let ranges = [0.1..0.4, 0.2..0.3, 0.41..0.5, 0.7..0.8];
+        assert_eq!(join(ranges.into_iter(), 0.05), [0.1..0.5, 0.7..0.8]);
     }
 
     #[test]

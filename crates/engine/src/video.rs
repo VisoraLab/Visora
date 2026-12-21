@@ -14,18 +14,21 @@ use ffmpeg_next::{
 };
 use log::{debug, info, warn};
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use crate::backward::BackwardReader;
 use crate::color::Colors;
 use crate::control::Control;
 use crate::hw::{self, HwDevice, SurfaceReader};
+use crate::pace::Direction;
 use crate::packets::{Message, PacketRx};
-use crate::present::TOLERANCE;
+use crate::present::{TOLERANCE, Timed};
 #[cfg(target_os = "linux")]
 use crate::surface::GpuSurface;
 use crate::timeline::Timeline;
-use crate::{Picture, VideoFrame, aspect};
+use crate::{Error, Picture, VideoFrame, aspect, backward};
 
 /// Lazily (re)built converter from the decoder's pixel format to BGRA.
 ///
@@ -121,6 +124,10 @@ const MAX_HW_FAILURES: u32 = 5;
 
 /// What is needed to open a decoder, again if necessary.
 pub(crate) struct Source {
+    /// To read the file again: see [`BackwardReader`].
+    pub path: PathBuf,
+    /// The index of the stream in it.
+    pub stream: usize,
     pub parameters: codec::Parameters,
     pub time_base: Rational,
     /// See [`aspect::of_stream`].
@@ -173,6 +180,8 @@ pub(crate) struct VideoDecoder {
     /// Drop packets until the next key frame: a new decoder cannot start from
     /// a frame that depends on earlier ones.
     wait_for_key: bool,
+    /// Opened the first time it is needed.
+    backward: Option<BackwardReader>,
 }
 
 impl VideoDecoder {
@@ -204,6 +213,7 @@ impl VideoDecoder {
             failures: 0,
             control,
             wait_for_key: false,
+            backward: None,
         })
     }
 
@@ -221,11 +231,12 @@ impl VideoDecoder {
             state.generation = generation;
             let connected = match message {
                 Message::Packet(packet) => self.decode(&packet, &mut state),
-                Message::Seek(position) => {
+                Message::Seek { position, .. } => {
                     self.decoder.flush();
                     state.seek(position);
                     true
                 }
+                Message::Backward(position) => self.play_backward(position, &mut state),
                 Message::End => self.drain(&mut state),
             };
             if !connected {
@@ -236,6 +247,53 @@ impl VideoDecoder {
             }
         }
         debug!("video: done");
+    }
+
+    /// Shows everything from `position` back to the start, unless another seek
+    /// comes. Returns `false` when the thread must stop.
+    fn play_backward(&mut self, position: f64, state: &mut State) -> bool {
+        let mut reader = match self
+            .backward
+            .take()
+            .map_or_else(|| self.open_backward(), Ok)
+        {
+            Ok(reader) => reader,
+            Err(source) => {
+                let path = self.source.path.clone();
+                let error = Error::Open { path, source };
+                self.control.fail(state.generation, error);
+                return state.finish();
+            }
+        };
+        let mut connected = true;
+        let result = reader.play(position, state.generation, &self.control, |picture, due| {
+            connected = !matches!(
+                state.show_backward(picture, Direction::Backward.progress(due)),
+                Emit::Closed
+            );
+            connected
+        });
+        if let Err(e) = result {
+            self.control.fail(state.generation, Error::Thread(e));
+        }
+        self.backward = Some(reader);
+        connected && (self.control.is_stale(state.generation) || state.finish())
+    }
+
+    fn open_backward(&self) -> Result<BackwardReader, ffmpeg::Error> {
+        let device = self.hardware.then(|| self.source.device()).flatten();
+        let decoder = match device {
+            Some(device) => (self.source.open(Some(&device), false))
+                .or_else(|_| self.source.open(None, false))?,
+            None => self.source.open(None, false)?,
+        };
+        BackwardReader::open(
+            &self.source.path,
+            self.source.stream,
+            decoder,
+            self.timeline,
+            self.source.pixel_aspect,
+        )
     }
 
     /// End of file: the decoder still holds frames (reordering for B frames,
@@ -316,7 +374,21 @@ enum Emit {
 
 /// What the decoder sends to the player, with its generation. `None` means
 /// that all the frames have been sent.
-pub(crate) type Output = (u64, Option<VideoFrame>);
+pub(crate) type Output = (u64, Option<Queued>);
+
+/// A frame that waits to be shown.
+pub(crate) struct Queued {
+    /// When to show it: a [`Direction::progress`].
+    /// Forward, that of its PTS.
+    pub due: f64,
+    pub frame: VideoFrame,
+}
+
+impl Timed for Queued {
+    fn pts(&self) -> f64 {
+        self.due
+    }
+}
 
 struct State {
     control: Arc<Control>,
@@ -426,8 +498,38 @@ impl State {
             pixel_aspect: aspect::of_frame(decoded, self.pixel_aspect),
             picture,
         };
-        // Blocks while the frame queue is full (back-pressure).
-        match self.frames.send((self.generation, Some(frame))) {
+        self.send(frame, pts)
+    }
+
+    fn show_backward(&mut self, picture: &backward::Decoded, due: f64) -> Emit {
+        let backward::Decoded {
+            pixels,
+            pts,
+            colors,
+            pixel_aspect,
+            hardware,
+        } = picture;
+        let bytes = match Converter::convert(&mut self.converter, pixels, *colors) {
+            Ok(bytes) => bytes,
+            Err(e) => {
+                warn!("video: pixel conversion failed, dropping frame: {e}");
+                return Emit::Failed;
+            }
+        };
+        let frame = VideoFrame {
+            pts: *pts,
+            width: pixels.width(),
+            height: pixels.height(),
+            hardware: *hardware,
+            pixel_aspect: *pixel_aspect,
+            picture: Picture::Pixels(bytes),
+        };
+        self.send(frame, due)
+    }
+
+    /// Blocks while the frame queue is full (back-pressure).
+    fn send(&mut self, frame: VideoFrame, due: f64) -> Emit {
+        match (self.frames).send((self.generation, Some(Queued { due, frame }))) {
             Ok(()) => Emit::Sent,
             Err(_) => Emit::Closed,
         }
@@ -510,6 +612,8 @@ mod tests {
         let mut input = ffmpeg::format::input(&path).unwrap();
         let stream = input.streams().best(media::Type::Video).unwrap();
         let source = Source {
+            path: path.clone(),
+            stream: stream.index(),
             parameters: stream.parameters().clone(),
             time_base: stream.time_base(),
             pixel_aspect: None,
@@ -538,7 +642,7 @@ mod tests {
         let after: Vec<_> = decoded
             .try_iter()
             .skip(switched_at)
-            .filter_map(|(_, frame)| frame)
+            .filter_map(|(_, queued)| Some(queued?.frame))
             .collect();
         assert!(after.iter().all(|f| !f.hardware));
         let pts: Vec<_> = after

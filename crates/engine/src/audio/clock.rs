@@ -6,7 +6,7 @@
 //! given frame number has. Together they give the PTS being heard right now.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -71,11 +71,39 @@ pub(crate) struct AudioShared {
     /// on silence counts as sound, so that the clock keeps going for a video
     /// longer than its audio.
     pub decoder_done: AtomicBool,
+    pub tap: Tap,
+}
+
+/// The last seconds given to the sound card, in mono, to draw them. Longer
+/// than what waits to be heard.
+#[derive(Debug)]
+pub(crate) struct Tap(Box<[AtomicU32]>);
+
+impl Tap {
+    const SECONDS: usize = 2;
+
+    fn new(rate: u32) -> Self {
+        let len = (rate as usize * Self::SECONDS).max(1);
+        Self((0..len).map(|_| AtomicU32::new(0)).collect())
+    }
+
+    fn slot(&self, frame: u64) -> &AtomicU32 {
+        &self.0[(frame % self.0.len() as u64) as usize]
+    }
+
+    pub(crate) fn set(&self, frame: u64, sample: f32) {
+        self.slot(frame).store(sample.to_bits(), Ordering::Relaxed);
+    }
+
+    fn get(&self, frame: u64) -> f32 {
+        f32::from_bits(self.slot(frame).load(Ordering::Relaxed))
+    }
 }
 
 impl AudioShared {
     pub(crate) fn new(format: DeviceFormat, control: Arc<Control>) -> Arc<Self> {
         Arc::new(Self {
+            tap: Tap::new(format.rate),
             format,
             control,
             hold: AtomicBool::new(false),
@@ -139,13 +167,14 @@ pub(crate) fn heard_frames(s: &Snapshot, rate: u32, now: Instant) -> f64 {
 }
 
 /// PTS of frame number `frame`, from the last anchor at or before it.
-fn pts_at(anchors: &VecDeque<Anchor>, frame: f64, rate: u32) -> Option<f64> {
+/// `media_rate`: seconds of media per second of sound.
+fn pts_at(anchors: &VecDeque<Anchor>, frame: f64, rate: u32, media_rate: f64) -> Option<f64> {
     let anchor = anchors
         .iter()
         .rev()
         .find(|a| a.frame as f64 <= frame)
         .or(anchors.front())?;
-    Some(anchor.pts + (frame - anchor.frame as f64) / f64::from(rate))
+    Some(anchor.pts + (frame - anchor.frame as f64) / f64::from(rate) * media_rate)
 }
 
 /// Master clock driven by the sound card.
@@ -155,21 +184,25 @@ pub(crate) struct AudioClock {
     generation: u64,
     /// Where this generation starts: the position until sound is heard.
     start: f64,
+    /// Seconds of media per second: see [`Pace::rate`](crate::pace::Pace::rate).
+    rate: f64,
 }
 
 impl AudioClock {
-    pub(crate) fn new(shared: Arc<AudioShared>, generation: u64, start: f64) -> Self {
+    pub(crate) fn new(shared: Arc<AudioShared>, generation: u64, start: f64, rate: f64) -> Self {
         Self {
             shared,
             generation,
             start,
+            rate,
         }
     }
 
     /// Follows a seek to `start`.
-    pub(crate) fn seek(&mut self, generation: u64, start: f64) {
+    pub(crate) fn seek(&mut self, generation: u64, start: f64, rate: f64) {
         self.generation = generation;
         self.start = start;
+        self.rate = rate;
     }
 
     pub(crate) fn set_running(&self, running: bool) {
@@ -187,6 +220,25 @@ impl AudioClock {
 
     pub(crate) fn shared(&self) -> &AudioShared {
         &self.shared
+    }
+
+    /// The sound just heard, in mono: `count` frames up to now. Silence where
+    /// there is none.
+    pub(crate) fn heard(&self, now: Instant, count: usize) -> Vec<f32> {
+        let snapshot = self.shared.snapshot();
+        if snapshot.generation != self.generation {
+            return vec![0.0; count];
+        }
+        let end = heard_frames(&snapshot, self.shared.format.rate, now) as u64;
+        let known =
+            self.shared.start.load(Ordering::Acquire)..self.shared.written.load(Ordering::Acquire);
+        let frames = (0..count as u64).map(|i| (end + i).checked_sub(count as u64));
+        frames
+            .map(|frame| match frame {
+                Some(frame) if known.contains(&frame) => self.shared.tap.get(frame),
+                _ => 0.0,
+            })
+            .collect()
     }
 
     /// Every decoded frame has been heard.
@@ -215,7 +267,7 @@ impl Clock for AudioClock {
         while anchors.len() > 1 && anchors[1].frame as f64 <= heard {
             anchors.pop_front();
         }
-        pts_at(&anchors, heard, self.shared.format.rate).unwrap_or(self.start)
+        pts_at(&anchors, heard, self.shared.format.rate, self.rate).unwrap_or(self.start)
     }
 
     fn deadline(&self, target: f64, now: Instant) -> Instant {
@@ -225,7 +277,8 @@ impl Clock for AudioClock {
         if self.is_stalled(now) {
             return now + RECHECK;
         }
-        now + Duration::try_from_secs_f64(target - self.position(now)).unwrap_or(Duration::ZERO)
+        now + Duration::try_from_secs_f64((target - self.position(now)) / self.rate)
+            .unwrap_or(Duration::ZERO)
     }
 }
 
@@ -264,7 +317,7 @@ mod tests {
     #[test]
     fn frozen_until_the_first_sample_plays() {
         let s = shared();
-        let clock = AudioClock::new(s.clone(), 0, 1.5);
+        let clock = AudioClock::new(s.clone(), 0, 1.5, 1.0);
         let t = Instant::now();
         close(clock.position(t), 1.5);
         s.push_anchor(Anchor { frame: 0, pts: 1.5 });
@@ -277,7 +330,7 @@ mod tests {
     #[test]
     fn latency_and_interpolation() {
         let s = shared();
-        let clock = AudioClock::new(s.clone(), 0, 1.5);
+        let clock = AudioClock::new(s.clone(), 0, 1.5, 1.0);
         s.push_anchor(Anchor { frame: 0, pts: 0.0 });
         let t = Instant::now();
         // 100 ms already handed out, 20 ms more now, heard 30 ms later.
@@ -291,7 +344,7 @@ mod tests {
     #[test]
     fn stops_during_an_underrun() {
         let s = shared();
-        let clock = AudioClock::new(s.clone(), 0, 1.5);
+        let clock = AudioClock::new(s.clone(), 0, 1.5, 1.0);
         s.push_anchor(Anchor { frame: 0, pts: 0.0 });
         let t = Instant::now();
         // Only 480 frames (10 ms) were available, then silence.
@@ -306,7 +359,7 @@ mod tests {
     #[test]
     fn gaps_in_the_stream_follow_anchors() {
         let s = shared();
-        let clock = AudioClock::new(s.clone(), 0, 1.5);
+        let clock = AudioClock::new(s.clone(), 0, 1.5, 1.0);
         s.push_anchor(Anchor { frame: 0, pts: 0.0 });
         // The stream jumps from 0.1 s to 1.0 s.
         s.push_anchor(Anchor {
@@ -325,7 +378,7 @@ mod tests {
     #[test]
     fn finished_once_everything_is_heard() {
         let s = shared();
-        let clock = AudioClock::new(s.clone(), 0, 1.5);
+        let clock = AudioClock::new(s.clone(), 0, 1.5, 1.0);
         s.push_anchor(Anchor { frame: 0, pts: 0.0 });
         s.written.store(480, Ordering::Release);
         let t = Instant::now();
@@ -339,14 +392,14 @@ mod tests {
     #[test]
     fn ignores_the_sound_from_before_a_seek() {
         let s = shared();
-        let mut clock = AudioClock::new(s.clone(), 0, 0.0);
+        let mut clock = AudioClock::new(s.clone(), 0, 0.0, 1.0);
         s.push_anchor(Anchor { frame: 0, pts: 0.0 });
         s.written.store(9600, Ordering::Release);
         let t = Instant::now();
         publish(&s, 0, 9600, t, Duration::ZERO);
         close(clock.position(t + 100 * MS), 0.1);
 
-        clock.seek(1, 60.0);
+        clock.seek(1, 60.0, 1.0);
         close(clock.position(t + 100 * MS), 60.0);
         s.begin(1);
         s.decoder_done.store(true, Ordering::Release);

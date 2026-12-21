@@ -1,44 +1,21 @@
-//! The panel to choose the audio and the subtitles.
+//! The audio and the subtitles to choose from.
 
 use engine::subtitles::{Origin, Track, TrackId};
-use engine::{AudioTrack, AudioTrackId, Label, Player};
+use engine::{AudioTrack, AudioTrackId, Label, Player, VideoInfo};
 use gpui::{
-    AnyElement, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, Context, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div,
     prelude::FluentBuilder as _, px, rgb,
 };
 
-use crate::controls::{self, button, glyph, unavailable};
+use crate::controls::{button, glyph, unavailable};
 use crate::icons::icon;
 use crate::menu::Item;
 use crate::shell::Command;
 use crate::theme;
 use crate::view::PlayerView;
 
-/// A part of the panel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Tab {
-    Audio,
-    Subtitles,
-}
-
-impl Tab {
-    pub fn name(self) -> &'static str {
-        match self {
-            Tab::Audio => "Audio",
-            Tab::Subtitles => "Subtitles",
-        }
-    }
-
-    pub fn icon(self) -> &'static [u8] {
-        match self {
-            Tab::Audio => icon!("audio"),
-            Tab::Subtitles => icon!("subtitles"),
-        }
-    }
-}
-
-/// What the panel shows.
+/// The tracks of a kind, and the one being played.
 pub enum Tracks {
     Audio {
         list: Vec<AudioTrack>,
@@ -57,23 +34,24 @@ pub enum Tracks {
 }
 
 impl Tracks {
-    pub fn new(tab: Tab, player: Option<&Player>) -> Self {
-        match tab {
-            Tab::Audio => Self::Audio {
-                list: (player.into_iter())
-                    .flat_map(|player| player.audio_tracks().cloned())
-                    .collect(),
-                selected: player.and_then(Player::audio_track),
-                can_play: player.is_some_and(Player::has_sound_card),
-                can_disable: player.is_none_or(Player::can_disable_audio),
-            },
-            Tab::Subtitles => Self::Subtitles {
-                list: (player.into_iter())
-                    .flat_map(|player| player.subtitle_tracks().cloned())
-                    .collect(),
-                selected: player.and_then(Player::subtitle_track),
-                can_add: player.is_some(),
-            },
+    pub fn audio(player: Option<&Player>) -> Self {
+        Self::Audio {
+            list: (player.into_iter())
+                .flat_map(|player| player.audio_tracks().cloned())
+                .collect(),
+            selected: player.and_then(Player::audio_track),
+            can_play: player.is_some_and(Player::has_sound_card),
+            can_disable: player.is_none_or(Player::can_disable_audio),
+        }
+    }
+
+    pub fn subtitles(player: Option<&Player>) -> Self {
+        Self::Subtitles {
+            list: (player.into_iter())
+                .flat_map(|player| player.subtitle_tracks().cloned())
+                .collect(),
+            selected: player.and_then(Player::subtitle_track),
+            can_add: player.is_some(),
         }
     }
 
@@ -110,10 +88,19 @@ impl Tracks {
         }
     }
 
-    fn tab(&self) -> Tab {
+    pub fn rows(&self, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
         match self {
-            Self::Audio { .. } => Tab::Audio,
-            Self::Subtitles { .. } => Tab::Subtitles,
+            Self::Audio {
+                list,
+                selected,
+                can_play,
+                can_disable,
+            } => audio(list, *selected, *can_play, *can_disable, cx),
+            Self::Subtitles {
+                list,
+                selected,
+                can_add,
+            } => subtitles(list, *selected, *can_add, cx),
         }
     }
 }
@@ -125,84 +112,16 @@ pub enum Selection {
     Subtitles(Option<TrackId>),
 }
 
-pub fn panel(tracks: &Tracks, cx: &mut Context<PlayerView>) -> impl IntoElement {
-    let active = tracks.tab();
-    let content = match tracks {
-        Tracks::Audio {
-            list,
-            selected,
-            can_play,
-            can_disable,
-        } => audio(list, *selected, *can_play, *can_disable, cx),
-        Tracks::Subtitles {
-            list,
-            selected,
-            can_add,
-        } => subtitles(list, *selected, *can_add, cx),
+/// The video being played: there is no choice yet.
+pub fn video(info: Option<&VideoInfo>) -> Vec<AnyElement> {
+    let name = match info {
+        Some(info) => format!("{}, {} × {}", info.codec, info.width, info.height).into(),
+        None => "None".into(),
     };
-
-    div()
-        .id("tracks")
-        .w(px(320.0))
-        .h(px(400.0))
-        // In a small window, as high as the video.
-        .max_h_full()
-        .flex()
-        .flex_col()
-        .rounded(px(12.0))
-        .overflow_hidden()
-        .border_1()
-        .border_color(rgb(theme::BORDER))
-        .bg(rgb(theme::SURFACE_200))
-        .text_color(rgb(theme::INK))
-        .text_sm()
-        .occlude()
-        .child(
-            div()
-                .flex_none()
-                .h(px(40.0))
-                .px_3()
-                .flex()
-                .bg(rgb(theme::SURFACE_100))
-                .children([Tab::Audio, Tab::Subtitles].map(|tab| {
-                    controls::tab(
-                        tab.name(),
-                        tab.icon(),
-                        tab == active,
-                        cx,
-                        move |view: &mut PlayerView, window, cx| {
-                            view.show_tracks(Some(tab), window, cx);
-                        },
-                    )
-                })),
-        )
-        .child(
-            div()
-                .id(match active {
-                    Tab::Audio => "audio-list",
-                    Tab::Subtitles => "subtitle-list",
-                })
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .px_3()
-                .py_2()
-                .children(content),
-        )
-        .child(
-            div()
-                .flex_none()
-                .m_3()
-                .h(px(28.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.0))
-                .bg(rgb(theme::SURFACE_100))
-                .text_color(rgb(theme::MUTED))
-                .opacity(0.5) // there are none yet
-                .child("Show Preferences"),
-        )
+    vec![
+        heading("Embedded Tracks").into_any_element(),
+        track("video-track", name, true).into_any_element(),
+    ]
 }
 
 fn audio(
@@ -298,14 +217,7 @@ fn heading(text: &'static str) -> Div {
         .child(text)
 }
 
-/// A line that applies `selection` once clicked. `None` if it cannot be.
-fn choice(
-    id: (&'static str, usize),
-    name: SharedString,
-    selected: bool,
-    selection: Option<Selection>,
-    cx: &mut Context<PlayerView>,
-) -> Stateful<Div> {
+fn track(id: impl Into<ElementId>, name: SharedString, selected: bool) -> Stateful<Div> {
     div()
         .id(id)
         .h(px(32.0))
@@ -317,15 +229,25 @@ fn choice(
             mark.child(glyph(icon!("check-active"), theme::BRAND))
         }))
         .child(div().flex_1().min_w_0().truncate().child(name))
-        .map(|row| match selection {
-            Some(selection) => row
-                .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::SURFACE_300)))
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    view.select(selection, window, cx);
-                })),
-            None => row.text_color(rgb(theme::MUTED)).opacity(0.5),
-        })
+}
+
+/// A line that applies `selection` once clicked. `None` if it cannot be.
+fn choice(
+    id: (&'static str, usize),
+    name: SharedString,
+    selected: bool,
+    selection: Option<Selection>,
+    cx: &mut Context<PlayerView>,
+) -> Stateful<Div> {
+    track(id, name, selected).map(|row| match selection {
+        Some(selection) => row
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(theme::SURFACE_300)))
+            .on_click(cx.listener(move |view, _, window, cx| {
+                view.select(selection, window, cx);
+            })),
+        None => row.text_color(rgb(theme::MUTED)).opacity(0.5),
+    })
 }
 
 fn audio_name(track: &AudioTrack) -> SharedString {
