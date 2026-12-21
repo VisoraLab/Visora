@@ -227,7 +227,8 @@ impl Shell {
             lists,
             preferences,
             shows_preferences: false,
-            library_shown: Presence::new(false),
+            // Not there at all if there is something to play.
+            library_shown: Presence::new(!matches!(target, Some(Target::Media(_)))),
             lists_shown: Presence::new(false),
             preferences_shown: Presence::new(false),
             bounds: SavedBounds::of(window.window_bounds()),
@@ -1082,9 +1083,16 @@ impl Render for Shell {
         if hides_ui {
             self.lists_shown.jump(false);
         }
-        if fullscreen || hides_ui || self.screen == Screen::Library {
-            self.library_shown.jump(false);
-        }
+        let shows_library = match self.screen {
+            Screen::Player { panel } => {
+                if fullscreen || hides_ui {
+                    self.library_shown.jump(false);
+                }
+                panel && !fullscreen && !hides_ui
+            }
+            Screen::Library => true,
+        };
+        let library_shown = self.library_shown.follow(shows_library, window, cx);
         let lists_shown = self.lists_shown.follow(shows_lists, window, cx);
         let bar_shown = (self.player).update(cx, |player, cx| player.bottom_bar(window, cx));
         let preferences_shown = (self.preferences_shown).follow(self.shows_preferences, window, cx);
@@ -1094,11 +1102,33 @@ impl Render for Shell {
             .p(LISTS_MARGIN)
             .child((self.lists.clone()).cached(StyleRefinement::default().size_full()));
 
+        let library = (library_shown > 0.0).then(|| {
+            let (covered, width) = (self.library).update(cx, |library, cx| {
+                (library.covered(window, cx), library.width(window))
+            });
+            div()
+                .flex_none()
+                .relative()
+                .w(covered * library_shown)
+                .h_full()
+                .overflow_hidden()
+                .bg(rgb(theme::SURFACE_100))
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .left(-covered * (1.0 - library_shown)) // it comes from the left
+                        .w(width)
+                        .h_full()
+                        .child(library),
+                )
+        });
+        if library.is_none() {
+            self.library.update(cx, |library, _| library.settle());
+        }
+
         let (panel_button, content) = match self.screen {
             Screen::Player { panel } => {
-                let library_shown =
-                    self.library_shown
-                        .follow(panel && !fullscreen && !hides_ui, window, cx);
                 (
                     PanelButton::Shown {
                         open: panel,
@@ -1106,24 +1136,7 @@ impl Render for Shell {
                     },
                     div()
                         .flex()
-                        .when(library_shown > 0.0, |row| {
-                            row.child(
-                                div()
-                                    .flex_none()
-                                    .w(library::PANEL_WIDTH * library_shown)
-                                    .h_full()
-                                    .flex()
-                                    .justify_end() // it comes from the left
-                                    .overflow_hidden()
-                                    .child(
-                                        div()
-                                            .flex_none()
-                                            .w(library::PANEL_WIDTH)
-                                            .h_full()
-                                            .child(library),
-                                    ),
-                            )
-                        })
+                        .children(library)
                         .child(div().flex_1().min_w_0().h_full().child(self.player.clone()))
                         .when(lists_shown > 0.0, |row| {
                             row.child(if fullscreen {
@@ -1146,7 +1159,7 @@ impl Render for Shell {
             }
             Screen::Library => (
                 PanelButton::Hidden,
-                div().child(library).when(is_active, |area| {
+                div().flex().children(library).when(is_active, |area| {
                     area.child(
                         div()
                             .absolute()

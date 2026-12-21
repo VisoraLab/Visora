@@ -10,10 +10,10 @@ use std::time::Duration;
 use engine::MediaKind;
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter,
-    InteractiveElement as _, IntoElement, MouseButton, ObjectFit, ParentElement as _, Pixels,
-    Render, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
-    Subscription, Task, UniformListScrollHandle, Window, div, img, prelude::FluentBuilder as _, px,
-    rgb, uniform_list,
+    InteractiveElement as _, Interpolate as _, IntoElement, MouseButton, ObjectFit,
+    ParentElement as _, Pixels, Render, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, StyledImage as _, Subscription, Task, UniformListScrollHandle, Window, div, img,
+    prelude::FluentBuilder as _, px, rgb, uniform_list,
 };
 use log::warn;
 
@@ -38,7 +38,7 @@ use crate::view::Position;
 use crate::{paths, theme, view};
 
 /// Width of [`Display::Panel`].
-pub const PANEL_WIDTH: Pixels = px(320.0);
+const PANEL_WIDTH: Pixels = px(320.0);
 /// Width of the sections, with only their icons and with their names.
 const RAIL_WIDTH: Pixels = px(40.0);
 const SIDEBAR_WIDTH: Pixels = px(160.0);
@@ -102,6 +102,8 @@ pub struct Library {
     state: Entity<Store<State>>,
     settings: Entity<Store<Settings>>,
     display: Display,
+    /// How far it is from [`Display::Panel`] to [`Display::Full`].
+    expanded: Presence,
     place: Place,
     /// Places to go back to, and forward: the next one is the last.
     back: Vec<Place>,
@@ -143,6 +145,7 @@ impl Library {
         let mut library = Self {
             state,
             display: Display::Full,
+            expanded: Presence::wide(true),
             place: Place::Root,
             back: Vec::new(),
             forward: Vec::new(),
@@ -176,6 +179,31 @@ impl Library {
             self.scroll = UniformListScrollHandle::default();
         }
         self.refresh(cx);
+    }
+
+    /// How wide its current display is.
+    pub fn width(&self, window: &Window) -> Pixels {
+        match self.display {
+            Display::Panel => PANEL_WIDTH,
+            Display::Full => window.viewport_size().width,
+        }
+    }
+
+    /// The part of the window it covers, on its way from one display to the
+    /// other: what is there is already as wide as [`Library::width`].
+    pub fn covered(&mut self, window: &Window, cx: &App) -> Pixels {
+        let expanded = self.expanded(window, cx);
+        Pixels::interpolate(PANEL_WIDTH, window.viewport_size().width, expanded)
+    }
+
+    fn expanded(&mut self, window: &Window, cx: &App) -> f32 {
+        let is_full = self.display == Display::Full;
+        self.expanded.follow(is_full, window, cx)
+    }
+
+    /// To be called while it is hidden: it appears in its last display.
+    pub fn settle(&mut self) {
+        self.expanded.jump(self.display == Display::Full);
     }
 
     pub fn set_playing(&mut self, media: Option<PathBuf>, cx: &mut Context<Self>) {
@@ -653,8 +681,8 @@ impl Library {
     // Elements.
 
     /// The parts of the library.
-    fn sections(&self, cx: &mut Context<Self>) -> Div {
-        let display = self.display;
+    fn sections(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
+        let expanded = self.expanded(window, cx);
         let shows_recent = self.place == Place::Recent;
         let place = |id, place: Place, icon, is_current, cx: &mut Context<Self>| {
             let color = if is_current {
@@ -662,7 +690,7 @@ impl Library {
             } else {
                 theme::MUTED
             };
-            section(display, icon, color, place.name())
+            section(expanded, icon, color, place.name())
                 .id(id)
                 .cursor_pointer()
                 .hover(|style| style.bg(rgb(theme::SURFACE_300)))
@@ -675,7 +703,7 @@ impl Library {
         };
         let videos = place("videos", Place::Root, videos_icon, !shows_recent, cx);
         let recent = place("recent", Place::Recent, icon!("recent"), shows_recent, cx);
-        let add = section(display, icon!("add"), theme::INK, "Add folder")
+        let add = section(expanded, icon!("add"), theme::INK, "Add folder")
             .id("add-section")
             .cursor_pointer()
             .hover(|style| style.bg(rgb(theme::SURFACE_300)))
@@ -683,10 +711,7 @@ impl Library {
         div()
             .flex_none()
             .h_full()
-            .w(match display {
-                Display::Panel => RAIL_WIDTH,
-                Display::Full => SIDEBAR_WIDTH,
-            })
+            .w(Pixels::interpolate(RAIL_WIDTH, SIDEBAR_WIDTH, expanded))
             .p_2()
             .flex()
             .flex_col()
@@ -1158,7 +1183,8 @@ fn kind_icon(kind: Kind) -> &'static [u8] {
     }
 }
 
-fn section(display: Display, icon: &'static [u8], color: u32, name: impl IntoElement) -> Div {
+/// An icon, then its name as the sections go from narrow to wide.
+fn section(expanded: f32, icon: &'static [u8], color: u32, name: impl IntoElement) -> Div {
     div()
         .flex_none()
         .h(px(28.0))
@@ -1166,9 +1192,18 @@ fn section(display: Display, icon: &'static [u8], color: u32, name: impl IntoEle
         .items_center()
         .gap_3()
         .rounded(px(6.0))
-        .map(|section| match display {
-            Display::Panel => section.justify_center().child(glyph(icon, color)),
-            Display::Full => section.px_2().child(glyph(icon, color)).child(name),
+        .overflow_hidden()
+        // Centered in the narrow one.
+        .pl(Pixels::interpolate(px(2.0), px(8.0), expanded))
+        .child(glyph(icon, color))
+        .when(expanded > 0.0, |section| {
+            section.child(
+                div()
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .opacity(expanded)
+                    .child(name),
+            )
         })
 }
 
@@ -1192,33 +1227,46 @@ impl Render for Library {
             .bg(rgb(theme::SURFACE_200))
             .text_color(rgb(theme::INK))
             .text_sm()
-            .child(self.sections(cx))
+            .overflow_hidden()
+            .child(self.sections(window, cx))
             .child(
                 div()
-                    .flex_1()
-                    .min_w_0()
+                    .flex_none()
+                    // Its final width: the sections push it as they grow.
+                    .w(self.width(window)
+                        - match self.display {
+                            Display::Panel => RAIL_WIDTH,
+                            Display::Full => SIDEBAR_WIDTH,
+                        })
                     .h_full()
-                    .flex()
-                    .flex_col()
                     .bg(rgb(theme::SURFACE_100))
-                    .map(|content| match self.display {
-                        Display::Panel => content.px(PANEL_MARGIN),
-                        Display::Full => content.px(GAP),
-                    })
-                    .child(self.header(window, cx))
-                    .when_some(note, |content, (note, color)| {
-                        content.child(div().flex_none().py_3().text_color(rgb(color)).child(note))
-                    })
-                    .child(
+                    .child(motion::appear(
+                        ("display", self.display as usize),
                         div()
-                            .flex_1()
-                            .min_h_0()
-                            .pt(match self.display {
-                                Display::Panel => px(8.0),
-                                Display::Full => GAP,
+                            .size_full()
+                            .flex()
+                            .flex_col()
+                            .map(|content| match self.display {
+                                Display::Panel => content.px(PANEL_MARGIN),
+                                Display::Full => content.px(GAP),
                             })
-                            .child(self.entries(window, cx)),
-                    ),
+                            .child(self.header(window, cx))
+                            .when_some(note, |content, (note, color)| {
+                                content.child(
+                                    div().flex_none().py_3().text_color(rgb(color)).child(note),
+                                )
+                            })
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .pt(match self.display {
+                                        Display::Panel => px(8.0),
+                                        Display::Full => GAP,
+                                    })
+                                    .child(self.entries(window, cx)),
+                            ),
+                    )),
             )
     }
 }

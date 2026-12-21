@@ -10,7 +10,7 @@ use gpui::{
 
 /// Long enough to be seen, too short to be waited for.
 const DURATION: Duration = Duration::from_millis(150);
-/// The same for the video, which crosses the window.
+/// The same for what crosses the window, such as the video.
 const GLIDE: Duration = Duration::from_millis(250);
 /// How far below its place something starts.
 const RISE: Pixels = px(8.0);
@@ -47,6 +47,7 @@ pub fn risen<E: Styled>(element: E, shown: f32) -> E {
 
 /// How much of something is shown, which is still drawn while it disappears.
 pub struct Presence {
+    duration: Duration,
     shown: bool,
     /// How much of it was shown at the last change.
     from: f32,
@@ -56,7 +57,17 @@ pub struct Presence {
 
 impl Presence {
     pub fn new(shown: bool) -> Self {
+        Self::lasting(DURATION, shown)
+    }
+
+    /// For what crosses the window, as long as a [`Glide`].
+    pub fn wide(shown: bool) -> Self {
+        Self::lasting(GLIDE, shown)
+    }
+
+    fn lasting(duration: Duration, shown: bool) -> Self {
         Self {
+            duration,
             shown,
             from: 0.0,
             changed: None,
@@ -65,7 +76,7 @@ impl Presence {
 
     /// Shows it or hides it at once.
     pub fn jump(&mut self, shown: bool) {
-        *self = Self::new(shown);
+        *self = Self::lasting(self.duration, shown);
     }
 
     /// To be called for each picture of the window, with what is wanted. Returns
@@ -87,7 +98,7 @@ impl Presence {
             self.shown = shown;
             self.changed = Some(now);
         }
-        if (self.changed).is_some_and(|changed| now.duration_since(changed) >= DURATION) {
+        if (self.changed).is_some_and(|changed| now.duration_since(changed) >= self.duration) {
             self.changed = None;
         }
         self.at(now)
@@ -98,7 +109,7 @@ impl Presence {
         let Some(changed) = self.changed else {
             return end;
         };
-        let time = now.duration_since(changed).as_secs_f32() / DURATION.as_secs_f32();
+        let time = now.duration_since(changed).as_secs_f32() / self.duration.as_secs_f32();
         self.from + (end - self.from) * ease_out(time.min(1.0))
     }
 }

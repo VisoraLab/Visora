@@ -8,7 +8,7 @@ mod view;
 
 pub use folders::{Folders, absolute};
 pub use listing::{media_in, natural};
-pub use view::{Display, Library, LibraryEvent, PANEL_WIDTH, Place};
+pub use view::{Display, Library, LibraryEvent, Place};
 
 use std::path::Path;
 
