@@ -16,16 +16,17 @@ use gpui::{
 };
 use log::{error, info, warn};
 
+use crate::audio_options::AudioOptions;
 use crate::awake::Awake;
 use crate::controls::{self, Slider, Status, glyph};
 use crate::dialog::{self, Wanted};
 use crate::icons::icon;
 use crate::language::Language;
 use crate::menu::Item;
-use crate::options::{Typed, Typing};
+use crate::options::{self, Typed, Typing};
 use crate::panel::{self, Content, SettingsTab, Tab, TracksTab};
 use crate::playback::{Playback, Sleep, SleepTimer, parse_speed, speed_at, speed_name};
-use crate::settings::{PlaybackSettings, Settings, Visualizer};
+use crate::settings::{AudioChange, PlaybackSettings, Settings, Visualizer};
 use crate::store::{self, Store};
 use crate::subtitle_options::{Edit, SubtitleOptions};
 use crate::text_field::{FieldEvent, TextField};
@@ -175,6 +176,8 @@ pub struct PlayerView {
     hide: Option<Task<()>>,
     mouse: Point<Pixels>,
     dragged: Option<Slider>,
+    /// The delay of the sound being chosen, applied once released.
+    audio_delay: Option<f64>,
     scrub: Option<Scrub>,
 }
 
@@ -219,6 +222,7 @@ impl PlayerView {
             hide: None,
             mouse: Point::default(),
             dragged: None,
+            audio_delay: None,
             scrub: None,
         }
     }
@@ -387,11 +391,17 @@ impl PlayerView {
         player.set_volume(self.volume);
         player.set_muted(self.muted);
         player.set_speed(self.speed);
+        let audio = self.settings.read(cx).data().audio;
+        player.set_stereo_mode(audio.stereo.mode());
+        if let Some(track) = (audio.language).and_then(|wanted| tracks::audio_in(wanted, &player)) {
+            player.select_audio(Some(track));
+        }
         self.reported = player.position(Instant::now());
         self.player = Some(player);
         self.show_picture(None, window, cx);
         self.scrub = None;
         self.dragged = None;
+        self.audio_delay = None;
         self.reading.clear(); // meant for the previous media
         self.choose_subtitles(path, window, cx);
         let media = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
@@ -491,7 +501,13 @@ impl PlayerView {
                 speed: self.speed,
                 typing: self.typing(window, cx),
             }),
-            Tab::Settings(SettingsTab::Video | SettingsTab::Audio) => Content::Empty,
+            Tab::Settings(SettingsTab::Video) => Content::Empty,
+            Tab::Settings(SettingsTab::Audio) => Content::AudioOptions(AudioOptions {
+                settings: self.settings.read(cx).data().audio,
+                delay: (player.filter(|player| player.can_delay_audio()))
+                    .map(|player| self.audio_delay.unwrap_or(player.audio_delay())),
+                typing: self.typing(window, cx),
+            }),
             Tab::Settings(SettingsTab::Subtitles) => Content::SubtitleOptions(SubtitleOptions {
                 settings: self.settings.read(cx).data().subtitles.clone(),
                 timing: player.map(Player::subtitle_timing),
@@ -790,6 +806,24 @@ impl PlayerView {
         cx.notify();
     }
 
+    /// Changes an option of the sound, for all media.
+    pub fn change_audio(&mut self, change: AudioChange, cx: &mut Context<Self>) {
+        store::update(&self.settings, cx, |settings| {
+            change.apply(&mut settings.audio);
+        });
+        let stereo = self.settings.read(cx).data().audio.stereo;
+        if let Some(player) = &mut self.player {
+            player.set_stereo_mode(stereo.mode());
+        }
+        cx.notify();
+    }
+
+    /// Only for this media.
+    fn set_audio_delay(&mut self, delay: f64, window: &mut Window, cx: &mut Context<Self>) {
+        self.command(window, cx, |player| player.set_audio_delay(delay));
+        cx.notify();
+    }
+
     /// Changes an option of subtitles, for this media or for all of them.
     fn edit_subtitles(&mut self, edit: Edit, window: &mut Window, cx: &mut Context<Self>) {
         match edit {
@@ -813,6 +847,9 @@ impl PlayerView {
     pub fn type_value(&mut self, typed: Typed, window: &mut Window, cx: &mut Context<Self>) {
         let current = match typed {
             Typed::Speed => speed_name(self.speed),
+            Typed::AudioDelay => {
+                options::delay_text(self.player.as_ref().map_or(0.0, Player::audio_delay))
+            }
             Typed::Subtitles(value) => {
                 let timing = self.player.as_ref().map(Player::subtitle_timing);
                 let settings = &self.settings.read(cx).data().subtitles;
@@ -860,6 +897,11 @@ impl PlayerView {
                     Typed::Speed => {
                         if let Some(speed) = parse_speed(text) {
                             self.set_speed(speed, window, cx);
+                        }
+                    }
+                    Typed::AudioDelay => {
+                        if let Some(delay) = options::number(text) {
+                            self.set_audio_delay(delay, window, cx);
                         }
                     }
                     Typed::Subtitles(value) => {
@@ -959,6 +1001,11 @@ impl PlayerView {
                 self.speed = speed_at(to); // applied once released
                 cx.notify();
             }
+            // Applied once released: each change cuts the sound.
+            Some(Slider::AudioDelay) => {
+                self.audio_delay = Some(options::delay_at(to));
+                cx.notify();
+            }
             Some(Slider::Subtitles(slider)) => self.edit_subtitles(slider.at(to), window, cx),
             Some(Slider::Timeline) => {
                 let duration = self.player.as_ref().and_then(|p| p.info().duration);
@@ -976,6 +1023,9 @@ impl PlayerView {
     pub fn end_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.dragged.take() == Some(Slider::Speed) {
             self.set_speed(self.speed, window, cx);
+        }
+        if let Some(delay) = self.audio_delay.take() {
+            self.set_audio_delay(delay, window, cx);
         }
         if let Some(scrub) = self.scrub.take() {
             self.command(window, cx, |player| {

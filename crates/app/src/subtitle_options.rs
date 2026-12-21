@@ -3,22 +3,18 @@
 use engine::subtitles::Timing;
 use gpui::{
     AnyElement, App, Context, Div, IntoElement, ParentElement as _, SharedString, Styled as _, div,
-    prelude::FluentBuilder as _, px, rgb,
+    prelude::FluentBuilder as _,
 };
 
 use crate::controls::{self, Slider};
-use crate::language::Language;
 use crate::menu::Item;
-use crate::options::{self, Typed, Typing, number, row};
+use crate::options::{self, Typed, Typing, number, place, row, section, separator, value_at};
 use crate::settings::{Color, FontSize, Outline, SubtitleChange, SubtitleSettings};
 use crate::shell::Command;
 use crate::theme;
 use crate::view::PlayerView;
 
-/// The slider of the delay goes that far on both sides, in seconds.
-const DELAY: f64 = 10.0;
-const DELAY_STEP: f64 = 0.1;
-/// The same for the speed, around 1. The usual mistakes, between 24, 25 and
+/// The slider of the speed goes that far on both sides of 1. The usual mistakes, between 24, 25 and
 /// 23.976 pictures per second, are about 0.04.
 const SPEED: f64 = 0.1;
 const SPEED_STEP: f64 = 0.001;
@@ -79,7 +75,7 @@ impl TimingChange {
 impl SubtitleField {
     pub fn text(self, settings: &SubtitleSettings, timing: Timing) -> SharedString {
         match self {
-            Self::Delay => format!("{:.3} s", timing.delay),
+            Self::Delay => return options::delay_text(timing.delay),
             Self::Speed => format!("{:.3}x", timing.speed),
             Self::Duration => format!("{:.2}x", timing.duration),
             Self::TextColor => settings.color.to_string(),
@@ -106,18 +102,16 @@ impl SubtitleField {
 impl SubtitleSlider {
     /// What a place of the slider means, from 0 to 1.
     pub fn at(self, place: f32) -> Edit {
-        let between = |from: f64, to: f64, step: f64| {
-            let value = from + f64::from(place) * (to - from);
-            (value / step).round() * step + 0.0 // not -0
-        };
         match self {
-            Self::Delay => Edit::Timing(TimingChange::Delay(between(-DELAY, DELAY, DELAY_STEP))),
-            Self::Speed => Edit::Timing(TimingChange::Speed(between(
+            Self::Delay => Edit::Timing(TimingChange::Delay(options::delay_at(place))),
+            Self::Speed => Edit::Timing(TimingChange::Speed(value_at(
+                place,
                 1.0 - SPEED,
                 1.0 + SPEED,
                 SPEED_STEP,
             ))),
-            Self::Duration => Edit::Timing(TimingChange::Duration(between(
+            Self::Duration => Edit::Timing(TimingChange::Duration(value_at(
+                place,
                 SHORTEST,
                 LONGEST,
                 DURATION_STEP,
@@ -140,11 +134,6 @@ fn step_at<T: Copy>(steps: &[T], place: f32) -> T {
 fn place_of<T: PartialEq>(steps: &[T], value: &T) -> f32 {
     let index = steps.iter().position(|step| step == value).unwrap_or(0);
     index as f32 / (steps.len() - 1) as f32
-}
-
-/// The place of a value on a slider, at its end if it is further.
-fn place(value: f64, from: f64, to: f64) -> f32 {
-    ((value - from) / (to - from)).clamp(0.0, 1.0) as f32
 }
 
 /// What the panel shows.
@@ -170,20 +159,10 @@ impl SubtitleOptions {
     }
 
     fn language(&self, cx: &mut Context<PlayerView>) -> Div {
-        const AUTO: &str = "Auto"; // what the media asks for
-        let current = self.settings.language;
-        let items = move |_: &App| {
-            let choice = |name, language| {
-                Item::new(name, Command::Subtitles(SubtitleChange::Language(language)))
-                    .checked(language == current)
-            };
-            let known = Language::all().map(|language| choice(language.name(), Some(language)));
-            std::iter::once(choice(AUTO, None)).chain(known).collect()
-        };
-        row("Subtitle Language").child(options::dropdown(
+        row("Subtitle Language").child(options::language(
             "subtitle-language",
-            current.map_or(AUTO, Language::name).into(),
-            items,
+            self.settings.language,
+            |language| Command::Subtitles(SubtitleChange::Language(language)),
             cx,
         ))
     }
@@ -197,19 +176,11 @@ impl SubtitleOptions {
         div()
             .when(self.timing.is_none(), |group| group.opacity(0.5))
             .child(self.typed_row("Subtitle Track Delay", SubtitleField::Delay, cx))
-            .child(slider(
-                SubtitleSlider::Delay,
-                controls::track_from(0.5, place(delay, -DELAY, DELAY)),
+            .child(options::delay_slider(
+                Slider::Subtitles(SubtitleSlider::Delay),
+                delay,
                 cx,
             ))
-            .child(
-                div()
-                    .flex()
-                    .justify_between()
-                    .text_xs()
-                    .text_color(rgb(theme::MUTED))
-                    .children(["-10 s", "0 s", "+10 s"]),
-            )
             .child(self.typed_row("Subtitle Speed", SubtitleField::Speed, cx))
             .child(slider(
                 SubtitleSlider::Speed,
@@ -337,24 +308,8 @@ fn colors(
     }
 }
 
-fn section(name: &'static str) -> Div {
-    div()
-        .h(px(32.0))
-        .flex()
-        .items_center()
-        .text_color(rgb(theme::MUTED))
-        .child(name)
-}
-
-fn separator() -> Div {
-    div().h(px(1.0)).my_2().bg(rgb(theme::BORDER))
-}
-
 fn slider(kind: SubtitleSlider, look: Div, cx: &mut Context<PlayerView>) -> Div {
-    // The mark goes past the ends.
-    div()
-        .px_2()
-        .child(controls::slider(Slider::Subtitles(kind), look, cx.entity()))
+    options::slider(Slider::Subtitles(kind), look, cx)
 }
 
 #[cfg(test)]

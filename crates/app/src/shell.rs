@@ -18,7 +18,7 @@ use crate::library::{self, Display, Library, LibraryEvent, Place};
 use crate::lists::{self, Lists, ListsEvent, Opened};
 use crate::menu::{self, Item, Menu, Shortcut};
 use crate::playback::SleepTimer;
-use crate::settings::{Repeat, Settings, SortBy, SubtitleChange, Visualizer};
+use crate::settings::{AudioChange, Repeat, Settings, SortBy, SubtitleChange, Visualizer};
 use crate::state::State;
 use crate::store::{self, Store};
 use crate::title_bar::{self, PanelButton};
@@ -98,6 +98,7 @@ pub enum Command {
     /// `None` to cancel it.
     SleepTimer(Option<SleepTimer>),
     Visualizer(Visualizer),
+    Audio(AudioChange),
     Subtitles(SubtitleChange),
     /// Writes what the engine is doing over the video, or not anymore.
     ToggleStatistics,
@@ -629,6 +630,9 @@ impl Shell {
             }),
             Command::Visualizer(visualizer) => store::update(&self.settings, cx, |settings| {
                 settings.playback.visualizer = visualizer;
+            }),
+            Command::Audio(change) => self.player.update(cx, |player, cx| {
+                player.change_audio(change, cx);
             }),
             Command::Subtitles(change) => store::update(&self.settings, cx, |settings| {
                 change.apply(&mut settings.subtitles);

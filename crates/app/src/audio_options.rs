@@ -1,0 +1,71 @@
+//! The options of the sound, and their part of the panel.
+
+use gpui::{
+    AnyElement, App, Context, Div, IntoElement, ParentElement as _, Styled as _, div,
+    prelude::FluentBuilder as _,
+};
+
+use crate::controls::Slider;
+use crate::menu::Item;
+use crate::options::{self, Typed, Typing, row, section, separator};
+use crate::settings::{AudioChange, AudioSettings, Speakers};
+use crate::shell::Command;
+use crate::view::PlayerView;
+
+/// What the panel shows.
+pub struct AudioOptions {
+    pub settings: AudioSettings,
+    /// Only for this media, in seconds. `None` if it cannot be changed.
+    pub delay: Option<f64>,
+    pub typing: Option<Typing>,
+}
+
+impl AudioOptions {
+    pub fn rows(&self, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
+        let AudioSettings { language, stereo } = self.settings;
+        vec![
+            section("Defaults").into_any_element(),
+            row("Audio Language")
+                .child(options::language(
+                    "audio-language",
+                    language,
+                    |language| Command::Audio(AudioChange::Language(language)),
+                    cx,
+                ))
+                .into_any_element(),
+            row("Stereo Mode")
+                .child(options::dropdown(
+                    "stereo-mode",
+                    stereo.name().into(),
+                    move |_: &App| stereo_modes(stereo),
+                    cx,
+                ))
+                .into_any_element(),
+            separator().into_any_element(),
+            section("Synchronization").into_any_element(),
+            self.synchronization(cx).into_any_element(),
+        ]
+    }
+
+    fn synchronization(&self, cx: &mut Context<PlayerView>) -> Div {
+        const NAME: &str = "Audio Track Delay";
+        let delay = self.delay.unwrap_or_default();
+        div()
+            .when(self.delay.is_none(), |group| group.opacity(0.5))
+            .child(row(NAME).child(options::typed_field(
+                NAME,
+                Typed::AudioDelay,
+                options::delay_text(delay),
+                self.typing.as_ref(),
+                cx,
+            )))
+            .child(options::delay_slider(Slider::AudioDelay, delay, cx))
+    }
+}
+
+fn stereo_modes(current: Speakers) -> Vec<Item> {
+    let choice = |mode: Speakers| {
+        Item::new(mode.name(), Command::Audio(AudioChange::Stereo(mode))).checked(mode == current)
+    };
+    Speakers::ALL.map(choice).into()
+}

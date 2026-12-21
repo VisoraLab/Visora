@@ -8,6 +8,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, div, px, rgb,
 };
 
+use crate::audio_options::AudioOptions;
 use crate::icons::icon;
 use crate::playback::{Playback, Sleep};
 use crate::subtitle_options::SubtitleOptions;
@@ -133,6 +134,7 @@ pub enum Content {
     Video(Option<VideoInfo>),
     Tracks(Tracks),
     Playback(Playback),
+    AudioOptions(AudioOptions),
     SubtitleOptions(SubtitleOptions),
     /// There are no options yet.
     Empty,
@@ -149,6 +151,7 @@ pub fn panel(
         Content::Playback(playback) => playback.rows(sleep, cx),
         Content::Video(info) => tracks::video(info.as_ref()),
         Content::Tracks(tracks) => tracks.rows(cx),
+        Content::AudioOptions(options) => options.rows(cx),
         Content::SubtitleOptions(options) => options.rows(cx),
         Content::Empty => Vec::new(),
     };

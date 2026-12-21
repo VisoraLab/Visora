@@ -113,6 +113,27 @@ pub enum Selection {
     Subtitles(Option<TrackId>),
 }
 
+/// The track of the media to hear in `language`: the usual one if it can be, and
+/// comments about the media last.
+pub fn audio_in(language: Language, player: &Player) -> Option<AudioTrackId> {
+    let is_extra = |label: &Label| {
+        let title = label.title.as_deref().unwrap_or_default().to_lowercase();
+        title.contains("comment") || title.contains("descri")
+    };
+    let is_spoken = |track: &&AudioTrack| {
+        let tag = track.label.language.as_deref();
+        track.supported && tag.and_then(Language::from_tag) == Some(language)
+    };
+    (player.audio_tracks().filter(is_spoken))
+        .min_by_key(|track| {
+            (
+                is_extra(&track.label),
+                player.audio_track() != Some(track.id),
+            )
+        })
+        .map(|track| track.id)
+}
+
 /// The first track of the media in `language`. One that only translates signs is
 /// the last choice.
 pub fn subtitles_in(language: Language, player: &Player) -> Option<TrackId> {
@@ -299,4 +320,52 @@ fn track_name(label: &Label, index: usize, supported: bool) -> SharedString {
 /// The name of a language from its ISO 639 code, or the code if it is rare.
 fn language_name(code: &str) -> &str {
     Language::from_code(code).map_or(code, |language| language.name())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use engine::{AudioMode, HwMode, Options};
+    use std::process::Command;
+
+    #[test]
+    fn audio_in_a_language_is_not_a_comment() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("tracks.mkv");
+        let tracks = [
+            ("jpn", "Original"),
+            ("fre", "Director's Commentary"),
+            ("fra", "Stereo"),
+        ];
+        let mut ffmpeg = Command::new("ffmpeg");
+        ffmpeg.args(["-loglevel", "error", "-f", "lavfi"]);
+        ffmpeg.args(["-i", "anullsrc=d=0.1", "-c:a", "pcm_s16le"]);
+        for (i, (language, title)) in tracks.iter().enumerate() {
+            ffmpeg.args(["-map", "0:a"]);
+            ffmpeg.arg(format!("-metadata:s:a:{i}"));
+            ffmpeg.arg(format!("language={language}"));
+            ffmpeg.arg(format!("-metadata:s:a:{i}"));
+            ffmpeg.arg(format!("title={title}"));
+        }
+        match ffmpeg.arg(&path).status() {
+            Ok(status) => assert!(status.success()),
+            Err(e) => {
+                eprintln!("skipping: cannot run ffmpeg ({e})");
+                return;
+            }
+        }
+        let options = Options {
+            audio: AudioMode::Disabled,
+            hw: HwMode::Disabled,
+            gpu_pictures: false,
+        };
+        let player = Player::open_with(&path, options).unwrap();
+        let chosen = |code| {
+            let language = Language::from_code(code).unwrap();
+            audio_in(language, &player).map(AudioTrackId::index)
+        };
+        assert_eq!(chosen("fr"), Some(2));
+        assert_eq!(chosen("ja"), Some(0));
+        assert_eq!(chosen("de"), None);
+    }
 }

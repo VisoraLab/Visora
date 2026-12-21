@@ -9,18 +9,25 @@ use gpui::{
     prelude::FluentBuilder as _, px, rgb,
 };
 
-use crate::controls::{self, glyph};
+use crate::controls::{self, Slider, glyph};
 use crate::icons::icon;
+use crate::language::Language;
 use crate::menu::Item;
+use crate::shell::Command;
 use crate::subtitle_options::SubtitleField;
 use crate::text_field::TextField;
 use crate::theme;
 use crate::view::{PlayerEvent, PlayerView};
 
+/// The slider of a delay goes that far on both sides, in seconds.
+const DELAY: f64 = 10.0;
+const DELAY_STEP: f64 = 0.1;
+
 /// A value that the user can type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Typed {
     Speed,
+    AudioDelay,
     Subtitles(SubtitleField),
 }
 
@@ -39,6 +46,57 @@ pub fn number(text: &str) -> Option<f64> {
         .parse()
         .ok()?;
     number.is_finite().then_some(number)
+}
+
+/// What a place of a slider means, from 0 to 1.
+pub fn value_at(place: f32, from: f64, to: f64, step: f64) -> f64 {
+    let value = from + f64::from(place) * (to - from);
+    (value / step).round() * step + 0.0 // not -0
+}
+
+/// The place of a value on a slider, at its end if it is further.
+pub fn place(value: f64, from: f64, to: f64) -> f32 {
+    ((value - from) / (to - from)).clamp(0.0, 1.0) as f32
+}
+
+/// The delay at a place of its slider.
+pub fn delay_at(place: f32) -> f64 {
+    value_at(place, -DELAY, DELAY, DELAY_STEP)
+}
+
+pub fn delay_text(delay: f64) -> SharedString {
+    format!("{delay:.3} s").into()
+}
+
+pub fn delay_slider(kind: Slider, delay: f64, cx: &mut Context<PlayerView>) -> Div {
+    let look = controls::track_from(0.5, place(delay, -DELAY, DELAY));
+    div().child(slider(kind, look, cx)).child(
+        div()
+            .flex()
+            .justify_between()
+            .text_xs()
+            .text_color(rgb(theme::MUTED))
+            .children(["-10 s", "0 s", "+10 s"]),
+    )
+}
+
+pub fn slider(kind: Slider, look: Div, cx: &mut Context<PlayerView>) -> Div {
+    // The mark goes past the ends.
+    (div().px_2()).child(controls::slider(kind, look, cx.entity()))
+}
+
+/// The name of a group of rows.
+pub fn section(name: &'static str) -> Div {
+    div()
+        .h(px(32.0))
+        .flex()
+        .items_center()
+        .text_color(rgb(theme::MUTED))
+        .child(name)
+}
+
+pub fn separator() -> Div {
+    div().h(px(1.0)).my_2().bg(rgb(theme::BORDER))
 }
 
 pub fn row(name: &'static str) -> Div {
@@ -115,6 +173,23 @@ pub fn dropdown(
         .child(div().flex_1().min_w_0().truncate().child(value))
         .child(glyph(icon!("chevron-down"), theme::MUTED));
     opens_menu(field, items, cx)
+}
+
+/// Chooses the language of a kind of tracks.
+pub fn language(
+    id: &'static str,
+    current: Option<Language>,
+    change: fn(Option<Language>) -> Command,
+    cx: &mut Context<PlayerView>,
+) -> Stateful<Div> {
+    const AUTO: &str = "Auto"; // what the media asks for
+    let items = move |_: &App| {
+        let choice =
+            |name, language| Item::new(name, change(language)).checked(language == current);
+        let known = Language::all().map(|language| choice(language.name(), Some(language)));
+        std::iter::once(choice(AUTO, None)).chain(known).collect()
+    };
+    dropdown(id, current.map_or(AUTO, Language::name).into(), items, cx)
 }
 
 /// Shows a colour, and opens a menu below once clicked.

@@ -3,6 +3,7 @@
 use std::fmt;
 use std::str::FromStr;
 
+use engine::StereoMode;
 use gpui::SharedString;
 use serde::{Deserialize, Serialize};
 
@@ -17,6 +18,7 @@ pub struct Settings {
     pub library: LibrarySettings,
     pub repeat: Repeat,
     pub playback: PlaybackSettings,
+    pub audio: AudioSettings,
     pub subtitles: SubtitleSettings,
 }
 
@@ -72,6 +74,72 @@ impl Visualizer {
             Self::Disabled => "Disabled",
             Self::Spectrum => "Spectrum",
             Self::Waveform => "Waveform",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AudioSettings {
+    /// Played when a media has it. `None` for what the media asks for.
+    pub language: Option<Language>,
+    pub stereo: Speakers,
+}
+
+/// Another value for one of the [`AudioSettings`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum AudioChange {
+    Language(Option<Language>),
+    Stereo(Speakers),
+}
+
+impl AudioChange {
+    pub fn apply(self, settings: &mut AudioSettings) {
+        match self {
+            Self::Language(language) => settings.language = language,
+            Self::Stereo(stereo) => settings.stereo = stereo,
+        }
+    }
+}
+
+/// What the left and right speakers play.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Speakers {
+    #[default]
+    Stereo,
+    Mono,
+    Swapped,
+    Left,
+    Right,
+}
+
+impl Speakers {
+    pub const ALL: [Self; 5] = [
+        Self::Stereo,
+        Self::Mono,
+        Self::Swapped,
+        Self::Left,
+        Self::Right,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Stereo => "Stereo",
+            Self::Mono => "Mono",
+            Self::Swapped => "Reverse Stereo",
+            Self::Left => "Left",
+            Self::Right => "Right",
+        }
+    }
+
+    pub fn mode(self) -> StereoMode {
+        match self {
+            Self::Stereo => StereoMode::Stereo,
+            Self::Mono => StereoMode::Mono,
+            Self::Swapped => StereoMode::Swapped,
+            Self::Left => StereoMode::Left,
+            Self::Right => StereoMode::Right,
         }
     }
 }

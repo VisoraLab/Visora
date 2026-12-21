@@ -30,6 +30,7 @@ pub enum Slider {
     Timeline,
     Volume,
     Speed,
+    AudioDelay,
     Subtitles(SubtitleSlider),
 }
 
