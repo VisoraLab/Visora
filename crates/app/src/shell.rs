@@ -5,8 +5,9 @@ use std::path::{Path, PathBuf};
 use engine::subtitles::is_subtitle_file;
 use gpui::{
     App, AppContext as _, Context, Entity, ExternalPaths, FocusHandle, InteractiveElement as _,
-    IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render, StyleRefinement, Styled as _,
-    Subscription, Task, Window, div, prelude::FluentBuilder as _, px, rgb,
+    IntoElement, KeyDownEvent, Modifiers, ParentElement as _, Pixels, Point, Render, SharedString,
+    StyleRefinement, Styled as _, Subscription, Task, Window, div, prelude::FluentBuilder as _, px,
+    rgb,
 };
 
 use crate::controls::Around;
@@ -22,7 +23,7 @@ use crate::store::{self, Store};
 use crate::title_bar::{self, PanelButton};
 use crate::tracks::{Selection, Tab};
 use crate::view::{Placement, PlayerEvent, PlayerView};
-use crate::{controls, theme};
+use crate::{about, controls, theme};
 
 /// Space around the lists.
 const LISTS_MARGIN: Pixels = px(6.0);
@@ -56,7 +57,9 @@ impl Target {
 /// An item of a menu.
 #[derive(Debug, Clone)]
 pub enum Command {
-    OpenFile,
+    /// Asks for one or more files.
+    OpenFiles,
+    /// Asks for the folder.
     OpenFolder,
     /// Asks for the folder.
     AddFolder,
@@ -90,7 +93,14 @@ pub enum Command {
     /// Shows only the video, or everything again.
     ToggleUi,
     ToggleLists,
+    About,
     Quit,
+}
+
+/// What is above everything else, until a click elsewhere.
+enum Popup {
+    Menu(Menu),
+    About,
 }
 
 /// What takes most of the window.
@@ -115,7 +125,9 @@ pub struct Shell {
     lists: Entity<Lists>,
     /// The media whose folder the panel already went to.
     followed: Option<PathBuf>,
-    menu: Option<Menu>,
+    popup: Option<Popup>,
+    /// Where the menu of the title bar opens.
+    menu_corner: Point<Pixels>,
     /// Looks at what to open. Asking for something else cancels it.
     looking: Option<Task<()>>,
     /// Looks for the series of what the user plays.
@@ -160,7 +172,8 @@ impl Shell {
             library,
             lists,
             followed: None,
-            menu: None,
+            popup: None,
+            menu_corner: Point::default(),
             looking: None,
             finding: None,
             stepping: None,
@@ -378,10 +391,24 @@ impl Shell {
     }
 
     /// The menu of the title bar.
-    pub fn show_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn show_menu(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let mut items = open_items();
-        items.push(quit_item());
-        self.show_items(items, window, cx);
+        items.push(
+            // There are none yet.
+            Item::unavailable("Settings")
+                .icon(icon!("settings-two-tone"))
+                .separated(),
+        );
+        items.push(
+            Item::new(format!("About {}", crate::NAME), Command::About)
+                .icon(icon!("info-two-tone"))
+                .shortcut(Shortcut::Shift("F1")),
+        );
+        self.show_items(items, self.menu_corner, cx);
+    }
+
+    pub fn set_menu_corner(&mut self, corner: Point<Pixels>) {
+        self.menu_corner = corner;
     }
 
     /// The menu of the video.
@@ -476,31 +503,42 @@ impl Shell {
                 .separated(),
             Item::submenu("Playlist", playlist).icon(icon!("playlist-two-tone")),
             Item::submenu("Open Media", open_items()).icon(icon!("file-two-tone")),
-            quit_item().icon(icon!("quit-two-tone")).separated(),
+            Item::new("Quit", Command::Quit)
+                .shortcut(Shortcut::Secondary("Q"))
+                .icon(icon!("quit-two-tone"))
+                .separated(),
         ];
-        self.show_items(items, window, cx);
+        self.show_items(items, window.mouse_position(), cx);
     }
 
-    /// Opens a menu where the mouse is.
-    fn show_items(&mut self, items: Vec<Item>, window: &Window, cx: &mut Context<Self>) {
-        self.menu = Some(Menu::new(window.mouse_position(), items));
+    /// Opens a menu with its corner at `position`.
+    fn show_items(&mut self, items: Vec<Item>, position: Point<Pixels>, cx: &mut Context<Self>) {
+        self.popup = Some(Popup::Menu(Menu::new(position, items)));
         cx.notify();
     }
 
     /// The menu that is open.
     pub fn menu(&mut self) -> Option<&mut Menu> {
-        self.menu.as_mut()
+        match &mut self.popup {
+            Some(Popup::Menu(menu)) => Some(menu),
+            Some(Popup::About) | None => None,
+        }
     }
 
-    pub fn close_menu(&mut self, cx: &mut Context<Self>) {
-        self.menu = None;
+    fn show_about(&mut self, cx: &mut Context<Self>) {
+        self.popup = Some(Popup::About);
+        cx.notify();
+    }
+
+    pub fn close_popup(&mut self, cx: &mut Context<Self>) {
+        self.popup = None;
         cx.notify();
     }
 
     pub fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
         match command {
-            Command::OpenFile => self.ask(Wanted::File, window, cx),
-            Command::OpenFolder => self.ask(Wanted::Folder, window, cx),
+            Command::OpenFiles => self.ask_files(window, cx),
+            Command::OpenFolder => self.ask_folder(window, cx),
             Command::AddFolder => {
                 if self.player.read(cx).hides_ui() {
                     self.toggle_ui(window, cx);
@@ -576,34 +614,48 @@ impl Shell {
                     self.toggle_lists(cx);
                 }
             }
+            Command::About => self.show_about(cx),
             Command::Quit => cx.quit(),
         }
     }
 
-    /// Opens what the user chooses with the system's dialog.
-    fn ask(&mut self, wanted: Wanted, window: &mut Window, cx: &mut Context<Self>) {
-        let choice = dialog::ask(wanted, cx);
+    /// Opens the files the user chooses with the system's dialog.
+    fn ask_files(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let choice = dialog::ask_files(cx);
         cx.spawn_in(window, async move |shell, cx| {
             let result = choice.await;
-            let _ = shell.update_in(cx, |shell, window, cx| match (result, wanted) {
-                (Ok(Some(path)), Wanted::File) => shell.open(Target::Media(path), window, cx),
-                (Ok(Some(path)), Wanted::Folder) => shell.open(Target::Folder(path), window, cx),
-                (Ok(None), _) => {}
-                (Err(message), _) => match shell.screen {
-                    Screen::Player { .. } => {
-                        shell
-                            .player
-                            .update(cx, |player, cx| player.show_error(message, cx));
-                    }
-                    Screen::Library => {
-                        shell
-                            .library
-                            .update(cx, |library, cx| library.show_error(message, cx));
-                    }
-                },
+            let _ = shell.update_in(cx, |shell, window, cx| match result {
+                Ok(paths) => shell.open_paths(paths, window, cx),
+                Err(message) => shell.show_error(message, cx),
             });
         })
         .detach();
+    }
+
+    /// Opens the folder the user chooses with the system's dialog.
+    fn ask_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let choice = dialog::ask(Wanted::Folder, cx);
+        cx.spawn_in(window, async move |shell, cx| {
+            let result = choice.await;
+            let _ = shell.update_in(cx, |shell, window, cx| match result {
+                Ok(Some(path)) => shell.open(Target::Folder(path), window, cx),
+                Ok(None) => {}
+                Err(message) => shell.show_error(message, cx),
+            });
+        })
+        .detach();
+    }
+
+    /// Shows an error in what takes most of the window.
+    fn show_error(&mut self, message: SharedString, cx: &mut Context<Self>) {
+        match self.screen {
+            Screen::Player { .. } => self
+                .player
+                .update(cx, |player, cx| player.show_error(message, cx)),
+            Screen::Library => self
+                .library
+                .update(cx, |library, cx| library.show_error(message, cx)),
+        }
     }
 
     // Events.
@@ -617,7 +669,9 @@ impl Shell {
     ) {
         match event {
             PlayerEvent::MediaChanged => {
-                self.menu = None; // it may list the tracks of the previous one
+                if self.menu().is_some() {
+                    self.popup = None; // it may list the tracks of the previous one
+                }
                 let media = player.read(cx).media().map(Path::to_owned);
                 self.library
                     .update(cx, |library, cx| library.set_playing(media.clone(), cx));
@@ -689,12 +743,18 @@ impl Shell {
             }
             LibraryEvent::SearchCancelled => window.focus(&self.focus, cx),
             LibraryEvent::Expand => self.show(Screen::Library, window, cx),
-            LibraryEvent::Menu(items) => self.show_items(items.clone(), window, cx),
+            LibraryEvent::Menu(items) => {
+                self.show_items(items.clone(), window.mouse_position(), cx);
+            }
         }
     }
 
     fn dropped(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
-        let paths = paths.0.to_vec();
+        self.open_paths(paths.0.to_vec(), window, cx);
+    }
+
+    /// Opens a file or a folder, or plays several files.
+    fn open_paths(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(first) = paths.first().cloned() else {
             return;
         };
@@ -740,16 +800,18 @@ impl Shell {
     fn key_pressed(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
         let key = keystroke.key.as_str();
-        if self.menu.is_some() {
+        if self.popup.is_some() {
             if key == "escape" {
-                self.close_menu(cx);
+                self.close_popup(cx);
             }
             return;
         }
         // Ctrl, or Cmd on a Mac.
         if keystroke.modifiers.secondary(cx) {
             match key {
-                "o" if !event.is_held => self.ask(Wanted::File, window, cx),
+                "o" if event.is_held => {}
+                "o" if keystroke.modifiers.shift => self.ask_folder(window, cx),
+                "o" => self.ask_files(window, cx),
                 "q" => cx.quit(),
                 "\\" if !event.is_held && self.screen != Screen::Library => {
                     self.toggle_ui(window, cx);
@@ -760,6 +822,10 @@ impl Shell {
                 }
                 _ => {}
             }
+            return;
+        }
+        if key == "f1" && keystroke.modifiers == Modifiers::shift() {
+            self.show_about(cx);
             return;
         }
         // Letters are for the search, if the user is typing one.
@@ -793,14 +859,14 @@ impl Shell {
 /// Items to open something, or to add it to the library.
 fn open_items() -> Vec<Item> {
     vec![
-        Item::new("Open File…", Command::OpenFile).shortcut(Shortcut::Secondary("O")),
-        Item::new("Open Folder…", Command::OpenFolder),
-        Item::new("Add Folder to Library…", Command::AddFolder),
+        Item::new("Open File(s)…", Command::OpenFiles)
+            .icon(icon!("file-two-tone"))
+            .shortcut(Shortcut::Secondary("O")),
+        Item::new("Open Folder…", Command::OpenFolder)
+            .icon(icon!("folder-two-tone"))
+            .shortcut(Shortcut::SecondaryShift("O")),
+        Item::new("Add Folder to Library…", Command::AddFolder).icon(icon!("new-folder-two-tone")),
     ]
-}
-
-fn quit_item() -> Item {
-    Item::new("Quit", Command::Quit).shortcut(Shortcut::Secondary("Q"))
 }
 
 impl Render for Shell {
@@ -895,8 +961,9 @@ impl Render for Shell {
                     controls::bottom_bar(&player.status(), &around, window, cx)
                 }))
             })
-            .when_some(self.menu.as_ref(), |root, menu| {
-                root.child(menu::overlay(menu, window, cx))
+            .when_some(self.popup.as_ref(), |root, popup| match popup {
+                Popup::Menu(menu) => root.child(menu::overlay(menu, window, cx)),
+                Popup::About => root.child(about::overlay(cx)),
             })
             .when(
                 title_bar::owns_frame(window) && !window.is_maximized(),

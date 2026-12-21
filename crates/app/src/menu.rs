@@ -4,10 +4,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    Anchor, AnyElement, Bounds, Context, Image, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Pixels, Point, ScrollHandle, SharedString, StatefulInteractiveElement as _,
-    Styled as _, Task, Window, anchored, div, img, point, prelude::FluentBuilder as _, px, rgb,
-    size,
+    Anchor, AnyElement, Bounds, Context, Div, Image, InteractiveElement as _, IntoElement,
+    MouseButton, ParentElement as _, Pixels, Point, ScrollHandle, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Task, Window, anchored, div, img, point,
+    prelude::FluentBuilder as _, px, rgb, size,
 };
 
 use crate::controls::glyph;
@@ -31,6 +31,9 @@ pub enum Shortcut {
     Key(&'static str),
     /// With Ctrl, or Cmd on a Mac.
     Secondary(&'static str),
+    /// With Shift and Ctrl, or Cmd on a Mac.
+    SecondaryShift(&'static str),
+    Shift(&'static str),
 }
 
 impl Shortcut {
@@ -39,6 +42,10 @@ impl Shortcut {
             Self::Key(key) => key.into(),
             Self::Secondary(key) if is_mac => format!("⌘{key}").into(),
             Self::Secondary(key) => format!("Ctrl + {key}").into(),
+            Self::SecondaryShift(key) if is_mac => format!("⇧⌘{key}").into(),
+            Self::SecondaryShift(key) => format!("Ctrl + Shift + {key}").into(),
+            Self::Shift(key) if is_mac => format!("⇧{key}").into(),
+            Self::Shift(key) => format!("Shift + {key}").into(),
         }
     }
 }
@@ -229,7 +236,7 @@ fn row(
                 row.cursor_pointer()
                     .hover(|style| style.bg(rgb(theme::SURFACE_300)))
                     .on_click(cx.listener(move |shell, _, window, cx| {
-                        shell.close_menu(cx);
+                        shell.close_popup(cx);
                         shell.run(command.clone(), window, cx);
                     }))
             }
@@ -315,7 +322,16 @@ fn list(
         .into_any_element()
 }
 
-/// Covers the window: a click outside of the menu only closes it.
+/// Covers the window: a click outside of what is above only closes it.
+pub fn backdrop(cx: &mut Context<Shell>) -> Div {
+    let close = |button, area: Div, cx: &mut Context<Shell>| {
+        area.on_mouse_down(button, cx.listener(|shell, _, _, cx| shell.close_popup(cx)))
+    };
+    let area = div().absolute().inset_0().occlude();
+    let area = close(MouseButton::Left, area, cx);
+    close(MouseButton::Right, area, cx)
+}
+
 pub fn overlay(menu: &Menu, window: &Window, cx: &mut Context<Shell>) -> impl IntoElement {
     let submenu = menu.open.and_then(|index| {
         let items = menu.submenu(index)?;
@@ -330,18 +346,7 @@ pub fn overlay(menu: &Menu, window: &Window, cx: &mut Context<Shell>) -> impl In
                 .child(list),
         )
     });
-    div()
-        .absolute()
-        .inset_0()
-        .occlude()
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|shell, _, _, cx| shell.close_menu(cx)),
-        )
-        .on_mouse_down(
-            MouseButton::Right,
-            cx.listener(|shell, _, _, cx| shell.close_menu(cx)),
-        )
+    backdrop(cx)
         .child(
             anchored()
                 .position(menu.position)

@@ -5,7 +5,7 @@ use std::sync::{Arc, LazyLock};
 use gpui::{
     AnyElement, Context, CursorStyle, Decorations, Div, Image, ImageFormat,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, ResizeEdge,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, img,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, img, point,
     prelude::FluentBuilder as _, px, relative, rgb,
 };
 
@@ -16,8 +16,10 @@ use crate::theme;
 
 /// Thickness of the invisible borders that resize the window.
 const EDGE: Pixels = px(6.0);
+/// Between the button of the menu and the menu.
+const MENU_GAP: Pixels = px(8.0);
 
-static LOGO: LazyLock<Arc<Image>> =
+pub static LOGO: LazyLock<Arc<Image>> =
     LazyLock::new(|| Arc::new(Image::from_bytes(ImageFormat::SVG, crate::ICON.to_vec())));
 
 /// What opens the library beside the video.
@@ -77,6 +79,19 @@ fn panel_buttons(
     ]
 }
 
+/// Tells the shell where it is, for the menu to open below.
+fn menu_button(cx: &mut Context<Shell>) -> Div {
+    let shell = cx.entity();
+    div()
+        .on_children_prepainted(move |bounds, _, cx| {
+            if let Some(button) = bounds.first() {
+                let below = button.bottom_left() + point(Pixels::ZERO, MENU_GAP);
+                shell.update(cx, |shell, _| shell.set_menu_corner(below));
+            }
+        })
+        .child(button("menu", icon!("more"), cx, Shell::show_menu))
+}
+
 /// Whether we draw the borders and the buttons of the window ourselves.
 pub fn owns_frame(window: &Window) -> bool {
     matches!(window.window_decorations(), Decorations::Client { .. }) && !window.is_fullscreen()
@@ -116,16 +131,12 @@ pub fn title_bar(
         .child(
             side()
                 .child(img(LOGO.clone()).flex_none().size(px(18.0)).mx_1())
-                .child(
-                    buttons()
-                        .child(button("menu", icon!("more"), cx, Shell::show_menu))
-                        .map(|buttons| match panel {
-                            PanelButton::Hidden => buttons,
-                            PanelButton::Shown { open, folder } => {
-                                buttons.children(panel_buttons(open, folder, cx))
-                            }
-                        }),
-                ),
+                .child(buttons().child(menu_button(cx)).map(|buttons| match panel {
+                    PanelButton::Hidden => buttons,
+                    PanelButton::Shown { open, folder } => {
+                        buttons.children(panel_buttons(open, folder, cx))
+                    }
+                })),
         )
         .when(owns_frame, |bar| {
             bar.child(div().max_w(relative(0.5)).px_2().truncate().child(title))
