@@ -1,0 +1,17 @@
+[package]
+name = "play"
+description = "Minimal dev player: opens a file and shows it in a bare window (no UI)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+engine.workspace = true
+winit.workspace = true
+softbuffer.workspace = true
+anyhow.workspace = true
+env_logger.workspace = true
+log.workspace = true
+
+[lints]
+workspace = true

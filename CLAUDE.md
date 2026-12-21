@@ -1,0 +1,79 @@
+# VLC2
+
+Lecteur multimédia de bureau en Rust, alternative à VLC.
+Le moteur de lecture est construit sur FFmpeg, l'interface sur GPUI.
+
+## Stack
+
+- **Décodage, démuxage** : FFmpeg via `ffmpeg-next` (version alignée sur FFmpeg 9.x). C'est l'essentiel de ce que VLC utilise lui-même pour décoder.
+- **Conversion** : `swscale` (vidéo, vers RGBA/BGRA) et `swresample` (audio, vers le format de la carte son), fournis par FFmpeg.
+- **Sortie audio** : `cpal`.
+- **Interface** : GPUI (le framework de Zed, crate `gpui`). Elle viendra en phase 4 ; jusque-là, on utilise le lecteur de dev `play`.
+- **Lecteur de dev** (`play`) : `winit` + `softbuffer`, une fenêtre nue sans aucune UI.
+
+## Workspace
+
+```
+crates/
+  engine/   bibliothèque : moteur de lecture, indépendant de toute UI
+  play/     binaire de dev : ouvre un fichier et l'affiche, sans interface
+  app/      (phase 4) l'application GPUI
+```
+
+Règle d'architecture : `engine` ne dépend d'aucune bibliothèque d'UI ni de fenêtrage.
+Il expose des frames décodées horodatées et accepte des commandes. Les front-ends (`play`, puis `app`) ne font qu'afficher et envoyer des commandes.
+
+## Architecture du moteur (modèle `ffplay`)
+
+1. **Thread de démuxage** : lit les paquets du fichier (`format::input`) et les répartit par flux dans des canaux bornés (vidéo, audio). Les canaux bornés font office de contre-pression.
+2. **Thread de décodage vidéo** : paquets → frames → conversion `swscale` → file de frames avec leur PTS (en secondes, via le `time_base` du flux).
+3. **Thread de décodage audio** : paquets → frames → `swresample` → ring buffer lu par le callback `cpal`.
+4. **Horloge maîtresse = l'audio** : la position de lecture est déduite de ce que la carte son a réellement consommé. S'il n'y a pas de piste audio, on se rabat sur l'horloge murale (`Instant`).
+5. **Présentation** : le front-end demande « quelle frame afficher maintenant ? ». Le moteur renvoie celle dont le PTS correspond à l'horloge et jette les frames en retard.
+6. **Commandes** (play, pause, seek, stop) : passent par un canal vers le moteur. Un seek vide les files et les décodeurs (`flush`).
+
+## Feuille de route
+
+- [x] **Phase 1, première vidéo** : décoder la piste vidéo d'un fichier et l'afficher dans `play` au bon rythme (horloge murale), sans audio.
+- [ ] **Phase 2, audio + synchro** : sortie `cpal`, horloge audio maîtresse, synchro A/V.
+- [ ] **Phase 3, contrôle** : pause, seek, fin de fichier, gestion des erreurs de flux.
+- [ ] **Phase 4, UI GPUI** : crate `app`, surface vidéo, barre de contrôle.
+- [ ] **Phase 5, performance** : décodage matériel (VAAPI), conversion YUV→RGB sur GPU au lieu de `swscale`.
+- [ ] **Phase 6, fonctionnalités** : sous-titres, choix des pistes, playlists, flux réseau.
+
+Coche les cases au fur et à mesure.
+
+## Prérequis système (Fedora)
+
+```bash
+sudo dnf install ffmpeg-free-devel clang pkg-config
+```
+
+`ffmpeg-free` ne contient pas les codecs brevetés (H.264, HEVC…). Pour tout lire, il faut installer `ffmpeg` et `ffmpeg-devel` depuis RPM Fusion.
+`clang` est nécessaire à `bindgen` (via `ffmpeg-sys-next`).
+
+## Commandes
+
+```bash
+cargo build                       # tout le workspace
+cargo run -p play -- <fichier>    # lancer le lecteur de dev
+cargo test
+cargo clippy --all-targets -- -D warnings
+cargo fmt
+```
+
+Avant de considérer une tâche finie : `cargo build`, `cargo clippy --all-targets -- -D warnings` et `cargo test` passent.
+
+## Conventions
+
+- Edition 2024, `resolver = "3"`, dépendances partagées déclarées dans `[workspace.dependencies]`.
+- Code, identifiants et commentaires en anglais. Les échanges et ce fichier restent en français.
+- Erreurs : `thiserror` dans `engine`, `anyhow` dans les binaires. Pas d'`unwrap()` sur une erreur qui peut arriver à l'exécution (fichier illisible, flux corrompu…).
+- `unsafe` est interdit dans le workspace (`unsafe_code = "deny"`). Si un appel FFI direct devient inévitable : `#[allow(unsafe_code)]` local, avec un commentaire `// SAFETY:` qui justifie l'appel.
+- Concurrence : threads OS et canaux (`crossbeam-channel` ou `std::sync::mpsc`), pas d'async dans le moteur.
+- Pour les tests, générer de petits fichiers avec `ffmpeg -f lavfi -i testsrc=...` plutôt que d'ajouter de gros médias au dépôt.
+
+## Notes pour Claude
+
+- Le développeur est expérimenté en Rust mais découvre la programmation multimédia : explique les concepts propres au domaine (PTS, time_base, pixel formats, horloge maîtresse…) quand ils apparaissent.
+- Avancer phase par phase. Pour une phase ou un changement d'architecture, proposer un plan avant de coder.
