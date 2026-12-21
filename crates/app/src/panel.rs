@@ -162,18 +162,4 @@ pub fn panel(
                 .py_2()
                 .children(rows),
         )
-        .child(
-            div()
-                .flex_none()
-                .m_3()
-                .h(px(28.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.0))
-                .bg(rgb(theme::SURFACE_100))
-                .text_color(rgb(theme::MUTED))
-                .opacity(0.5) // there are none yet
-                .child("Show Preferences"),
-        )
 }
