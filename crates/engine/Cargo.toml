@@ -1,0 +1,18 @@
+[package]
+name = "engine"
+description = "Playback engine: demux, decode, clock and A/V sync on top of FFmpeg"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+ffmpeg-next.workspace = true
+crossbeam-channel.workspace = true
+thiserror.workspace = true
+log.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
