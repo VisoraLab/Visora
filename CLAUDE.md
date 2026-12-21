@@ -30,13 +30,13 @@ Il expose des frames décodées horodatées et accepte des commandes. Les front-
 3. **Thread de décodage audio** : paquets → frames → `swresample` → ring buffer lu par le callback `cpal`.
 4. **Horloge maîtresse = l'audio** : la position de lecture est déduite de ce que la carte son a réellement consommé. S'il n'y a pas de piste audio, on se rabat sur l'horloge murale (`Instant`).
 5. **Présentation** : le front-end demande « quelle frame afficher maintenant ? ». Le moteur renvoie celle dont le PTS correspond à l'horloge et jette les frames en retard.
-6. **Commandes** (play, pause, seek, stop) : passent par un canal vers le moteur. Un seek vide les files et les décodeurs (`flush`).
+6. **Commandes** (`play`, `pause`, `seek`) : elles prennent effet au `poll` suivant. Chaque seek ouvre une nouvelle *génération* : paquets, images et sons d'une génération passée sont jetés (`control.rs`). Les threads restent en vie à la fin du fichier, en attente d'un seek.
 
 ## Feuille de route
 
 - [x] **Phase 1, première vidéo** : décoder la piste vidéo d'un fichier et l'afficher dans `play` au bon rythme (horloge murale), sans audio.
 - [x] **Phase 2, audio + synchro** : sortie `cpal`, horloge audio maîtresse, synchro A/V.
-- [ ] **Phase 3, contrôle** : pause, seek, fin de fichier, gestion des erreurs de flux.
+- [x] **Phase 3, contrôle** : pause, seek à l'image près, fin de fichier, reprise après erreur de lecture ou perte de la carte son.
 - [ ] **Phase 4, UI GPUI** : crate `app`, surface vidéo, barre de contrôle.
 - [x] **Phase 5a, décodage matériel** : décodage VAAPI sur le GPU, retour automatique au CPU (`play --no-hw` pour forcer le CPU).
 - [ ] **Phase 5b, rendu GPU** : conversion YUV→RGB et affichage sur le GPU, sans repasser par le CPU (après la phase 4).
@@ -70,9 +70,9 @@ Avant de considérer une tâche finie : `cargo build`, `cargo clippy --all-targe
 - Edition 2024, `resolver = "3"`, dépendances partagées déclarées dans `[workspace.dependencies]`.
 - Code, identifiants et commentaires en anglais. Les échanges et ce fichier restent en français.
 - Erreurs : `thiserror` dans `engine`, `anyhow` dans les binaires. Pas d'`unwrap()` sur une erreur qui peut arriver à l'exécution (fichier illisible, flux corrompu…).
-- `unsafe` est interdit dans le workspace (`unsafe_code = "deny"`). Si un appel FFI direct devient inévitable : `#[allow(unsafe_code)]` local, avec un commentaire `// SAFETY:` qui justifie l'appel. Aujourd'hui, seul `engine/src/hw.rs` (VAAPI) en contient.
+- `unsafe` est interdit dans le workspace (`unsafe_code = "deny"`). Si un appel FFI direct devient inévitable : `#[allow(unsafe_code)]` local, avec un commentaire `// SAFETY:` qui justifie l'appel. Aujourd'hui, seuls `hw.rs` (VAAPI), `color.rs` (norme de couleur) et `demux.rs` (effacement d'une erreur de lecture) en contiennent.
 - Concurrence : threads OS et canaux (`crossbeam-channel` ou `std::sync::mpsc`), pas d'async dans le moteur.
-- Pour les tests, générer de petits fichiers avec `ffmpeg -f lavfi -i testsrc=...` plutôt que d'ajouter de gros médias au dépôt.
+- Pour les tests, générer de petits fichiers avec `ffmpeg -f lavfi -i testsrc=...` plutôt que d'ajouter de gros médias au dépôt. Aucun test n'utilise la vraie carte son : `audio/output.rs` en fournit une simulée (`fake`).
 
 ## Notes pour Claude
 

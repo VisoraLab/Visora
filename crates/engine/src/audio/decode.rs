@@ -1,10 +1,11 @@
 //! Audio decode thread: packets → frames → interleaved `f32` → ring buffer.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::Duration;
 
+use crossbeam_channel::Receiver;
 use ffmpeg_next::{
     self as ffmpeg, ChannelLayout,
     codec::decoder,
@@ -13,10 +14,11 @@ use ffmpeg_next::{
     util::frame,
 };
 use log::{debug, warn};
-use rtrb::Producer;
 
+use crate::audio::Sink;
 use crate::audio::clock::{Anchor, AudioShared};
-use crate::packets::PacketRx;
+use crate::control::Control;
+use crate::packets::{Message, PacketRx};
 use crate::timeline::Timeline;
 
 /// How long to wait for the sound card when the ring buffer is full.
@@ -28,41 +30,94 @@ const ANCHOR_SLACK: f64 = 0.002;
 type SourceFormat = (Sample, u64, u16, u32);
 
 pub(crate) struct AudioDecoder {
-    pub decoder: decoder::Audio,
-    pub timeline: Timeline,
-    pub samples: Producer<f32>,
-    pub shared: Arc<AudioShared>,
-    pub stop: Arc<AtomicBool>,
+    decoder: decoder::Audio,
+    timeline: Timeline,
+    sink: Sink,
+    /// A new sound card to use from the next seek on, or `None` to give up.
+    sinks: Receiver<Option<Sink>>,
+    control: Arc<Control>,
+    generation: u64,
+    /// Position where the sound must start: anything earlier is cut, and a
+    /// late start is filled with silence.
+    target: Option<f64>,
+    /// PTS following the last sample decoded.
+    next_pts: Option<f64>,
 }
 
 impl AudioDecoder {
-    /// Decodes until the packet queue closes, then drains the decoder and
-    /// the resampler.
-    pub(crate) fn run(mut self, packets: PacketRx) {
+    pub(crate) fn new(
+        decoder: decoder::Audio,
+        timeline: Timeline,
+        sink: Sink,
+        sinks: Receiver<Option<Sink>>,
+        control: Arc<Control>,
+    ) -> Self {
+        Self {
+            decoder,
+            timeline,
+            sink,
+            sinks,
+            control,
+            generation: 0,
+            target: Some(0.0),
+            next_pts: None,
+        }
+    }
+
+    /// Decodes until the demuxer is gone, or there is no more sound card.
+    pub(crate) fn run(mut self, messages: PacketRx) {
         let mut resampler = None;
-        for packet in packets {
-            if let Err(e) = self.decoder.send_packet(&packet) {
-                warn!("audio: decoder rejected a packet: {e}");
+        for (generation, message) in messages {
+            if self.control.is_stale(generation) {
+                continue; // from before a seek
             }
-            if !self.receive(&mut resampler) {
-                return;
+            match message {
+                Message::Packet(packet) => {
+                    if let Err(e) = self.decoder.send_packet(&packet) {
+                        warn!("audio: decoder rejected a packet: {e}");
+                    }
+                    self.receive(&mut resampler);
+                }
+                Message::Seek(position) => {
+                    match self.sinks.try_iter().last() {
+                        Some(Some(sink)) => self.sink = sink,
+                        Some(None) => return,
+                        None => {}
+                    }
+                    self.decoder.flush();
+                    resampler = None;
+                    self.generation = generation;
+                    self.target = Some(position);
+                    self.next_pts = None;
+                    self.sink.shared.begin(generation);
+                }
+                Message::End => self.drain(&mut resampler),
             }
         }
+    }
+
+    /// End of file: gets everything out of the decoder and the resampler.
+    fn drain(&mut self, resampler: &mut Option<Resampler>) {
         debug!("audio: draining decoder");
         if let Err(e) = self.decoder.send_eof() {
             warn!("audio: cannot flush decoder: {e}");
         }
-        if self.receive(&mut resampler) {
-            self.flush(&mut resampler);
+        if !self.receive(resampler) || !self.flush(resampler) {
+            return;
         }
-        self.shared.decoder_done.store(true, Ordering::Release);
+        if let Some(target) = self.target.take() {
+            self.anchor(target); // no sound at all from there on
+        }
+        let shared = &self.sink.shared;
+        shared.decoder_done.store(true, Ordering::Release);
         debug!(
             "audio: done, {} frames",
-            self.shared.written.load(Ordering::Relaxed)
+            shared.written.load(Ordering::Relaxed)
         );
     }
 
-    /// Pulls every frame the decoder has ready. `false` means: stop now.
+    /// Pulls every frame the decoder has ready. `false` means: a seek or
+    /// a stop made this work useless.
     fn receive(&mut self, resampler: &mut Option<Resampler>) -> bool {
         let mut decoded = frame::Audio::empty();
         loop {
@@ -99,7 +154,7 @@ impl AudioDecoder {
             if !self.flush(slot) {
                 return false;
             }
-            match Resampler::new(source, input.channel_layout(), &self.shared) {
+            match Resampler::new(source, input.channel_layout(), &self.sink.shared) {
                 Ok(r) => *slot = Some(r),
                 Err(e) => {
                     warn!("audio: cannot convert {source:?}: {e}");
@@ -111,10 +166,10 @@ impl AudioDecoder {
 
         // Samples still inside the resampler come out before this frame's.
         let pending = resampler.context.delay().map_or(0, |d| d.output);
-        let rate = self.shared.format.rate;
-        if let Some(ts) = input.timestamp() {
-            self.anchor(self.timeline.seconds(ts) - pending as f64 / f64::from(rate));
-        }
+        let rate = self.sink.shared.format.rate;
+        let pts = input
+            .timestamp()
+            .map(|ts| self.timeline.seconds(ts) - pending as f64 / f64::from(rate));
 
         // Fresh output each time: `swr` fills at most the frame's capacity and
         // keeps the rest, so a too small buffer would let its backlog grow.
@@ -124,7 +179,7 @@ impl AudioDecoder {
             warn!("audio: conversion failed: {e}");
             return true;
         }
-        self.push(&output)
+        self.output(&output, pts)
     }
 
     /// Gets the last samples out of the resampler.
@@ -137,7 +192,7 @@ impl AudioDecoder {
             match resampler.context.flush(&mut output) {
                 Ok(_) if output.samples() == 0 => return true,
                 Ok(_) => {
-                    if !self.push(&output) {
+                    if !self.output(&output, None) {
                         return false;
                     }
                 }
@@ -152,38 +207,84 @@ impl AudioDecoder {
     /// Records that the next sample pushed has presentation time `pts`,
     /// unless that is what continuity already implies.
     fn anchor(&self, pts: f64) {
-        let frame = self.shared.written.load(Ordering::Relaxed);
-        let expected = self
-            .shared
-            .last_anchor()
-            .map(|a| a.pts + (frame - a.frame) as f64 / f64::from(self.shared.format.rate));
+        let frame = self.sink.shared.written.load(Ordering::Relaxed);
+        let expected =
+            self.sink.shared.last_anchor().map(|a| {
+                a.pts + (frame - a.frame) as f64 / f64::from(self.sink.shared.format.rate)
+            });
         if expected.is_none_or(|e| (e - pts).abs() > ANCHOR_SLACK) {
             debug!("audio: anchor at frame {frame}: pts {pts:.3}, expected {expected:?}");
-            self.shared.push_anchor(Anchor { frame, pts });
+            self.sink.shared.push_anchor(Anchor { frame, pts });
         }
     }
 
-    /// Writes to the ring buffer, waiting for room. `false` means: stop now.
-    fn push(&mut self, output: &frame::Audio) -> bool {
-        let channels = usize::from(self.shared.format.channels).max(1);
-        if output.samples() == 0 {
+    /// Sends converted samples to the card, from the target position on.
+    fn output(&mut self, output: &frame::Audio, pts: Option<f64>) -> bool {
+        let count = output.samples();
+        if count == 0 {
             return true;
         }
-        let mut rest: &[f32] = output.plane(0);
-        while !rest.is_empty() {
-            if self.stop.load(Ordering::Relaxed) {
+        let rate = f64::from(self.sink.shared.format.rate);
+        let channels = usize::from(self.sink.shared.format.channels).max(1);
+        let pts = pts.or(self.next_pts);
+        self.next_pts = pts.map(|p| p + count as f64 / rate);
+
+        let mut skip = 0;
+        if let Some(target) = self.target {
+            // Frames between the start of this block and the target.
+            let ahead = pts.map_or(0.0, |p| (target - p) * rate).round();
+            if ahead >= count as f64 {
+                return true; // entirely before the target
+            }
+            self.target = None;
+            if ahead > 0.0 {
+                skip = ahead as usize;
+            } else if ahead < -ANCHOR_SLACK * rate {
+                self.anchor(target);
+                if !self.push_silence(-ahead as usize) {
+                    return false;
+                }
+            }
+        }
+        if let Some(pts) = pts {
+            self.anchor(pts + skip as f64 / rate);
+        }
+        self.push(&output.plane(0)[skip * channels..])
+    }
+
+    fn push_silence(&mut self, mut frames: usize) -> bool {
+        const BLOCK: usize = 1024;
+        let channels = usize::from(self.sink.shared.format.channels).max(1);
+        let silence = vec![0.0; BLOCK * channels];
+        while frames > 0 {
+            let n = frames.min(BLOCK);
+            if !self.push(&silence[..n * channels]) {
                 return false;
             }
-            let free = self.samples.slots();
-            let n = (free - free % channels).min(rest.len());
-            if n == 0 || self.samples.push_entire_slice(&rest[..n]).is_err() {
+            frames -= n;
+        }
+        true
+    }
+
+    /// Writes to the ring buffer, waiting for room. `false` means that a seek
+    /// or a stop made this work useless.
+    fn push(&mut self, mut samples: &[f32]) -> bool {
+        let channels = usize::from(self.sink.shared.format.channels).max(1);
+        while !samples.is_empty() {
+            if self.control.is_stale(self.generation) {
+                return false;
+            }
+            let free = self.sink.samples.slots();
+            let n = (free - free % channels).min(samples.len());
+            if n == 0 || self.sink.samples.push_entire_slice(&samples[..n]).is_err() {
                 thread::sleep(RING_WAIT);
                 continue;
             }
-            self.shared
+            self.sink
+                .shared
                 .written
                 .fetch_add((n / channels) as u64, Ordering::Release);
-            rest = &rest[n..];
+            samples = &samples[n..];
         }
         true
     }
@@ -256,23 +357,30 @@ mod tests {
         loop {
             let mut packet = Packet::empty();
             match packet.read(&mut input) {
-                Ok(()) if packet.stream() == index => tx.send(packet).ok().unwrap(),
+                Ok(()) if packet.stream() == index => {
+                    tx.send(0, Message::Packet(packet)).ok().unwrap()
+                }
                 Ok(()) => {}
                 Err(_) => break,
             }
         }
+        tx.send(0, Message::End).ok().unwrap();
         drop(tx);
 
-        let shared = AudioShared::new(format);
+        let shared = AudioShared::new(format, Arc::default());
         // Large enough for the whole file: nothing reads it meanwhile.
         let (samples, mut ring) = rtrb::RingBuffer::new(4_000_000);
-        AudioDecoder {
-            decoder,
-            timeline,
+        let sink = Sink {
             samples,
             shared: shared.clone(),
-            stop: Arc::default(),
-        }
+        };
+        AudioDecoder::new(
+            decoder,
+            timeline,
+            sink,
+            crossbeam_channel::never(),
+            Arc::default(),
+        )
         .run(rx);
 
         assert!(shared.decoder_done.load(Ordering::Acquire));

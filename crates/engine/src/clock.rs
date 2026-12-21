@@ -2,13 +2,15 @@
 
 use std::time::{Duration, Instant};
 
+/// How often to look again at a clock that is stopped or may stall.
+pub(crate) const RECHECK: Duration = Duration::from_millis(10);
+
 /// Tells the presentation step the current media position, in seconds.
 ///
 /// Two implementations: [`WallClock`] (no audio) and the audio clock, which
 /// follows what the sound card has actually played.
-pub trait Clock {
-    /// Current media position, `None` if the clock has not started yet.
-    fn position(&self, now: Instant) -> Option<f64>;
+pub(crate) trait Clock {
+    fn position(&self, now: Instant) -> f64;
 
     /// When to look again for a frame due at media position `target`.
     ///
@@ -17,29 +19,47 @@ pub trait Clock {
     fn deadline(&self, target: f64, now: Instant) -> Instant;
 }
 
-/// A clock that follows the system's monotonic time.
-///
-/// `origin` is the instant that corresponds to media position `offset`.
+/// A clock that follows the system's monotonic time, and can be stopped.
 #[derive(Debug, Clone, Copy)]
-pub struct WallClock {
-    origin: Instant,
-    offset: f64,
+pub(crate) struct WallClock {
+    /// Position at `since`, or now if the clock is stopped.
+    position: f64,
+    since: Option<Instant>,
 }
 
 impl WallClock {
-    /// Starts the clock so that media position `offset` happens at `origin`.
-    pub fn start(origin: Instant, offset: f64) -> Self {
-        Self { origin, offset }
+    pub(crate) fn stopped_at(position: f64) -> Self {
+        Self {
+            position,
+            since: None,
+        }
+    }
+
+    /// Starts or stops the clock, without changing its position.
+    pub(crate) fn set_running(&mut self, running: bool, now: Instant) {
+        if running != self.since.is_some() {
+            self.position = self.position(now);
+            self.since = running.then_some(now);
+        }
     }
 }
 
 impl Clock for WallClock {
-    fn position(&self, now: Instant) -> Option<f64> {
-        Some(self.offset + now.saturating_duration_since(self.origin).as_secs_f64())
+    fn position(&self, now: Instant) -> f64 {
+        let elapsed = self
+            .since
+            .map_or(Duration::ZERO, |t| now.saturating_duration_since(t));
+        self.position + elapsed.as_secs_f64()
     }
 
-    fn deadline(&self, target: f64, _now: Instant) -> Instant {
-        self.origin + Duration::try_from_secs_f64(target - self.offset).unwrap_or(Duration::ZERO)
+    fn deadline(&self, target: f64, now: Instant) -> Instant {
+        match self.since {
+            Some(since) => {
+                since
+                    + Duration::try_from_secs_f64(target - self.position).unwrap_or(Duration::ZERO)
+            }
+            None => now + RECHECK,
+        }
     }
 }
 
@@ -47,15 +67,32 @@ impl Clock for WallClock {
 mod tests {
     use super::*;
 
+    const MS: Duration = Duration::from_millis(1);
+
     #[test]
     fn wall_clock_round_trip() {
         let t0 = Instant::now();
-        let clock = WallClock::start(t0, 2.0);
-        assert_eq!(clock.position(t0), Some(2.0));
-        let later = t0 + Duration::from_millis(500);
-        assert!((clock.position(later).unwrap() - 2.5).abs() < 1e-9);
+        let mut clock = WallClock::stopped_at(2.0);
+        assert_eq!(clock.position(t0 + 100 * MS), 2.0, "not started");
+        clock.set_running(true, t0);
+        assert_eq!(clock.position(t0), 2.0);
+        let later = t0 + 500 * MS;
+        assert!((clock.position(later) - 2.5).abs() < 1e-9);
         assert_eq!(clock.deadline(2.5, t0), later);
-        // Positions before the origin map to the origin.
+        // Positions in the past are due at once.
         assert_eq!(clock.deadline(1.0, t0), t0);
+    }
+
+    #[test]
+    fn wall_clock_does_not_drift_over_pauses() {
+        let t0 = Instant::now();
+        let mut clock = WallClock::stopped_at(0.0);
+        for i in 0..100 {
+            // 10 ms of playback, 10 ms of pause.
+            clock.set_running(true, t0 + 20 * i * MS);
+            clock.set_running(true, t0 + (20 * i + 5) * MS); // no effect
+            clock.set_running(false, t0 + (20 * i + 10) * MS);
+        }
+        assert!((clock.position(t0 + 9000 * MS) - 1.0).abs() < 1e-9);
     }
 }

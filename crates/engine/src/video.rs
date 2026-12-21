@@ -13,17 +13,22 @@ use ffmpeg_next::{
 };
 use log::{debug, info, warn};
 
+use std::sync::Arc;
+
 use crate::VideoFrame;
+use crate::color::Colors;
+use crate::control::Control;
 use crate::hw::{self, HwDevice, SurfaceReader};
-use crate::packets::PacketRx;
+use crate::packets::{Message, PacketRx};
+use crate::present::TOLERANCE;
 use crate::timeline::Timeline;
 
 /// Lazily (re)built converter from the decoder's pixel format to BGRA.
 ///
-/// Rebuilt whenever the input format or size changes, which some streams do
+/// Rebuilt whenever the input format, size or colours change, which some streams do
 /// mid-way (resolution switches in adaptive streams, for instance).
 struct Converter {
-    key: (Pixel, u32, u32),
+    key: (Pixel, u32, u32, Colors),
     /// First step for NV12, what GPUs output: split its interleaved U and V
     /// into separate planes. swscale has a fast path from YUV420P to BGRA but
     /// not from NV12, so two steps cost 40 % less than one. It also makes GPU
@@ -33,12 +38,16 @@ struct Converter {
 }
 
 impl Converter {
-    fn convert(slot: &mut Option<Self>, input: &frame::Video) -> Result<Vec<u32>, ffmpeg::Error> {
-        let key = (input.format(), input.width(), input.height());
+    fn convert(
+        slot: &mut Option<Self>,
+        input: &frame::Video,
+        colors: Colors,
+    ) -> Result<Vec<u32>, ffmpeg::Error> {
+        let key = (input.format(), input.width(), input.height(), colors);
         let conv = match slot {
             Some(c) if c.key == key => c,
             _ => {
-                let (format, w, h) = key;
+                let (format, w, h, _) = key;
                 let planar = (format == Pixel::NV12)
                     .then(|| Step::new(format, Pixel::YUV420P, w, h))
                     .transpose()?;
@@ -47,7 +56,8 @@ impl Converter {
                 } else {
                     format
                 };
-                let bgra = Step::new(format, Pixel::BGRA, w, h)?;
+                let mut bgra = Step::new(format, Pixel::BGRA, w, h)?;
+                colors.apply(&mut bgra.scaler);
                 slot.insert(Converter { key, planar, bgra })
             }
         };
@@ -149,6 +159,7 @@ pub(crate) struct VideoDecoder {
     hardware: bool,
     /// GPU failures since the last good frame.
     failures: u32,
+    control: Arc<Control>,
     /// Drop packets until the next key frame: a new decoder cannot start from
     /// a frame that depends on earlier ones.
     wait_for_key: bool,
@@ -159,6 +170,7 @@ impl VideoDecoder {
         source: Source,
         timeline: Timeline,
         hardware: bool,
+        control: Arc<Control>,
     ) -> Result<Self, ffmpeg::Error> {
         let on_gpu = hardware
             .then(|| source.device())
@@ -180,6 +192,7 @@ impl VideoDecoder {
             timeline,
             hardware,
             failures: 0,
+            control,
             wait_for_key: false,
         })
     }
@@ -188,31 +201,42 @@ impl VideoDecoder {
         &self.decoder
     }
 
-    /// Decodes until the packet channel closes, then drains the decoder.
-    pub(crate) fn run(mut self, packets: PacketRx, frames: Sender<VideoFrame>) {
-        let mut state = State {
-            surfaces: SurfaceReader::default(),
-            converter: None,
-            last_pts: None,
-            last_hardware: None,
-            frames,
-        };
-        for packet in packets {
-            if !self.decode(&packet, &mut state) {
+    /// Decodes until the demuxer is gone.
+    pub(crate) fn run(mut self, messages: PacketRx, frames: Sender<Output>) {
+        let mut state = State::new(frames);
+        for (generation, message) in messages {
+            if self.control.is_stale(generation) {
+                continue; // from before a seek
+            }
+            state.generation = generation;
+            let connected = match message {
+                Message::Packet(packet) => self.decode(&packet, &mut state),
+                Message::Seek(position) => {
+                    self.decoder.flush();
+                    state.seek(position);
+                    true
+                }
+                Message::End => self.drain(&mut state),
+            };
+            if !connected {
                 return;
             }
             if self.hardware && self.failures >= MAX_HW_FAILURES {
                 self.fall_back_to_cpu();
             }
         }
-        // End of stream: the decoder still holds frames (reordering for B
-        // frames, frame threading). Signal EOF and collect them.
+        debug!("video: done");
+    }
+
+    /// End of file: the decoder still holds frames (reordering for B frames,
+    /// frame threading). Collects them. Returns `false` when the thread must
+    /// stop.
+    fn drain(&mut self, state: &mut State) -> bool {
         debug!("video: draining decoder");
         if let Err(e) = self.decoder.send_eof() {
             warn!("video: cannot flush decoder: {e}");
         }
-        self.receive(&mut state);
-        debug!("video: done");
+        self.receive(state) && state.finish()
     }
 
     /// Decodes one packet. Returns `false` when the thread must stop.
@@ -232,9 +256,9 @@ impl VideoDecoder {
     /// player is gone and the thread must stop.
     fn receive(&mut self, state: &mut State) -> bool {
         let mut decoded = frame::Video::empty();
-        loop {
+        while !self.control.is_stale(state.generation) {
             match self.decoder.receive_frame(&mut decoded) {
-                Ok(()) => match state.emit(&decoded, &self.timeline) {
+                Ok(()) => match state.emit(&mut decoded, &self.timeline) {
                     Emit::Sent => self.failures = 0,
                     Emit::Failed => self.failures += 1,
                     Emit::Closed => return false,
@@ -253,6 +277,7 @@ impl VideoDecoder {
                 }
             }
         }
+        true
     }
 
     /// Replaces the decoder by one that does not use the GPU.
@@ -279,17 +304,59 @@ enum Emit {
     Closed,
 }
 
+/// What the decoder sends to the player, with its generation. `None` means
+/// that all the frames have been sent.
+pub(crate) type Output = (u64, Option<VideoFrame>);
+
 struct State {
     surfaces: SurfaceReader,
     converter: Option<Converter>,
     last_pts: Option<f64>,
     /// Where the last frame was decoded, to log changes.
     last_hardware: Option<bool>,
-    frames: Sender<VideoFrame>,
+    generation: u64,
+    /// Position to reach before showing anything.
+    target: Option<f64>,
+    /// While seeking, the last frame decoded and its PTS: the one to show if
+    /// the next is after the target.
+    held: Option<(frame::Video, f64)>,
+    frames: Sender<Output>,
 }
 
 impl State {
-    fn emit(&mut self, decoded: &frame::Video, timeline: &Timeline) -> Emit {
+    fn new(frames: Sender<Output>) -> Self {
+        Self {
+            surfaces: SurfaceReader::default(),
+            converter: None,
+            last_pts: None,
+            last_hardware: None,
+            generation: 0,
+            target: None,
+            held: None,
+            frames,
+        }
+    }
+
+    /// Decoding resumes from a key frame before `target`.
+    fn seek(&mut self, target: f64) {
+        self.last_pts = None;
+        self.target = Some(target);
+        self.held = None;
+    }
+
+    /// All the frames have been decoded. Returns `false` if the player is gone.
+    fn finish(&mut self) -> bool {
+        // The target is at or after the last frame: show that one.
+        self.target = None;
+        if let Some((frame, pts)) = self.held.take()
+            && matches!(self.show(&frame, pts), Emit::Closed)
+        {
+            return false;
+        }
+        self.frames.send((self.generation, None)).is_ok()
+    }
+
+    fn emit(&mut self, decoded: &mut frame::Video, timeline: &Timeline) -> Emit {
         // `timestamp()` is FFmpeg's best-effort timestamp: the PTS when it is
         // sane, otherwise a guess from the DTS. Without any, extrapolate.
         let pts = match decoded.timestamp() {
@@ -298,6 +365,26 @@ impl State {
         };
         self.last_pts = Some(pts);
 
+        if let Some(target) = self.target {
+            // The frame visible at the target is the last one starting at or
+            // before it, known only once the next one is decoded.
+            if pts <= target + TOLERANCE {
+                let frame = std::mem::replace(decoded, frame::Video::empty());
+                self.held = Some((frame, pts));
+                return Emit::Sent;
+            }
+            self.target = None;
+            if let Some((frame, pts)) = self.held.take()
+                && matches!(self.show(&frame, pts), Emit::Closed)
+            {
+                return Emit::Closed;
+            }
+        }
+        self.show(decoded, pts)
+    }
+
+    /// Converts a frame and sends it to the player.
+    fn show(&mut self, decoded: &frame::Video, pts: f64) -> Emit {
         let hardware = hw::is_surface(decoded);
         if self.last_hardware != Some(hardware) {
             let place = if hardware { "GPU (VAAPI)" } else { "CPU" };
@@ -320,7 +407,7 @@ impl State {
             decoded
         };
 
-        let data = match Converter::convert(&mut self.converter, pixels) {
+        let data = match Converter::convert(&mut self.converter, pixels, Colors::of(decoded)) {
             Ok(data) => data,
             Err(e) => {
                 warn!("video: pixel conversion failed, dropping frame: {e}");
@@ -335,7 +422,7 @@ impl State {
             data,
         };
         // Blocks while the frame queue is full (back-pressure).
-        match self.frames.send(frame) {
+        match self.frames.send((self.generation, Some(frame))) {
             Ok(()) => Emit::Sent,
             Err(_) => Emit::Closed,
         }
@@ -377,15 +464,9 @@ mod tests {
             time_base: stream.time_base(),
         };
         let timeline = Timeline::new(stream.time_base(), 0.0, stream.avg_frame_rate());
-        let mut video = VideoDecoder::open(source, timeline, true).unwrap();
+        let mut video = VideoDecoder::open(source, timeline, true, Arc::default()).unwrap();
         let (frames, decoded) = crossbeam_channel::unbounded();
-        let mut state = State {
-            surfaces: SurfaceReader::default(),
-            converter: None,
-            last_pts: None,
-            last_hardware: None,
-            frames,
-        };
+        let mut state = State::new(frames);
 
         let mut switched_at = 0;
         for i in 0.. {
@@ -403,7 +484,11 @@ mod tests {
         video.decoder.send_eof().unwrap();
         assert!(video.receive(&mut state));
 
-        let after: Vec<_> = decoded.try_iter().skip(switched_at).collect();
+        let after: Vec<_> = decoded
+            .try_iter()
+            .skip(switched_at)
+            .filter_map(|(_, frame)| frame)
+            .collect();
         assert!(after.iter().all(|f| !f.hardware));
         let pts: Vec<_> = after
             .iter()

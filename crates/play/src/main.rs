@@ -2,7 +2,9 @@
 //!
 //! Usage: `play [--no-hw] <media file>`; `--no-hw` decodes on the CPU.
 //!
-//! No UI at all: Escape or closing the window quits.
+//! No UI at all, only keys: Space plays and pauses, Left and Right move by
+//! 10 s, Down and Up by 1 min, Home goes back to the start. Escape or closing
+//! the window quits.
 //! Logs go to stderr; set `RUST_LOG=debug` for more.
 
 mod draw;
@@ -13,7 +15,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, anyhow};
-use engine::{HwMode, Options, Player};
+use engine::{HwMode, Options, Player, State};
 use log::{debug, error, info};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
@@ -87,6 +89,28 @@ impl App {
         Ok(())
     }
 
+    fn key_pressed(&mut self, key: NamedKey, repeat: bool) {
+        let target = |delta: f64| self.player.position(Instant::now()) + delta;
+        match key {
+            NamedKey::Space if repeat => {}
+            NamedKey::Space => {
+                // `play` starts again from the beginning after the end.
+                let stopped = matches!(self.player.state(), State::Ended | State::Failed);
+                if self.player.is_paused() || stopped {
+                    self.player.play();
+                } else {
+                    self.player.pause();
+                }
+            }
+            NamedKey::ArrowLeft => self.player.seek(target(-10.0)),
+            NamedKey::ArrowRight => self.player.seek(target(10.0)),
+            NamedKey::ArrowDown => self.player.seek(target(-60.0)),
+            NamedKey::ArrowUp => self.player.seek(target(60.0)),
+            NamedKey::Home => self.player.seek(0.0),
+            _ => {}
+        }
+    }
+
     fn fail(&mut self, event_loop: &ActiveEventLoop, err: anyhow::Error) {
         self.error.get_or_insert(err);
         event_loop.exit();
@@ -114,6 +138,17 @@ impl ApplicationHandler for App {
                     },
                 ..
             } => event_loop.exit(),
+            // `about_to_wait` runs next and polls, which applies the command.
+            WindowEvent::KeyboardInput {
+                event:
+                    KeyEvent {
+                        logical_key: Key::Named(key),
+                        state: ElementState::Pressed,
+                        repeat,
+                        ..
+                    },
+                ..
+            } => self.key_pressed(key, repeat),
             WindowEvent::Resized(_) => {
                 if let Some((window, _)) = &self.window {
                     window.request_redraw();
@@ -135,12 +170,13 @@ impl ApplicationHandler for App {
         let poll = self.player.poll(now);
         if poll.changed
             && now.duration_since(self.last_stats) >= STATS_PERIOD
-            && let (Some(frame), Some(position)) = (poll.frame, poll.position)
+            && let Some(frame) = poll.frame
         {
             // How late the picture is, compared to the clock (sound).
             debug!(
-                "clock {position:.3} s, video - clock = {:+.1} ms",
-                (frame.pts - position) * 1e3
+                "clock {:.3} s, video - clock = {:+.1} ms",
+                poll.position,
+                (frame.pts - poll.position) * 1e3
             );
             self.last_stats = now;
         }
@@ -149,19 +185,20 @@ impl ApplicationHandler for App {
         {
             window.request_redraw();
         }
+        let ended = poll.ended;
         match poll.next_deadline {
             Some(deadline) => event_loop.set_control_flow(ControlFlow::WaitUntil(deadline)),
-            None => {
-                event_loop.set_control_flow(ControlFlow::Wait);
-                if poll.ended && !self.ended_reported {
-                    self.ended_reported = true;
-                    info!(
-                        "end of stream ({} late frames dropped)",
-                        self.player.dropped_frames()
-                    );
-                }
+            // Paused or ended: sleep until the next key press.
+            None => event_loop.set_control_flow(ControlFlow::Wait),
+        }
+        if ended && !self.ended_reported {
+            let dropped = self.player.dropped_frames();
+            match self.player.error() {
+                Some(e) => error!("playback stopped: {e}"),
+                None => info!("end of stream ({dropped} late frames dropped)"),
             }
         }
+        self.ended_reported = ended;
     }
 }
 

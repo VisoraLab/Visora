@@ -1,8 +1,9 @@
 use std::path::PathBuf;
 
-/// Errors reported by the engine when opening a media.
+/// Errors reported by the engine, when opening a media or from
+/// [`Player::error`](crate::Player::error) when playback had to stop.
 ///
-/// Errors that happen during playback (a corrupt packet, a decoder hiccup)
+/// Errors that playback survives (a corrupt packet, a decoder hiccup)
 /// are not fatal: they are logged and the faulty data is skipped. Neither are
 /// audio problems (no sound card, unsupported audio codec) when there is a
 /// video to show: it plays without sound.
@@ -26,6 +27,16 @@ pub enum Error {
 
     #[error("cannot play the audio: {0}")]
     Audio(String),
+
+    #[error("cannot read the file any further: {0}")]
+    Read(#[source] ffmpeg_next::Error),
+
+    #[error("cannot move to {position:.1} s: {source}")]
+    Seek {
+        position: f64,
+        #[source]
+        source: ffmpeg_next::Error,
+    },
 
     #[error("cannot spawn a thread: {0}")]
     Thread(#[source] std::io::Error),

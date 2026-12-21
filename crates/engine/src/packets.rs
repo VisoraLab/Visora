@@ -30,36 +30,57 @@ impl QueuedBytes {
     }
 }
 
+/// What the demuxer tells a decoder.
+pub(crate) enum Message {
+    Packet(Packet),
+    /// The next packets come from around this position, in seconds: forget
+    /// everything before, and output nothing earlier than it.
+    Seek(f64),
+    /// End of file: output what is left. A `Seek` may still follow.
+    End,
+}
+
+impl Message {
+    fn size(&self) -> usize {
+        match self {
+            Message::Packet(packet) => packet.size(),
+            _ => 0,
+        }
+    }
+}
+
+/// A message and the generation it belongs to (see `Control`).
+type Tagged = (u64, Message);
+
 pub(crate) struct PacketTx {
-    tx: Sender<Packet>,
+    tx: Sender<Tagged>,
     bytes: QueuedBytes,
 }
 
 pub(crate) struct PacketRx {
-    rx: Receiver<Packet>,
+    rx: Receiver<Tagged>,
     bytes: QueuedBytes,
 }
 
 pub(crate) fn queue(bytes: &QueuedBytes) -> (PacketTx, PacketRx) {
     let (tx, rx) = unbounded();
+    let bytes = bytes.clone();
     (
         PacketTx {
             tx,
             bytes: bytes.clone(),
         },
-        PacketRx {
-            rx,
-            bytes: bytes.clone(),
-        },
+        PacketRx { rx, bytes },
     )
 }
 
 impl PacketTx {
-    pub(crate) fn send(&self, packet: Packet) -> Result<(), SendError<Packet>> {
-        let size = packet.size();
+    /// Fails if the decoder is gone.
+    pub(crate) fn send(&self, generation: u64, message: Message) -> Result<(), SendError<Tagged>> {
+        let size = message.size();
         // Count before sending, so the receiver never subtracts first.
         self.bytes.0.fetch_add(size, Ordering::Relaxed);
-        self.tx.send(packet).inspect_err(|_| {
+        self.tx.send((generation, message)).inspect_err(|_| {
             self.bytes.0.fetch_sub(size, Ordering::Relaxed);
         })
     }
@@ -69,14 +90,14 @@ impl PacketTx {
     }
 }
 
-/// Iterates until the queue is closed (end of file) and empty.
+/// Iterates until the demuxer is gone.
 impl Iterator for PacketRx {
-    type Item = Packet;
+    type Item = Tagged;
 
-    fn next(&mut self) -> Option<Packet> {
-        let packet = self.rx.recv().ok()?;
-        self.bytes.0.fetch_sub(packet.size(), Ordering::Relaxed);
-        Some(packet)
+    fn next(&mut self) -> Option<Tagged> {
+        let tagged = self.rx.recv().ok()?;
+        self.bytes.0.fetch_sub(tagged.1.size(), Ordering::Relaxed);
+        Some(tagged)
     }
 }
 
