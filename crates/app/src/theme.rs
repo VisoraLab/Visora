@@ -6,6 +6,8 @@
 pub const BRAND: u32 = 0xF26B1D;
 /// The play button under the mouse.
 pub const BRAND_STRONG: u32 = 0xFF8A3D;
+/// Where the gradient of the volume starts, up to `BRAND`.
+pub const ACCENT: u32 = 0xFFC24B;
 /// The part of the timeline already played.
 pub const BRAND_DIM: u32 = 0xF26B1D40;
 /// Icons on top of `BRAND`.

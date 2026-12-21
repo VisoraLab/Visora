@@ -7,7 +7,8 @@ use gpui::{
     HitboxBehavior, Image, ImageFormat, InteractiveElement as _, IntoElement, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, PathBuilder, Pixels,
     ResizeEdge, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Svg, Window,
-    canvas, div, img, point, prelude::FluentBuilder as _, px, relative, rgb, rgba, svg,
+    canvas, div, img, linear_color_stop, linear_gradient, point, prelude::FluentBuilder as _, px,
+    relative, rgb, rgba, svg,
 };
 
 use crate::icons::icon;
@@ -152,7 +153,7 @@ fn slider(kind: Slider, look: impl IntoElement, view: Entity<PlayerView>) -> Div
 fn timeline(done: Option<f32>) -> Div {
     div()
         .w_full()
-        .h(px(16.0))
+        .h(px(20.0))
         .rounded(px(4.0))
         .bg(rgb(theme::SURFACE_100))
         .when_some(done, |track, done| {
@@ -181,7 +182,13 @@ fn volume_wedge(volume: f32) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds, (), window, _| {
-            for (to, color) in [(1.0, theme::SURFACE_100), (volume, theme::BRAND)] {
+            // Spread over the whole wedge, however much of it is filled.
+            let filled = linear_gradient(
+                90.0,
+                linear_color_stop(rgb(theme::ACCENT), 0.0),
+                linear_color_stop(rgb(theme::BRAND), 1.0 / volume.max(0.01)),
+            );
+            for (to, color) in [(1.0, rgb(theme::SURFACE_100).into()), (volume, filled)] {
                 if to <= 0.0 {
                     continue;
                 }
@@ -198,7 +205,7 @@ fn volume_wedge(volume: f32) -> impl IntoElement {
                 path.line_to(start[1]);
                 path.close();
                 match path.build() {
-                    Ok(path) => window.paint_path(path, rgb(color)),
+                    Ok(path) => window.paint_path(path, color),
                     Err(e) => log::warn!("cannot draw the volume: {e}"),
                 }
             }
@@ -215,7 +222,7 @@ fn bar(id: &'static str, cx: &mut Context<PlayerView>) -> Stateful<Div> {
         .id(id)
         .flex_none()
         .w_full()
-        .px_2()
+        .px_3()
         .flex()
         .items_center()
         .text_color(rgb(theme::MUTED))
@@ -250,17 +257,17 @@ pub fn bottom_bar(status: &Status, window: &Window, cx: &mut Context<PlayerView>
         _ => icon!("volume-high"),
     };
     bar("controls", cx)
-        .h(px(36.0))
-        .gap_2()
+        .gap_3()
         .map(|bar| {
             if window.is_fullscreen() {
                 bar.absolute()
                     .bottom_0()
                     .left_0()
                     .bg(rgba(theme::PANEL))
-                    .h(px(44.0))
+                    .h(px(46.0))
             } else {
-                bar
+                // The frame of the video already leaves some space above.
+                bar.h(px(44.0)).pb(px(6.0))
             }
         })
         .child(unavailable(icon!("previous")))
@@ -328,18 +335,18 @@ pub fn title_bar(
                 .child(folder.unwrap_or_else(|| "Open".into())),
         );
     // Both sides are as wide, to centre the title.
-    let side = || div().flex_1().min_w_0().flex().items_center().gap_1();
+    let side = || div().flex_1().min_w_0().flex().items_center().gap_2();
     // Not places to grab the window from.
     let buttons = || {
         div()
             .min_w_0()
             .flex()
             .items_center()
-            .gap_1()
+            .gap_2()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
     };
     bar("title", cx)
-        .h(px(30.0))
+        .h(px(32.0))
         .when(owns_frame, |bar| {
             bar.on_mouse_down(MouseButton::Left, |event, window, _| {
                 if event.click_count == 2 {

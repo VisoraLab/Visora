@@ -58,7 +58,7 @@ fn main() {
         let bounds = Bounds::centered(None, size(px(1280.0), px(720.0)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            window_min_size: Some(size(px(480.0), px(270.0))),
+            window_min_size: Some(size(px(640.0), px(360.0))),
             titlebar: Some(TitlebarOptions {
                 title: Some(NAME.into()),
                 ..Default::default()
