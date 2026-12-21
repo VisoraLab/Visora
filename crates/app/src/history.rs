@@ -1,5 +1,6 @@
-//! Where the user stopped in each video.
+//! What the user played, and where they stopped in each video.
 
+use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -39,6 +40,11 @@ impl Progress {
     pub fn is_finished(&self) -> bool {
         self.watched || self.position >= self.duration * FINISHED
     }
+
+    /// Not only marked as watched.
+    fn was_played(&self) -> bool {
+        self.duration > 0.0
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -57,6 +63,15 @@ impl History {
             .map(|progress| progress.position)
     }
 
+    /// What was played, the last one first.
+    pub fn recent(&self) -> Vec<&Path> {
+        let mut played: Vec<_> = (self.0.iter())
+            .filter(|(_, progress)| progress.was_played())
+            .collect();
+        played.sort_by_key(|(media, progress)| (Reverse(progress.last_played), *media));
+        played.into_iter().map(|(media, _)| &**media).collect()
+    }
+
     /// Whether to remember the position in `media`. A song always starts from
     /// the start, and JSON only holds valid text.
     pub fn accepts(media: &Path) -> bool {
@@ -73,13 +88,14 @@ impl History {
         self.insert(media, progress);
     }
 
-    /// Does as if `media` was played to its end.
+    /// Does as if `media` was played to its end, but not just now: it keeps its
+    /// place among the recent ones.
     pub fn mark_watched(&mut self, media: &Path) {
         let played = self.get(media).copied();
         let progress = Progress {
             position: played.map_or(0.0, |played| played.position),
             duration: played.map_or(0.0, |played| played.duration),
-            last_played: now(),
+            last_played: played.map_or_else(now, |played| played.last_played),
             watched: true,
         };
         self.keep(media, progress);
@@ -157,6 +173,25 @@ mod tests {
         assert_eq!(history.resume_at(film), Some(400.0), "watched again");
         history.mark_watched(film);
         assert_eq!(history.resume_at(film), None);
+    }
+
+    #[test]
+    fn recent_are_those_played() {
+        let mut history = History::default();
+        for (media, last_played) in [("b.mkv", 2), ("c.mkv", 3), ("a.mkv", 1)] {
+            let progress = Progress {
+                position: 50.0,
+                duration: 100.0,
+                last_played,
+                watched: false,
+            };
+            history.insert(Path::new(media), progress);
+        }
+        history.mark_watched(Path::new("a.mkv"));
+        history.mark_watched(Path::new("never played.mkv"));
+        assert_eq!(history.recent(), ["c.mkv", "b.mkv", "a.mkv"].map(Path::new));
+        history.record(Path::new("a.mkv"), 50.0, 100.0);
+        assert_eq!(history.recent()[0], Path::new("a.mkv"), "played again");
     }
 
     #[test]

@@ -181,7 +181,7 @@ Une ligne par puce, en anglais, en minuscules, à l'impératif, qui décrit le c
 - [x] **Phase 6i, page des réglages** : pages, recherche, égaliseur, mode nuit, volume au-delà de 100 %, historique, souris, raccourcis affichés.
 - [ ] **Phase 6j, suite des réglages** : raccourcis clavier modifiables, thème et langue de l'interface, gamma, désentrelacement, normalisation du volume, captures d'écran.
 - [x] **Phase 7a, library** : dossiers ajoutés, navigation en plein espace ou en panneau, vidéo en miniature, vignettes.
-- [x] **Phase 7b, suite de la library** : tri, grille ou liste, recherche, reprise de lecture.
+- [x] **Phase 7b, suite de la library** : tri, grille ou liste, recherche, reprise de lecture, vidéos récentes.
 
 Coche les cases au fur et à mesure.
 

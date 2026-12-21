@@ -74,8 +74,8 @@ pub enum Command {
     SortBy(SortBy),
     ReverseSort,
     MarkWatched(Vec<PathBuf>),
-    /// Also forgets where the user stopped.
-    MarkUnwatched(Vec<PathBuf>),
+    /// Forgets that they were played, and where the user stopped.
+    Forget(Vec<PathBuf>),
     /// Plays one with its series, or several in that order.
     Play(Vec<PathBuf>),
     /// Plays them after the current media.
@@ -624,9 +624,9 @@ impl Shell {
                 self.library
                     .update(cx, |library, cx| library.mark_watched(&paths, cx));
             }
-            Command::MarkUnwatched(paths) => {
+            Command::Forget(paths) => {
                 self.library
-                    .update(cx, |library, cx| library.mark_unwatched(&paths, cx));
+                    .update(cx, |library, cx| library.forget(&paths, cx));
             }
             Command::Play(paths) => {
                 self.library.update(cx, Library::clear_selection);

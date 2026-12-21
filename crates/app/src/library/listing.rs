@@ -63,7 +63,6 @@ pub fn media_in(folder: &Path, kind: MediaKind) -> io::Result<Vec<PathBuf>> {
 /// `query`, in any order. Stops early once `cancelled`. Blocks.
 pub fn search(roots: &[PathBuf], query: &str, cancelled: &AtomicBool) -> Vec<Entry> {
     let query = query.to_lowercase();
-    let words: Vec<_> = query.split_whitespace().collect();
     let mut found = Vec::new();
     // Not twice a folder added with one of its parents.
     let mut to_read: Vec<_> = (roots.iter())
@@ -86,13 +85,31 @@ pub fn search(roots: &[PathBuf], query: &str, cancelled: &AtomicBool) -> Vec<Ent
             if entry.kind == Kind::Folder && !is_link {
                 to_read.push(entry.path.clone());
             }
-            let name = entry.name.to_lowercase();
-            if words.iter().all(|word| name.contains(word)) {
+            if has_words(&entry.name, &query) {
                 found.push(entry);
             }
         }
     }
     found
+}
+
+/// Those of `videos` that are still there and whose name has every word of
+/// `query`, in the same order. Stops early once `cancelled`. Blocks.
+pub fn existing(videos: Vec<PathBuf>, query: &str, cancelled: &AtomicBool) -> Vec<Entry> {
+    let query = query.to_lowercase();
+    (videos.into_iter())
+        .take_while(|_| !cancelled.load(Relaxed))
+        .filter(|path| has_words(&super::name(path), &query))
+        // Its extension may not say that it is one: it was played anyway.
+        .filter_map(|path| describe(path, Some(MediaKind::Video)))
+        .filter(|entry| entry.kind != Kind::Folder)
+        .collect()
+}
+
+/// `query` is in lowercase.
+fn has_words(name: &str, query: &str) -> bool {
+    let name = name.to_lowercase();
+    query.split_whitespace().all(|word| name.contains(word))
 }
 
 /// Folders first, then by `sort`, then by name.
@@ -129,6 +146,11 @@ fn recognize(entry: &DirEntry) -> Option<Entry> {
     if media.is_none() && kind.is_file() {
         return None; // the most common case: do not look any further
     }
+    describe(path, media)
+}
+
+/// Looks at what is at `path`: a folder, or this kind of media. Blocks.
+fn describe(path: PathBuf, media: Option<MediaKind>) -> Option<Entry> {
     let data = fs::metadata(&path).ok()?; // follows links
     let kind = if data.is_dir() {
         Kind::Folder
@@ -272,5 +294,29 @@ mod tests {
         let all = ["The Wand", "The_Wand_E04.mp4", "The_Wand_E05.mp4"];
         assert_eq!(search("wand"), all);
         assert!(search("wand e06").is_empty());
+    }
+
+    #[test]
+    fn only_existing_files_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        for file in ["b film.mkv", "a film", "other.mkv"] {
+            fs::write(dir.path().join(file), "").unwrap();
+        }
+        fs::create_dir(dir.path().join("film.mkv")).unwrap();
+        let played = [
+            "b film.mkv",
+            "gone film.mkv",
+            "film.mkv",
+            "a film",
+            "other.mkv",
+        ]
+        .map(|file| dir.path().join(file));
+        let existing = |query| {
+            let found = existing(played.to_vec(), query, &AtomicBool::new(false));
+            let names = found.iter().map(|e| e.name.to_string());
+            names.collect::<Vec<_>>()
+        };
+        assert_eq!(existing(""), ["b film.mkv", "a film", "other.mkv"]);
+        assert_eq!(existing("FILM"), ["b film.mkv", "a film"]);
     }
 }

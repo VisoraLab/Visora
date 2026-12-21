@@ -27,6 +27,7 @@ use crate::history::{History, Progress};
 use crate::icons::icon;
 use crate::layout::{self, Grid};
 use crate::menu::Item;
+use crate::preferences::Page;
 use crate::settings::{Arrangement, Settings, Sort, SortBy};
 use crate::shell::Command;
 use crate::state::State;
@@ -66,6 +67,8 @@ pub enum Display {
 pub enum Place {
     /// The list of the folders that were added.
     Root,
+    /// The videos played lately.
+    Recent,
     /// Any folder of the disk, even out of the library.
     Folder(PathBuf),
 }
@@ -74,6 +77,7 @@ impl Place {
     fn name(&self) -> SharedString {
         match self {
             Self::Root => "Videos".into(),
+            Self::Recent => "Recent".into(),
             Self::Folder(path) => super::name(path),
         }
     }
@@ -221,19 +225,17 @@ impl Library {
         let sort = self.settings.read(cx).data().library.sort;
         let folders = &self.state.read(cx).data().folders;
         let query = self.query(cx);
-        let folder = match &self.place {
+        let source = match &self.place {
             Place::Root if query.is_empty() => {
                 self.entries = folders.iter().map(Entry::folder).collect();
                 listing::sort(&mut self.entries, sort);
                 self.reading = None;
                 return;
             }
-            Place::Root => None,
-            Place::Folder(path) => Some(path.clone()),
-        };
-        let roots = match &folder {
-            Some(folder) => vec![folder.clone()],
-            None => folders.iter().map(Path::to_owned).collect(),
+            Place::Root => Source::Below(folders.iter().map(Path::to_owned).collect()),
+            Place::Recent => Source::Played(self.recent(cx)),
+            Place::Folder(path) if query.is_empty() => Source::Folder(path.clone()),
+            Place::Folder(path) => Source::Below(vec![path.clone()]),
         };
 
         // Dropping the task does not stop what already runs in the background.
@@ -245,10 +247,14 @@ impl Library {
                 cx.background_executor().timer(delay).await;
             }
             let entries = cx.background_spawn(async move {
-                let mut entries = match &folder {
-                    Some(folder) if query.is_empty() => listing::read(folder)
+                let mut entries = match source {
+                    Source::Folder(folder) => listing::read(&folder)
                         .inspect_err(|e| warn!("cannot read {}: {e}", folder.display()))?,
-                    _ => listing::search(&roots, &query, &cancelled),
+                    Source::Below(roots) => listing::search(&roots, &query, &cancelled),
+                    // Already in order.
+                    Source::Played(videos) => {
+                        return Ok(listing::existing(videos, &query, &cancelled));
+                    }
                 };
                 listing::sort(&mut entries, sort);
                 Ok::<_, io::Error>(entries)
@@ -379,7 +385,22 @@ impl Library {
         self.refresh(cx);
     }
 
-    // Where the user stopped.
+    // What the user played, and where they stopped.
+
+    fn recent(&self, cx: &App) -> Vec<PathBuf> {
+        let recent = self.state.read(cx).data().history.recent();
+        recent.into_iter().map(Path::to_owned).collect()
+    }
+
+    /// Also shows the change, if the user is looking at what was played.
+    fn change_history(&mut self, change: impl FnOnce(&mut History), cx: &mut Context<Self>) {
+        let shown = (self.place == Place::Recent).then(|| self.recent(cx));
+        store::update(&self.state, cx, |state| change(&mut state.history));
+        if shown.is_some_and(|shown| shown != self.recent(cx)) {
+            self.refresh(cx);
+        }
+        cx.notify();
+    }
 
     pub fn resume_at(&self, media: &Path, cx: &App) -> Option<f64> {
         if !self.settings.read(cx).data().history.resume {
@@ -391,35 +412,32 @@ impl Library {
     pub fn remember(&mut self, at: &Position, cx: &mut Context<Self>) {
         let wanted = self.settings.read(cx).data().history.remember;
         if wanted && History::accepts(&at.media) {
-            store::update(&self.state, cx, |state| {
-                state.history.record(&at.media, at.position, at.duration);
-            });
-            cx.notify();
+            self.change_history(
+                |history| history.record(&at.media, at.position, at.duration),
+                cx,
+            );
         }
     }
 
     /// Forgets how far all media were played.
     pub fn clear_history(&mut self, cx: &mut Context<Self>) {
-        store::update(&self.state, cx, |state| state.history.clear());
-        cx.notify();
+        self.change_history(History::clear, cx);
     }
 
     pub fn mark_watched(&mut self, media: &[PathBuf], cx: &mut Context<Self>) {
-        store::update(&self.state, cx, |state| {
-            for path in media {
-                state.history.mark_watched(path);
-            }
-        });
+        self.change_history(
+            |history| media.iter().for_each(|path| history.mark_watched(path)),
+            cx,
+        );
         self.clear_selection(cx);
     }
 
-    /// Also forgets where the user stopped.
-    pub fn mark_unwatched(&mut self, media: &[PathBuf], cx: &mut Context<Self>) {
-        store::update(&self.state, cx, |state| {
-            for path in media {
-                state.history.forget(path);
-            }
-        });
+    /// Forgets that they were played, and where the user stopped.
+    pub fn forget(&mut self, media: &[PathBuf], cx: &mut Context<Self>) {
+        self.change_history(
+            |history| media.iter().for_each(|path| history.forget(path)),
+            cx,
+        );
         self.clear_selection(cx);
     }
 
@@ -552,33 +570,48 @@ impl Library {
         let is_watched = |path: &PathBuf| history.get(path).is_some_and(Progress::is_finished);
         let can_mark = !watchable.is_empty();
         let mark = if can_mark && watchable.iter().all(is_watched) {
-            Item::new("Mark as Unwatched", Command::MarkUnwatched(watchable))
+            Item::new("Mark as Unwatched", Command::Forget(watchable))
         } else {
             Item::new("Mark as Watched", Command::MarkWatched(watchable))
         };
-        vec![
+        let mut items = vec![
             Item::new("Play", Command::Play(media.clone())).icon(icon!("playback-two-tone")),
             Item::new("Play Next", Command::PlayNext(media.clone())).icon(icon!("next-two-tone")),
-            Item::new("Add to Queue", Command::Enqueue(media)).icon(icon!("queue-two-tone")),
+            Item::new("Add to Queue", Command::Enqueue(media.clone()))
+                .icon(icon!("queue-two-tone")),
             mark.icon(icon!("check-selected-two-tone"))
                 .enabled(can_mark)
                 .separated(),
-            reveal_item(clicked),
-        ]
+        ];
+        if self.place == Place::Recent {
+            items.push(
+                Item::new("Remove from Recent", Command::Forget(media)).icon(icon!("remove")),
+            );
+        }
+        items.push(reveal_item(clicked));
+        items
     }
 
     fn show_place_menu(&mut self, cx: &mut Context<Self>) {
         let mut items =
             vec![Item::new("Refresh", Command::Refresh).icon(icon!("refresh-two-tone"))];
-        if let Place::Folder(path) = &self.place {
-            if let Some(parent) = path.parent() {
-                let parent = Place::Folder(parent.to_owned());
-                items.push(
-                    Item::new("Parent Folder", Command::Browse(parent))
-                        .icon(icon!("arrow-up-two-tone")),
-                );
+        match &self.place {
+            Place::Root => {}
+            // Where it can be cleared, with a confirmation.
+            Place::Recent => items.push(
+                Item::new("History Settings", Command::Settings(Some(Page::Privacy)))
+                    .icon(icon!("settings-two-tone")),
+            ),
+            Place::Folder(path) => {
+                if let Some(parent) = path.parent() {
+                    let parent = Place::Folder(parent.to_owned());
+                    items.push(
+                        Item::new("Parent Folder", Command::Browse(parent))
+                            .icon(icon!("arrow-up-two-tone")),
+                    );
+                }
+                items.push(self.toggle_command(path, cx));
             }
-            items.push(self.toggle_command(path, cx));
         }
         cx.emit(LibraryEvent::Menu(items));
     }
@@ -599,12 +632,26 @@ impl Library {
     /// The parts of the library.
     fn sections(&self, cx: &mut Context<Self>) -> Div {
         let display = self.display;
-        let none_yet = |icon, name| section(display, icon, theme::MUTED, name).opacity(0.5);
-        let videos = section(display, icon!("videos-active"), theme::BRAND, "Videos")
-            .id("videos")
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::SURFACE_300)))
-            .on_click(cx.listener(|library, _, _, cx| library.go(Place::Root, cx)));
+        let shows_recent = self.place == Place::Recent;
+        let place = |id, place: Place, icon, is_current, cx: &mut Context<Self>| {
+            let color = if is_current {
+                theme::BRAND
+            } else {
+                theme::MUTED
+            };
+            section(display, icon, color, place.name())
+                .id(id)
+                .cursor_pointer()
+                .hover(|style| style.bg(rgb(theme::SURFACE_300)))
+                .on_click(cx.listener(move |library, _, _, cx| library.go(place.clone(), cx)))
+        };
+        let videos_icon = if shows_recent {
+            icon!("videos")
+        } else {
+            icon!("videos-active")
+        };
+        let videos = place("videos", Place::Root, videos_icon, !shows_recent, cx);
+        let recent = place("recent", Place::Recent, icon!("recent"), shows_recent, cx);
         let add = section(display, icon!("add"), theme::INK, "Add folder")
             .id("add-section")
             .cursor_pointer()
@@ -623,7 +670,7 @@ impl Library {
             .gap_2()
             .overflow_hidden()
             .child(videos)
-            .child(none_yet(icon!("recent"), "Recent"))
+            .child(recent)
             .child(add)
     }
 
@@ -663,7 +710,7 @@ impl Library {
     fn crumbs(&self, cx: &App) -> Vec<Place> {
         let mut crumbs = vec![];
         match &self.place {
-            Place::Root => crumbs.push(Place::Root),
+            Place::Root | Place::Recent => crumbs.push(self.place.clone()),
             Place::Folder(path) => {
                 let known = self.state.read(cx).data().folders.trail(path);
                 if known.is_some() {
@@ -732,15 +779,20 @@ impl Library {
         })
     }
 
-    fn sort_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+    /// None for what was played, which has its own order.
+    fn sort_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        if self.place == Place::Recent {
+            return None;
+        }
         let color = if self.settings.read(cx).data().library.sort == Sort::default() {
             theme::INK
         } else {
             theme::BRAND
         };
-        colored_button("sort", icon!("sort"), color, cx, |library, _, cx| {
+        let button = colored_button("sort", icon!("sort"), color, cx, |library, _, cx| {
             library.show_sort_menu(cx);
-        })
+        });
+        Some(button)
     }
 
     /// Shows how the entries are arranged, and changes it.
@@ -783,7 +835,7 @@ impl Library {
                 .child(self.history(cx))
                 .child(self.breadcrumb(cx))
                 .child(self.count())
-                .child(self.sort_button(cx))
+                .children(self.sort_button(cx))
                 .child(self.arrangement_button(cx))
                 .child(self.search_box().flex_none().w(px(200.0)))
                 .child(button("add", icon!("add"), cx, |library, _, cx| {
@@ -818,7 +870,7 @@ impl Library {
                         .gap_2()
                         .child(self.count())
                         .child(div().flex_1())
-                        .child(self.sort_button(cx))
+                        .children(self.sort_button(cx))
                         .child(self.arrangement_button(cx))
                         .child(colored_button(
                             "search",
@@ -1013,6 +1065,15 @@ impl Library {
     }
 }
 
+/// Where to read entries.
+enum Source {
+    Folder(PathBuf),
+    /// Searches these folders, and those they hold.
+    Below(Vec<PathBuf>),
+    /// Only these videos.
+    Played(Vec<PathBuf>),
+}
+
 /// Stops what runs in the background once nobody waits for it.
 #[derive(Default)]
 struct CancelOnDrop(Arc<AtomicBool>);
@@ -1067,7 +1128,7 @@ fn kind_icon(kind: Kind) -> &'static [u8] {
     }
 }
 
-fn section(display: Display, icon: &'static [u8], color: u32, name: &'static str) -> Div {
+fn section(display: Display, icon: &'static [u8], color: u32, name: impl IntoElement) -> Div {
     div()
         .flex_none()
         .h(px(28.0))
@@ -1089,6 +1150,10 @@ impl Render for Library {
             (None, _) if self.reading.is_some() || !self.entries.is_empty() => None,
             (None, _) if found_nothing => Some(("Nothing found".into(), theme::MUTED)),
             (None, Place::Root) => Some(("Add a folder to see it here".into(), theme::MUTED)),
+            (None, Place::Recent) if !self.settings.read(cx).data().history.remember => {
+                Some(("The history is turned off".into(), theme::MUTED))
+            }
+            (None, Place::Recent) => Some(("Nothing played yet".into(), theme::MUTED)),
             (None, Place::Folder(_)) => Some(("Nothing to play here".into(), theme::MUTED)),
         };
         div()
