@@ -5,6 +5,11 @@ pub(crate) mod clock;
 pub(crate) mod decode;
 pub(crate) mod output;
 
+use std::sync::Arc;
+
+use crate::control::Control;
+use clock::AudioShared;
+
 /// Format the sound card wants, in interleaved `f32`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct DeviceFormat {
@@ -12,6 +17,22 @@ pub(crate) struct DeviceFormat {
     pub rate: u32,
     pub channels: u16,
 }
+
+/// Where the decoder sends its sound.
+pub(crate) struct Sink {
+    pub samples: rtrb::Producer<f32>,
+    pub shared: Arc<AudioShared>,
+}
+
+/// A sound card that is playing. Dropping it stops the sound.
+pub(crate) struct Card {
+    pub sink: Sink,
+    /// Keeps the card open.
+    pub guard: Box<dyn Send>,
+}
+
+/// Opens the default sound card. Tests put a simulated one in its place.
+pub(crate) type OpenCard = Box<dyn FnMut(&Arc<Control>) -> Result<Card, String> + Send>;
 
 /// Ring buffer length, in seconds of audio.
 const RING_SECONDS: f64 = 0.5;

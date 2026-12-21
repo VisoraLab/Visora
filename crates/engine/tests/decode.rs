@@ -306,3 +306,47 @@ fn gpu_and_cpu_give_the_same_pictures() {
         assert!(worst <= Some(4), "pts {}: off by {worst:?}", g.pts);
     }
 }
+
+#[test]
+fn hd_colors_are_right() {
+    let dir = tempfile::tempdir().unwrap();
+    // Pure colours, encoded with the matrix of each standard. Files often do
+    // not name it: players are expected to guess from the size.
+    for (size, matrix, name) in [("1280x720", "bt709", "hd"), ("640x480", "bt601", "sd")] {
+        for (color, rgb) in [("red", 0xFF0000), ("lime", 0x00FF00), ("blue", 0x0000FF)] {
+            let source = format!("color={color}:size={size}:rate=10:duration=0.2");
+            let convert = format!(
+                "scale=out_color_matrix={matrix}:out_range=tv,format=yuv420p,setparams=colorspace=unknown"
+            );
+            let Some(path) = generate(
+                dir.path(),
+                &format!("{name}-{color}.webm"),
+                &[
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    &source,
+                    "-vf",
+                    &convert,
+                    "-c:v",
+                    "libvpx-vp9",
+                    "-deadline",
+                    "realtime",
+                ],
+            ) else {
+                return;
+            };
+            for hw in [HwMode::Disabled, HwMode::Auto] {
+                let frame = &all_frames(&path, hw)[0];
+                let pixel: u32 = frame.data[frame.data.len() / 2];
+                let worst = pixel
+                    .to_le_bytes()
+                    .into_iter()
+                    .zip(u32::to_le_bytes(rgb))
+                    .map(|(a, b)| a.abs_diff(b))
+                    .max();
+                assert!(worst <= Some(4), "{name} {color} {hw:?}: {pixel:06x}");
+            }
+        }
+    }
+}
