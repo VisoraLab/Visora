@@ -2,6 +2,7 @@
 
 mod folders;
 mod listing;
+mod thumbnails;
 mod view;
 
 pub use folders::{Folders, absolute};

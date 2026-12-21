@@ -11,6 +11,7 @@ mod icons;
 mod layout;
 mod library;
 mod menu;
+mod paths;
 mod shell;
 mod state;
 mod subtitles;

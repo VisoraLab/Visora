@@ -1,12 +1,10 @@
 //! What the application remembers on this machine, in a single file.
 
-use std::env;
-use std::path::PathBuf;
-
 use serde::{Deserialize, Serialize};
 use zconf::{ConfigManager, Json};
 
 use crate::library::Folders;
+use crate::paths;
 
 /// The state and its file. It can only be changed with `update_with_err`,
 /// which also writes it. That blocks: not for what changes all the time.
@@ -24,20 +22,7 @@ pub struct State {
 
 /// Reads the state, or starts with the default one. Blocks.
 pub fn open() -> StateFile {
-    StateFile::new(dir().join("state.json"))
-}
-
-fn dir() -> PathBuf {
-    if cfg!(debug_assertions) {
-        // At the root of the repository, not to touch the installed player.
-        return [env!("CARGO_MANIFEST_DIR"), "..", "..", "state"]
-            .iter()
-            .collect();
-    }
-    dirs::state_dir() // only Linux has one
-        .or_else(dirs::data_local_dir)
-        .unwrap_or_else(env::temp_dir)
-        .join("visora")
+    StateFile::new(paths::state().join("state.json"))
 }
 
 #[cfg(test)]

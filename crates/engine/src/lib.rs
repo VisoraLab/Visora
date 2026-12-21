@@ -14,6 +14,7 @@
 //! # Ok::<(), engine::Error>(())
 //! ```
 
+mod aspect;
 mod audio;
 mod clock;
 mod color;
@@ -29,6 +30,7 @@ pub mod present;
 pub mod subtitles;
 #[cfg(target_os = "linux")]
 mod surface;
+mod thumbnail;
 mod timeline;
 mod video;
 
@@ -41,6 +43,7 @@ pub use media::MediaKind;
 pub use player::Player;
 #[cfg(target_os = "linux")]
 pub use surface::{GpuSurface, Plane, SurfaceFormat};
+pub use thumbnail::Thumbnail;
 
 /// The pixels of a [`VideoFrame`].
 #[derive(Debug, Clone)]

@@ -23,7 +23,7 @@ use crate::subtitles::{Cue, SubtitleFile, Subtitles, Track, TrackId, decode};
 use crate::timeline::{self, Timeline};
 use crate::{
     AudioInfo, AudioMode, ClockKind, Error, HwMode, MediaInfo, Options, Poll, Result, State,
-    VideoFrame, VideoInfo, present, video,
+    VideoFrame, VideoInfo, aspect, present, video,
 };
 
 /// Decoded frames buffered ahead of presentation. Small on purpose: a 4K
@@ -725,6 +725,7 @@ fn open_video(
         // will be reading from another thread.
         parameters: stream.parameters().clone(),
         time_base: stream.time_base(),
+        pixel_aspect: aspect::of_stream(stream),
     };
     let timeline = Timeline::new(stream.time_base(), origin, stream.avg_frame_rate());
     let video = video::VideoDecoder::open(

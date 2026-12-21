@@ -6,21 +6,22 @@ use std::path::{Path, PathBuf};
 use engine::MediaKind;
 use gpui::{
     AnyElement, AppContext as _, Context, Div, EventEmitter, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, Pixels, Render, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Task, UniformListScrollHandle, Window, div,
-    prelude::FluentBuilder as _, px, rgb, uniform_list,
+    MouseButton, ObjectFit, ParentElement as _, Pixels, Render, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Task, UniformListScrollHandle,
+    Window, div, img, prelude::FluentBuilder as _, px, rgb, uniform_list,
 };
 use log::warn;
 
 use super::folders::Folders;
 use super::listing::{self, Entry, Kind};
+use super::thumbnails::{self, Thumbnails};
 use crate::controls::{button, glyph, unavailable};
 use crate::dialog::{self, Wanted};
 use crate::icons::icon;
 use crate::layout::{self, Grid};
 use crate::shell::Command;
 use crate::state::StateFile;
-use crate::{theme, view};
+use crate::{paths, theme, view};
 
 /// Width of [`Display::Panel`].
 pub const PANEL_WIDTH: Pixels = px(320.0);
@@ -86,6 +87,7 @@ pub struct Library {
     /// The media of the player.
     playing: Option<PathBuf>,
     scroll: UniformListScrollHandle,
+    thumbnails: Thumbnails,
 }
 
 impl EventEmitter<LibraryEvent> for Library {}
@@ -103,6 +105,7 @@ impl Library {
             message: None,
             playing: None,
             scroll: UniformListScrollHandle::default(),
+            thumbnails: Thumbnails::default(),
         };
         library.refresh(cx);
         library
@@ -162,6 +165,7 @@ impl Library {
 
     /// Reads the current place again. What it held stays visible meanwhile.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.thumbnails.retry();
         self.reading = match &self.place {
             Place::Root => {
                 self.entries = self
@@ -200,6 +204,27 @@ impl Library {
             }
         };
         cx.notify();
+    }
+
+    /// Makes the pictures that are visible, a few at a time.
+    fn make_thumbnails(&mut self, cx: &mut Context<Self>) {
+        while let Some(path) = self.thumbnails.start() {
+            let image = cx.background_spawn({
+                let path = path.clone();
+                async move { thumbnails::load(&path, &paths::cache().join("thumbnails")) }
+            });
+            cx.spawn(async move |library, cx| {
+                let image = image.await;
+                let _ = library.update(cx, |library, cx| {
+                    for old in library.thumbnails.finish(path, image) {
+                        cx.drop_image(old, None);
+                    }
+                    library.make_thumbnails(cx);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
     }
 
     // The folders of the user.
@@ -518,6 +543,14 @@ impl Library {
 
     /// Rows of the grid. Those after the last entry are empty.
     fn rows(&mut self, rows: Range<usize>, grid: Grid, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let count = self.entries.len();
+        let first = (rows.start * grid.columns).min(count);
+        let visible = first..(rows.end * grid.columns).min(count);
+        let media = (self.entries[visible].iter()).filter(|entry| entry.kind != Kind::Folder);
+        self.thumbnails
+            .want(media.map(|entry| entry.path.as_path()));
+        self.make_thumbnails(cx);
+
         let mut card = |index| {
             let entry = self.entries.get(index)?;
             let card = self
@@ -535,7 +568,7 @@ impl Library {
                         .rounded(px(8.0))
                         .bg(rgb(theme::SURFACE_200))
                         .group_hover("card", |style| style.bg(rgb(theme::SURFACE_300)))
-                        .child(glyph(kind_icon(entry.kind), theme::MUTED).size(px(40.0))),
+                        .child(self.picture(entry)),
                 )
                 .child(
                     div()
@@ -558,6 +591,23 @@ impl Library {
                 .into_any_element()
         })
         .collect()
+    }
+
+    /// What a file shows, or an icon.
+    fn picture(&self, entry: &Entry) -> AnyElement {
+        match self.thumbnails.image(&entry.path) {
+            Some(image) => img(image)
+                .size_full()
+                .rounded(px(8.0))
+                .object_fit(match entry.kind {
+                    Kind::Media(MediaKind::Audio) => ObjectFit::Contain, // a square cover
+                    Kind::Media(MediaKind::Video) | Kind::Folder => ObjectFit::Cover,
+                })
+                .into_any_element(),
+            None => glyph(kind_icon(entry.kind), theme::MUTED)
+                .size(px(40.0))
+                .into_any_element(),
+        }
     }
 
     fn entries(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {

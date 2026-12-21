@@ -32,6 +32,7 @@ engine → ffmpeg, cpal
 - **Sortie audio** : `cpal`.
 - **Encodage des vieux sous-titres** : `chardetng` (le deviner) et `encoding_rs` (le convertir).
 - **Interface** : GPUI, depuis notre fork (voir « Modifier GPUI »).
+- **Vignettes en cache** : `image` (JPEG seulement).
 - **Fichiers de l'application** : `zconf` (JSON, toute modification est écrite) et `dirs` (dossiers de chaque système).
 - **Écran allumé pendant la lecture** : `keepawake` (GPUI n'empêche que la mise en veille, pas l'extinction de l'écran).
 
@@ -49,8 +50,8 @@ engine → ffmpeg, cpal
 
 - `shell.rs` : la vue racine. Place le lecteur et la library selon `Screen`, reçoit le clavier, les fichiers déposés et les commandes du menu. Les deux autres vues ne se connaissent pas : elles lui envoient des événements (`PlayerEvent`, `LibraryEvent`).
 - `view.rs` : le lecteur, en grand ou en miniature (`Placement`).
-- `state.rs` : ce que l'application retient sur cette machine (dossiers de la library…), dans un seul fichier, `state.json`. `~/.local/state/visora` sous Linux, le dossier local de l'application ailleurs. Les réglages iront à part, dans un `settings.json` du dossier de configuration, car ils peuvent suivre l'utilisateur d'une machine à l'autre. En debug, ce sont les dossiers `state/` et `settings/` à la racine du dépôt, ignorés par git. Modifier l'état écrit le fichier dans le thread de l'interface : à réserver aux actions ponctuelles, jamais à chaque image ou mouvement de souris.
-- `library/` : les dossiers ajoutés (`folders.rs`), la lecture d'un dossier (`listing.rs`) et l'affichage (`view.rs`), en panneau ou en plein espace (`Display`). Sa vue est mise en cache par GPUI (`cached`), car chaque image de la vidéo redessine la fenêtre : tout changement visible doit appeler `cx.notify()`.
+- `state.rs` : ce que l'application retient sur cette machine (dossiers de la library…), dans un seul fichier, `state.json`. `~/.local/state/visora` sous Linux, le dossier local de l'application ailleurs. Les réglages iront à part, dans un `settings.json` du dossier de configuration, car ils peuvent suivre l'utilisateur d'une machine à l'autre. En debug, ce sont les dossiers `state/`, `settings/` et `cache/` à la racine du dépôt, ignorés par git. Modifier l'état écrit le fichier dans le thread de l'interface : à réserver aux actions ponctuelles, jamais à chaque image ou mouvement de souris.
+- `library/` : les dossiers ajoutés (`folders.rs`), la lecture d'un dossier (`listing.rs`), les vignettes (`thumbnails.rs` : faites pour les seules cartes visibles, deux à la fois, gardées en JPEG dans le cache du système) et l'affichage (`view.rs`), en panneau ou en plein espace (`Display`). Sa vue est mise en cache par GPUI (`cached`), car chaque image de la vidéo redessine la fenêtre : tout changement visible doit appeler `cx.notify()`.
 
 ## Règles
 
@@ -61,7 +62,7 @@ engine → ffmpeg, cpal
 - **Pas d'async dans le moteur.** Threads OS et canaux (`crossbeam-channel` ou `std::sync::mpsc`).
 - **Ne jamais bloquer le thread de l'interface.** L'ouverture d'un fichier et tout appel système lent passent par `cx.background_spawn` ou un thread, et le résultat est appliqué dans `update`, terminé par `cx.notify()`. Garder la `Task` dans un champ si une nouvelle demande doit annuler l'ancienne.
 - **Pas d'`unwrap()` sur une erreur d'exécution** (fichier illisible, flux corrompu…).
-- **`unsafe` est interdit** (`unsafe_code = "deny"`). Si un appel FFI direct devient inévitable : `#[allow(unsafe_code)]` local, avec un commentaire `// SAFETY:` qui justifie l'appel. Aujourd'hui, seuls `hw.rs` (VAAPI), `surface.rs` (dma-buf), `color.rs` (norme de couleur) et `demux.rs` (effacement d'une erreur de lecture) et `subtitles/decode.rs` (libération des sous-titres décodés) en contiennent.
+- **`unsafe` est interdit** (`unsafe_code = "deny"`). Si un appel FFI direct devient inévitable : `#[allow(unsafe_code)]` local, avec un commentaire `// SAFETY:` qui justifie l'appel. Aujourd'hui, seuls `hw.rs` (VAAPI), `surface.rs` (dma-buf), `color.rs` (norme de couleur), `aspect.rs` (forme des pixels) et `demux.rs` (effacement d'une erreur de lecture) et `subtitles/decode.rs` (libération des sous-titres décodés) en contiennent.
 - **Les fichiers générés sont régénérés, jamais modifiés.** L'icône de Windows vient de celle de Linux :
   ```sh
   magick -background none -density 384 assets/linux/io.github.wiiznokes.visora.svg -define icon:auto-resize=256,128,64,48,32,24,16 assets/windows/icon.ico
@@ -158,8 +159,8 @@ Une ligne par puce, en anglais, en minuscules, à l'impératif, qui décrit le c
 - [ ] **Phase 6b, suite des sous-titres** : sous-titres en images (Blu-ray, DVD), rendu ASS complet avec `libass`, réglages.
 - [x] **Phase 6c, piste audio** : choix de la piste ou d'aucune, dans le même panneau que les sous-titres.
 - [ ] **Phase 6d, autres fonctionnalités** : choix de la sortie audio et de la piste vidéo, playlists, flux réseau.
-- [x] **Phase 7a, library** : dossiers ajoutés, navigation en plein espace ou en panneau, vidéo en miniature.
-- [ ] **Phase 7b, suite de la library** : vignettes, tri, grille ou liste, recherche, reprise de lecture.
+- [x] **Phase 7a, library** : dossiers ajoutés, navigation en plein espace ou en panneau, vidéo en miniature, vignettes.
+- [ ] **Phase 7b, suite de la library** : tri, grille ou liste, recherche, reprise de lecture.
 
 Coche les cases au fur et à mesure.
 

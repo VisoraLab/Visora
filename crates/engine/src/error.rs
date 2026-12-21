@@ -22,6 +22,9 @@ pub enum Error {
     #[error("{0} has no video or audio stream")]
     NoPlayableStream(PathBuf),
 
+    #[error("{0} has no picture that can be decoded")]
+    NoPicture(PathBuf),
+
     #[error("cannot open the video decoder: {0}")]
     Decoder(#[source] ffmpeg_next::Error),
 

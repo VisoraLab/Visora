@@ -18,6 +18,7 @@ anyhow.workspace = true
 env_logger.workspace = true
 log.workspace = true
 dirs.workspace = true
+image.workspace = true
 serde.workspace = true
 zconf.workspace = true
 

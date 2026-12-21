@@ -2,4 +2,5 @@
 /.cargo/config.toml
 # Files of debug builds.
 /state/
+/cache/
 /settings/

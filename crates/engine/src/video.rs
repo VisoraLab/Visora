@@ -25,7 +25,7 @@ use crate::present::TOLERANCE;
 #[cfg(target_os = "linux")]
 use crate::surface::GpuSurface;
 use crate::timeline::Timeline;
-use crate::{Picture, VideoFrame};
+use crate::{Picture, VideoFrame, aspect};
 
 /// Lazily (re)built converter from the decoder's pixel format to BGRA.
 ///
@@ -97,7 +97,7 @@ impl Step {
 /// Copies a BGRA frame without the padding FFmpeg adds after each row for
 /// SIMD alignment: rows are `stride` bytes apart, which can be more than
 /// `width * 4`.
-fn pack(frame: &frame::Video, opaque: bool) -> Vec<u8> {
+pub(crate) fn pack(frame: &frame::Video, opaque: bool) -> Vec<u8> {
     let (w, h) = (frame.width() as usize, frame.height() as usize);
     let mut out = Vec::with_capacity(w * h * 4);
     for row in frame.data(0).chunks(frame.stride(0)).take(h) {
@@ -112,18 +112,8 @@ fn pack(frame: &frame::Video, opaque: bool) -> Vec<u8> {
 }
 
 /// Whether pixels of this format can be transparent.
-fn has_alpha(format: Pixel) -> bool {
+pub(crate) fn has_alpha(format: Pixel) -> bool {
     format == Pixel::PAL8 || format.descriptor().is_none_or(|d| d.nb_components() == 4)
-}
-
-/// Shape of the pixels of `frame`; square if it does not say.
-fn pixel_aspect(frame: &frame::Video) -> f64 {
-    let ratio = f64::from(frame.aspect_ratio());
-    if ratio.is_finite() && ratio > 0.0 {
-        ratio
-    } else {
-        1.0
-    }
 }
 
 /// Consecutive GPU failures after which the CPU takes over.
@@ -133,6 +123,8 @@ const MAX_HW_FAILURES: u32 = 5;
 pub(crate) struct Source {
     pub parameters: codec::Parameters,
     pub time_base: Rational,
+    /// See [`aspect::of_stream`].
+    pub pixel_aspect: Option<f64>,
 }
 
 impl Source {
@@ -221,7 +213,7 @@ impl VideoDecoder {
 
     /// Decodes until the demuxer is gone.
     pub(crate) fn run(mut self, messages: PacketRx, frames: Sender<Output>) {
-        let mut state = State::new(frames, self.control.clone());
+        let mut state = State::new(frames, self.control.clone(), self.source.pixel_aspect);
         for (generation, message) in messages {
             if self.control.is_stale(generation) {
                 continue; // from before a seek
@@ -328,6 +320,8 @@ pub(crate) type Output = (u64, Option<VideoFrame>);
 
 struct State {
     control: Arc<Control>,
+    /// What the container says of it.
+    pixel_aspect: Option<f64>,
     /// Surfaces cannot be shared on this GPU: do not try again.
     #[cfg(target_os = "linux")]
     cannot_export: bool,
@@ -346,9 +340,10 @@ struct State {
 }
 
 impl State {
-    fn new(frames: Sender<Output>, control: Arc<Control>) -> Self {
+    fn new(frames: Sender<Output>, control: Arc<Control>, pixel_aspect: Option<f64>) -> Self {
         Self {
             control,
+            pixel_aspect,
             #[cfg(target_os = "linux")]
             cannot_export: false,
             surfaces: SurfaceReader::default(),
@@ -428,7 +423,7 @@ impl State {
             width: decoded.width(),
             height: decoded.height(),
             hardware,
-            pixel_aspect: pixel_aspect(decoded),
+            pixel_aspect: aspect::of_frame(decoded, self.pixel_aspect),
             picture,
         };
         // Blocks while the frame queue is full (back-pressure).
@@ -517,11 +512,12 @@ mod tests {
         let source = Source {
             parameters: stream.parameters().clone(),
             time_base: stream.time_base(),
+            pixel_aspect: None,
         };
         let timeline = Timeline::new(stream.time_base(), 0.0, stream.avg_frame_rate());
         let mut video = VideoDecoder::open(source, timeline, true, Arc::default()).unwrap();
         let (frames, decoded) = crossbeam_channel::unbounded();
-        let mut state = State::new(frames, Arc::default());
+        let mut state = State::new(frames, Arc::default(), None);
 
         let mut switched_at = 0;
         for i in 0.. {

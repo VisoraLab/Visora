@@ -141,6 +141,20 @@ fn frames_have_real_pixels() {
 }
 
 #[test]
+fn pixels_have_the_shape_given_by_the_container() {
+    let dir = tempfile::tempdir().unwrap();
+    let args = "-f lavfi -i testsrc=size=64x64:rate=10:duration=0.5,setsar=2 \
+                -pix_fmt yuv420p -c:v libvpx-vp9 -deadline realtime";
+    let args: Vec<_> = args.split_whitespace().collect();
+    let Some(path) = generate(dir.path(), "wide.webm", &args) else {
+        return;
+    };
+    let frames = all_frames(&path, HwMode::Disabled);
+    assert!(frames.iter().all(|frame| frame.pixel_aspect == 2.0));
+    assert!(!frames.is_empty());
+}
+
+#[test]
 fn late_frames_are_dropped() {
     let dir = tempfile::tempdir().unwrap();
     let Some(path) = testsrc(dir.path()) else {
