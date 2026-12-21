@@ -1,0 +1,52 @@
+set windows-shell := ["powershell.exe", "-NoLogo", "-Command"]
+
+rootdir := ''
+prefix := home_directory() / '.local'
+debug := '0'
+name := 'visora'
+appid := 'io.github.wiiznokes.visora'
+cargo-target-dir := env('CARGO_TARGET_DIR', 'target')
+bin-src := cargo-target-dir / if debug == '1' { 'debug' / name } else { 'release' / name }
+base-dir := absolute_path(clean(rootdir / prefix))
+share-dst := base-dir / 'share'
+bin-dst := base-dir / 'bin' / name
+desktop-dst := share-dst / 'applications' / appid + '.desktop'
+metainfo-dst := share-dst / 'metainfo' / appid + '.metainfo.xml'
+icon-dst := share-dst / 'icons/hicolor/scalable/apps' / appid + '.svg'
+
+default: build-release
+
+pull: fix test
+
+build-debug *args:
+    cargo build {{ args }}
+
+build-release *args:
+    cargo build --release {{ args }}
+
+install:
+    install -Dm0755 {{ bin-src }} {{ bin-dst }}
+    install -Dm0644 assets/linux/{{ appid }}.desktop {{ desktop-dst }}
+    install -Dm0644 assets/linux/{{ appid }}.metainfo.xml {{ metainfo-dst }}
+    install -Dm0644 assets/linux/{{ appid }}.svg {{ icon-dst }}
+
+uninstall:
+    rm -f {{ bin-dst }}
+    rm -f {{ desktop-dst }}
+    rm -f {{ metainfo-dst }}
+    rm -f {{ icon-dst }}
+
+test:
+    cargo test --workspace --all-features
+
+fix: fmt fmt-just
+    cargo clippy --workspace --all-targets --all-features --fix --allow-dirty --allow-staged
+
+fmt:
+    cargo fmt --all
+
+fmt-just:
+    just --fmt --unstable
+
+metainfo-check:
+    appstreamcli validate --pedantic --explain --strict assets/linux/{{ appid }}.metainfo.xml

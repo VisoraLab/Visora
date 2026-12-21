@@ -26,6 +26,7 @@ gpui_platform = { git = "https://github.com/wiiznokes/gpui", branch = "vlc2", de
 keepawake = "0.6"
 anyhow = "1"
 env_logger = "0.11"
+embed-resource = "3"
 
 tempfile = "3"
 

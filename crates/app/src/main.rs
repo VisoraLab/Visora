@@ -1,6 +1,4 @@
-//! VLC2, the media player.
-//!
-//! Usage: `vlc2 [file]`.
+//! The media player. Takes the file to open as an optional argument.
 
 // No console window behind the player on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -11,13 +9,37 @@ mod icons;
 mod layout;
 #[cfg(target_os = "linux")]
 mod surface;
+mod theme;
 mod view;
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use gpui::TaskExt as _;
-use gpui::{App, AppContext as _, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
+use gpui::{
+    App, AppContext as _, BgraImage, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size,
+};
 use view::PlayerView;
+
+const NAME: &str = "Visora";
+/// Also names the launcher and the icon, in `assets/linux`.
+const APP_ID: &str = "io.github.wiiznokes.visora";
+const ICON: &[u8] = include_bytes!("../../../assets/linux/io.github.wiiznokes.visora.svg");
+
+/// The icon of the window, which only X11 takes from us: Windows reads it from
+/// the executable, Wayland from the launcher (`assets/linux`).
+fn window_icon(cx: &App) -> Option<Arc<BgraImage>> {
+    let image = cx
+        .svg_renderer()
+        .render_single_frame(ICON, 2.0)
+        .inspect_err(|e| log::warn!("cannot draw the icon: {e}"))
+        .ok()?;
+    let size = image.size(0);
+    let pixels = image.as_bytes(0)?.to_vec();
+    BgraImage::from_bgra(size.width.0 as u32, size.height.0 as u32, pixels)
+        .ok()
+        .map(Arc::new)
+}
 
 fn main() {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
@@ -36,10 +58,11 @@ fn main() {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(480.0), px(270.0))),
             titlebar: Some(TitlebarOptions {
-                title: Some("VLC2".into()),
+                title: Some(NAME.into()),
                 ..Default::default()
             }),
-            app_id: Some("vlc2".into()),
+            app_id: Some(APP_ID.into()),
+            icon: window_icon(cx),
             ..Default::default()
         };
         cx.open_window(options, move |window, cx| {

@@ -1,4 +1,4 @@
-//! VLC2 playback engine.
+//! The playback engine.
 //!
 //! Opens a media file, demuxes and decodes it on background threads, and
 //! hands out timed frames to a front-end. Knows nothing about windows or UI.

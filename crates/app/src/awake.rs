@@ -16,24 +16,22 @@ impl Awake {
     /// systems the request belongs to the thread that made it.
     pub fn new() -> Option<Self> {
         let (release, released) = mpsc::channel::<()>();
-        let spawned = thread::Builder::new()
-            .name("vlc2-awake".into())
-            .spawn(move || {
-                let request = keepawake::Builder::default()
-                    .display(true)
-                    .reason("Playing a video")
-                    .app_name("VLC2")
-                    .app_reverse_domain("io.github.wiiznokes.vlc2")
-                    .create();
-                match request {
-                    Ok(_guard) => {
-                        debug!("keeping the screen on");
-                        let _ = released.recv(); // until the sender is dropped
-                        debug!("letting the screen turn off");
-                    }
-                    Err(e) => warn!("cannot keep the screen on: {e}"),
+        let spawned = thread::Builder::new().name("awake".into()).spawn(move || {
+            let request = keepawake::Builder::default()
+                .display(true)
+                .reason("Playing a video")
+                .app_name(crate::NAME)
+                .app_reverse_domain(crate::APP_ID)
+                .create();
+            match request {
+                Ok(_guard) => {
+                    debug!("keeping the screen on");
+                    let _ = released.recv(); // until the sender is dropped
+                    debug!("letting the screen turn off");
                 }
-            });
+                Err(e) => warn!("cannot keep the screen on: {e}"),
+            }
+        });
         match spawned {
             Ok(_) => Some(Self { _release: release }),
             Err(e) => {

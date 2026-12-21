@@ -1,4 +1,4 @@
-# VLC2
+# Visora
 
 Lecteur multimédia de bureau en Rust, alternative à VLC.
 Le moteur de lecture est construit sur FFmpeg, l'interface sur GPUI.
@@ -25,7 +25,7 @@ Le moteur de lecture est construit sur FFmpeg, l'interface sur GPUI.
 crates/
   engine/   bibliothèque : moteur de lecture, indépendant de toute UI
   play/     binaire de dev : ouvre un fichier et l'affiche, sans interface
-  app/      l'application GPUI (binaire `vlc2`)
+  app/      l'application GPUI
 ```
 
 Règle d'architecture : `engine` ne dépend d'aucune bibliothèque d'UI ni de fenêtrage.
@@ -84,6 +84,8 @@ cd ../gpui && cargo test -p gpui_renderer_wgpu --lib
 cargo build                       # tout le workspace
 cargo run --release -p app -- <fichier>  # lancer l'application
 cargo run -p play -- <fichier>    # lancer le lecteur de dev
+just                              # compiler en release
+just install                      # installer ce qui est compilé (Linux), dans ~/.local par défaut
 cargo test
 cargo clippy --all-targets -- -D warnings
 cargo fmt
@@ -99,6 +101,15 @@ Avant de considérer une tâche finie : `cargo build`, `cargo clippy --all-targe
 - `unsafe` est interdit dans le workspace (`unsafe_code = "deny"`). Si un appel FFI direct devient inévitable : `#[allow(unsafe_code)]` local, avec un commentaire `// SAFETY:` qui justifie l'appel. Aujourd'hui, seuls `hw.rs` (VAAPI), `surface.rs` (dma-buf), `color.rs` (norme de couleur) et `demux.rs` (effacement d'une erreur de lecture) en contiennent.
 - Concurrence : threads OS et canaux (`crossbeam-channel` ou `std::sync::mpsc`), pas d'async dans le moteur.
 - Pour les tests, générer de petits fichiers avec `ffmpeg -f lavfi -i testsrc=...` plutôt que d'ajouter de gros médias au dépôt. Aucun test n'utilise la vraie carte son : `audio/output.rs` en fournit une simulée (`fake`).
+
+## Identité visuelle
+
+Couleurs et logo viennent du système de design de l'application (artifact claude.ai), thème sombre. Aucune couleur en dur dans l'interface : passer par `crates/app/src/theme.rs`.
+L'icône source est `assets/linux/io.github.wiiznokes.visora.svg` ; après une modification, régénérer celle de Windows :
+
+```bash
+magick -background none -density 384 assets/linux/io.github.wiiznokes.visora.svg -define icon:auto-resize=256,128,64,48,32,24,16 assets/windows/icon.ico
+```
 
 ## Notes pour Claude
 

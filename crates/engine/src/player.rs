@@ -229,7 +229,7 @@ impl Player {
             routes.push(Route { stream, queue });
             let (frame_tx, frame_rx) = bounded(FRAME_QUEUE);
             player.frames = Some(frame_rx);
-            player.spawn("vlc2-video", move || decoder.run(messages, frame_tx))?;
+            player.spawn("video", move || decoder.run(messages, frame_tx))?;
         }
         if let Some(setup) = audio {
             let (queue, messages) = packets::queue(&queued);
@@ -240,7 +240,7 @@ impl Player {
             player.master = Master::Audio(setup.clock);
             player.audio = Some(setup.audio);
             let decoder = setup.decoder;
-            player.spawn("vlc2-audio", move || decoder.run(messages))?;
+            player.spawn("audio", move || decoder.run(messages))?;
         }
         let demuxer = Demuxer {
             input,
@@ -250,7 +250,7 @@ impl Player {
             origin,
             control,
         };
-        player.spawn("vlc2-demux", move || demuxer.run())?;
+        player.spawn("demux", move || demuxer.run())?;
         Ok(player)
     }
 

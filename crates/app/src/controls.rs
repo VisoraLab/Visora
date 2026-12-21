@@ -4,18 +4,13 @@ use gpui::{
     AnyElement, App, Context, CursorStyle, Decorations, DispatchPhase, Div, ElementId, Entity,
     HitboxBehavior, InteractiveElement as _, IntoElement, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, ResizeEdge, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, canvas, div, prelude::FluentBuilder as _,
-    px, relative, rgb, rgba, svg,
+    StatefulInteractiveElement as _, Styled as _, Svg, Window, canvas, div,
+    prelude::FluentBuilder as _, px, relative, rgb, rgba, svg,
 };
 
 use crate::view::PlayerView;
-use crate::{icons, layout};
+use crate::{icons, layout, theme};
 
-const BAR: u32 = 0x18181CD9;
-const TEXT: u32 = 0xF2F2F2;
-const ACCENT: u32 = 0xFF8A1F;
-const TRACK: u32 = 0xFFFFFF40;
-const HOVER: u32 = 0xFFFFFF26;
 /// Thickness of the invisible borders that resize the window.
 const EDGE: Pixels = px(6.0);
 
@@ -51,9 +46,31 @@ fn button(
         .justify_center()
         .rounded(px(6.0))
         .cursor_pointer()
-        .hover(|style| style.bg(rgba(HOVER)))
+        .hover(|style| style.bg(rgb(theme::SURFACE_300)))
         .on_click(cx.listener(move |view, _, window, cx| action(view, window, cx)))
-        .child(svg().data(icon).size(px(20.0)).text_color(rgb(TEXT)))
+        .child(glyph(icon, theme::INK))
+}
+
+fn glyph(icon: &'static [u8], color: u32) -> Svg {
+    svg().data(icon).size(px(20.0)).text_color(rgb(color))
+}
+
+/// The main button: round, in the colour of the brand.
+fn play_button(playing: bool, cx: &mut Context<PlayerView>) -> Stateful<Div> {
+    let icon = if playing { icons::PAUSE } else { icons::PLAY };
+    div()
+        .id("play")
+        .flex_none()
+        .size(px(32.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .cursor_pointer()
+        .bg(rgb(theme::BRAND))
+        .hover(|style| style.bg(rgb(theme::BRAND_STRONG)))
+        .on_click(cx.listener(|view, _, window, cx| view.toggle_play(window, cx)))
+        .child(glyph(icon, theme::ON_BRAND))
 }
 
 /// A horizontal slider at `value`, from 0 to 1.
@@ -111,13 +128,13 @@ fn slider(kind: Slider, value: f32, view: Entity<PlayerView>) -> Div {
                 .w_full()
                 .h(px(4.0))
                 .rounded_full()
-                .bg(rgba(TRACK))
+                .bg(rgb(theme::BORDER))
                 .child(
                     div()
                         .h_full()
                         .w(relative(value))
                         .rounded_full()
-                        .bg(rgb(ACCENT)),
+                        .bg(rgb(theme::BRAND)),
                 ),
         )
         .child(
@@ -127,7 +144,7 @@ fn slider(kind: Slider, value: f32, view: Entity<PlayerView>) -> Div {
                 .ml(px(-6.0))
                 .size(px(12.0))
                 .rounded_full()
-                .bg(rgb(TEXT)),
+                .bg(rgb(theme::INK)),
         )
         .child(mouse.absolute().size_full())
 }
@@ -141,8 +158,8 @@ fn bar(id: &'static str, cx: &mut Context<PlayerView>) -> Stateful<Div> {
         .flex()
         .items_center()
         .gap_2()
-        .bg(rgba(BAR))
-        .text_color(rgb(TEXT))
+        .bg(rgba(theme::PANEL))
+        .text_color(rgb(theme::INK))
         .text_sm()
         .occlude()
         .on_hover(cx.listener(|view, over: &bool, window, cx| view.set_over_bar(*over, window, cx)))
@@ -166,20 +183,11 @@ pub fn bottom_bar(status: &Status, window: &Window, cx: &mut Context<PlayerView>
         .right_3()
         .h(px(48.0))
         .px_2()
-        .rounded(px(10.0))
-        .child(button(
-            "play",
-            if status.playing {
-                icons::PAUSE
-            } else {
-                icons::PLAY
-            },
-            cx,
-            PlayerView::toggle_play,
-        ))
+        .rounded(px(12.0))
+        .child(play_button(status.playing, cx))
         .child(clock(status.position))
         .child(slider(Slider::Timeline, done, view.clone()).flex_1().mx_2())
-        .child(clock(status.duration))
+        .child(clock(status.duration).text_color(rgb(theme::MUTED)))
         .child(button(
             "mute",
             if status.muted || status.volume == 0.0 {

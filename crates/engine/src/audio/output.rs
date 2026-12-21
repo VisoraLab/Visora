@@ -57,7 +57,7 @@ impl Output {
         let (stop_tx, stop_rx) = bounded::<()>(0);
 
         let thread = thread::Builder::new()
-            .name("vlc2-audio-out".into())
+            .name("audio-out".into())
             .spawn(move || run(format_tx, setup_rx, started_tx, stop_rx))
             .map_err(|e| format!("cannot spawn the audio thread: {e}"))?;
 

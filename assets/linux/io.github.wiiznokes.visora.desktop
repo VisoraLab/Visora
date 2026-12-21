@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Visora
+GenericName=Media Player
+GenericName[fr]=Lecteur multimédia
+Comment=Play video and audio files
+Comment[fr]=Lire des fichiers vidéo et audio
+Exec=visora %f
+Icon=io.github.wiiznokes.visora
+Terminal=false
+Categories=AudioVideo;Player;
+StartupWMClass=io.github.wiiznokes.visora

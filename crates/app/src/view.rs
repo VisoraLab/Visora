@@ -16,7 +16,7 @@ use log::{error, info, warn};
 
 use crate::awake::Awake;
 use crate::controls::{self, Slider, Status};
-use crate::layout;
+use crate::{layout, theme};
 
 /// The bars and the cursor disappear after that long without a move.
 const HIDE_AFTER: Duration = Duration::from_secs(3);
@@ -88,7 +88,7 @@ impl PlayerView {
         let mut view = Self {
             focus,
             player: None,
-            title: "VLC2".into(),
+            title: crate::NAME.into(),
             picture: None,
             opening: None,
             message: None,
@@ -156,7 +156,7 @@ impl PlayerView {
         self.dragged = None;
         let name = path.file_name().unwrap_or(path.as_os_str());
         self.title = name.to_string_lossy().into_owned().into();
-        window.set_window_title(&format!("{} - VLC2", self.title));
+        window.set_window_title(&format!("{} - {}", self.title, crate::NAME));
         self.show_bars(window, cx);
         self.tick(window, cx);
     }
@@ -567,10 +567,10 @@ impl Render for PlayerView {
             },
         );
         let note = match (&self.message, &self.player) {
-            (Some(message), _) => Some(message.clone()),
+            (Some(message), _) => Some((message.clone(), theme::DANGER)),
             (None, _) if self.opening.is_some() => None,
-            (None, None) => Some("Drop a file here, or press Ctrl+O".into()),
-            (None, Some(_)) if !has_picture => Some(self.title.clone()),
+            (None, None) => Some(("Drop a file here, or press Ctrl+O".into(), theme::INK)),
+            (None, Some(_)) if !has_picture => Some((self.title.clone(), theme::INK)),
             _ => None,
         };
         let own_borders = controls::needs_title_bar(window);
@@ -580,7 +580,7 @@ impl Render for PlayerView {
             .track_focus(&self.focus)
             .size_full()
             .relative()
-            .bg(rgb(0x000000))
+            .bg(rgb(theme::SURFACE_100))
             .on_key_down(cx.listener(Self::key_pressed))
             .on_mouse_move(cx.listener(Self::mouse_moved))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::clicked))
@@ -591,7 +591,7 @@ impl Render for PlayerView {
                 }
             }))
             .child(video.absolute().size_full())
-            .when_some(note, |root, note| {
+            .when_some(note, |root, (note, color)| {
                 root.child(
                     div()
                         .absolute()
@@ -604,9 +604,9 @@ impl Render for PlayerView {
                             div()
                                 .px_4()
                                 .py_2()
-                                .rounded(px(8.0))
-                                .bg(rgba(0x18181CD9))
-                                .text_color(rgb(0xF2F2F2))
+                                .rounded(px(12.0))
+                                .bg(rgba(theme::PANEL))
+                                .text_color(rgb(color))
                                 .child(note),
                         ),
                 )

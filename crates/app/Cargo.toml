@@ -6,7 +6,7 @@ edition.workspace = true
 license.workspace = true
 
 [[bin]]
-name = "vlc2"
+name = "visora"
 path = "src/main.rs"
 
 [dependencies]
@@ -17,6 +17,9 @@ keepawake.workspace = true
 anyhow.workspace = true
 env_logger.workspace = true
 log.workspace = true
+
+[build-dependencies]
+embed-resource.workspace = true
 
 [lints]
 workspace = true
