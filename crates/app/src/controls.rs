@@ -10,7 +10,7 @@ use gpui::{
 
 use crate::icons::icon;
 use crate::tracks::Tab;
-use crate::view::PlayerView;
+use crate::view::{PlayerEvent, PlayerView};
 use crate::{layout, theme};
 
 /// Side of a button.
@@ -37,6 +37,13 @@ pub struct Status {
     pub muted: bool,
     /// What the panel of tracks shows, if it is open.
     pub tracks_open: Option<Tab>,
+}
+
+/// What the bottom bar shows of the lists beside the video.
+pub struct Around {
+    pub has_previous: bool,
+    pub has_next: bool,
+    pub lists_open: bool,
 }
 
 impl Status {
@@ -98,6 +105,43 @@ pub fn glyph(icon: &'static [u8], color: u32) -> Svg {
         .text_color(rgb(color))
 }
 
+/// The name of a part of a panel, shown once clicked.
+pub fn tab<V: 'static>(
+    name: &'static str,
+    icon: &'static [u8],
+    is_active: bool,
+    cx: &mut Context<V>,
+    show: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+) -> Stateful<Div> {
+    let color = if is_active {
+        theme::BRAND
+    } else {
+        theme::MUTED
+    };
+    div()
+        .id(name)
+        .flex_1()
+        .h_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .border_b_2()
+        .map(|this| {
+            if is_active {
+                this.border_color(rgb(theme::BRAND))
+            } else {
+                this.border_color(rgb(theme::SURFACE_100))
+                    .text_color(rgb(theme::MUTED))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(rgb(theme::SURFACE_300)))
+                    .on_click(cx.listener(move |view, _, window, cx| show(view, window, cx)))
+            }
+        })
+        .child(glyph(icon, color))
+        .child(name)
+}
+
 /// The main button, in the colour of the brand.
 fn play_button(playing: bool, cx: &mut Context<PlayerView>) -> Stateful<Div> {
     let icon = if playing {
@@ -112,6 +156,21 @@ fn play_button(playing: bool, cx: &mut Context<PlayerView>) -> Stateful<Div> {
         .bg(rgb(theme::BRAND))
         .hover(|style| style.bg(rgb(theme::BRAND_STRONG)))
         .on_click(cx.listener(|view, _, window, cx| view.toggle_play(window, cx)))
+}
+
+/// Goes to another media, if there is one.
+fn step_button(
+    id: &'static str,
+    icon: &'static [u8],
+    step: PlayerEvent,
+    enabled: bool,
+    cx: &mut Context<PlayerView>,
+) -> AnyElement {
+    if enabled {
+        button(id, icon, cx, move |_, _, cx| cx.emit(step.clone())).into_any_element()
+    } else {
+        unavailable(icon).into_any_element()
+    }
 }
 
 /// Turns `look` into a slider that follows the mouse.
@@ -266,7 +325,12 @@ pub fn bar(id: &'static str) -> Stateful<Div> {
 }
 
 /// Below the video, or over it in full screen.
-pub fn bottom_bar(status: &Status, window: &Window, cx: &mut Context<PlayerView>) -> AnyElement {
+pub fn bottom_bar(
+    status: &Status,
+    around: &Around,
+    window: &Window,
+    cx: &mut Context<PlayerView>,
+) -> AnyElement {
     let view = cx.entity();
     let clock = |seconds: Option<f64>| {
         div()
@@ -298,9 +362,21 @@ pub fn bottom_bar(status: &Status, window: &Window, cx: &mut Context<PlayerView>
                 bar.h(px(44.0)).pb(px(6.0))
             }
         })
-        .child(unavailable(icon!("previous")))
+        .child(step_button(
+            "previous",
+            icon!("previous"),
+            PlayerEvent::Previous,
+            around.has_previous,
+            cx,
+        ))
         .child(play_button(status.playing, cx))
-        .child(unavailable(icon!("next")))
+        .child(step_button(
+            "next",
+            icon!("next"),
+            PlayerEvent::Next,
+            around.has_next,
+            cx,
+        ))
         .child(clock(status.position))
         .child(
             slider(Slider::Timeline, timeline(status.done()), view.clone())
@@ -331,7 +407,17 @@ pub fn bottom_bar(status: &Status, window: &Window, cx: &mut Context<PlayerView>
             )
         }))
         .child(unavailable(icon!("playback-settings")))
-        .child(unavailable(icon!("lists")))
+        .child(colored_button(
+            "lists",
+            icon!("lists"),
+            if around.lists_open {
+                theme::BRAND
+            } else {
+                theme::INK
+            },
+            cx,
+            |_, _, cx| cx.emit(PlayerEvent::ToggleLists),
+        ))
         .when(window.is_fullscreen(), |bar| {
             bar.child(button(
                 "windowed",

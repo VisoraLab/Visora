@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::{self, JoinHandle};
 
+use gpui::{App, Entity};
 use log::{debug, error};
 use serde::{Serialize, de::DeserializeOwned};
 use zconf::{ConfigManager, Json};
@@ -59,13 +60,25 @@ where
         &self.data
     }
 
-    pub fn update(&mut self, change: impl FnOnce(&mut T)) {
-        change(&mut self.data);
+    pub fn update<R>(&mut self, change: impl FnOnce(&mut T) -> R) -> R {
+        let result = change(&mut self.data);
         let sent = (self.changes.as_ref()).is_some_and(|to| to.send(self.data.clone()).is_ok());
         if !sent {
             debug!("a change will not be saved");
         }
+        result
     }
+}
+
+/// Changes data that several views share, and tells those that observe it.
+pub fn update<T, R>(store: &Entity<Store<T>>, cx: &mut App, change: impl FnOnce(&mut T) -> R) -> R
+where
+    T: Debug + Clone + Default + Serialize + DeserializeOwned + Send + 'static,
+{
+    store.update(cx, |store, cx| {
+        cx.notify();
+        store.update(change)
+    })
 }
 
 impl<T> Store<T> {

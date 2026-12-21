@@ -12,6 +12,7 @@ mod icons;
 mod instance;
 mod layout;
 mod library;
+mod lists;
 mod menu;
 mod paths;
 mod settings;

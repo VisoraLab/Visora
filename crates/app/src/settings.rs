@@ -10,6 +10,30 @@ use crate::store::{Access, Store};
 #[serde(default)]
 pub struct Settings {
     pub library: LibrarySettings,
+    pub repeat: Repeat,
+}
+
+/// What to play again at the end of a media.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Repeat {
+    #[default]
+    Off,
+    /// The queue, after its last media.
+    All,
+    /// The same media.
+    One,
+}
+
+impl Repeat {
+    /// The one that a click chooses.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Off => Self::All,
+            Self::All => Self::One,
+            Self::One => Self::Off,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

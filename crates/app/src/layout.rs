@@ -46,6 +46,32 @@ pub fn time(seconds: f64) -> String {
     format!("{h:02}:{m:02}:{s:02}")
 }
 
+/// `01:02:03:045`, to the millisecond.
+pub fn precise_time(seconds: f64) -> String {
+    let total = (seconds.max(0.0) * 1000.0).round() as u64;
+    format!("{}:{:03}", time((total / 1000) as f64), total % 1000)
+}
+
+/// `02:03`, or `1:02:03` from one hour.
+pub fn short_time(seconds: f64) -> String {
+    let total = seconds.max(0.0).round() as u64;
+    let (h, m, s) = (total / 3600, total / 60 % 60, total % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m:02}:{s:02}")
+    }
+}
+
+/// `1h 2m`
+pub fn rounded_time(seconds: f64) -> String {
+    let minutes = (seconds.max(0.0) / 60.0).ceil() as u64;
+    match (minutes / 60, minutes % 60) {
+        (0, m) => format!("{m}m"),
+        (h, m) => format!("{h}h {m}m"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -92,5 +118,11 @@ mod tests {
         assert_eq!(time(-1.0), "00:00:00");
         assert_eq!(time(63.9), "00:01:03");
         assert_eq!(time(3723.0), "01:02:03");
+        assert_eq!(precise_time(42.023), "00:00:42:023");
+        assert_eq!(precise_time(59.9996), "00:01:00:000");
+        assert_eq!(short_time(1386.2), "23:06");
+        assert_eq!(short_time(3723.0), "1:02:03");
+        assert_eq!(rounded_time(7380.0), "2h 3m");
+        assert_eq!(rounded_time(10.0), "1m");
     }
 }

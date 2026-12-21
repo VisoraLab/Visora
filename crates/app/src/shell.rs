@@ -5,20 +5,25 @@ use std::path::{Path, PathBuf};
 use engine::subtitles::is_subtitle_file;
 use gpui::{
     App, AppContext as _, Context, Entity, ExternalPaths, FocusHandle, InteractiveElement as _,
-    IntoElement, KeyDownEvent, ParentElement as _, Render, StyleRefinement, Styled as _,
+    IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render, StyleRefinement, Styled as _,
     Subscription, Task, Window, div, prelude::FluentBuilder as _, px, rgb,
 };
 
+use crate::controls::Around;
 use crate::dialog::{self, Wanted};
 use crate::instance::{Received, Requests};
 use crate::library::{self, Display, Library, LibraryEvent, Place};
+use crate::lists::{self, Lists, ListsEvent, Opened};
 use crate::menu::{self, Item, Menu};
-use crate::settings::{Settings, SortBy};
+use crate::settings::{Repeat, Settings, SortBy};
 use crate::state::State;
-use crate::store::Store;
+use crate::store::{self, Store};
 use crate::title_bar::{self, PanelButton};
 use crate::view::{Placement, PlayerEvent, PlayerView};
 use crate::{controls, theme};
+
+/// Space around the lists.
+const LISTS_MARGIN: Pixels = px(6.0);
 
 /// What the user asks to open.
 #[derive(Debug, Clone)]
@@ -60,6 +65,10 @@ pub enum Command {
     SortBy(SortBy),
     ReverseSort,
     ForgetProgress(PathBuf),
+    /// Plays it after the current media.
+    PlayNext(PathBuf),
+    /// Plays it after the whole queue.
+    Enqueue(PathBuf),
     Quit,
 }
 
@@ -77,14 +86,22 @@ enum Screen {
 pub struct Shell {
     focus: FocusHandle,
     screen: Screen,
+    state: Entity<Store<State>>,
+    settings: Entity<Store<Settings>>,
     player: Entity<PlayerView>,
     library: Entity<Library>,
+    /// Beside the video.
+    lists: Entity<Lists>,
     /// The media whose folder the panel already went to.
     followed: Option<PathBuf>,
     menu: Option<Menu>,
     /// Looks at what to open. Asking for something else cancels it.
     looking: Option<Task<()>>,
-    _events: [Subscription; 2],
+    /// Looks for the series of what the user plays.
+    finding: Option<Task<()>>,
+    /// Looks for the next media that is still there.
+    stepping: Option<Task<()>>,
+    _events: [Subscription; 5],
 }
 
 impl Shell {
@@ -101,19 +118,31 @@ impl Shell {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let player = cx.new(|_| PlayerView::new());
-        let library = cx.new(|cx| Library::new(state, settings, cx));
+        let state = cx.new(|_| state);
+        let settings = cx.new(|_| settings);
+        let library = cx.new(|cx| Library::new(state.clone(), settings.clone(), cx));
+        let lists = cx.new(|cx| Lists::new(state.clone(), settings.clone(), cx));
         let events = [
             cx.subscribe_in(&player, window, Self::player_event),
             cx.subscribe_in(&library, window, Self::library_event),
+            cx.subscribe_in(&lists, window, Self::lists_event),
+            // For the buttons of the bottom bar.
+            cx.observe(&state, |_, _, cx| cx.notify()),
+            cx.observe(&settings, |_, _, cx| cx.notify()),
         ];
         let mut shell = Self {
             focus,
             screen: Screen::Library,
+            state,
+            settings,
             player,
             library,
+            lists,
             followed: None,
             menu: None,
             looking: None,
+            finding: None,
+            stepping: None,
             _events: events,
         };
         // The window closes, or the application quits: both may come first.
@@ -138,7 +167,10 @@ impl Shell {
         }
         match target {
             Some(target) => shell.open(target, window, cx),
-            None => shell.show(Screen::Library, window, cx),
+            None => {
+                shell.show(Screen::Library, window, cx);
+                shell.offer_queue(cx);
+            }
         }
         shell
     }
@@ -150,8 +182,9 @@ impl Shell {
             if let Some(position) = position {
                 library.remember(&position, cx);
             }
-            library.close();
         });
+        self.state.update(cx, |state, _| state.close());
+        self.settings.update(cx, |settings, _| settings.close());
     }
 
     fn show(&mut self, screen: Screen, window: &mut Window, cx: &mut Context<Self>) {
@@ -190,15 +223,86 @@ impl Shell {
         }
     }
 
-    /// Plays a file in the main part of the window, from where it was left. The
-    /// panel stays as it is.
+    /// Plays a file in the main part of the window, with its series in the
+    /// queue. The panel stays as it is.
     fn play(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let opened = store::update(&self.state, cx, |state| state.queue.open(&path));
+        let siblings = cx.background_spawn({
+            let path = path.clone();
+            async move { lists::siblings(&path) }
+        });
+        self.finding = Some(cx.spawn({
+            let path = path.clone();
+            async move |shell, cx| {
+                let siblings = siblings.await;
+                let _ = shell.update(cx, |shell, cx| {
+                    store::update(&shell.state, cx, |state| match opened {
+                        Opened::New => state.queue.set_series(&path, siblings),
+                        Opened::Known => state.queue.extend_series(siblings),
+                    });
+                });
+            }
+        }));
         if self.screen == Screen::Library {
             self.show(Screen::Player { panel: false }, window, cx);
         }
-        let position = self.library.read(cx).resume_at(&path);
+        self.start(path, window, cx);
+    }
+
+    /// Plays a file from where it was left, wherever the video is.
+    fn start(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.stepping = None;
+        let position = self.library.read(cx).resume_at(&path, cx);
         self.player
             .update(cx, |player, cx| player.open(path, position, window, cx));
+    }
+
+    /// Plays the first of these entries of the queue that is still there.
+    fn step(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        if paths.is_empty() {
+            return;
+        }
+        let found = cx.background_spawn(async move { paths.into_iter().find(|p| p.exists()) });
+        self.stepping = Some(cx.spawn_in(window, async move |shell, cx| {
+            let found = found.await;
+            let _ = shell.update_in(cx, |shell, window, cx| {
+                if let Some(path) = found {
+                    store::update(&shell.state, cx, |state| state.queue.select(&path));
+                    shell.start(path, window, cx);
+                }
+            });
+        }));
+    }
+
+    fn next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let queue = &self.state.read(cx).data().queue;
+        let paths = queue.after(self.repeat(cx)).map(Path::to_owned).collect();
+        self.step(paths, window, cx);
+    }
+
+    fn previous(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let queue = &self.state.read(cx).data().queue;
+        let paths = queue.before(self.repeat(cx)).map(Path::to_owned).collect();
+        self.step(paths, window, cx);
+    }
+
+    fn repeat(&self, cx: &App) -> Repeat {
+        self.settings.read(cx).data().repeat
+    }
+
+    /// Without a media, shows what the queue would play.
+    fn offer_queue(&mut self, cx: &mut Context<Self>) {
+        if self.player.read(cx).media().is_some() {
+            return;
+        }
+        let queue = &self.state.read(cx).data().queue;
+        let next = queue.resume().next().map(Path::to_owned);
+        if let Some(path) = next {
+            self.player.update(cx, |player, cx| player.offer(&path, cx));
+            self.library
+                .update(cx, |library, cx| library.set_playing(Some(path), cx));
+            cx.notify();
+        }
     }
 
     /// Opens the library beside the video, or closes it.
@@ -271,6 +375,14 @@ impl Shell {
                 self.library
                     .update(cx, |library, cx| library.forget_progress(&path, cx));
             }
+            Command::PlayNext(path) => {
+                store::update(&self.state, cx, |state| state.queue.add_next(path));
+                self.offer_queue(cx);
+            }
+            Command::Enqueue(path) => {
+                store::update(&self.state, cx, |state| state.queue.add(path));
+                self.offer_queue(cx);
+            }
             Command::Quit => cx.quit(),
         }
     }
@@ -314,7 +426,10 @@ impl Shell {
             PlayerEvent::MediaChanged => {
                 let media = player.read(cx).media().map(Path::to_owned);
                 self.library
-                    .update(cx, |library, cx| library.set_playing(media, cx));
+                    .update(cx, |library, cx| library.set_playing(media.clone(), cx));
+                let chapters = player.read(cx).chapters().to_vec();
+                self.lists
+                    .update(cx, |lists, cx| lists.set_media(media, chapters, cx));
                 cx.notify();
             }
             PlayerEvent::Progress(position) => {
@@ -322,6 +437,49 @@ impl Shell {
                     .update(cx, |library, cx| library.remember(position, cx));
             }
             PlayerEvent::Expand => self.show(Screen::Player { panel: false }, window, cx),
+            PlayerEvent::Ended => {
+                let paths = (self.state.read(cx).data().queue).at_end(self.repeat(cx));
+                self.step(paths, window, cx);
+            }
+            PlayerEvent::Resume => {
+                let queue = &self.state.read(cx).data().queue;
+                let paths = queue.resume().map(Path::to_owned).collect();
+                self.step(paths, window, cx);
+            }
+            PlayerEvent::Previous => self.previous(window, cx),
+            PlayerEvent::Next => self.next(window, cx),
+            PlayerEvent::ToggleLists => {
+                self.lists.update(cx, Lists::toggle);
+                cx.notify();
+            }
+        }
+    }
+
+    fn lists_event(
+        &mut self,
+        lists: &Entity<Lists>,
+        event: &ListsEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            ListsEvent::Play(path) => {
+                store::update(&self.state, cx, |state| state.queue.select(path));
+                self.start(path.clone(), window, cx);
+            }
+            ListsEvent::Seek(position) => {
+                self.player
+                    .update(cx, |player, cx| player.seek_to(*position, window, cx));
+            }
+            ListsEvent::AddBookmark => {
+                if let Some(time) = self.player.read(cx).time() {
+                    lists.update(cx, |lists, cx| lists.add_bookmark(time, cx));
+                }
+            }
+            ListsEvent::Error(message) => {
+                self.player
+                    .update(cx, |player, cx| player.show_error(message.clone(), cx));
+            }
         }
     }
 
@@ -350,9 +508,26 @@ impl Shell {
     }
 
     fn dropped(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(path) = paths.0.first() {
-            self.look_at(path.clone(), window, cx);
+        let paths = paths.0.to_vec();
+        let Some(first) = paths.first().cloned() else {
+            return;
+        };
+        if paths.len() == 1 {
+            self.look_at(first, window, cx);
+            return;
         }
+        let media = lists::among(&paths);
+        if media.is_empty() {
+            self.look_at(first, window, cx);
+            return;
+        }
+        // Exactly those, without their series.
+        store::update(&self.state, cx, |state| state.queue.replace(media));
+        self.finding = None;
+        if self.screen == Screen::Library {
+            self.show(Screen::Player { panel: false }, window, cx);
+        }
+        self.next(window, cx);
     }
 
     /// The user started the application again: this window answers instead.
@@ -402,6 +577,12 @@ impl Shell {
         if keystroke.modifiers.modified() || self.library.read(cx).is_searching(window, cx) {
             return;
         }
+        match key {
+            "n" | "p" if event.is_held => return,
+            "n" => return self.next(window, cx),
+            "p" => return self.previous(window, cx),
+            _ => {}
+        }
         match (self.screen, key) {
             (Screen::Player { .. }, _) | (Screen::Library, "space" | "m") => {
                 self.player
@@ -425,9 +606,26 @@ impl Render for Shell {
         let (title, folder) = (player.title(), player.folder());
         let is_active = player.is_active();
         let shows_bottom_bar = player.shows_bottom_bar(window);
+        let shows_tracks = player.status().tracks_open.is_some();
         let fullscreen = window.is_fullscreen();
         // Redrawn only when it changes, and not for each picture of the video.
         let library = (self.library.clone()).cached(StyleRefinement::default().size_full());
+
+        let repeat = self.repeat(cx);
+        let queue = &self.state.read(cx).data().queue;
+        let around = Around {
+            has_previous: queue.before(repeat).next().is_some(),
+            has_next: queue.after(repeat).next().is_some(),
+            lists_open: self.lists.read(cx).is_visible(),
+        };
+        // In full screen, both panels would be over the same part of the video.
+        let has_room = !fullscreen || (shows_bottom_bar && !shows_tracks);
+        let shows_lists = around.lists_open && has_room;
+        let lists = div()
+            .flex_none()
+            .w(lists::PANEL_WIDTH)
+            .p(LISTS_MARGIN)
+            .child((self.lists.clone()).cached(StyleRefinement::default().size_full()));
 
         let (panel_button, content) = match self.screen {
             Screen::Player { panel } => (
@@ -446,7 +644,19 @@ impl Render for Shell {
                                 .child(library),
                         )
                     })
-                    .child(div().flex_1().min_w_0().h_full().child(self.player.clone())),
+                    .child(div().flex_1().min_w_0().h_full().child(self.player.clone()))
+                    .when(shows_lists, |row| {
+                        row.child(if fullscreen {
+                            // Over the video, like the bar.
+                            lists
+                                .absolute()
+                                .top_0()
+                                .right_0()
+                                .bottom(controls::BAR_OVER_VIDEO)
+                        } else {
+                            lists.h_full().pl_0()
+                        })
+                    }),
             ),
             Screen::Library => (
                 PanelButton::Hidden,
@@ -484,7 +694,7 @@ impl Render for Shell {
             .child(content.relative().flex_1().min_h(px(0.0)).w_full())
             .when(in_player && shows_bottom_bar, |root| {
                 root.child(self.player.update(cx, |player, cx| {
-                    controls::bottom_bar(&player.status(), window, cx)
+                    controls::bottom_bar(&player.status(), &around, window, cx)
                 }))
             })
             .when_some(self.menu.as_ref(), |root, menu| {

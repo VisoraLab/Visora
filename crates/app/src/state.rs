@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::history::History;
 use crate::library::Folders;
+use crate::lists::{Bookmarks, Queue};
 use crate::paths;
 use crate::store::{Access, Store};
 
@@ -16,6 +17,8 @@ use crate::store::{Access, Store};
 pub struct State {
     pub folders: Folders,
     pub history: History,
+    pub queue: Queue,
+    pub bookmarks: Bookmarks,
 }
 
 /// Reads the state, or starts with the default one. Blocks.

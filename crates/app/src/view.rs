@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use engine::subtitles::{self as engine_subtitles, SubtitleFile, TrackId};
-use engine::{AudioTrackId, Options, Player, State, VideoFrame};
+use engine::{AudioTrackId, Chapter, Options, Player, State, VideoFrame};
 use gpui::{
     AnyElement, AppContext as _, Context, Corners, EventEmitter, ImageFrame,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
@@ -64,6 +64,7 @@ pub enum Placement {
     Mini,
 }
 
+#[derive(Debug, Clone)]
 pub enum PlayerEvent {
     /// Another media was opened, or it was closed: see [`PlayerView::media`].
     MediaChanged,
@@ -71,6 +72,14 @@ pub enum PlayerEvent {
     Progress(Position),
     /// The user wants to leave [`Placement::Mini`].
     Expand,
+    /// The media was played to its end.
+    Ended,
+    /// The user wants to play, but there is no media.
+    Resume,
+    Previous,
+    Next,
+    /// The user wants to see the lists beside the video, or not anymore.
+    ToggleLists,
 }
 
 /// How far a media was played, in seconds.
@@ -96,6 +105,8 @@ pub struct PlayerView {
     player: Option<Player>,
     /// The file being played.
     media: Option<PathBuf>,
+    /// Without a media, the title is that of what the user may resume.
+    can_resume: bool,
     title: SharedString,
     /// Name of the folder of the file.
     folder: Option<SharedString>,
@@ -137,6 +148,7 @@ impl PlayerView {
             placement: Placement::Main,
             player: None,
             media: None,
+            can_resume: false,
             title: crate::NAME.into(),
             folder: None,
             picture: None,
@@ -183,6 +195,32 @@ impl PlayerView {
         })
     }
 
+    /// Where playback is, in seconds. `None` without a media.
+    pub fn time(&self) -> Option<f64> {
+        (self.player.as_ref()).map(|player| player.position(Instant::now()))
+    }
+
+    pub fn chapters(&self) -> &[Chapter] {
+        (self.player.as_ref()).map_or(&[], |player| &player.info().chapters)
+    }
+
+    /// Without a media, offers to play `path`: [`PlayerEvent::Resume`] follows
+    /// if the user accepts.
+    pub fn offer(&mut self, path: &Path, cx: &mut Context<Self>) {
+        if self.player.is_none() && self.opening.is_none() {
+            self.can_resume = true;
+            self.set_names(path);
+            cx.notify();
+        }
+    }
+
+    fn set_names(&mut self, path: &Path) {
+        self.title = crate::library::name(path);
+        self.folder = (path.parent())
+            .and_then(Path::file_name)
+            .map(|name| name.to_string_lossy().into_owned().into());
+    }
+
     /// Tells where playback is, for it to be remembered.
     fn report(&mut self, cx: &mut Context<Self>) {
         if let Some(position) = self.position() {
@@ -193,7 +231,7 @@ impl PlayerView {
 
     /// There is something to show in [`Placement::Mini`].
     pub fn is_active(&self) -> bool {
-        self.player.is_some() || self.message.is_some()
+        self.player.is_some() || self.message.is_some() || self.can_resume
     }
 
     /// Whether to show the bottom bar, which hides in full screen.
@@ -240,6 +278,7 @@ impl PlayerView {
         cx: &mut Context<Self>,
     ) {
         self.message = None;
+        self.can_resume = false;
         let opening = cx.background_spawn({
             let path = path.clone();
             async move {
@@ -289,12 +328,9 @@ impl PlayerView {
         self.dragged = None;
         self.reading.clear(); // meant for the previous media
         self.find_subtitles(path, window, cx);
-        let name = path.file_name().unwrap_or(path.as_os_str());
-        self.title = name.to_string_lossy().into_owned().into();
-        self.media = std::path::absolute(path).ok();
-        self.folder = (self.media.as_deref())
-            .and_then(|path| Some(path.parent()?.file_name()?.to_string_lossy().into_owned()))
-            .map(Into::into);
+        let media = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+        self.set_names(&media);
+        self.media = Some(media);
         cx.emit(PlayerEvent::MediaChanged);
         window.set_window_title(&format!("{} - {}", self.title, crate::NAME));
         self.show_bars(window, cx);
@@ -473,6 +509,10 @@ impl PlayerView {
                 self.message = Some(e.to_string().into());
             } else {
                 info!("end, {} late pictures dropped", player.dropped_frames());
+                // Not when the user only looks at the end.
+                if self.scrub.is_none() && !player.is_paused() {
+                    cx.emit(PlayerEvent::Ended);
+                }
             }
             self.show_bars(window, cx);
         }
@@ -529,6 +569,10 @@ impl PlayerView {
     }
 
     pub fn toggle_play(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.player.is_none() && self.opening.is_none() {
+            cx.emit(PlayerEvent::Resume);
+            return;
+        }
         let playing = self.is_playing();
         self.command(window, cx, |player| {
             if playing {
@@ -537,6 +581,11 @@ impl PlayerView {
                 player.play(); // from the start after the end
             }
         });
+    }
+
+    /// Goes to `position`, in seconds.
+    pub fn seek_to(&mut self, position: f64, window: &mut Window, cx: &mut Context<Self>) {
+        self.command(window, cx, |player| player.seek(position));
     }
 
     fn seek_by(&mut self, delta: f64, window: &mut Window, cx: &mut Context<Self>) {
@@ -891,7 +940,12 @@ impl PlayerView {
             .text_sm()
             .occlude()
             .cursor_pointer()
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(PlayerEvent::Expand)))
+            .on_click(cx.listener(|view, _, _, cx| {
+                cx.emit(PlayerEvent::Expand);
+                if view.can_resume {
+                    cx.emit(PlayerEvent::Resume);
+                }
+            }))
             .child(
                 div()
                     .relative()

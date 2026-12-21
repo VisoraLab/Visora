@@ -19,6 +19,7 @@ async-channel.workspace = true
 env_logger.workspace = true
 log.workspace = true
 dirs.workspace = true
+fastrand.workspace = true
 image.workspace = true
 interprocess.workspace = true
 serde.workspace = true

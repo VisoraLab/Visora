@@ -8,7 +8,7 @@ use gpui::{
     prelude::FluentBuilder as _, px, rgb,
 };
 
-use crate::controls::{button, glyph, unavailable};
+use crate::controls::{self, button, glyph, unavailable};
 use crate::icons::icon;
 use crate::theme;
 use crate::view::PlayerView;
@@ -129,8 +129,17 @@ pub fn panel(tracks: &Tracks, cx: &mut Context<PlayerView>) -> impl IntoElement 
                 .px_3()
                 .flex()
                 .bg(rgb(theme::SURFACE_100))
-                .child(tab(Tab::Audio, active, cx))
-                .child(tab(Tab::Subtitles, active, cx)),
+                .children([Tab::Audio, Tab::Subtitles].map(|tab| {
+                    controls::tab(
+                        tab.name(),
+                        tab.icon(),
+                        tab == active,
+                        cx,
+                        move |view: &mut PlayerView, window, cx| {
+                            view.show_tracks(Some(tab), window, cx);
+                        },
+                    )
+                })),
         )
         .child(
             div()
@@ -243,36 +252,6 @@ fn subtitles(
     content.push(external.into_any_element());
     content.append(&mut files);
     content
-}
-
-/// Shows its part of the panel once clicked.
-fn tab(tab: Tab, active: Tab, cx: &mut Context<PlayerView>) -> Stateful<Div> {
-    let active = tab == active;
-    let color = if active { theme::BRAND } else { theme::MUTED };
-    div()
-        .id(tab.name())
-        .flex_1()
-        .h_full()
-        .flex()
-        .items_center()
-        .justify_center()
-        .gap_2()
-        .border_b_2()
-        .map(|this| {
-            if active {
-                this.border_color(rgb(theme::BRAND))
-            } else {
-                this.border_color(rgb(theme::SURFACE_100))
-                    .text_color(rgb(theme::MUTED))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(rgb(theme::SURFACE_300)))
-                    .on_click(cx.listener(move |view, _, window, cx| {
-                        view.show_tracks(Some(tab), window, cx);
-                    }))
-            }
-        })
-        .child(glyph(tab.icon(), color))
-        .child(tab.name())
 }
 
 fn heading(text: &'static str) -> Div {

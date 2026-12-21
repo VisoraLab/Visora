@@ -52,6 +52,13 @@ pub fn read(folder: &Path) -> io::Result<Vec<Entry>> {
         .collect())
 }
 
+/// The media of `folder` of this kind, in any order. Blocks.
+pub fn media_in(folder: &Path, kind: MediaKind) -> io::Result<Vec<PathBuf>> {
+    let mut entries = read(folder)?;
+    entries.retain(|entry| entry.kind == Kind::Media(kind));
+    Ok(entries.into_iter().map(|entry| entry.path).collect())
+}
+
 /// The folders and the media below `roots` whose name has every word of
 /// `query`, in any order. Stops early once `cancelled`. Blocks.
 pub fn search(roots: &[PathBuf], query: &str, cancelled: &AtomicBool) -> Vec<Entry> {
@@ -151,7 +158,7 @@ fn is_hidden(entry: &DirEntry) -> bool {
 }
 
 /// Compares names as people do: without case, and `E2` before `E10`.
-fn natural(a: &str, b: &str) -> Ordering {
+pub fn natural(a: &str, b: &str) -> Ordering {
     let (mut left, mut right) = (a, b);
     loop {
         let (Some(l), Some(r)) = (left.chars().next(), right.chars().next()) else {

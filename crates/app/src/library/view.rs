@@ -28,7 +28,7 @@ use crate::menu::Item;
 use crate::settings::{Arrangement, Settings, Sort, SortBy};
 use crate::shell::Command;
 use crate::state::State;
-use crate::store::Store;
+use crate::store::{self, Store};
 use crate::text_field::{FieldEvent, TextField};
 use crate::view::Position;
 use crate::{paths, theme, view};
@@ -89,8 +89,8 @@ pub enum LibraryEvent {
 }
 
 pub struct Library {
-    state: Store<State>,
-    settings: Store<Settings>,
+    state: Entity<Store<State>>,
+    settings: Entity<Store<Settings>>,
     display: Display,
     place: Place,
     /// Places to go back to, and forward: the next one is the last.
@@ -115,7 +115,11 @@ pub struct Library {
 impl EventEmitter<LibraryEvent> for Library {}
 
 impl Library {
-    pub fn new(state: Store<State>, settings: Store<Settings>, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        state: Entity<Store<State>>,
+        settings: Entity<Store<Settings>>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let search = cx.new(|cx| TextField::new("Search", cx));
         let search_events = cx.subscribe(&search, Self::search_event);
         let mut library = Self {
@@ -204,8 +208,8 @@ impl Library {
     fn read(&mut self, delay: Duration, cx: &mut Context<Self>) {
         self.thumbnails.retry();
         cx.notify();
-        let sort = self.settings.data().library.sort;
-        let folders = &self.state.data().folders;
+        let sort = self.settings.read(cx).data().library.sort;
+        let folders = &self.state.read(cx).data().folders;
         let query = self.query(cx);
         let folder = match &self.place {
             Place::Root if query.is_empty() => {
@@ -310,8 +314,8 @@ impl Library {
 
     // What the user chose.
 
-    fn arrangement(&self) -> Arrangement {
-        let settings = &self.settings.data().library;
+    fn arrangement(&self, cx: &App) -> Arrangement {
+        let settings = &self.settings.read(cx).data().library;
         match self.display {
             Display::Panel => settings.panel,
             Display::Full => settings.full,
@@ -319,9 +323,9 @@ impl Library {
     }
 
     fn toggle_arrangement(&mut self, cx: &mut Context<Self>) {
-        let other = self.arrangement().other();
+        let other = self.arrangement(cx).other();
         let display = self.display;
-        self.settings.update(|settings| match display {
+        store::update(&self.settings, cx, |settings| match display {
             Display::Panel => settings.library.panel = other,
             Display::Full => settings.library.full = other,
         });
@@ -330,7 +334,7 @@ impl Library {
     }
 
     pub fn sort_by(&mut self, by: SortBy, cx: &mut Context<Self>) {
-        self.settings.update(|settings| {
+        store::update(&self.settings, cx, |settings| {
             settings.library.sort = Sort {
                 by,
                 reversed: false,
@@ -340,7 +344,7 @@ impl Library {
     }
 
     pub fn reverse_sort(&mut self, cx: &mut Context<Self>) {
-        self.settings.update(|settings| {
+        store::update(&self.settings, cx, |settings| {
             let sort = &mut settings.library.sort;
             sort.reversed = !sort.reversed;
         });
@@ -349,13 +353,13 @@ impl Library {
 
     // Where the user stopped.
 
-    pub fn resume_at(&self, media: &Path) -> Option<f64> {
-        self.state.data().history.resume_at(media)
+    pub fn resume_at(&self, media: &Path, cx: &App) -> Option<f64> {
+        self.state.read(cx).data().history.resume_at(media)
     }
 
     pub fn remember(&mut self, at: &Position, cx: &mut Context<Self>) {
         if History::accepts(&at.media) {
-            self.state.update(|state| {
+            store::update(&self.state, cx, |state| {
                 state.history.record(&at.media, at.position, at.duration);
             });
             cx.notify();
@@ -363,15 +367,8 @@ impl Library {
     }
 
     pub fn forget_progress(&mut self, media: &Path, cx: &mut Context<Self>) {
-        self.state.update(|state| state.history.forget(media));
+        store::update(&self.state, cx, |state| state.history.forget(media));
         cx.notify();
-    }
-
-    /// Waits for the state and the settings to be written. Nothing is saved
-    /// after that.
-    pub fn close(&mut self) {
-        self.state.close();
-        self.settings.close();
     }
 
     // The folders of the user.
@@ -408,7 +405,7 @@ impl Library {
     }
 
     fn change_folders(&mut self, change: impl FnOnce(&mut Folders), cx: &mut Context<Self>) {
-        self.state.update(|state| change(&mut state.folders));
+        store::update(&self.state, cx, |state| change(&mut state.folders));
         if self.place == Place::Root {
             self.refresh(cx);
         }
@@ -428,9 +425,9 @@ impl Library {
     }
 
     /// Adds a folder to the library, or removes it.
-    fn toggle_command(&self, folder: &Path) -> Item {
+    fn toggle_command(&self, folder: &Path, cx: &App) -> Item {
         let path = folder.to_owned();
-        if self.state.data().folders.contains(folder) {
+        if self.state.read(cx).data().folders.contains(folder) {
             Item::new("Remove from Library", Command::RemoveFolder(path))
         } else {
             Item::new("Add to Library", Command::AddThisFolder(path))
@@ -441,14 +438,21 @@ impl Library {
         let Some(Entry { path, kind, .. }) = self.entries.get(index) else {
             return;
         };
-        let item = match kind {
-            Kind::Folder => self.toggle_command(path),
-            Kind::Media(_) if self.state.data().history.get(path).is_some() => {
-                Item::new("Forget Progress", Command::ForgetProgress(path.clone()))
+        let items = match kind {
+            Kind::Folder => vec![self.toggle_command(path, cx)],
+            Kind::Media(_) => {
+                let mut items = vec![
+                    Item::new("Play Next", Command::PlayNext(path.clone())),
+                    Item::new("Add to Queue", Command::Enqueue(path.clone())),
+                ];
+                if self.state.read(cx).data().history.get(path).is_some() {
+                    let forget = Command::ForgetProgress(path.clone());
+                    items.push(Item::new("Forget Progress", forget));
+                }
+                items
             }
-            Kind::Media(_) => return,
         };
-        cx.emit(LibraryEvent::Menu(vec![item]));
+        cx.emit(LibraryEvent::Menu(items));
     }
 
     fn show_place_menu(&mut self, cx: &mut Context<Self>) {
@@ -458,13 +462,13 @@ impl Library {
                 let parent = Place::Folder(parent.to_owned());
                 items.push(Item::new("Parent Folder", Command::Browse(parent)));
             }
-            items.push(self.toggle_command(path));
+            items.push(self.toggle_command(path, cx));
         }
         cx.emit(LibraryEvent::Menu(items));
     }
 
     fn show_sort_menu(&mut self, cx: &mut Context<Self>) {
-        let sort = self.settings.data().library.sort;
+        let sort = self.settings.read(cx).data().library.sort;
         let by = |name, by| Item::new(name, Command::SortBy(by)).checked(sort.by == by);
         cx.emit(LibraryEvent::Menu(vec![
             by("Name", SortBy::Name),
@@ -544,12 +548,12 @@ impl Library {
     }
 
     /// The folders that lead to the current one.
-    fn crumbs(&self) -> Vec<Place> {
+    fn crumbs(&self, cx: &App) -> Vec<Place> {
         let mut crumbs = vec![];
         match &self.place {
             Place::Root => crumbs.push(Place::Root),
             Place::Folder(path) => {
-                let known = self.state.data().folders.trail(path);
+                let known = self.state.read(cx).data().folders.trail(path);
                 if known.is_some() {
                     crumbs.push(Place::Root);
                 }
@@ -566,7 +570,7 @@ impl Library {
     }
 
     fn breadcrumb(&self, cx: &mut Context<Self>) -> Div {
-        let crumbs = self.crumbs();
+        let crumbs = self.crumbs(cx);
         let last = crumbs.len() - 1;
         div()
             .flex_1()
@@ -616,7 +620,7 @@ impl Library {
     }
 
     fn sort_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let color = if self.settings.data().library.sort == Sort::default() {
+        let color = if self.settings.read(cx).data().library.sort == Sort::default() {
             theme::INK
         } else {
             theme::BRAND
@@ -628,7 +632,7 @@ impl Library {
 
     /// Shows how the entries are arranged, and changes it.
     fn arrangement_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
-        let icon = match self.arrangement() {
+        let icon = match self.arrangement(cx) {
             Arrangement::Grid => icon!("grid"),
             Arrangement::List => icon!("list"),
         };
@@ -714,8 +718,8 @@ impl Library {
     /// Common to cards and lines: what a click does.
     fn entry(&self, index: usize, entry: &Entry, cx: &mut Context<Self>) -> Stateful<Div> {
         let is_playing = self.playing.as_ref() == Some(&entry.path);
-        let is_finished =
-            (self.state.data().history.get(&entry.path)).is_some_and(Progress::is_finished);
+        let is_finished = (self.state.read(cx).data().history.get(&entry.path))
+            .is_some_and(Progress::is_finished);
         let color = match (is_playing, is_finished) {
             (true, _) => theme::BRAND,
             (false, true) => theme::MUTED,
@@ -783,10 +787,13 @@ impl Library {
                         .bg(rgb(theme::SURFACE_200))
                         .group_hover("card", |style| style.bg(rgb(theme::SURFACE_300)))
                         .child(self.picture(entry))
-                        .when_some(self.state.data().history.get(&entry.path), |area, at| {
-                            let bar = controls::progress(Some(at.done())).h(px(3.0));
-                            area.child(bar.absolute().bottom_0().left_0())
-                        }),
+                        .when_some(
+                            self.state.read(cx).data().history.get(&entry.path),
+                            |area, at| {
+                                let bar = controls::progress(Some(at.done())).h(px(3.0));
+                                area.child(bar.absolute().bottom_0().left_0())
+                            },
+                        ),
                 )
                 .child(
                     div()
@@ -836,7 +843,7 @@ impl Library {
         } else {
             Pixels::ZERO
         };
-        let list = match self.arrangement() {
+        let list = match self.arrangement(cx) {
             Arrangement::List => uniform_list(
                 "lines",
                 count + (covered / LINE).ceil() as usize,

@@ -51,11 +51,12 @@ engine → ffmpeg, cpal
 
 - `shell.rs` : la vue racine. Place le lecteur et la library selon `Screen`, reçoit le clavier, les fichiers déposés et les commandes du menu. Les deux autres vues ne se connaissent pas : elles lui envoient des événements (`PlayerEvent`, `LibraryEvent`).
 - `view.rs` : le lecteur, en grand ou en miniature (`Placement`).
-- `store.rs` : des données et leur fichier JSON (`Store`, sur `zconf`). `update` est le seul moyen de les modifier, et écrit toujours le fichier, depuis un thread : l'interface n'attend jamais le disque.
+- `store.rs` : des données et leur fichier JSON (`Store`, sur `zconf`). `update` est le seul moyen de les modifier, et écrit toujours le fichier, depuis un thread : l'interface n'attend jamais le disque. Les vues les partagent par `Entity` et les modifient avec `store::update`, qui prévient celles qui observent.
 - `instance.rs` : une seule application à la fois, car chacune réécrit ses fichiers en entier. La première tient un verrou dans le dossier d'état ; les suivantes lui envoient leur fichier par un socket et se ferment. Si elle ne répond pas, la nouvelle s'ouvre sans rien enregistrer (`Access::ReadOnly`).
-- `state.rs` : ce que l'application retient sur cette machine (dossiers de la library, positions de lecture de `history.rs`), dans un seul `state.json`. `~/.local/state/visora` sous Linux, le dossier local de l'application ailleurs.
-- `settings.rs` : ce que l'utilisateur choisit et voudrait retrouver sur une autre machine (tri, grille ou liste), dans `settings.json`, dans le dossier de configuration.
+- `state.rs` : ce que l'application retient sur cette machine (dossiers de la library, positions de lecture de `history.rs`, queue, bookmarks), dans un seul `state.json`. `~/.local/state/visora` sous Linux, le dossier local de l'application ailleurs.
+- `settings.rs` : ce que l'utilisateur choisit et voudrait retrouver sur une autre machine (tri, grille ou liste, répétition), dans `settings.json`, dans le dossier de configuration.
 - `paths.rs` : ces dossiers. En debug, ce sont `state/`, `settings/` et `cache/` à la racine du dépôt, ignorés par git.
+- `lists/` : le panneau à droite de la vidéo (`view.rs`), avec la queue (`queue.rs`), les bookmarks de chaque média et ses chapitres. Lire un média depuis l'extérieur amène ses voisins dans la queue (`series.rs` les reconnaît à leur nom) et remplace la série précédente, mais garde ce que l'utilisateur a ajouté (`Origin`). Le `Shell` choisit le prochain média, en sautant les fichiers disparus.
 - `text_field.rs` : le champ de texte. GPUI n'en a pas, seulement les briques et l'exemple `input.rs` dont il s'inspire. Tant qu'il a le focus, les lettres ne sont pas des raccourcis.
 - `library/` : les dossiers ajoutés (`folders.rs`), la lecture d'un dossier (`listing.rs`), les vignettes (`thumbnails.rs` : faites pour les seules cartes visibles, deux à la fois, gardées en JPEG dans le cache du système) et l'affichage (`view.rs`), en panneau ou en plein espace (`Display`). Sa vue est mise en cache par GPUI (`cached`), car chaque image de la vidéo redessine la fenêtre : tout changement visible doit appeler `cx.notify()`.
 
@@ -165,6 +166,7 @@ Une ligne par puce, en anglais, en minuscules, à l'impératif, qui décrit le c
 - [ ] **Phase 6b, suite des sous-titres** : sous-titres en images (Blu-ray, DVD), rendu ASS complet avec `libass`, réglages.
 - [x] **Phase 6c, piste audio** : choix de la piste ou d'aucune, dans le même panneau que les sous-titres.
 - [ ] **Phase 6d, autres fonctionnalités** : choix de la sortie audio et de la piste vidéo, playlists, flux réseau.
+- [x] **Phase 6e, queue, bookmarks et chapitres** : panneau à droite de la vidéo, enchaînement des épisodes, queue retrouvée au redémarrage.
 - [x] **Phase 7a, library** : dossiers ajoutés, navigation en plein espace ou en panneau, vidéo en miniature, vignettes.
 - [x] **Phase 7b, suite de la library** : tri, grille ou liste, recherche, reprise de lecture.
 
