@@ -708,7 +708,8 @@ impl Shell {
                 self.library
                     .update(cx, |library, cx| library.remember(position, cx));
             }
-            PlayerEvent::Expand => self.show(Screen::Player { panel: false }, window, cx),
+            // The library stays where the user was, beside the video.
+            PlayerEvent::Expand => self.show(Screen::Player { panel: true }, window, cx),
             PlayerEvent::Ended => {
                 let paths = (self.state.read(cx).data().queue).at_end(self.repeat(cx));
                 self.step(paths, window, cx);

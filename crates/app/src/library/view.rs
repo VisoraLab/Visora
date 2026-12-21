@@ -312,12 +312,24 @@ impl Library {
         self.scroll = UniformListScrollHandle::default();
         match event {
             FieldEvent::Changed => self.read(TYPING, cx),
-            FieldEvent::Cancelled => {
-                self.search_open = false;
-                self.search.update(cx, TextField::clear);
-                self.refresh(cx);
-                cx.emit(LibraryEvent::SearchCancelled);
-            }
+            FieldEvent::Cancelled => self.close_search(cx),
+        }
+    }
+
+    /// Hides the field of the panel, and shows the whole place again.
+    fn close_search(&mut self, cx: &mut Context<Self>) {
+        self.search_open = false;
+        self.search.update(cx, TextField::clear);
+        self.scroll = UniformListScrollHandle::default();
+        self.refresh(cx);
+        cx.emit(LibraryEvent::SearchCancelled);
+    }
+
+    fn toggle_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.search_open {
+            self.close_search(cx);
+        } else {
+            self.focus_search(window, cx);
         }
     }
 
@@ -795,7 +807,17 @@ impl Library {
                         .child(div().flex_1())
                         .child(self.sort_button(cx))
                         .child(self.arrangement_button(cx))
-                        .child(button("search", icon!("search"), cx, Self::focus_search)),
+                        .child(colored_button(
+                            "search",
+                            icon!("search"),
+                            if self.search_open {
+                                theme::BRAND
+                            } else {
+                                theme::INK
+                            },
+                            cx,
+                            Self::toggle_search,
+                        )),
                 )
                 .when(self.search_open, |header| {
                     header.child(self.search_box().mt_2())
