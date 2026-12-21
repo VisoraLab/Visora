@@ -4,11 +4,13 @@
 pub(crate) mod clock;
 pub(crate) mod decode;
 pub(crate) mod output;
+pub(crate) mod track;
 
 use std::sync::Arc;
 
 use crate::control::Control;
 use clock::AudioShared;
+use track::Source;
 
 /// Format the sound card wants, in interleaved `f32`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +31,16 @@ pub(crate) struct Card {
     pub sink: Sink,
     /// Keeps the card open.
     pub guard: Box<dyn Send>,
+}
+
+/// What the audio decoder must do differently, from the next seek on.
+pub(crate) enum Change {
+    /// Play on another sound card.
+    Card(Sink),
+    /// Decode another track.
+    Source(Source),
+    /// Give up: there is no sound card left.
+    Stop,
 }
 
 /// Opens the default sound card. Tests put a simulated one in its place.

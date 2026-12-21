@@ -8,7 +8,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use engine::subtitles::{Origin, SubtitleFile, TextStyle, TrackId, beside};
-use engine::{AudioMode, Error, HwMode, Options, Player, State};
+use engine::{AudioMode, Error, HwMode, Label, Options, Player, State};
 
 const ENGLISH: &str = "1\n00:00:00,500 --> 00:00:01,000\nHello, <i>you</i>\n\n\
                        2\n00:00:02,000 --> 00:00:03,500\nTwo\nlines\n";
@@ -81,8 +81,7 @@ fn run(player: &mut Player, done: impl Fn(&Player) -> bool) -> Vec<(f64, Vec<Str
 }
 
 fn track(player: &Player, code: &str) -> TrackId {
-    let is =
-        |origin: &Origin| matches!(origin, Origin::Embedded { language: Some(l), .. } if l == code);
+    let is = |origin: &Origin| matches!(origin, Origin::Embedded(label) if label.language.as_deref() == Some(code));
     player.subtitle_tracks().find(|t| is(&t.origin)).unwrap().id
 }
 
@@ -96,10 +95,10 @@ fn subtitles_follow_the_clock() {
     let tracks: Vec<_> = player.subtitle_tracks().cloned().collect();
     assert_eq!(tracks.len(), 2);
     assert!(tracks.iter().all(|t| t.supported));
-    let japanese = Origin::Embedded {
+    let japanese = Origin::Embedded(Label {
         language: Some("jpn".into()),
         title: Some("Full".into()),
-    };
+    });
     assert_eq!(tracks[0].origin, japanese);
     // The media asks for the English one.
     assert_eq!(player.subtitle_track(), Some(track(&player, "eng")));

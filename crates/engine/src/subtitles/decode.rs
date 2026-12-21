@@ -10,6 +10,7 @@ use ffmpeg_next::{
 use log::{debug, warn};
 
 use super::{Cue, Cues, Origin, Subtitles, TrackId, ass};
+use crate::label::Label;
 use crate::packets::{Message, PacketRx};
 use crate::timeline::Timeline;
 
@@ -123,17 +124,7 @@ pub(crate) fn open(input: &Input, origin: f64) -> (Subtitles, SubtitleDecoder) {
                 .inspect_err(|e| warn!("cannot decode subtitles {}: {e}", stream.index()))
                 .ok()
         };
-        let metadata = stream.metadata();
-        let tag = |name| {
-            // Not always valid UTF-8, whatever the type says.
-            let value = String::from_utf8_lossy(metadata.get(name)?.as_bytes());
-            let value = value.trim();
-            (!value.is_empty()).then(|| value.to_owned())
-        };
-        let origin = Origin::Embedded {
-            language: tag("language").filter(|code| code != "und"),
-            title: tag("title"),
-        };
+        let origin = Origin::Embedded(Label::of(&stream));
         let id = subtitles.push(origin, decoder.is_some(), Cues::default());
         if let Some(decoder) = decoder {
             decoders.push((stream.index(), id, decoder));

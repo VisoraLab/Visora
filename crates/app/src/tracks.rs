@@ -1,9 +1,11 @@
-//! The panel to choose the subtitles.
+//! The panel to choose the audio and the subtitles.
 
 use engine::subtitles::{Origin, Track, TrackId};
+use engine::{AudioTrack, AudioTrackId, Label, Player};
 use gpui::{
-    Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px, rgb,
+    AnyElement, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div,
+    prelude::FluentBuilder as _, px, rgb,
 };
 
 use crate::controls::{button, glyph, unavailable};
@@ -11,39 +13,98 @@ use crate::icons::icon;
 use crate::theme;
 use crate::view::PlayerView;
 
+/// A part of the panel.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    Audio,
+    Subtitles,
+}
+
+impl Tab {
+    pub fn name(self) -> &'static str {
+        match self {
+            Tab::Audio => "Audio",
+            Tab::Subtitles => "Subtitles",
+        }
+    }
+
+    pub fn icon(self) -> &'static [u8] {
+        match self {
+            Tab::Audio => icon!("audio"),
+            Tab::Subtitles => icon!("subtitles"),
+        }
+    }
+}
+
 /// What the panel shows.
-pub struct Tracks {
-    pub list: Vec<Track>,
-    pub selected: Option<TrackId>,
-    /// There is a media to add subtitles to.
-    pub can_add: bool,
+pub enum Tracks {
+    Audio {
+        list: Vec<AudioTrack>,
+        selected: Option<AudioTrackId>,
+        /// There is a sound card to play them on.
+        can_play: bool,
+        /// "None" can be chosen.
+        can_disable: bool,
+    },
+    Subtitles {
+        list: Vec<Track>,
+        selected: Option<TrackId>,
+        /// There is a media to add subtitles to.
+        can_add: bool,
+    },
+}
+
+impl Tracks {
+    pub fn new(tab: Tab, player: Option<&Player>) -> Self {
+        match tab {
+            Tab::Audio => Self::Audio {
+                list: (player.into_iter())
+                    .flat_map(|player| player.audio_tracks().cloned())
+                    .collect(),
+                selected: player.and_then(Player::audio_track),
+                can_play: player.is_some_and(Player::has_sound_card),
+                can_disable: player.is_none_or(Player::can_disable_audio),
+            },
+            Tab::Subtitles => Self::Subtitles {
+                list: (player.into_iter())
+                    .flat_map(|player| player.subtitle_tracks().cloned())
+                    .collect(),
+                selected: player.and_then(Player::subtitle_track),
+                can_add: player.is_some(),
+            },
+        }
+    }
+
+    fn tab(&self) -> Tab {
+        match self {
+            Self::Audio { .. } => Tab::Audio,
+            Self::Subtitles { .. } => Tab::Subtitles,
+        }
+    }
+}
+
+/// What a click on a line of the panel plays or shows.
+#[derive(Debug, Clone, Copy)]
+enum Selection {
+    Audio(Option<AudioTrackId>),
+    Subtitles(Option<TrackId>),
 }
 
 pub fn panel(tracks: &Tracks, cx: &mut Context<PlayerView>) -> impl IntoElement {
-    let row = |track: &Track, cx: &mut Context<PlayerView>| {
-        let id = track.id;
-        let selected = tracks.selected == Some(id);
-        choice(
-            ("track", id.index()),
-            name(track),
+    let active = tracks.tab();
+    let content = match tracks {
+        Tracks::Audio {
+            list,
             selected,
-            track.supported.then_some(Some(id)),
-            cx,
-        )
+            can_play,
+            can_disable,
+        } => audio(list, *selected, *can_play, *can_disable, cx),
+        Tracks::Subtitles {
+            list,
+            selected,
+            can_add,
+        } => subtitles(list, *selected, *can_add, cx),
     };
-    let (files, embedded): (Vec<_>, Vec<_>) = tracks
-        .list
-        .iter()
-        .partition(|track| matches!(track.origin, Origin::File(_)));
-    let none = choice(
-        ("no-track", 0),
-        "None".into(),
-        tracks.selected.is_none(),
-        Some(None),
-        cx,
-    );
-    let embedded: Vec<_> = embedded.into_iter().map(|track| row(track, cx)).collect();
-    let files: Vec<_> = files.into_iter().map(|track| row(track, cx)).collect();
 
     div()
         .id("tracks")
@@ -68,34 +129,21 @@ pub fn panel(tracks: &Tracks, cx: &mut Context<PlayerView>) -> impl IntoElement 
                 .px_3()
                 .flex()
                 .bg(rgb(theme::SURFACE_100))
-                .child(tab(icon!("video"), "Video", false))
-                .child(tab(icon!("audio"), "Audio", false))
-                .child(tab(icon!("subtitles"), "Subtitles", true)),
+                .child(tab(Tab::Audio, active, cx))
+                .child(tab(Tab::Subtitles, active, cx)),
         )
         .child(
             div()
-                .id("track-list")
+                .id(match active {
+                    Tab::Audio => "audio-list",
+                    Tab::Subtitles => "subtitle-list",
+                })
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
                 .px_3()
                 .py_2()
-                .child(heading("Embedded Tracks"))
-                .child(none)
-                .children(embedded)
-                .child(
-                    heading("External Tracks")
-                        .mt_3()
-                        .child(div().flex_1())
-                        .child(unavailable(icon!("edit")))
-                        .child(if tracks.can_add {
-                            button("add-track", icon!("add"), cx, PlayerView::ask_subtitles)
-                                .into_any_element()
-                        } else {
-                            unavailable(icon!("add")).into_any_element()
-                        }),
-                )
-                .children(files),
+                .children(content),
         )
         .child(
             div()
@@ -113,9 +161,96 @@ pub fn panel(tracks: &Tracks, cx: &mut Context<PlayerView>) -> impl IntoElement 
         )
 }
 
-fn tab(icon: &'static [u8], name: &'static str, active: bool) -> Div {
+fn audio(
+    list: &[AudioTrack],
+    selected: Option<AudioTrackId>,
+    can_play: bool,
+    can_disable: bool,
+    cx: &mut Context<PlayerView>,
+) -> Vec<AnyElement> {
+    let none = choice(
+        ("no-audio", 0),
+        "None".into(),
+        selected.is_none(),
+        can_disable.then_some(Selection::Audio(None)),
+        cx,
+    );
+    let rows = list.iter().map(|track| {
+        choice(
+            ("audio-track", track.id.index()),
+            track_name(&track.label, track.id.index(), track.supported),
+            selected == Some(track.id),
+            (can_play && track.supported).then_some(Selection::Audio(Some(track.id))),
+            cx,
+        )
+    });
+    let mut content = vec![
+        heading("Embedded Tracks").into_any_element(),
+        none.into_any_element(),
+    ];
+    content.extend(rows.map(IntoElement::into_any_element));
+    if !can_play && !list.is_empty() {
+        content.push(heading("No sound output is available").into_any_element());
+    }
+    content
+}
+
+fn subtitles(
+    list: &[Track],
+    selected: Option<TrackId>,
+    can_add: bool,
+    cx: &mut Context<PlayerView>,
+) -> Vec<AnyElement> {
+    let none = choice(
+        ("no-track", 0),
+        "None".into(),
+        selected.is_none(),
+        Some(Selection::Subtitles(None)),
+        cx,
+    );
+    let (mut embedded, mut files) = (Vec::new(), Vec::new());
+    for track in list {
+        let index = track.id.index();
+        let (name, rows) = match &track.origin {
+            Origin::Embedded(label) => (track_name(label, index, track.supported), &mut embedded),
+            Origin::File(name) => (name.clone().into(), &mut files),
+        };
+        let row = choice(
+            ("track", index),
+            name,
+            selected == Some(track.id),
+            (track.supported).then_some(Selection::Subtitles(Some(track.id))),
+            cx,
+        );
+        rows.push(row.into_any_element());
+    }
+    let add = if can_add {
+        button("add-track", icon!("add"), cx, PlayerView::ask_subtitles).into_any_element()
+    } else {
+        unavailable(icon!("add")).into_any_element()
+    };
+    let external = heading("External Tracks")
+        .mt_3()
+        .child(div().flex_1())
+        .child(unavailable(icon!("edit")))
+        .child(add);
+
+    let mut content = vec![
+        heading("Embedded Tracks").into_any_element(),
+        none.into_any_element(),
+    ];
+    content.append(&mut embedded);
+    content.push(external.into_any_element());
+    content.append(&mut files);
+    content
+}
+
+/// Shows its part of the panel once clicked.
+fn tab(tab: Tab, active: Tab, cx: &mut Context<PlayerView>) -> Stateful<Div> {
+    let active = tab == active;
     let color = if active { theme::BRAND } else { theme::MUTED };
     div()
+        .id(tab.name())
         .flex_1()
         .h_full()
         .flex()
@@ -123,15 +258,21 @@ fn tab(icon: &'static [u8], name: &'static str, active: bool) -> Div {
         .justify_center()
         .gap_2()
         .border_b_2()
-        .map(|tab| {
+        .map(|this| {
             if active {
-                tab.border_color(rgb(theme::BRAND))
+                this.border_color(rgb(theme::BRAND))
             } else {
-                tab.border_color(rgb(theme::SURFACE_100)).opacity(0.5)
+                this.border_color(rgb(theme::SURFACE_100))
+                    .text_color(rgb(theme::MUTED))
+                    .cursor_pointer()
+                    .hover(|style| style.bg(rgb(theme::SURFACE_300)))
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        view.show_tracks(Some(tab), window, cx);
+                    }))
             }
         })
-        .child(glyph(icon, color))
-        .child(name)
+        .child(glyph(tab.icon(), color))
+        .child(tab.name())
 }
 
 fn heading(text: &'static str) -> Div {
@@ -144,12 +285,12 @@ fn heading(text: &'static str) -> Div {
         .child(text)
 }
 
-/// A line that selects `track` once clicked. `None` if it cannot be.
+/// A line that applies `selection` once clicked. `None` if it cannot be.
 fn choice(
     id: (&'static str, usize),
     name: SharedString,
     selected: bool,
-    track: Option<Option<TrackId>>,
+    selection: Option<Selection>,
     cx: &mut Context<PlayerView>,
 ) -> Stateful<Div> {
     div()
@@ -163,32 +304,29 @@ fn choice(
             mark.child(glyph(icon!("check-active"), theme::BRAND))
         }))
         .child(div().flex_1().min_w_0().truncate().child(name))
-        .map(|row| match track {
-            Some(track) => row
+        .map(|row| match selection {
+            Some(selection) => row
                 .cursor_pointer()
                 .hover(|style| style.bg(rgb(theme::SURFACE_300)))
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    view.select_subtitles(track, window, cx);
+                .on_click(cx.listener(move |view, _, window, cx| match selection {
+                    Selection::Audio(track) => view.select_audio(track, window, cx),
+                    Selection::Subtitles(track) => view.select_subtitles(track, window, cx),
                 })),
             None => row.text_color(rgb(theme::MUTED)).opacity(0.5),
         })
 }
 
-fn name(track: &Track) -> SharedString {
-    let name = match &track.origin {
-        Origin::File(name) => name.clone(),
-        Origin::Embedded { language, title } => {
-            match (language.as_deref().map(language_name), title) {
-                (Some(language), Some(title)) if !title.contains(language) => {
-                    format!("{language} - {title}")
-                }
-                (_, Some(title)) => title.clone(),
-                (Some(language), None) => language.to_owned(),
-                (None, None) => format!("Track {}", track.id.index() + 1),
-            }
+fn track_name(label: &Label, index: usize, supported: bool) -> SharedString {
+    let Label { language, title } = label;
+    let name = match (language.as_deref().map(language_name), title) {
+        (Some(language), Some(title)) if !title.contains(language) => {
+            format!("{language} - {title}")
         }
+        (_, Some(title)) => title.clone(),
+        (Some(language), None) => language.to_owned(),
+        (None, None) => format!("Track {}", index + 1),
     };
-    if track.supported {
+    if supported {
         name.into()
     } else {
         format!("{name} (not supported yet)").into()

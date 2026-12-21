@@ -8,15 +8,16 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, Sender, TryRecvError, bounded, unbounded};
-use ffmpeg_next::{self as ffmpeg, codec, media};
+use ffmpeg_next::{self as ffmpeg, format::stream::Disposition, media};
 use log::{debug, info, warn};
 
 use crate::audio::clock::AudioClock;
 use crate::audio::decode::AudioDecoder;
-use crate::audio::{self, OpenCard, Sink};
+use crate::audio::track::{AudioTrack, AudioTrackId, AudioTracks};
+use crate::audio::{self, Change, OpenCard};
 use crate::clock::{Clock, WallClock};
 use crate::control::Control;
-use crate::demux::{Demuxer, Route, Seek};
+use crate::demux::{Demuxer, Role, Route, Seek};
 use crate::packets::{self, QueuedBytes};
 use crate::subtitles::{Cue, SubtitleFile, Subtitles, Track, TrackId, decode};
 use crate::timeline::{self, Timeline};
@@ -85,8 +86,10 @@ struct Audio {
     open: OpenCard,
     /// Keeps the card open; `None` while replacing it.
     guard: Option<Box<dyn Send>>,
-    /// Gives a new card to the decoder.
-    sinks: Sender<Option<Sink>>,
+    /// To the decoder.
+    changes: Sender<Change>,
+    /// The track being played.
+    track: Option<AudioTrackId>,
     /// Number of callbacks seen, and when it last changed.
     alive: (u64, Option<Instant>),
 }
@@ -109,6 +112,9 @@ pub struct Player {
     current: Option<VideoFrame>,
     master: Master,
     audio: Option<Audio>,
+    audio_tracks: AudioTracks,
+    /// The video is more than the cover of an album.
+    has_motion: bool,
     paused: bool,
     /// The first picture after opening or seeking is not there yet. Sound and
     /// clock wait for it, so that both start together.
@@ -173,18 +179,23 @@ impl Player {
         control
             .gpu_pictures
             .store(options.gpu_pictures, Ordering::Relaxed);
+        let has_motion = (video_stream.as_ref())
+            .is_some_and(|s| !s.disposition().contains(Disposition::ATTACHED_PIC));
         let video = video_stream
             .map(|s| open_video(&s, origin, options, &control))
             .transpose()?;
+        let audio_tracks = AudioTracks::list(&input, origin);
         let audio = match (&audio_stream, open_card) {
-            (Some(stream), Some(open)) => match open_audio(stream, origin, open, &control) {
-                Ok(audio) => Some(audio),
-                Err(e) if video.is_some() => {
-                    warn!("playing without sound: {e}");
-                    None
+            (Some(stream), Some(open)) => {
+                match open_audio(&audio_tracks, stream.index(), open, &control) {
+                    Ok(audio) => Some(audio),
+                    Err(e) if video.is_some() => {
+                        warn!("playing without sound: {e}");
+                        None
+                    }
+                    Err(e) => return Err(e),
                 }
-                Err(e) => return Err(e),
-            },
+            }
             _ => None,
         };
 
@@ -216,6 +227,8 @@ impl Player {
             current: None,
             master: Master::Wall(None),
             audio: None,
+            audio_tracks,
+            has_motion,
             paused: false,
             loading: video.is_some(),
             ended: None,
@@ -233,9 +246,9 @@ impl Player {
         if let Some((stream, decoder, _)) = video {
             let (queue, messages) = packets::queue(&queued);
             routes.push(Route {
-                stream,
+                stream: Some(stream),
                 queue,
-                paced: true,
+                role: Role::Video,
             });
             let (frame_tx, frame_rx) = bounded(FRAME_QUEUE);
             player.frames = Some(frame_rx);
@@ -244,9 +257,9 @@ impl Player {
         if let Some(setup) = audio {
             let (queue, messages) = packets::queue(&queued);
             routes.push(Route {
-                stream: setup.stream,
+                stream: Some(setup.stream),
                 queue,
-                paced: true,
+                role: Role::Audio,
             });
             player.master = Master::Audio(setup.clock);
             player.audio = Some(setup.audio);
@@ -256,9 +269,9 @@ impl Player {
         if !subtitle_streams.is_empty() {
             let (queue, messages) = packets::queue(&queued);
             routes.extend(subtitle_streams.into_iter().map(|stream| Route {
-                stream,
+                stream: Some(stream),
                 queue: queue.clone(),
-                paced: false,
+                role: Role::Subtitles,
             }));
             player.spawn("subtitles", move || subtitle_decoder.run(messages))?;
         }
@@ -354,6 +367,7 @@ impl Player {
         let request = Seek {
             generation,
             position,
+            audio: (self.audio_track()).and_then(|id| self.audio_tracks.stream(id)),
         };
         // Without a demuxer (all decoders gone), there is nothing to play.
         if self.seeks.as_ref().is_none_or(|s| s.send(request).is_err()) {
@@ -389,6 +403,62 @@ impl Player {
         // range of the volume useful, instead of only its lower end.
         let volume = if self.muted { 0.0 } else { self.volume };
         self.control.gain.set(volume.powi(3));
+    }
+
+    /// The audio tracks of the media.
+    pub fn audio_tracks(&self) -> impl Iterator<Item = &AudioTrack> {
+        self.audio_tracks.iter()
+    }
+
+    /// The track being played.
+    pub fn audio_track(&self) -> Option<AudioTrackId> {
+        self.audio.as_ref()?.track
+    }
+
+    /// Whether there is a sound card to play audio tracks on.
+    pub fn has_sound_card(&self) -> bool {
+        self.audio.is_some()
+    }
+
+    /// Whether something is left to play without any audio track.
+    pub fn can_disable_audio(&self) -> bool {
+        self.has_motion
+    }
+
+    /// Plays another audio track, or none, from the current position.
+    ///
+    /// Works like a [`seek`](Self::seek) there: what was read ahead only holds
+    /// the previous track. Ignored if the track cannot be played, or if
+    /// nothing would be left to play.
+    pub fn select_audio(&mut self, track: Option<AudioTrackId>) {
+        let Some(audio) = &mut self.audio else { return };
+        if audio.track == track || track.is_none() && !self.has_motion {
+            return;
+        }
+        let source = match track.map(|id| self.audio_tracks.open(id)) {
+            None => None,
+            Some(Some(Ok(source))) => Some(source),
+            Some(None) => return,
+            Some(Some(Err(e))) => {
+                warn!("cannot change the audio track: {e}");
+                return;
+            }
+        };
+        audio.track = track;
+        self.info.audio = source.as_ref().map(|source| source.info());
+        let position = self.position(Instant::now());
+        // First of all, so that the new decoder gets no packet of the old track.
+        self.control.next_generation();
+        if let (Some(source), Some(audio)) = (source, &self.audio) {
+            let _ = audio.changes.send(Change::Source(source));
+        }
+        let error = self.error.take();
+        let ended = self.ended.is_some();
+        self.seek(position);
+        if ended {
+            self.ended = Some(position);
+            self.error = error;
+        }
     }
 
     /// The subtitle tracks: those of the media, then the files added.
@@ -601,12 +671,12 @@ impl Player {
                 audio.guard = Some(card.guard);
                 audio.alive = (0, None);
                 // Taken by the decoder at the seek below.
-                let _ = audio.sinks.send(Some(card.sink));
+                let _ = audio.changes.send(Change::Card(card.sink));
                 self.audio = Some(audio);
             }
             Err(e) => {
                 warn!("continuing without sound: {e}");
-                let _ = audio.sinks.send(None);
+                let _ = audio.changes.send(Change::Stop);
                 self.master = Master::Wall(None);
                 self.info.audio = None;
                 self.info.clock = ClockKind::Wall;
@@ -682,36 +752,33 @@ struct AudioSetup {
     info: AudioInfo,
 }
 
+/// Gets ready to play the track of stream `best`, or another one if it cannot
+/// be decoded.
 fn open_audio(
-    stream: &ffmpeg::Stream,
-    origin: f64,
+    tracks: &AudioTracks,
+    best: usize,
     mut open: OpenCard,
     control: &Arc<Control>,
 ) -> Result<AudioSetup> {
-    let mut decoder = codec::Context::from_parameters(stream.parameters())
-        .map_err(Error::Decoder)?
-        .decoder();
-    decoder.set_packet_time_base(stream.time_base());
-    let decoder = decoder.audio().map_err(Error::Decoder)?;
-    let info = AudioInfo {
-        codec: decoder.id().name().to_owned(),
-        rate: decoder.rate(),
-        channels: decoder.channels(),
-    };
+    let (track, stream, source) = tracks
+        .default(best)
+        .and_then(|id| Some((id, tracks.stream(id)?, tracks.open(id)?.ok()?)))
+        .ok_or_else(|| Error::Audio("no track can be decoded".into()))?;
 
+    let info = source.info();
     let card = open(control).map_err(Error::Audio)?;
     let clock = AudioClock::new(card.sink.shared.clone(), 0, 0.0);
     // Nothing plays until the first poll.
     clock.set_running(false);
-    let (sink_tx, sink_rx) = unbounded();
-    let timeline = Timeline::new(stream.time_base(), origin, stream.avg_frame_rate());
+    let (change_tx, change_rx) = unbounded();
     Ok(AudioSetup {
-        stream: stream.index(),
-        decoder: AudioDecoder::new(decoder, timeline, card.sink, sink_rx, control.clone()),
+        stream,
+        decoder: AudioDecoder::new(source, card.sink, change_rx, control.clone()),
         audio: Audio {
             open,
             guard: Some(card.guard),
-            sinks: sink_tx,
+            changes: change_tx,
+            track: Some(track),
             alive: (0, None),
         },
         clock,
@@ -760,6 +827,27 @@ mod tests {
                 None
             }
         }
+    }
+
+    /// 4 s of video with two audio tracks: a silent one, then a loud one.
+    fn generate_two_tracks(dir: &Path) -> Option<PathBuf> {
+        let video = generate(dir, 4.0)?;
+        let path = dir.join("two.mkv");
+        let status = Command::new("ffmpeg")
+            .args(["-loglevel", "error", "-i"])
+            .arg(video)
+            .args(["-f", "lavfi", "-i", "aevalsrc=0:s=44100:d=4"])
+            .args(["-f", "lavfi", "-i"])
+            .arg("aevalsrc='0.5*sin(3000*t)':s=22050:d=4")
+            .args(["-map", "0:v", "-map", "1:a", "-map", "2:a", "-c:v", "copy"])
+            .args(["-c:a:0", "pcm_s16le", "-c:a:1", "flac"])
+            .args(["-metadata:s:a:1", "language=jpn"])
+            .args(["-disposition:a:0", "default", "-disposition:a:1", "0"])
+            .arg(&path)
+            .status()
+            .unwrap();
+        assert!(status.success());
+        Some(path)
     }
 
     fn open(path: &Path, room: Option<&Arc<Room>>) -> Player {
@@ -939,6 +1027,68 @@ mod tests {
         player.set_muted(false);
         player.set_volume(7.0);
         assert_eq!(player.volume(), 1.0);
+        close(peak(&mut player).into(), 0.5, 0.02);
+    }
+
+    #[test]
+    fn changes_the_audio_track_where_it_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(path) = generate_two_tracks(dir.path()) else {
+            return;
+        };
+        let room = Arc::new(Room::default());
+        let mut player = open(&path, Some(&room));
+        let tracks: Vec<_> = player.audio_tracks().cloned().collect();
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(tracks[1].label.language.as_deref(), Some("jpn"));
+        let (silent, loud) = (Some(tracks[0].id), Some(tracks[1].id));
+        assert_eq!(player.audio_track(), silent);
+        // The loudest sample of the next 200 ms, once what precedes is gone.
+        let peak = |player: &mut Player| {
+            run(player, |p| p.state() != State::Loading);
+            run_for(player, 100 * MS);
+            room.peaks.lock().unwrap().clear();
+            run_for(player, 200 * MS);
+            let peaks = room.peaks.lock().unwrap();
+            peaks.iter().copied().fold(0.0, f32::max)
+        };
+        run(&mut player, |p| p.position(Instant::now()) > 0.5);
+        assert_eq!(peak(&mut player), 0.0);
+
+        let before = player.position(Instant::now());
+        player.select_audio(loud);
+        close(player.position(Instant::now()), before, 1e-3);
+        assert_eq!(player.audio_track(), loud);
+        assert_eq!(player.info().audio.as_ref().unwrap().codec, "flac");
+        close(peak(&mut player).into(), 0.5, 0.02);
+
+        // While paused, it stays there, and the new track is heard later.
+        player.select_audio(silent);
+        player.pause();
+        run_for(&mut player, 300 * MS);
+        let paused_at = player.position(Instant::now());
+        player.select_audio(loud);
+        run(&mut player, |p| p.state() == State::Paused);
+        assert_eq!(peak(&mut player), 0.0);
+        close(player.position(Instant::now()), paused_at, 1e-3);
+        player.play();
+        close(peak(&mut player).into(), 0.5, 0.02);
+
+        // Without any track, the video goes on to its end, even after a seek.
+        player.select_audio(None);
+        assert_eq!(player.audio_track(), None);
+        assert_eq!(peak(&mut player), 0.0);
+        player.seek(3.0);
+        let start = Instant::now();
+        let shown = run(&mut player, |p| p.state() == State::Ended);
+        assert_eq!(shown.len(), 10, "{shown:?}");
+        close(start.elapsed().as_secs_f64(), 1.0, 0.3);
+
+        // Once ended, it stays so.
+        player.select_audio(loud);
+        run_for(&mut player, 100 * MS);
+        assert_eq!(player.state(), State::Ended);
+        player.seek(2.0);
         close(peak(&mut player).into(), 0.5, 0.02);
     }
 

@@ -38,7 +38,7 @@ engine → ffmpeg, cpal
 
 1. **Thread de démuxage** : lit les paquets du fichier (`format::input`) et les répartit par flux dans des files (vidéo, audio). Pour éviter un interblocage sur les fichiers mal entrelacés, les files ne bloquent pas : le démuxeur fait une pause quand toutes sont assez remplies, ou au-delà d'un plafond en octets (comme `ffplay`).
 2. **Thread de décodage vidéo** : paquets → frames → conversion `swscale` → file de frames avec leur PTS (en secondes, via le `time_base` du flux). Avec `Options::gpu_pictures` (l'application, pas `play`), une image décodée par le GPU y reste (`surface.rs`) : pas de conversion. Tant qu'elle est tenue, le décodeur ne peut pas réutiliser sa mémoire, et il n'en a que quelques-unes (`HELD_SURFACES`).
-3. **Thread de décodage audio** : paquets → frames → `swresample` → ring buffer lu par le callback `cpal`.
+3. **Thread de décodage audio** : paquets → frames → `swresample` → ring buffer lu par le callback `cpal`. Seule la piste choisie est décodée : en changer est un seek à la position courante, où le thread prend le nouveau décodeur (`audio::Change`). Sans piste, la carte joue du silence et reste l'horloge.
 4. **Thread de sous-titres** (`subtitles/`) : décode toutes les pistes texte, affichées ou non, ce qui rend le changement de piste immédiat. FFmpeg les convertit en ASS, dont on ne garde que le texte, le gras et l'italique. Les répliques restent valables après un seek : elles ignorent les générations. Leurs paquets sont trop rares pour rythmer le démuxeur (`Route::paced`). Les fichiers externes sont lus en entier et convertis en UTF-8.
 5. **Horloge maîtresse = l'audio** : la position de lecture est déduite de ce que la carte son a réellement consommé. S'il n'y a pas de piste audio, on se rabat sur l'horloge murale (`Instant`).
 6. **Présentation** : le front-end demande « quelle frame afficher maintenant ? ». Le moteur renvoie celle dont le PTS correspond à l'horloge et jette les frames en retard.
@@ -148,7 +148,8 @@ Une ligne par puce, en anglais, en minuscules, à l'impératif, qui décrit le c
 - [ ] **Phase 5c, GPU sous Windows et macOS** : décodage D3D11VA et VideoToolbox, et affichage sans copie (`draw_surfaces` de GPUI est vide sous Windows, déjà fait sous macOS).
 - [x] **Phase 6a, sous-titres texte** : pistes intégrées et fichiers externes, panneau de choix.
 - [ ] **Phase 6b, suite des sous-titres** : sous-titres en images (Blu-ray, DVD), rendu ASS complet avec `libass`, réglages.
-- [ ] **Phase 6c, autres fonctionnalités** : choix des pistes vidéo et audio, playlists, flux réseau.
+- [x] **Phase 6c, piste audio** : choix de la piste ou d'aucune, dans le même panneau que les sous-titres.
+- [ ] **Phase 6d, autres fonctionnalités** : choix de la sortie audio et de la piste vidéo, playlists, flux réseau.
 
 Coche les cases au fur et à mesure.
 

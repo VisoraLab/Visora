@@ -12,6 +12,7 @@ use gpui::{
 };
 
 use crate::icons::icon;
+use crate::tracks::Tab;
 use crate::view::PlayerView;
 use crate::{layout, theme};
 
@@ -42,8 +43,8 @@ pub struct Status {
     pub duration: Option<f64>,
     pub volume: f32,
     pub muted: bool,
-    /// The panel to choose the subtitles is open.
-    pub tracks_open: bool,
+    /// What the panel of tracks shows, if it is open.
+    pub tracks_open: Option<Tab>,
 }
 
 pub fn button(
@@ -300,18 +301,22 @@ pub fn bottom_bar(status: &Status, window: &Window, cx: &mut Context<PlayerView>
                 .flex_none()
                 .w(px(56.0)),
         )
-        .child(unavailable(icon!("audio")))
-        .child(colored_button(
-            "subtitles",
-            icon!("subtitles"),
-            if status.tracks_open {
+        .children([Tab::Audio, Tab::Subtitles].map(|tab| {
+            let color = if status.tracks_open == Some(tab) {
                 theme::BRAND
             } else {
                 theme::INK
-            },
-            cx,
-            PlayerView::toggle_tracks,
-        ))
+            };
+            colored_button(
+                tab.name(),
+                tab.icon(),
+                color,
+                cx,
+                move |view, window, cx| {
+                    view.toggle_tracks(tab, window, cx);
+                },
+            )
+        }))
         .child(unavailable(icon!("playback-settings")))
         .child(unavailable(icon!("lists")))
         .when(window.is_fullscreen(), |bar| {

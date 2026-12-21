@@ -14,13 +14,32 @@ use crate::packets::{Message, PacketTx, QueuedBytes, enough_buffered};
 /// How long to sleep when the queues are full enough (same as `ffplay`).
 const FULL_WAIT: Duration = Duration::from_millis(10);
 
+/// What the packets of a route are for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Role {
+    Video,
+    Audio,
+    Subtitles,
+}
+
+impl Role {
+    /// Reading goes on until the queue is full enough. Not for subtitles:
+    /// they are so rare that it would never happen.
+    fn is_paced(self) -> bool {
+        match self {
+            Role::Video | Role::Audio => true,
+            Role::Subtitles => false,
+        }
+    }
+}
+
 /// Where to send the packets of one stream.
 pub(crate) struct Route {
-    pub stream: usize,
+    /// `None` while the user wants no sound: the decoder is then told that
+    /// there is nothing to expect.
+    pub stream: Option<usize>,
     pub queue: PacketTx,
-    /// Reading goes on until this queue is full enough. Not for subtitles:
-    /// they are so rare that it would never happen.
-    pub paced: bool,
+    pub role: Role,
 }
 
 /// Request to continue from `position` (media time, in seconds).
@@ -28,6 +47,8 @@ pub(crate) struct Route {
 pub(crate) struct Seek {
     pub generation: u64,
     pub position: f64,
+    /// The audio stream to read from there on, if any.
+    pub audio: Option<usize>,
 }
 
 pub(crate) struct Demuxer {
@@ -49,9 +70,10 @@ impl Demuxer {
     pub(crate) fn run(mut self) {
         let mut generation = 0;
         let mut at_end = false;
-        while self.routes.iter().any(|r| r.paced) {
+        while self.routes.iter().any(|r| r.role.is_paced()) {
             let full = {
-                let paced = self.routes.iter().filter(|r| r.paced);
+                let paced =
+                    (self.routes.iter()).filter(|r| r.role.is_paced() && r.stream.is_some());
                 enough_buffered(paced.map(|r| r.queue.len()), self.queued.get())
             };
             let request = if at_end {
@@ -90,7 +112,7 @@ impl Demuxer {
             Ok(()) => {
                 let stream = packet.stream();
                 // Other streams are not played.
-                if let Some(i) = self.routes.iter().position(|r| r.stream == stream)
+                if let Some(i) = self.routes.iter().position(|r| r.stream == Some(stream))
                     && self.routes[i]
                         .queue
                         .send(generation, Message::Packet(packet))
@@ -108,14 +130,14 @@ impl Demuxer {
             }
             Err(ffmpeg::Error::Eof) => {
                 debug!("demux: end of file");
-                self.broadcast(generation, || Message::End);
+                self.end(generation);
                 false
             }
             // I/O errors are sticky in FFmpeg: retrying would loop forever.
             Err(e) => {
                 error!("demux: read error: {e}");
                 self.control.fail(generation, Error::Read(e));
-                self.broadcast(generation, || Message::End);
+                self.end(generation);
                 false
             }
         }
@@ -127,6 +149,7 @@ impl Demuxer {
         let Seek {
             generation,
             position,
+            audio,
         } = seek;
         debug!("demux: seeking to {position:.3} s");
         let ts = ((position + self.origin) * f64::from(ffmpeg::ffi::AV_TIME_BASE)) as i64;
@@ -139,14 +162,26 @@ impl Demuxer {
             .seek(ts, ..ts)
             .or_else(|_| self.input.seek(ts, ..));
         self.broadcast(generation, || Message::Seek(position));
+        for route in self.routes.iter_mut().filter(|r| r.role == Role::Audio) {
+            route.stream = audio;
+        }
+        self.routes
+            .retain(|r| r.stream.is_some() || r.queue.send(generation, Message::End).is_ok());
         if let Err(source) = result {
             error!("demux: cannot seek to {position:.3} s: {source}");
             self.control
                 .fail(generation, Error::Seek { position, source });
-            self.broadcast(generation, || Message::End);
+            self.end(generation);
             return false;
         }
         true
+    }
+
+    /// Tells the decoders that nothing follows. Those without a stream
+    /// already know.
+    fn end(&mut self, generation: u64) {
+        self.routes
+            .retain(|r| r.stream.is_none() || r.queue.send(generation, Message::End).is_ok());
     }
 
     fn broadcast(&mut self, generation: u64, message: impl Fn() -> Message) {

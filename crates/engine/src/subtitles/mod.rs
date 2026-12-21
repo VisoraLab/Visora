@@ -16,6 +16,8 @@ use crossbeam_channel::Receiver;
 
 pub use external::{SubtitleFile, beside, is_subtitle_file};
 
+use crate::label::Label;
+
 /// How long after a seek subtitles may still arrive while paused.
 const LATE: Duration = Duration::from_millis(500);
 /// Poll period to wait for them.
@@ -36,11 +38,7 @@ impl TrackId {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Origin {
     /// The media itself.
-    Embedded {
-        /// Code of the language, usually of three letters, e.g. `eng`.
-        language: Option<String>,
-        title: Option<String>,
-    },
+    Embedded(Label),
     /// A separate file, of that name.
     File(String),
 }
@@ -215,7 +213,7 @@ impl Subtitles {
     pub(crate) fn late_ones(&mut self, now: Instant) -> Option<Instant> {
         let embedded = self
             .selected
-            .is_some_and(|id| matches!(self.tracks[id.0].0.origin, Origin::Embedded { .. }));
+            .is_some_and(|id| matches!(self.tracks[id.0].0.origin, Origin::Embedded(_)));
         if !embedded {
             return None;
         }

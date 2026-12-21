@@ -8,18 +8,17 @@ use std::time::Duration;
 use crossbeam_channel::Receiver;
 use ffmpeg_next::{
     self as ffmpeg, ChannelLayout,
-    codec::decoder,
     format::{Sample, sample::Type as SampleLayout},
     software::resampling,
     util::frame,
 };
 use log::{debug, warn};
 
-use crate::audio::Sink;
 use crate::audio::clock::{Anchor, AudioShared};
+use crate::audio::track::Source;
+use crate::audio::{Change, Sink};
 use crate::control::Control;
 use crate::packets::{Message, PacketRx};
-use crate::timeline::Timeline;
 
 /// How long to wait for the sound card when the ring buffer is full.
 const RING_WAIT: Duration = Duration::from_millis(10);
@@ -30,11 +29,10 @@ const ANCHOR_SLACK: f64 = 0.002;
 type SourceFormat = (Sample, u64, u16, u32);
 
 pub(crate) struct AudioDecoder {
-    decoder: decoder::Audio,
-    timeline: Timeline,
+    source: Source,
     sink: Sink,
-    /// A new sound card to use from the next seek on, or `None` to give up.
-    sinks: Receiver<Option<Sink>>,
+    /// Applied at the next seek.
+    changes: Receiver<Change>,
     control: Arc<Control>,
     generation: u64,
     /// Position where the sound must start: anything earlier is cut, and a
@@ -46,17 +44,15 @@ pub(crate) struct AudioDecoder {
 
 impl AudioDecoder {
     pub(crate) fn new(
-        decoder: decoder::Audio,
-        timeline: Timeline,
+        source: Source,
         sink: Sink,
-        sinks: Receiver<Option<Sink>>,
+        changes: Receiver<Change>,
         control: Arc<Control>,
     ) -> Self {
         Self {
-            decoder,
-            timeline,
+            source,
             sink,
-            sinks,
+            changes,
             control,
             generation: 0,
             target: Some(0.0),
@@ -73,18 +69,20 @@ impl AudioDecoder {
             }
             match message {
                 Message::Packet(packet) => {
-                    if let Err(e) = self.decoder.send_packet(&packet) {
+                    if let Err(e) = self.source.decoder.send_packet(&packet) {
                         warn!("audio: decoder rejected a packet: {e}");
                     }
                     self.receive(&mut resampler);
                 }
                 Message::Seek(position) => {
-                    match self.sinks.try_iter().last() {
-                        Some(Some(sink)) => self.sink = sink,
-                        Some(None) => return,
-                        None => {}
+                    for change in self.changes.try_iter() {
+                        match change {
+                            Change::Card(sink) => self.sink = sink,
+                            Change::Source(source) => self.source = source,
+                            Change::Stop => return,
+                        }
                     }
-                    self.decoder.flush();
+                    self.source.decoder.flush();
                     resampler = None;
                     self.generation = generation;
                     self.target = Some(position);
@@ -99,7 +97,7 @@ impl AudioDecoder {
     /// End of file: gets everything out of the decoder and the resampler.
     fn drain(&mut self, resampler: &mut Option<Resampler>) {
         debug!("audio: draining decoder");
-        if let Err(e) = self.decoder.send_eof() {
+        if let Err(e) = self.source.decoder.send_eof() {
             warn!("audio: cannot flush decoder: {e}");
         }
         if !self.receive(resampler) || !self.flush(resampler) {
@@ -121,7 +119,7 @@ impl AudioDecoder {
     fn receive(&mut self, resampler: &mut Option<Resampler>) -> bool {
         let mut decoded = frame::Audio::empty();
         loop {
-            match self.decoder.receive_frame(&mut decoded) {
+            match self.source.decoder.receive_frame(&mut decoded) {
                 Ok(()) => {
                     if !self.resample(resampler, &mut decoded) {
                         return false;
@@ -169,7 +167,7 @@ impl AudioDecoder {
         let rate = self.sink.shared.format.rate;
         let pts = input
             .timestamp()
-            .map(|ts| self.timeline.seconds(ts) - pending as f64 / f64::from(rate));
+            .map(|ts| self.source.timeline.seconds(ts) - pending as f64 / f64::from(rate));
 
         // Fresh output each time: `swr` fills at most the frame's capacity and
         // keeps the rest, so a too small buffer would let its backlog grow.
@@ -335,6 +333,7 @@ mod tests {
     use super::*;
     use crate::audio::DeviceFormat;
     use crate::packets::{self, QueuedBytes};
+    use crate::timeline::Timeline;
     use ffmpeg_next::{Packet, codec, media};
     use std::path::Path;
     use std::process::Command;
@@ -375,8 +374,7 @@ mod tests {
             shared: shared.clone(),
         };
         AudioDecoder::new(
-            decoder,
-            timeline,
+            Source { decoder, timeline },
             sink,
             crossbeam_channel::never(),
             Arc::default(),

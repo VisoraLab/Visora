@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use engine::subtitles::{self as engine_subtitles, SubtitleFile, TrackId};
-use engine::{Options, Player, State, VideoFrame};
+use engine::{AudioTrackId, Options, Player, State, VideoFrame};
 use gpui::{
     AppContext as _, Context, Corners, ExternalPaths, FocusHandle, ImageFrame,
     InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
@@ -17,7 +17,7 @@ use log::{error, info, warn};
 
 use crate::awake::Awake;
 use crate::controls::{self, Slider, Status};
-use crate::tracks::{self, Tracks};
+use crate::tracks::{self, Tab, Tracks};
 use crate::{layout, subtitles, theme};
 
 /// The cursor, and in full screen the bar, disappear after that long without a move.
@@ -69,8 +69,8 @@ pub struct PlayerView {
     opening: Option<Task<()>>,
     /// Subtitle files being read for the current media.
     reading: Vec<Task<()>>,
-    /// The panel to choose the subtitles is open.
-    tracks_open: bool,
+    /// What the panel of tracks shows, if it is open.
+    tracks_open: Option<Tab>,
     /// An error to show, until the next click or key.
     message: Option<SharedString>,
     volume: f32,
@@ -105,7 +105,7 @@ impl PlayerView {
             picture: None,
             opening: None,
             reading: Vec::new(),
-            tracks_open: false,
+            tracks_open: None,
             message: None,
             volume: 1.0,
             muted: false,
@@ -240,8 +240,24 @@ impl PlayerView {
         self.command(window, cx, |player| player.select_subtitles(track));
     }
 
-    pub fn toggle_tracks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.tracks_open = !self.tracks_open;
+    pub fn select_audio(
+        &mut self,
+        track: Option<AudioTrackId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.command(window, cx, |player| player.select_audio(track));
+    }
+
+    /// Shows `tab` in the panel of tracks, or closes it if it already does.
+    pub fn toggle_tracks(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
+        let open = self.tracks_open != Some(tab);
+        self.show_tracks(open.then_some(tab), window, cx);
+    }
+
+    /// Opens the panel of tracks on a tab, or closes it.
+    pub fn show_tracks(&mut self, tab: Option<Tab>, window: &mut Window, cx: &mut Context<Self>) {
+        self.tracks_open = tab;
         self.show_bars(window, cx);
         cx.notify();
     }
@@ -557,7 +573,7 @@ impl PlayerView {
         let has_picture = self.picture.is_some();
         // GPUI believes the mouse is in the top left corner until it enters.
         let over_bar = self.over_bar && window.is_window_hovered();
-        let busy = over_bar || self.tracks_open || self.dragged.is_some();
+        let busy = over_bar || self.tracks_open.is_some() || self.dragged.is_some();
         if has_picture && self.is_playing() && !busy {
             self.bars_visible = false;
             cx.hide_cursor_until_mouse_moves();
@@ -581,7 +597,7 @@ impl PlayerView {
     }
 
     fn clicked(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.message.take().is_some() || std::mem::take(&mut self.tracks_open) {
+        if self.message.take().is_some() || self.tracks_open.take().is_some() {
             cx.notify();
         } else if event.click_count == 2 {
             window.toggle_fullscreen();
@@ -627,7 +643,9 @@ impl PlayerView {
             "space" => self.toggle_play(window, cx),
             "m" => self.toggle_mute(window, cx),
             "f" => window.toggle_fullscreen(),
-            "escape" if self.tracks_open && !had_message => self.toggle_tracks(window, cx),
+            "escape" if self.tracks_open.is_some() && !had_message => {
+                self.show_tracks(None, window, cx);
+            }
             "escape" if window.is_fullscreen() && !had_message => window.toggle_fullscreen(),
             _ => {}
         }
@@ -690,13 +708,7 @@ impl Render for PlayerView {
         };
         let owns_frame = controls::owns_frame(window);
         let cues = self.player.as_ref().map_or(&[][..], Player::subtitles);
-        let tracks = self.tracks_open.then(|| Tracks {
-            list: (self.player.iter())
-                .flat_map(|player| player.subtitle_tracks().cloned())
-                .collect(),
-            selected: self.player.as_ref().and_then(Player::subtitle_track),
-            can_add: self.player.is_some(),
-        });
+        let tracks = (self.tracks_open).map(|tab| Tracks::new(tab, self.player.as_ref()));
         let fullscreen = window.is_fullscreen();
         let bottom_bar = !fullscreen || self.bars_visible || !has_picture;
 
