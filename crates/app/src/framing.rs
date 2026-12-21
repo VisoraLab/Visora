@@ -1,7 +1,7 @@
 //! Which part of the picture is shown, and how large.
 
 use engine::Orientation;
-use gpui::{Bounds, Pixels, Size, px, size};
+use gpui::{Bounds, Interpolate, Pixels, Size, point, px, size};
 
 use crate::layout;
 
@@ -105,6 +105,28 @@ pub struct Placed {
     pub picture: Bounds<Pixels>,
     /// The part of it to show.
     pub visible: Bounds<Pixels>,
+}
+
+impl Interpolate for Placed {
+    fn interpolate(from: Self, to: Self, phase: f32) -> Self {
+        let mix = |from: Bounds<Pixels>, to: Bounds<Pixels>| {
+            let mix = |from, to| Pixels::interpolate(from, to, phase);
+            Bounds::new(
+                point(
+                    mix(from.origin.x, to.origin.x),
+                    mix(from.origin.y, to.origin.y),
+                ),
+                size(
+                    mix(from.size.width, to.size.width),
+                    mix(from.size.height, to.size.height),
+                ),
+            )
+        };
+        Self {
+            picture: mix(from.picture, to.picture),
+            visible: mix(from.visible, to.visible),
+        }
+    }
 }
 
 impl Framing {

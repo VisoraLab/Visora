@@ -1,7 +1,9 @@
 //! The player: shows the video and turns clicks and keys into commands.
 
+use std::cell::Cell;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -24,7 +26,7 @@ use crate::framing::{Framing, FramingChange, Placed, Zoom};
 use crate::icons::icon;
 use crate::language::Language;
 use crate::menu::Item;
-use crate::motion::{self, Presence};
+use crate::motion::{self, Glide, Presence};
 use crate::options::{self, Form, Typed, Typing};
 use crate::panel::{self, Content, SettingsTab, Tab, TracksTab};
 use crate::playback::{Playback, Sleep, SleepTimer, parse_speed, speed_at, speed_name};
@@ -180,6 +182,10 @@ pub struct PlayerView {
     bars_visible: bool,
     /// How much of the bottom bar is over the video, in full screen.
     bar: Presence,
+    /// Where the picture was last drawn, in the window.
+    drawn: Rc<Cell<Option<Placed>>>,
+    /// The picture is on its way to its place in another [`Placement`].
+    glide: Option<Glide<Placed>>,
     /// The user only wants the video, without anything around it.
     hides_ui: bool,
     /// The mouse is over the video, and not over something that covers it.
@@ -236,6 +242,8 @@ impl PlayerView {
             reported: 0.0,
             bars_visible: true,
             bar: Presence::new(true),
+            drawn: Rc::default(),
+            glide: None,
             hides_ui: false,
             over_video: false,
             hide: None,
@@ -334,6 +342,9 @@ impl PlayerView {
     }
 
     pub fn set_placement(&mut self, placement: Placement, cx: &mut Context<Self>) {
+        if placement != self.placement && self.picture.is_some() {
+            self.glide = self.drawn.get().map(Glide::new);
+        }
         self.placement = placement;
         if placement == Placement::Mini {
             self.panel_open = None;
@@ -1230,17 +1241,28 @@ fn display_size(width: u32, height: u32, pixel_aspect: f64) -> Size<f32> {
     size(width as f32 * pixel_aspect as f32, height as f32)
 }
 
-fn video(picture: Option<Picture>, framing: Framing) -> impl IntoElement {
+/// Draws the picture in the space there is, or on its way there: it is then over
+/// what surrounds it. `drawn` is told where.
+fn video(
+    picture: Option<Picture>,
+    framing: Framing,
+    glide: Option<Glide<Placed>>,
+    drawn: Rc<Cell<Option<Placed>>>,
+) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds, (), window, _| {
             let Some(Picture { source, size }) = picture else {
+                drawn.set(None);
                 return;
             };
+            let place = framing.place(size, bounds, window.scale_factor());
+            let placed = glide.map_or(place, |glide| glide.toward(place));
+            drawn.set(Some(placed));
             let Placed {
                 picture: area,
                 visible,
-            } = framing.place(size, bounds, window.scale_factor());
+            } = placed;
             let mask = ContentMask { bounds: visible };
             window.with_content_mask(Some(mask), |window| match source {
                 Source::Image(image) => {
@@ -1413,7 +1435,12 @@ impl PlayerView {
                     .absolute()
                     .inset(if fullscreen { Pixels::ZERO } else { FRAME })
                     .bg(rgb(theme::SURFACE_100))
-                    .child(video(self.picture.clone(), self.framing)),
+                    .child(video(
+                        self.picture.clone(),
+                        self.framing,
+                        self.glide,
+                        self.drawn.clone(),
+                    )),
             )
             .when(!fullscreen, |area| {
                 // Pictures have square corners: this covers them.
@@ -1427,7 +1454,8 @@ impl PlayerView {
                 )
             })
             .children(self.drawing.overlay(settings.visualizer, raised))
-            .when(!cues.is_empty(), |area| {
+            // They wait for the picture to be in place.
+            .when(!cues.is_empty() && self.glide.is_none(), |area| {
                 let height = window.viewport_size().height;
                 area.child(subtitles::overlay(cues, looks, height, raised))
             })
@@ -1483,6 +1511,26 @@ impl PlayerView {
             Some(message) => (message.clone(), theme::DANGER),
             None => (self.title.clone(), theme::INK),
         };
+        // Fades in over the picture, which comes from above.
+        let about = div()
+            .flex()
+            .flex_col()
+            .gap(FRAME)
+            .child(controls::progress(self.status(cx).done()).h(px(6.0)))
+            .child(div().px_1().truncate().text_color(rgb(color)).child(name))
+            .when_some(self.folder.clone(), |about, folder| {
+                about.child(
+                    div()
+                        .px_1()
+                        .flex()
+                        .items_center()
+                        .gap_1()
+                        .text_xs()
+                        .text_color(rgb(theme::MUTED))
+                        .child(glyph(icon!("folder"), theme::MUTED))
+                        .child(div().min_w_0().truncate().child(folder)),
+                )
+            });
         div()
             .id("mini")
             .group("mini")
@@ -1519,7 +1567,12 @@ impl PlayerView {
                                 zoom: Zoom::Fit,
                                 ..self.framing
                             };
-                            area.child(video(Some(picture.clone()), framing))
+                            area.child(video(
+                                Some(picture.clone()),
+                                framing,
+                                self.glide,
+                                self.drawn.clone(),
+                            ))
                         }
                         None => area.child(glyph(icon!("music"), theme::MUTED).size(px(40.0))),
                     })
@@ -1543,27 +1596,17 @@ impl PlayerView {
                             ),
                     ),
             )
-            .child(controls::progress(self.status(cx).done()).h(px(6.0)))
-            .child(div().px_1().truncate().text_color(rgb(color)).child(name))
-            .when_some(self.folder.clone(), |card, folder| {
-                card.child(
-                    div()
-                        .px_1()
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .text_xs()
-                        .text_color(rgb(theme::MUTED))
-                        .child(glyph(icon!("folder"), theme::MUTED))
-                        .child(div().min_w_0().truncate().child(folder)),
-                )
-            })
+            .child(motion::appear("mini-appears", about))
             .into_any_element()
     }
 }
 
 impl Render for PlayerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.glide = self.glide.filter(|glide| !glide.is_over(cx));
+        if self.glide.is_some() {
+            window.request_animation_frame();
+        }
         match self.placement {
             Placement::Main => self.render_main(window, cx),
             Placement::Mini => self.render_mini(cx),

@@ -4,12 +4,14 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Animation, AnimationElement, AnimationExt as _, App, ElementId, IntoElement, Pixels,
-    SpringConfig, Styled, Window, px,
+    Animation, AnimationElement, AnimationExt as _, App, ElementId, Interpolate, IntoElement,
+    Pixels, SpringConfig, Styled, Window, px,
 };
 
 /// Long enough to be seen, too short to be waited for.
 const DURATION: Duration = Duration::from_millis(150);
+/// The same for the video, which crosses the window.
+const GLIDE: Duration = Duration::from_millis(250);
 /// How far below its place something starts.
 const RISE: Pixels = px(8.0);
 /// For what the user moves from one place to another. Never goes past the end.
@@ -98,6 +100,33 @@ impl Presence {
         };
         let time = now.duration_since(changed).as_secs_f32() / DURATION.as_secs_f32();
         self.from + (end - self.from) * ease_out(time.min(1.0))
+    }
+}
+
+/// Something that goes from one place to another. Only what is drawn moves: the
+/// mouse already finds it at the end.
+#[derive(Debug, Clone, Copy)]
+pub struct Glide<T> {
+    from: T,
+    started: Instant,
+}
+
+impl<T: Interpolate> Glide<T> {
+    pub fn new(from: T) -> Self {
+        Self {
+            from,
+            started: Instant::now(),
+        }
+    }
+
+    pub fn is_over(&self, cx: &App) -> bool {
+        cx.reduce_motion() || self.started.elapsed() >= GLIDE
+    }
+
+    /// Where it is now. `to` may itself be moving.
+    pub fn toward(self, to: T) -> T {
+        let time = self.started.elapsed().as_secs_f32() / GLIDE.as_secs_f32();
+        T::interpolate(self.from, to, ease_out(time.min(1.0)))
     }
 }
 
