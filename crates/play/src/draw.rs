@@ -93,6 +93,7 @@ mod tests {
             pts: 0.0,
             width: 2,
             height: 1,
+            hardware: false,
             data: vec![0xFF0000, 0x00FF00],
         };
         let mut buf = vec![7; 4 * 2];

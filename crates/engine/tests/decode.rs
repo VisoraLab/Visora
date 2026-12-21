@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-use engine::{AudioMode, ClockKind, Error, Options, Player};
+use engine::{AudioMode, ClockKind, Error, HwMode, Options, Player, VideoFrame};
 
 /// Runs `ffmpeg` with `args` to create `name` in `dir`. `None` if the CLI is missing.
 fn generate(dir: &Path, name: &str, args: &[&str]) -> Option<PathBuf> {
@@ -48,6 +48,8 @@ fn testsrc(dir: &Path) -> Option<PathBuf> {
 /// Tests must not need (or use) a sound card.
 const NO_AUDIO: Options = Options {
     audio: AudioMode::Disabled,
+    // Same results on every machine.
+    hw: HwMode::Disabled,
 };
 
 fn open(path: &Path) -> Player {
@@ -233,4 +235,74 @@ fn file_without_audio_or_video() {
         .err()
         .expect("must fail");
     assert!(matches!(err, Error::NoPlayableStream(_)), "{err}");
+}
+
+/// Every frame of `path`, on a simulated clock.
+fn all_frames(path: &Path, hw: HwMode) -> Vec<VideoFrame> {
+    let options = Options { hw, ..NO_AUDIO };
+    let mut player = Player::open_with(path, options).expect("must open");
+    let mut now = Instant::now();
+    let mut frames = Vec::new();
+    let give_up = Instant::now() + Duration::from_secs(20);
+    loop {
+        assert!(Instant::now() < give_up, "playback did not end");
+        let poll = player.poll(now);
+        if poll.changed {
+            frames.push(poll.frame.expect("changed implies a frame").clone());
+        }
+        if poll.ended {
+            return frames;
+        }
+        if poll.starved {
+            std::thread::sleep(Duration::from_millis(1));
+        } else {
+            now = poll.next_deadline.expect("a deadline");
+        }
+    }
+}
+
+#[test]
+fn gpu_and_cpu_give_the_same_pictures() {
+    let dir = tempfile::tempdir().unwrap();
+    // 4:2:0, the only layout GPUs commonly decode. The height is not a
+    // multiple of 16, so the GPU surface is taller than the picture.
+    let Some(path) = generate(
+        dir.path(),
+        "yuv420.webm",
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=640x360:rate=10:duration=2",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:v",
+            "libvpx-vp9",
+            "-deadline",
+            "realtime",
+        ],
+    ) else {
+        return;
+    };
+
+    let gpu = all_frames(&path, HwMode::Auto);
+    let cpu = all_frames(&path, HwMode::Disabled);
+    assert!(cpu.iter().all(|f| !f.hardware));
+    assert_eq!((gpu.len(), cpu.len()), (20, 20));
+    if !gpu.iter().all(|f| f.hardware) {
+        eprintln!("skipping: no GPU able to decode VP9");
+        return;
+    }
+    for (g, c) in gpu.iter().zip(&cpu) {
+        assert_eq!((g.pts, g.width, g.height), (c.pts, c.width, c.height));
+        let worst = g
+            .data
+            .iter()
+            .zip(&c.data)
+            .flat_map(|(a, b)| a.to_le_bytes().into_iter().zip(b.to_le_bytes()))
+            .map(|(a, b)| a.abs_diff(b))
+            .max();
+        // The same YUV values, converted from two memory layouts.
+        assert!(worst <= Some(4), "pts {}: off by {worst:?}", g.pts);
+    }
 }

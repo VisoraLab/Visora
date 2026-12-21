@@ -18,6 +18,7 @@ mod audio;
 mod clock;
 mod demux;
 mod error;
+mod hw;
 mod packets;
 pub mod present;
 mod timeline;
@@ -59,6 +60,8 @@ pub struct VideoFrame {
     pub pts: f64,
     pub width: u32,
     pub height: u32,
+    /// Decoded by the GPU rather than the CPU.
+    pub hardware: bool,
     /// `width * height` pixels, row by row, each `0x00RRGGBB`.
     pub data: Vec<u32>,
 }
@@ -79,9 +82,20 @@ pub enum AudioMode {
     Disabled,
 }
 
+/// Whether to decode video on the GPU.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum HwMode {
+    /// Use the GPU if it can decode the video, the CPU otherwise.
+    #[default]
+    Auto,
+    /// Always decode on the CPU.
+    Disabled,
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Options {
     pub audio: AudioMode,
+    pub hw: HwMode,
 }
 
 /// Which clock drives playback.
@@ -221,7 +235,9 @@ impl Player {
 
         let stop = Arc::new(AtomicBool::new(false));
 
-        let video = video_stream.map(|s| open_video(&s, origin)).transpose()?;
+        let video = video_stream
+            .map(|s| open_video(&s, origin, options.hw))
+            .transpose()?;
         let audio = match (&audio_stream, options.audio) {
             (Some(stream), AudioMode::Device) => match open_audio(stream, origin, &stop) {
                 Ok(audio) => Some(audio),
@@ -400,28 +416,23 @@ impl Player {
 
 type VideoSetup = (usize, video::VideoDecoder, VideoInfo);
 
-fn open_video(stream: &ffmpeg::Stream, origin: f64) -> Result<VideoSetup> {
-    let mut ctx = codec::Context::from_parameters(stream.parameters()).map_err(Error::Decoder)?;
-    // Let FFmpeg decode several frames in parallel (count 0 = one thread per core).
-    ctx.set_threading(codec::threading::Config::kind(
-        codec::threading::Type::Frame,
-    ));
-    let mut decoder = ctx.decoder();
-    // Tells the decoder the unit of packet timestamps, so the timestamps it
-    // puts on frames are in the same unit.
-    decoder.set_packet_time_base(stream.time_base());
-    let decoder = decoder.video().map_err(Error::Decoder)?;
+fn open_video(stream: &ffmpeg::Stream, origin: f64, hw: HwMode) -> Result<VideoSetup> {
+    let source = video::Source {
+        // A deep copy: the original belongs to the file, which the demuxer
+        // will be reading from another thread.
+        parameters: stream.parameters().clone(),
+        time_base: stream.time_base(),
+    };
+    let timeline = Timeline::new(stream.time_base(), origin, stream.avg_frame_rate());
+    let video =
+        video::VideoDecoder::open(source, timeline, hw == HwMode::Auto).map_err(Error::Decoder)?;
+    let decoder = video.decoder();
     let info = VideoInfo {
         width: decoder.width(),
         height: decoder.height(),
         codec: decoder.id().name().to_owned(),
     };
-    let timeline = Timeline::new(stream.time_base(), origin, stream.avg_frame_rate());
-    Ok((
-        stream.index(),
-        video::VideoDecoder { decoder, timeline },
-        info,
-    ))
+    Ok((stream.index(), video, info))
 }
 
 fn open_audio(stream: &ffmpeg::Stream, origin: f64, stop: &Arc<AtomicBool>) -> Result<AudioSetup> {

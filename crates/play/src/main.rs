@@ -1,5 +1,7 @@
 //! Dev player: opens a media file and shows its video in a bare window.
 //!
+//! Usage: `play [--no-hw] <media file>`; `--no-hw` decodes on the CPU.
+//!
 //! No UI at all: Escape or closing the window quits.
 //! Logs go to stderr; set `RUST_LOG=debug` for more.
 
@@ -11,7 +13,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, anyhow};
-use engine::Player;
+use engine::{HwMode, Options, Player};
 use log::{debug, error, info};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
@@ -166,12 +168,18 @@ impl ApplicationHandler for App {
 fn main() -> Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
 
-    let path: PathBuf = std::env::args_os()
-        .nth(1)
-        .map(PathBuf::from)
-        .ok_or_else(|| anyhow!("usage: play <media file>"))?;
+    let mut options = Options::default();
+    let mut path = None;
+    for arg in std::env::args_os().skip(1) {
+        if arg == "--no-hw" {
+            options.hw = HwMode::Disabled;
+        } else {
+            path = Some(PathBuf::from(arg));
+        }
+    }
+    let path = path.ok_or_else(|| anyhow!("usage: play [--no-hw] <media file>"))?;
 
-    let player = Player::open(&path)?;
+    let player = Player::open_with(&path, options)?;
     let title = format!(
         "play — {}",
         path.file_name().map_or_else(
