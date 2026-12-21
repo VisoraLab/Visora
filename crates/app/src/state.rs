@@ -1,62 +1,54 @@
 //! What the application remembers on this machine, in a single file.
 
 use serde::{Deserialize, Serialize};
-use zconf::{ConfigManager, Json};
 
+use crate::history::History;
 use crate::library::Folders;
 use crate::paths;
-
-/// The state and its file. It can only be changed with `update_with_err`,
-/// which also writes it. That blocks: not for what changes all the time.
-pub type StateFile = ConfigManager<State, Json>;
+use crate::store::Store;
 
 /// Paths and such, which mean nothing on another machine: what the user would
 /// want to find there belongs to the settings instead.
 ///
 /// A field missing from the file, such as a new one, takes its default value.
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct State {
     pub folders: Folders,
+    pub history: History,
 }
 
 /// Reads the state, or starts with the default one. Blocks.
-pub fn open() -> StateFile {
-    StateFile::new(paths::state().join("state.json"))
+pub fn open() -> Store<State> {
+    Store::open(paths::state().join("state.json"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
     use std::path::Path;
 
     #[test]
-    fn remembers_that_every_folder_was_removed() {
+    fn every_change_is_found_again() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("new").join("state.json");
-        let mut state = StateFile::new(&file);
-        state
-            .update_with_err(|state| {
-                state.folders = Folders::default();
-                state.folders.add("films".into());
-            })
-            .unwrap();
-        assert!(
-            StateFile::new(&file)
-                .data()
-                .folders
-                .contains(Path::new("films"))
-        );
+        let film = Path::new("film.mkv");
 
-        let empty = r#"{ "folders": [] }"#;
-        fs::write(&file, empty).unwrap();
-        let state = StateFile::new(&file);
-        assert_eq!(
-            state.data().folders.iter().count(),
-            0,
-            "the default does not come back"
-        );
+        let mut state = Store::<State>::open(file.clone());
+        state.update(|state| {
+            for folder in Folders::default().iter() {
+                state.folders.remove(folder);
+            }
+        });
+        for position in [10.0, 20.0, 30.0] {
+            state.update(|state| state.history.record(film, position, 100.0));
+        }
+        drop(state);
+
+        let state = Store::<State>::open(file);
+        let folders = &state.data().folders;
+        assert_eq!(folders.iter().count(), 0, "the default does not come back");
+        assert_eq!(state.data().history.resume_at(film), Some(30.0));
     }
 
     #[test]

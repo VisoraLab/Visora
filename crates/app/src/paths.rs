@@ -10,6 +10,11 @@ pub fn state() -> PathBuf {
     place("state", || dirs::state_dir().or_else(dirs::data_local_dir))
 }
 
+/// What the user chose, which may follow them to another machine.
+pub fn settings() -> PathBuf {
+    place("settings", dirs::config_dir)
+}
+
 /// What can be made again if the system or the user deletes it.
 pub fn cache() -> PathBuf {
     place("cache", dirs::cache_dir)

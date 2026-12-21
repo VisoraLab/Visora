@@ -9,7 +9,7 @@ use gpui::{
     prelude::FluentBuilder as _, px, relative, rgb,
 };
 
-use crate::controls::{BUTTON, bar, button, colored_button, glyph};
+use crate::controls::{BUTTON, bar, button, glyph};
 use crate::icons::icon;
 use crate::shell::Shell;
 use crate::theme;
@@ -37,9 +37,13 @@ fn panel_buttons(
     folder: Option<SharedString>,
     cx: &mut Context<Shell>,
 ) -> [AnyElement; 3] {
-    let color = if open { theme::BRAND } else { theme::INK };
-    let sidebar = colored_button("panel", icon!("sidebar-left"), color, cx, |shell, _, cx| {
-        shell.toggle_panel(cx);
+    let icon = if open {
+        icon!("sidebar-active")
+    } else {
+        icon!("sidebar-left")
+    };
+    let sidebar = button("panel", icon, cx, |shell, window, cx| {
+        shell.toggle_panel(window, cx);
     });
     let divider = div()
         .flex_none()
@@ -58,7 +62,7 @@ fn panel_buttons(
         .rounded(px(6.0))
         .cursor_pointer()
         .hover(|style| style.bg(rgb(theme::SURFACE_300)))
-        .on_click(cx.listener(|shell, _, _, cx| shell.toggle_panel(cx)))
+        .on_click(cx.listener(|shell, _, window, cx| shell.toggle_panel(window, cx)))
         .child(glyph(icon!("folder"), theme::INK))
         .child(
             div()

@@ -20,6 +20,7 @@ log.workspace = true
 dirs.workspace = true
 image.workspace = true
 serde.workspace = true
+unicode-segmentation.workspace = true
 zconf.workspace = true
 
 [dev-dependencies]

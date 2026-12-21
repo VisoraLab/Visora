@@ -4,15 +4,17 @@ use std::path::{Path, PathBuf};
 
 use engine::subtitles::is_subtitle_file;
 use gpui::{
-    AppContext as _, Context, Entity, ExternalPaths, FocusHandle, InteractiveElement as _,
+    App, AppContext as _, Context, Entity, ExternalPaths, FocusHandle, InteractiveElement as _,
     IntoElement, KeyDownEvent, ParentElement as _, Render, StyleRefinement, Styled as _,
     Subscription, Task, Window, div, prelude::FluentBuilder as _, px, rgb,
 };
 
 use crate::dialog::{self, Wanted};
 use crate::library::{self, Display, Library, LibraryEvent, Place};
-use crate::menu::{self, Menu};
-use crate::state::StateFile;
+use crate::menu::{self, Item, Menu};
+use crate::settings::{Settings, SortBy};
+use crate::state::State;
+use crate::store::Store;
 use crate::title_bar::{self, PanelButton};
 use crate::view::{Placement, PlayerEvent, PlayerView};
 use crate::{controls, theme};
@@ -29,8 +31,10 @@ impl Target {
     pub fn at(path: &Path) -> Self {
         if path.is_dir() {
             Self::Folder(library::absolute(path))
+        } else if path.exists() {
+            Self::Media(library::absolute(path)) // as the library knows it
         } else {
-            Self::Media(path.to_owned()) // the player tells what is wrong with it
+            Self::Media(path.to_owned()) // an address, or an error to show
         }
     }
 }
@@ -46,6 +50,9 @@ pub enum Command {
     RemoveFolder(PathBuf),
     Browse(Place),
     Refresh,
+    SortBy(SortBy),
+    ReverseSort,
+    ForgetProgress(PathBuf),
     Quit,
 }
 
@@ -77,14 +84,15 @@ impl Shell {
     /// Without a `target`, shows the library.
     pub fn new(
         target: Option<Target>,
-        state: StateFile,
+        state: Store<State>,
+        settings: Store<Settings>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         let player = cx.new(|_| PlayerView::new());
-        let library = cx.new(|cx| Library::new(state, cx));
+        let library = cx.new(|cx| Library::new(state, settings, cx));
         let events = [
             cx.subscribe_in(&player, window, Self::player_event),
             cx.subscribe_in(&library, window, Self::library_event),
@@ -99,14 +107,33 @@ impl Shell {
             dropped: None,
             _events: events,
         };
+        // The window closes, or the application quits: both may come first.
+        cx.on_release(|shell, cx| shell.save(cx)).detach();
+        cx.on_app_quit(|shell, cx| {
+            shell.save(cx);
+            async {}
+        })
+        .detach();
         match target {
             Some(target) => shell.open(target, window, cx),
-            None => shell.show(Screen::Library, cx),
+            None => shell.show(Screen::Library, window, cx),
         }
         shell
     }
 
-    fn show(&mut self, screen: Screen, cx: &mut Context<Self>) {
+    /// Writes what is not yet, just before the end.
+    fn save(&mut self, cx: &mut App) {
+        let position = self.player.read(cx).position();
+        self.library.update(cx, |library, cx| {
+            if let Some(position) = position {
+                library.remember(&position, cx);
+            }
+            library.close();
+        });
+    }
+
+    fn show(&mut self, screen: Screen, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx); // what had it may disappear
         self.screen = screen;
         let (placement, display) = match screen {
             Screen::Player { panel } => (Placement::Main, panel.then_some(Display::Panel)),
@@ -136,27 +163,29 @@ impl Shell {
             Target::Folder(path) => {
                 self.library
                     .update(cx, |library, cx| library.go(Place::Folder(path), cx));
-                self.show(Screen::Library, cx);
+                self.show(Screen::Library, window, cx);
             }
         }
     }
 
-    /// Plays a file in the main part of the window. The panel stays as it is.
+    /// Plays a file in the main part of the window, from where it was left. The
+    /// panel stays as it is.
     fn play(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         if self.screen == Screen::Library {
-            self.show(Screen::Player { panel: false }, cx);
+            self.show(Screen::Player { panel: false }, window, cx);
         }
+        let position = self.library.read(cx).resume_at(&path);
         self.player
-            .update(cx, |player, cx| player.open(path, window, cx));
+            .update(cx, |player, cx| player.open(path, position, window, cx));
     }
 
     /// Opens the library beside the video, or closes it.
-    pub fn toggle_panel(&mut self, cx: &mut Context<Self>) {
+    pub fn toggle_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let panel = self.screen != Screen::Player { panel: true };
         if panel {
             self.follow_media(cx);
         }
-        self.show(Screen::Player { panel }, cx);
+        self.show(Screen::Player { panel }, window, cx);
     }
 
     /// Goes to the folder of the media, once: the user may then go elsewhere.
@@ -176,10 +205,10 @@ impl Shell {
         self.menu = Some(Menu {
             position: window.mouse_position(),
             items: vec![
-                ("Open File…", Command::OpenFile),
-                ("Open Folder…", Command::OpenFolder),
-                ("Add Folder to Library…", Command::AddFolder),
-                ("Quit", Command::Quit),
+                Item::new("Open File…", Command::OpenFile),
+                Item::new("Open Folder…", Command::OpenFolder),
+                Item::new("Add Folder to Library…", Command::AddFolder),
+                Item::new("Quit", Command::Quit),
             ],
         });
         cx.notify();
@@ -196,7 +225,7 @@ impl Shell {
             Command::OpenFolder => self.ask(Wanted::Folder, window, cx),
             Command::AddFolder => {
                 if self.screen == (Screen::Player { panel: false }) {
-                    self.show(Screen::Player { panel: true }, cx); // to see it
+                    self.show(Screen::Player { panel: true }, window, cx); // to see it
                 }
                 self.library.update(cx, Library::ask_folder);
             }
@@ -211,6 +240,15 @@ impl Shell {
                 self.library.update(cx, |library, cx| library.go(place, cx));
             }
             Command::Refresh => self.library.update(cx, Library::refresh),
+            Command::SortBy(by) => {
+                self.library
+                    .update(cx, |library, cx| library.sort_by(by, cx));
+            }
+            Command::ReverseSort => self.library.update(cx, Library::reverse_sort),
+            Command::ForgetProgress(path) => {
+                self.library
+                    .update(cx, |library, cx| library.forget_progress(&path, cx));
+            }
             Command::Quit => cx.quit(),
         }
     }
@@ -247,7 +285,7 @@ impl Shell {
         &mut self,
         player: &Entity<PlayerView>,
         event: &PlayerEvent,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         match event {
@@ -257,7 +295,11 @@ impl Shell {
                     .update(cx, |library, cx| library.set_playing(media, cx));
                 cx.notify();
             }
-            PlayerEvent::Expand => self.show(Screen::Player { panel: false }, cx),
+            PlayerEvent::Progress(position) => {
+                self.library
+                    .update(cx, |library, cx| library.remember(position, cx));
+            }
+            PlayerEvent::Expand => self.show(Screen::Player { panel: false }, window, cx),
         }
     }
 
@@ -273,7 +315,8 @@ impl Shell {
                 self.followed = Some(path.clone()); // the library is already there
                 self.play(path.clone(), window, cx);
             }
-            LibraryEvent::Expand => self.show(Screen::Library, cx),
+            LibraryEvent::SearchCancelled => window.focus(&self.focus, cx),
+            LibraryEvent::Expand => self.show(Screen::Library, window, cx),
             LibraryEvent::Menu(items) => {
                 self.menu = Some(Menu {
                     position: window.mouse_position(),
@@ -309,11 +352,16 @@ impl Shell {
             match key {
                 "o" if !event.is_held => self.ask(Wanted::File, window, cx),
                 "q" => cx.quit(),
+                "f" if self.screen != (Screen::Player { panel: false }) => {
+                    self.library
+                        .update(cx, |library, cx| library.focus_search(window, cx));
+                }
                 _ => {}
             }
             return;
         }
-        if keystroke.modifiers.modified() {
+        // Letters are for the search, if the user is typing one.
+        if keystroke.modifiers.modified() || self.library.read(cx).is_searching(window, cx) {
             return;
         }
         match (self.screen, key) {
@@ -326,7 +374,7 @@ impl Shell {
             (Screen::Library, "backspace") => self.library.update(cx, Library::back),
             (Screen::Library, "escape") if window.is_fullscreen() => window.toggle_fullscreen(),
             (Screen::Library, "escape") if self.player.read(cx).is_active() => {
-                self.show(Screen::Player { panel: false }, cx);
+                self.show(Screen::Player { panel: false }, window, cx);
             }
             (Screen::Library, _) => {}
         }

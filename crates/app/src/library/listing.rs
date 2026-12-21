@@ -4,9 +4,16 @@ use std::cmp::Ordering;
 use std::fs::{self, DirEntry};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::time::SystemTime;
 
 use engine::MediaKind;
 use gpui::SharedString;
+
+use crate::settings::{Sort, SortBy};
+
+/// A search stops there: nobody reads that many results.
+const MAX_FOUND: usize = 1000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -19,30 +26,89 @@ pub struct Entry {
     pub path: PathBuf,
     pub name: SharedString,
     pub kind: Kind,
+    pub modified: Option<SystemTime>,
+    /// In bytes. 0 for a folder.
+    pub size: u64,
 }
 
 impl Entry {
+    /// One of the folders of the user, without looking at the disk.
     pub fn folder(path: &Path) -> Self {
         Self {
             name: super::name(path),
             path: path.to_owned(),
             kind: Kind::Folder,
+            modified: None,
+            size: 0,
         }
     }
 }
 
-/// The folders then the media of `folder`, each sorted by name. Blocks.
+/// The folders and the media of `folder`, in any order. Blocks.
 pub fn read(folder: &Path) -> io::Result<Vec<Entry>> {
-    let mut entries: Vec<_> = fs::read_dir(folder)?
+    let entries = fs::read_dir(folder)?;
+    Ok(entries
         .filter_map(|entry| recognize(&entry.ok()?))
+        .collect())
+}
+
+/// The folders and the media below `roots` whose name has every word of
+/// `query`, in any order. Stops early once `cancelled`. Blocks.
+pub fn search(roots: &[PathBuf], query: &str, cancelled: &AtomicBool) -> Vec<Entry> {
+    let query = query.to_lowercase();
+    let words: Vec<_> = query.split_whitespace().collect();
+    let mut found = Vec::new();
+    // Not twice a folder added with one of its parents.
+    let mut to_read: Vec<_> = (roots.iter())
+        .filter(|root| !(roots.iter()).any(|other| *root != other && root.starts_with(other)))
+        .cloned()
         .collect();
+    while let Some(folder) = to_read.pop() {
+        let Ok(entries) = fs::read_dir(&folder) else {
+            continue;
+        };
+        for file in entries.flatten() {
+            if cancelled.load(Relaxed) || found.len() == MAX_FOUND {
+                return found;
+            }
+            let Some(entry) = recognize(&file) else {
+                continue;
+            };
+            // Links are not followed: they may lead back here.
+            let is_link = file.file_type().is_ok_and(|kind| kind.is_symlink());
+            if entry.kind == Kind::Folder && !is_link {
+                to_read.push(entry.path.clone());
+            }
+            let name = entry.name.to_lowercase();
+            if words.iter().all(|word| name.contains(word)) {
+                found.push(entry);
+            }
+        }
+    }
+    found
+}
+
+/// Folders first, then by `sort`, then by name.
+pub fn sort(entries: &mut [Entry], sort: Sort) {
     entries.sort_by(|a, b| {
         let is_media = |entry: &Entry| entry.kind != Kind::Folder;
+        let by_name = || natural(&a.name, &b.name);
+        let order = match sort.by {
+            SortBy::Name => by_name(),
+            SortBy::Modified => b.modified.cmp(&a.modified),
+            SortBy::Size => b.size.cmp(&a.size),
+        };
+        let order = if sort.reversed {
+            order.reverse()
+        } else {
+            order
+        };
         is_media(a)
             .cmp(&is_media(b))
-            .then_with(|| natural(&a.name, &b.name))
+            .then(order)
+            .then_with(by_name)
+            .then_with(|| a.path.cmp(&b.path))
     });
-    Ok(entries)
 }
 
 /// `None` if there is no reason to show it.
@@ -51,18 +117,23 @@ fn recognize(entry: &DirEntry) -> Option<Entry> {
         return None;
     }
     let path = entry.path();
-    let mut kind = entry.file_type().ok()?;
-    if kind.is_symlink() {
-        kind = fs::metadata(&path).ok()?.file_type();
+    let media = MediaKind::of(&path);
+    let kind = entry.file_type().ok()?;
+    if media.is_none() && kind.is_file() {
+        return None; // the most common case: do not look any further
     }
-    let kind = if kind.is_dir() {
+    let data = fs::metadata(&path).ok()?; // follows links
+    let kind = if data.is_dir() {
         Kind::Folder
     } else {
-        Kind::Media(MediaKind::of(&path)?)
+        Kind::Media(media?)
     };
     Some(Entry {
         name: super::name(&path),
         path,
+        modified: data.modified().ok(),
+        // That of a folder says nothing of what it holds.
+        size: if kind == Kind::Folder { 0 } else { data.len() },
         kind,
     })
 }
@@ -142,7 +213,8 @@ mod tests {
         for folder in ["z", ".cache", "season.mp4"] {
             fs::create_dir(dir.path().join(folder)).unwrap();
         }
-        let entries = read(dir.path()).unwrap();
+        let mut entries = read(dir.path()).unwrap();
+        sort(&mut entries, Sort::default());
         let found: Vec<_> = entries.iter().map(|e| (e.name.as_ref(), e.kind)).collect();
         let expected = [
             ("season.mp4", Kind::Folder),
@@ -151,5 +223,47 @@ mod tests {
             ("b.MKV", Kind::Media(MediaKind::Video)),
         ];
         assert_eq!(found, expected);
+    }
+
+    #[test]
+    fn sorts_by_size_after_the_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        for (file, size) in [("a.mp4", 1), ("b.mp4", 9), ("c.mp4", 9), ("d.mp4", 5)] {
+            fs::write(dir.path().join(file), vec![0; size]).unwrap();
+        }
+        fs::create_dir(dir.path().join("z")).unwrap();
+        let mut entries = read(dir.path()).unwrap();
+        let mut names = |reversed| {
+            let by = SortBy::Size;
+            sort(&mut entries, Sort { by, reversed });
+            entries
+                .iter()
+                .map(|e| e.name.to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(false), ["z", "b.mp4", "c.mp4", "d.mp4", "a.mp4"]);
+        assert_eq!(names(true), ["z", "a.mp4", "d.mp4", "b.mp4", "c.mp4"]);
+    }
+
+    #[test]
+    fn searches_every_word_in_every_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let season = dir.path().join("The Wand").join("S01");
+        fs::create_dir_all(&season).unwrap();
+        for file in ["The_Wand_E04.mp4", "The_Wand_E05.mp4", "wand e04.txt"] {
+            fs::write(season.join(file), "").unwrap();
+        }
+        let search = |query| {
+            // The second root is in the first: nothing is found twice.
+            let roots = [dir.path().to_owned(), season.clone()];
+            let mut found = search(&roots, query, &AtomicBool::new(false));
+            sort(&mut found, Sort::default());
+            let names = found.iter().map(|e| e.name.to_string());
+            names.collect::<Vec<_>>()
+        };
+        assert_eq!(search("e04 WAND"), ["The_Wand_E04.mp4"]);
+        let all = ["The Wand", "The_Wand_E04.mp4", "The_Wand_E05.mp4"];
+        assert_eq!(search("wand"), all);
+        assert!(search("wand e06").is_empty());
     }
 }

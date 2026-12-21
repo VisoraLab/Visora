@@ -50,7 +50,11 @@ engine → ffmpeg, cpal
 
 - `shell.rs` : la vue racine. Place le lecteur et la library selon `Screen`, reçoit le clavier, les fichiers déposés et les commandes du menu. Les deux autres vues ne se connaissent pas : elles lui envoient des événements (`PlayerEvent`, `LibraryEvent`).
 - `view.rs` : le lecteur, en grand ou en miniature (`Placement`).
-- `state.rs` : ce que l'application retient sur cette machine (dossiers de la library…), dans un seul fichier, `state.json`. `~/.local/state/visora` sous Linux, le dossier local de l'application ailleurs. Les réglages iront à part, dans un `settings.json` du dossier de configuration, car ils peuvent suivre l'utilisateur d'une machine à l'autre. En debug, ce sont les dossiers `state/`, `settings/` et `cache/` à la racine du dépôt, ignorés par git. Modifier l'état écrit le fichier dans le thread de l'interface : à réserver aux actions ponctuelles, jamais à chaque image ou mouvement de souris.
+- `store.rs` : des données et leur fichier JSON (`Store`, sur `zconf`). `update` est le seul moyen de les modifier, et écrit toujours le fichier, depuis un thread : l'interface n'attend jamais le disque.
+- `state.rs` : ce que l'application retient sur cette machine (dossiers de la library, positions de lecture de `history.rs`), dans un seul `state.json`. `~/.local/state/visora` sous Linux, le dossier local de l'application ailleurs.
+- `settings.rs` : ce que l'utilisateur choisit et voudrait retrouver sur une autre machine (tri, grille ou liste), dans `settings.json`, dans le dossier de configuration.
+- `paths.rs` : ces dossiers. En debug, ce sont `state/`, `settings/` et `cache/` à la racine du dépôt, ignorés par git.
+- `text_field.rs` : le champ de texte. GPUI n'en a pas, seulement les briques et l'exemple `input.rs` dont il s'inspire. Tant qu'il a le focus, les lettres ne sont pas des raccourcis.
 - `library/` : les dossiers ajoutés (`folders.rs`), la lecture d'un dossier (`listing.rs`), les vignettes (`thumbnails.rs` : faites pour les seules cartes visibles, deux à la fois, gardées en JPEG dans le cache du système) et l'affichage (`view.rs`), en panneau ou en plein espace (`Display`). Sa vue est mise en cache par GPUI (`cached`), car chaque image de la vidéo redessine la fenêtre : tout changement visible doit appeler `cx.notify()`.
 
 ## Règles
@@ -160,7 +164,7 @@ Une ligne par puce, en anglais, en minuscules, à l'impératif, qui décrit le c
 - [x] **Phase 6c, piste audio** : choix de la piste ou d'aucune, dans le même panneau que les sous-titres.
 - [ ] **Phase 6d, autres fonctionnalités** : choix de la sortie audio et de la piste vidéo, playlists, flux réseau.
 - [x] **Phase 7a, library** : dossiers ajoutés, navigation en plein espace ou en panneau, vidéo en miniature, vignettes.
-- [ ] **Phase 7b, suite de la library** : tri, grille ou liste, recherche, reprise de lecture.
+- [x] **Phase 7b, suite de la library** : tri, grille ou liste, recherche, reprise de lecture.
 
 Coche les cases au fur et à mesure.
 

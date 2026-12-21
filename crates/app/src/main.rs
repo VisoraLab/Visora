@@ -7,16 +7,20 @@
 mod awake;
 mod controls;
 mod dialog;
+mod history;
 mod icons;
 mod layout;
 mod library;
 mod menu;
 mod paths;
+mod settings;
 mod shell;
 mod state;
+mod store;
 mod subtitles;
 #[cfg(target_os = "linux")]
 mod surface;
+mod text_field;
 mod theme;
 mod title_bar;
 mod tracks;
@@ -60,6 +64,7 @@ fn main() {
         .nth(1)
         .map(|arg| Target::at(Path::new(&arg)));
     let state = state::open();
+    let settings = settings::open();
 
     gpui_platform::application().run(move |cx: &mut App| {
         cx.on_window_closed(|cx, _| {
@@ -85,7 +90,7 @@ fn main() {
             ..Default::default()
         };
         cx.open_window(options, move |window, cx| {
-            cx.new(|cx| Shell::new(target, state, window, cx))
+            cx.new(|cx| Shell::new(target, state, settings, window, cx))
         })
         .detach_and_log_err(cx);
         cx.activate(true);

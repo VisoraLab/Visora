@@ -1,26 +1,36 @@
 //! The library: beside the video, or in the whole window.
 
+use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use engine::MediaKind;
 use gpui::{
-    AnyElement, AppContext as _, Context, Div, EventEmitter, InteractiveElement as _, IntoElement,
-    MouseButton, ObjectFit, ParentElement as _, Pixels, Render, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, StyledImage as _, Task, UniformListScrollHandle,
-    Window, div, img, prelude::FluentBuilder as _, px, rgb, uniform_list,
+    AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, InteractiveElement as _,
+    IntoElement, MouseButton, ObjectFit, ParentElement as _, Pixels, Render, SharedString,
+    Stateful, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, Task,
+    UniformListScrollHandle, Window, div, img, prelude::FluentBuilder as _, px, rgb, uniform_list,
 };
 use log::warn;
 
 use super::folders::Folders;
 use super::listing::{self, Entry, Kind};
 use super::thumbnails::{self, Thumbnails};
-use crate::controls::{button, glyph, unavailable};
+use crate::controls::{self, button, colored_button, glyph, unavailable};
 use crate::dialog::{self, Wanted};
+use crate::history::{History, Progress};
 use crate::icons::icon;
 use crate::layout::{self, Grid};
+use crate::menu::Item;
+use crate::settings::{Arrangement, Settings, Sort, SortBy};
 use crate::shell::Command;
-use crate::state::StateFile;
+use crate::state::State;
+use crate::store::Store;
+use crate::text_field::{FieldEvent, TextField};
+use crate::view::Position;
 use crate::{paths, theme, view};
 
 /// Width of [`Display::Panel`].
@@ -33,6 +43,10 @@ const CARD_WIDTH: Pixels = px(200.0);
 const GAP: Pixels = px(16.0);
 /// Height of a line of the panel, and of the name of a card.
 const LINE: Pixels = px(32.0);
+/// Space beside the entries of the panel.
+const PANEL_MARGIN: Pixels = px(8.0);
+/// How long to wait for the next letter before a search.
+const TYPING: Duration = Duration::from_millis(150);
 /// The breadcrumb shows only the last folders.
 const MAX_CRUMBS: usize = 5;
 
@@ -69,11 +83,14 @@ pub enum LibraryEvent {
     /// The user wants [`Display::Full`].
     Expand,
     /// Show these commands under the mouse.
-    Menu(Vec<(&'static str, Command)>),
+    Menu(Vec<Item>),
+    /// The user does not want to type anymore.
+    SearchCancelled,
 }
 
 pub struct Library {
-    state: StateFile,
+    state: Store<State>,
+    settings: Store<Settings>,
     display: Display,
     place: Place,
     /// Places to go back to, and forward: the next one is the last.
@@ -88,14 +105,22 @@ pub struct Library {
     playing: Option<PathBuf>,
     scroll: UniformListScrollHandle,
     thumbnails: Thumbnails,
+    /// While it has text, the entries are what was found below the place.
+    search: Entity<TextField>,
+    /// Shows the field in the panel, where it does not always fit.
+    search_open: bool,
+    _search_events: Subscription,
 }
 
 impl EventEmitter<LibraryEvent> for Library {}
 
 impl Library {
-    pub fn new(state: StateFile, cx: &mut Context<Self>) -> Self {
+    pub fn new(state: Store<State>, settings: Store<Settings>, cx: &mut Context<Self>) -> Self {
+        let search = cx.new(|cx| TextField::new("Search", cx));
+        let search_events = cx.subscribe(&search, Self::search_event);
         let mut library = Self {
             state,
+            settings,
             display: Display::Full,
             place: Place::Root,
             back: Vec::new(),
@@ -106,6 +131,9 @@ impl Library {
             playing: None,
             scroll: UniformListScrollHandle::default(),
             thumbnails: Thumbnails::default(),
+            search,
+            search_open: false,
+            _search_events: search_events,
         };
         library.refresh(cx);
         library
@@ -138,6 +166,8 @@ impl Library {
             self.back.push(self.place.clone());
             self.forward.clear();
             self.move_to(place, cx);
+        } else if !self.query(cx).is_empty() {
+            self.move_to(place, cx); // leaves the results
         }
     }
 
@@ -160,50 +190,71 @@ impl Library {
         self.entries.clear();
         self.message = None;
         self.scroll = UniformListScrollHandle::default();
+        self.search_open = false;
+        self.search.update(cx, TextField::clear);
         self.refresh(cx);
     }
 
-    /// Reads the current place again. What it held stays visible meanwhile.
+    /// Reads the current place again, or searches it. What it held stays
+    /// visible meanwhile.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.read(Duration::ZERO, cx);
+    }
+
+    fn read(&mut self, delay: Duration, cx: &mut Context<Self>) {
         self.thumbnails.retry();
-        self.reading = match &self.place {
-            Place::Root => {
-                self.entries = self
-                    .state
-                    .data()
-                    .folders
-                    .iter()
-                    .map(Entry::folder)
-                    .collect();
-                None
-            }
-            Place::Folder(path) => {
-                let path = path.clone();
-                let entries = cx.background_spawn(async move {
-                    listing::read(&path)
-                        .inspect_err(|e| warn!("cannot read {}: {e}", path.display()))
-                });
-                Some(cx.spawn(async move |library, cx| {
-                    let result = entries.await;
-                    let _ = library.update(cx, |library, cx| {
-                        library.reading = None;
-                        match result {
-                            Ok(entries) => {
-                                library.entries = entries;
-                                library.message = None;
-                            }
-                            Err(e) => {
-                                library.entries.clear();
-                                library.message =
-                                    Some(format!("Cannot read the folder: {e}").into());
-                            }
-                        }
-                        cx.notify();
-                    });
-                }))
-            }
-        };
         cx.notify();
+        let sort = self.settings.data().library.sort;
+        let folders = &self.state.data().folders;
+        let query = self.query(cx);
+        let folder = match &self.place {
+            Place::Root if query.is_empty() => {
+                self.entries = folders.iter().map(Entry::folder).collect();
+                listing::sort(&mut self.entries, sort);
+                self.reading = None;
+                return;
+            }
+            Place::Root => None,
+            Place::Folder(path) => Some(path.clone()),
+        };
+        let roots = match &folder {
+            Some(folder) => vec![folder.clone()],
+            None => folders.iter().map(Path::to_owned).collect(),
+        };
+
+        // Dropping the task does not stop what already runs in the background.
+        let cancel = CancelOnDrop::default();
+        let cancelled = cancel.0.clone();
+        self.reading = Some(cx.spawn(async move |library, cx| {
+            let _cancel = cancel;
+            if !delay.is_zero() {
+                cx.background_executor().timer(delay).await;
+            }
+            let entries = cx.background_spawn(async move {
+                let mut entries = match &folder {
+                    Some(folder) if query.is_empty() => listing::read(folder)
+                        .inspect_err(|e| warn!("cannot read {}: {e}", folder.display()))?,
+                    _ => listing::search(&roots, &query, &cancelled),
+                };
+                listing::sort(&mut entries, sort);
+                Ok::<_, io::Error>(entries)
+            });
+            let result = entries.await;
+            let _ = library.update(cx, |library, cx| {
+                library.reading = None;
+                match result {
+                    Ok(entries) => {
+                        library.entries = entries;
+                        library.message = None;
+                    }
+                    Err(e) => {
+                        library.entries.clear();
+                        library.message = Some(format!("Cannot read the folder: {e}").into());
+                    }
+                }
+                cx.notify();
+            });
+        }));
     }
 
     /// Makes the pictures that are visible, a few at a time.
@@ -227,6 +278,102 @@ impl Library {
         }
     }
 
+    // The search.
+
+    fn query(&self, cx: &App) -> String {
+        self.search.read(cx).text().trim().to_owned()
+    }
+
+    /// The user is typing: letters are not shortcuts.
+    pub fn is_searching(&self, window: &Window, cx: &App) -> bool {
+        self.search.read(cx).is_focused(window)
+    }
+
+    pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.search_open = true;
+        self.search.update(cx, |field, cx| field.focus(window, cx));
+        cx.notify();
+    }
+
+    fn search_event(&mut self, _: Entity<TextField>, event: &FieldEvent, cx: &mut Context<Self>) {
+        self.scroll = UniformListScrollHandle::default();
+        match event {
+            FieldEvent::Changed => self.read(TYPING, cx),
+            FieldEvent::Cancelled => {
+                self.search_open = false;
+                self.search.update(cx, TextField::clear);
+                self.refresh(cx);
+                cx.emit(LibraryEvent::SearchCancelled);
+            }
+        }
+    }
+
+    // What the user chose.
+
+    fn arrangement(&self) -> Arrangement {
+        let settings = &self.settings.data().library;
+        match self.display {
+            Display::Panel => settings.panel,
+            Display::Full => settings.full,
+        }
+    }
+
+    fn toggle_arrangement(&mut self, cx: &mut Context<Self>) {
+        let other = self.arrangement().other();
+        let display = self.display;
+        self.settings.update(|settings| match display {
+            Display::Panel => settings.library.panel = other,
+            Display::Full => settings.library.full = other,
+        });
+        self.scroll = UniformListScrollHandle::default();
+        cx.notify();
+    }
+
+    pub fn sort_by(&mut self, by: SortBy, cx: &mut Context<Self>) {
+        self.settings.update(|settings| {
+            settings.library.sort = Sort {
+                by,
+                reversed: false,
+            };
+        });
+        self.refresh(cx);
+    }
+
+    pub fn reverse_sort(&mut self, cx: &mut Context<Self>) {
+        self.settings.update(|settings| {
+            let sort = &mut settings.library.sort;
+            sort.reversed = !sort.reversed;
+        });
+        self.refresh(cx);
+    }
+
+    // Where the user stopped.
+
+    pub fn resume_at(&self, media: &Path) -> Option<f64> {
+        self.state.data().history.resume_at(media)
+    }
+
+    pub fn remember(&mut self, at: &Position, cx: &mut Context<Self>) {
+        if History::accepts(&at.media) {
+            self.state.update(|state| {
+                state.history.record(&at.media, at.position, at.duration);
+            });
+            cx.notify();
+        }
+    }
+
+    pub fn forget_progress(&mut self, media: &Path, cx: &mut Context<Self>) {
+        self.state.update(|state| state.history.forget(media));
+        cx.notify();
+    }
+
+    /// Waits for the state and the settings to be written. Nothing is saved
+    /// after that.
+    pub fn close(&mut self) {
+        self.state.close();
+        self.settings.close();
+    }
+
     // The folders of the user.
 
     /// Lets the user choose a folder to add.
@@ -236,8 +383,8 @@ impl Library {
             let result = choice.await;
             let _ = library.update(cx, |library, cx| match result {
                 Ok(Some(path)) => {
-                    library.add(path, cx);
                     library.go(Place::Root, cx); // where it is listed
+                    library.add(path, cx);
                 }
                 Ok(None) => {}
                 Err(message) => library.show_error(message, cx),
@@ -247,6 +394,11 @@ impl Library {
     }
 
     pub fn add(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        if folder.to_str().is_none() {
+            // JSON only holds valid text: it would prevent any later save.
+            self.show_error("Cannot add a folder with such a name".into(), cx);
+            return;
+        }
         self.change_folders(|folders| folders.add(folder), cx);
     }
 
@@ -256,13 +408,9 @@ impl Library {
     }
 
     fn change_folders(&mut self, change: impl FnOnce(&mut Folders), cx: &mut Context<Self>) {
-        let saved = (self.state).update_with_err(|state| change(&mut state.folders));
+        self.state.update(|state| change(&mut state.folders));
         if self.place == Place::Root {
             self.refresh(cx);
-        }
-        if let Err(e) = saved {
-            warn!("cannot save the state: {e:#}");
-            self.show_error(format!("Cannot save the library: {e:#}").into(), cx);
         }
         cx.notify();
     }
@@ -280,33 +428,50 @@ impl Library {
     }
 
     /// Adds a folder to the library, or removes it.
-    fn toggle_command(&self, folder: &Path) -> (&'static str, Command) {
+    fn toggle_command(&self, folder: &Path) -> Item {
         let path = folder.to_owned();
         if self.state.data().folders.contains(folder) {
-            ("Remove from Library", Command::RemoveFolder(path))
+            Item::new("Remove from Library", Command::RemoveFolder(path))
         } else {
-            ("Add to Library", Command::AddThisFolder(path))
+            Item::new("Add to Library", Command::AddThisFolder(path))
         }
     }
 
     fn show_entry_menu(&mut self, index: usize, cx: &mut Context<Self>) {
-        if let Some(entry) = self.entries.get(index)
-            && entry.kind == Kind::Folder
-        {
-            cx.emit(LibraryEvent::Menu(vec![self.toggle_command(&entry.path)]));
-        }
+        let Some(Entry { path, kind, .. }) = self.entries.get(index) else {
+            return;
+        };
+        let item = match kind {
+            Kind::Folder => self.toggle_command(path),
+            Kind::Media(_) if self.state.data().history.get(path).is_some() => {
+                Item::new("Forget Progress", Command::ForgetProgress(path.clone()))
+            }
+            Kind::Media(_) => return,
+        };
+        cx.emit(LibraryEvent::Menu(vec![item]));
     }
 
     fn show_place_menu(&mut self, cx: &mut Context<Self>) {
-        let mut items = vec![("Refresh", Command::Refresh)];
+        let mut items = vec![Item::new("Refresh", Command::Refresh)];
         if let Place::Folder(path) = &self.place {
             if let Some(parent) = path.parent() {
                 let parent = Place::Folder(parent.to_owned());
-                items.push(("Parent Folder", Command::Browse(parent)));
+                items.push(Item::new("Parent Folder", Command::Browse(parent)));
             }
             items.push(self.toggle_command(path));
         }
         cx.emit(LibraryEvent::Menu(items));
+    }
+
+    fn show_sort_menu(&mut self, cx: &mut Context<Self>) {
+        let sort = self.settings.data().library.sort;
+        let by = |name, by| Item::new(name, Command::SortBy(by)).checked(sort.by == by);
+        cx.emit(LibraryEvent::Menu(vec![
+            by("Name", SortBy::Name),
+            by("Latest", SortBy::Modified),
+            by("Largest", SortBy::Size),
+            Item::new("Reverse Order", Command::ReverseSort).checked(sort.reversed),
+        ]));
     }
 
     // Elements.
@@ -450,6 +615,42 @@ impl Library {
         })
     }
 
+    fn sort_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let color = if self.settings.data().library.sort == Sort::default() {
+            theme::INK
+        } else {
+            theme::BRAND
+        };
+        colored_button("sort", icon!("sort"), color, cx, |library, _, cx| {
+            library.show_sort_menu(cx);
+        })
+    }
+
+    /// Shows how the entries are arranged, and changes it.
+    fn arrangement_button(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        let icon = match self.arrangement() {
+            Arrangement::Grid => icon!("grid"),
+            Arrangement::List => icon!("list"),
+        };
+        button("arrangement", icon, cx, |library, _, cx| {
+            library.toggle_arrangement(cx);
+        })
+    }
+
+    fn search_box(&self) -> Div {
+        div()
+            .h(px(28.0))
+            .px_2()
+            .flex()
+            .items_center()
+            .gap_2()
+            .rounded(px(6.0))
+            .bg(rgb(theme::SURFACE_200))
+            .text_color(rgb(theme::INK))
+            .child(glyph(icon!("search"), theme::MUTED))
+            .child(div().flex_1().min_w_0().child(self.search.clone()))
+    }
+
     fn header(&self, cx: &mut Context<Self>) -> Div {
         let header = div()
             .flex_none()
@@ -465,9 +666,9 @@ impl Library {
                 .child(self.history(cx))
                 .child(self.breadcrumb(cx))
                 .child(self.count())
-                .child(unavailable(icon!("sort")))
-                .child(unavailable(icon!("grid")))
-                .child(unavailable(icon!("search")))
+                .child(self.sort_button(cx))
+                .child(self.arrangement_button(cx))
+                .child(self.search_box().flex_none().w(px(200.0)))
                 .child(button("add", icon!("add"), cx, |library, _, cx| {
                     library.ask_folder(cx);
                 }))
@@ -500,20 +701,30 @@ impl Library {
                         .gap_2()
                         .child(self.count())
                         .child(div().flex_1())
-                        .child(unavailable(icon!("sort")))
-                        .child(unavailable(icon!("list")))
-                        .child(unavailable(icon!("search"))),
-                ),
+                        .child(self.sort_button(cx))
+                        .child(self.arrangement_button(cx))
+                        .child(button("search", icon!("search"), cx, Self::focus_search)),
+                )
+                .when(self.search_open, |header| {
+                    header.child(self.search_box().mt_2())
+                }),
         }
     }
 
     /// Common to cards and lines: what a click does.
     fn entry(&self, index: usize, entry: &Entry, cx: &mut Context<Self>) -> Stateful<Div> {
         let is_playing = self.playing.as_ref() == Some(&entry.path);
+        let is_finished =
+            (self.state.data().history.get(&entry.path)).is_some_and(Progress::is_finished);
+        let color = match (is_playing, is_finished) {
+            (true, _) => theme::BRAND,
+            (false, true) => theme::MUTED,
+            (false, false) => theme::INK,
+        };
         div()
             .id(("entry", index))
             .cursor_pointer()
-            .text_color(rgb(if is_playing { theme::BRAND } else { theme::INK }))
+            .text_color(rgb(color))
             .on_click(cx.listener(move |library, _, _, cx| library.clicked(index, cx)))
             .on_mouse_down(
                 MouseButton::Right,
@@ -521,11 +732,13 @@ impl Library {
             )
     }
 
+    /// Lines of the list. Those after the last entry are empty.
     fn lines(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let line = |index| {
-            let entry = self.entries.get(index)?;
-            let line = self
-                .entry(index, entry, cx)
+            let Some(entry) = self.entries.get(index) else {
+                return div().w_full().h(LINE).into_any_element();
+            };
+            self.entry(index, entry, cx)
                 .w_full()
                 .h(LINE)
                 .px_2()
@@ -535,10 +748,10 @@ impl Library {
                 .rounded(px(6.0))
                 .hover(|style| style.bg(rgb(theme::SURFACE_300)))
                 .child(glyph(kind_icon(entry.kind), theme::MUTED))
-                .child(div().min_w_0().truncate().child(entry.name.clone()));
-            Some(line.into_any_element())
+                .child(div().min_w_0().truncate().child(entry.name.clone()))
+                .into_any_element()
         };
-        range.filter_map(line).collect()
+        range.map(line).collect()
     }
 
     /// Rows of the grid. Those after the last entry are empty.
@@ -560,6 +773,7 @@ impl Library {
                 .w(grid.card)
                 .child(
                     div()
+                        .relative()
                         .w_full()
                         .h(picture_height(grid))
                         .flex()
@@ -568,7 +782,11 @@ impl Library {
                         .rounded(px(8.0))
                         .bg(rgb(theme::SURFACE_200))
                         .group_hover("card", |style| style.bg(rgb(theme::SURFACE_300)))
-                        .child(self.picture(entry)),
+                        .child(self.picture(entry))
+                        .when_some(self.state.data().history.get(&entry.path), |area, at| {
+                            let bar = controls::progress(Some(at.done())).h(px(3.0));
+                            area.child(bar.absolute().bottom_0().left_0())
+                        }),
                 )
                 .child(
                     div()
@@ -611,34 +829,45 @@ impl Library {
     }
 
     fn entries(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        match self.display {
-            Display::Panel => uniform_list(
+        let count = self.entries.len();
+        // Lets the user scroll the last entries out of the video's way.
+        let covered = if self.display == Display::Full && self.playing.is_some() {
+            view::MINI_HEIGHT
+        } else {
+            Pixels::ZERO
+        };
+        let list = match self.arrangement() {
+            Arrangement::List => uniform_list(
                 "lines",
-                self.entries.len(),
+                count + (covered / LINE).ceil() as usize,
                 cx.processor(|library, range, _, cx| library.lines(range, cx)),
-            )
-            .track_scroll(&self.scroll)
-            .size_full()
-            .into_any_element(),
-            Display::Full => {
-                let width = window.viewport_size().width - SIDEBAR_WIDTH - GAP * 2.0;
-                let grid = layout::grid(width, CARD_WIDTH, GAP);
-                // Lets the user scroll the last cards out of the video's way.
-                let hidden = if self.playing.is_some() {
-                    (view::MINI_HEIGHT / row_height(grid)).ceil() as usize
-                } else {
-                    0
+            ),
+            Arrangement::Grid => {
+                let width = match self.display {
+                    Display::Panel => PANEL_WIDTH - RAIL_WIDTH - PANEL_MARGIN * 2.0,
+                    Display::Full => window.viewport_size().width - SIDEBAR_WIDTH - GAP * 2.0,
                 };
+                let grid = layout::grid(width, CARD_WIDTH, GAP);
                 uniform_list(
                     "rows",
-                    self.entries.len().div_ceil(grid.columns) + hidden,
+                    count.div_ceil(grid.columns) + (covered / row_height(grid)).ceil() as usize,
                     cx.processor(move |library, range, _, cx| library.rows(range, grid, cx)),
                 )
-                .track_scroll(&self.scroll)
-                .size_full()
-                .into_any_element()
             }
-        }
+        };
+        list.track_scroll(&self.scroll)
+            .size_full()
+            .into_any_element()
+    }
+}
+
+/// Stops what runs in the background once nobody waits for it.
+#[derive(Default)]
+struct CancelOnDrop(Arc<AtomicBool>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
     }
 }
 
@@ -674,9 +903,11 @@ fn section(display: Display, icon: &'static [u8], color: u32, name: &'static str
 
 impl Render for Library {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let found_nothing = !self.query(cx).is_empty();
         let note = match (&self.message, &self.place) {
             (Some(message), _) => Some((message.clone(), theme::DANGER)),
             (None, _) if self.reading.is_some() || !self.entries.is_empty() => None,
+            (None, _) if found_nothing => Some(("Nothing found".into(), theme::MUTED)),
             (None, Place::Root) => Some(("Add a folder to see it here".into(), theme::MUTED)),
             (None, Place::Folder(_)) => Some(("Nothing to play here".into(), theme::MUTED)),
         };
@@ -696,7 +927,7 @@ impl Render for Library {
                     .flex_col()
                     .bg(rgb(theme::SURFACE_100))
                     .map(|content| match self.display {
-                        Display::Panel => content.px_2(),
+                        Display::Panel => content.px(PANEL_MARGIN),
                         Display::Full => content.px(GAP),
                     })
                     .child(self.header(cx))

@@ -24,6 +24,8 @@ use crate::{layout, subtitles, theme};
 
 /// The cursor, and in full screen the bar, disappear after that long without a move.
 const HIDE_AFTER: Duration = Duration::from_secs(3);
+/// How far playback goes, in seconds, before its position is sent again.
+const REPORT_EVERY: f64 = 5.0;
 /// Volume change for one notch of the mouse wheel.
 const WHEEL_STEP: f32 = 0.05;
 /// How many pixels of a touchpad are worth one notch.
@@ -65,8 +67,18 @@ pub enum Placement {
 pub enum PlayerEvent {
     /// Another media was opened, or it was closed: see [`PlayerView::media`].
     MediaChanged,
+    /// Playback moved on: sent from time to time, and when it stops.
+    Progress(Position),
     /// The user wants to leave [`Placement::Mini`].
     Expand,
+}
+
+/// How far a media was played, in seconds.
+#[derive(Debug, Clone)]
+pub struct Position {
+    pub media: PathBuf,
+    pub position: f64,
+    pub duration: f64,
 }
 
 /// The timeline being dragged.
@@ -107,6 +119,8 @@ pub struct PlayerView {
     /// Position last displayed, in quarters of seconds: without video, only
     /// this makes the window change.
     shown_quarter: i64,
+    /// The last one sent with [`PlayerEvent::Progress`].
+    reported: f64,
 
     bars_visible: bool,
     /// The mouse is over the video, and not over something that covers it.
@@ -136,6 +150,7 @@ impl PlayerView {
             stopped: false,
             awake: None,
             shown_quarter: 0,
+            reported: 0.0,
             bars_visible: true,
             over_video: false,
             hide: None,
@@ -156,6 +171,24 @@ impl PlayerView {
     /// Name of the folder of the media.
     pub fn folder(&self) -> Option<SharedString> {
         self.folder.clone()
+    }
+
+    /// `None` without a media, or if it does not say how long it is.
+    pub fn position(&self) -> Option<Position> {
+        let player = self.player.as_ref()?;
+        Some(Position {
+            media: self.media.clone()?,
+            position: player.position(Instant::now()),
+            duration: player.info().duration?,
+        })
+    }
+
+    /// Tells where playback is, for it to be remembered.
+    fn report(&mut self, cx: &mut Context<Self>) {
+        if let Some(position) = self.position() {
+            self.reported = position.position;
+            cx.emit(PlayerEvent::Progress(position));
+        }
     }
 
     /// There is something to show in [`Placement::Mini`].
@@ -184,6 +217,7 @@ impl PlayerView {
 
     /// Stops playback and forgets the media.
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.report(cx);
         self.show_picture(None, window, cx);
         *self = Self {
             placement: self.placement,
@@ -196,8 +230,15 @@ impl PlayerView {
         cx.notify();
     }
 
-    /// Opens `path` in the background, then replaces what is playing.
-    pub fn open(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    /// Opens `path` in the background, then replaces what is playing. Starts
+    /// from `position`, in seconds.
+    pub fn open(
+        &mut self,
+        path: PathBuf,
+        position: Option<f64>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.message = None;
         let opening = cx.background_spawn({
             let path = path.clone();
@@ -213,7 +254,12 @@ impl PlayerView {
             let result = opening.await;
             let _ = view.update_in(cx, |view, window, cx| {
                 match result {
-                    Ok(player) => view.start(player, &path, window, cx),
+                    Ok(mut player) => {
+                        if let Some(position) = position {
+                            player.seek(position);
+                        }
+                        view.start(player, &path, window, cx);
+                    }
                     Err(e) => {
                         error!("cannot open {}: {e}", path.display());
                         view.message = Some(e.to_string().into());
@@ -233,8 +279,10 @@ impl PlayerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.report(cx); // of the previous media
         player.set_volume(self.volume);
         player.set_muted(self.muted);
+        self.reported = player.position(Instant::now());
         self.player = Some(player);
         self.show_picture(None, window, cx);
         self.scrub = None;
@@ -409,9 +457,12 @@ impl PlayerView {
         if poll.subtitles_changed {
             cx.notify();
         }
-        let quarter = (poll.position * 4.0) as i64;
+        let position = poll.position;
+        let quarter = (position * 4.0) as i64;
         let frame = if changed { player.take_frame() } else { None };
         let has_video = player.info().video.is_some();
+        let still = player.is_paused() || ended;
+        let seeking = self.scrub.is_some() || player.state() == State::Loading;
         if self.scrub.as_ref().is_some_and(|s| s.asked != s.target) {
             deadline = Some(now); // the seek is over: go on with the next one
         }
@@ -442,6 +493,10 @@ impl PlayerView {
             cx.notify();
         }
         self.shown_quarter = quarter;
+        let moved = (position - self.reported).abs();
+        if !seeking && (moved >= REPORT_EVERY || still && moved > 0.0) {
+            self.report(cx);
+        }
 
         self.timer = deadline.map(|deadline| {
             let wait = deadline.saturating_duration_since(now);
