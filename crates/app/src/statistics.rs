@@ -3,10 +3,17 @@
 use std::time::Instant;
 
 use engine::{AudioInfo, Player, VideoInfo};
-use gpui::{Div, ParentElement as _, Styled as _, div, px, rgb, rgba};
+use gpui::{
+    Div, FontFeatureTag, FontFeatures, ParentElement as _, Pixels, Styled as _, div, px, rgb, rgba,
+};
 
 use crate::playback::speed_name;
 use crate::{layout, theme};
+
+/// Fixed: it would follow the numbers.
+const WIDTH: Pixels = px(280.0);
+/// Gives all digits the same width, if the font can.
+const TABULAR: FontFeatureTag = FontFeatureTag::expect_valid(*b"tnum");
 
 pub fn overlay(player: &Player) -> Div {
     let stats = player.stats();
@@ -24,8 +31,9 @@ pub fn overlay(player: &Player) -> Div {
         if let Some(rate) = frame_rate {
             lines.push(("Frame Rate", format!("{rate:.3} fps")));
         }
-        let frames = format!("{} shown, {} dropped", stats.shown, stats.dropped);
-        lines.push(("Frames", frames));
+        // Apart: nothing after a number that grows, which would move.
+        lines.push(("Shown", stats.shown.to_string()));
+        lines.push(("Dropped", stats.dropped.to_string()));
     }
     if let Some(audio) = &info.audio {
         let AudioInfo {
@@ -56,10 +64,12 @@ pub fn overlay(player: &Player) -> Div {
         .absolute()
         .top_4()
         .left_4()
+        .w(WIDTH)
         .p_3()
         .rounded(px(8.0))
         .bg(rgba(theme::PANEL))
         .text_xs()
+        .font_features(FontFeatures::new([(TABULAR, 1)]))
         .text_color(rgb(theme::INK))
         .children(lines.into_iter().map(|(name, value)| {
             div()
@@ -72,6 +82,6 @@ pub fn overlay(player: &Player) -> Div {
                         .text_color(rgb(theme::MUTED))
                         .child(name),
                 )
-                .child(value)
+                .child(div().flex_1().min_w_0().child(value))
         }))
 }
