@@ -1,8 +1,10 @@
 //! The panel over the video, to change how the media is played.
 
+use std::collections::HashMap;
+
 use engine::VideoInfo;
 use gpui::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    Context, InteractiveElement as _, IntoElement, ParentElement as _, ScrollHandle,
     StatefulInteractiveElement as _, Styled as _, div, px, rgb,
 };
 
@@ -14,14 +16,14 @@ use crate::view::PlayerView;
 use crate::{controls, theme};
 
 /// A page of the panel. Its tabs only lead to the others of the same group.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Tab {
     Tracks(TracksTab),
     Settings(SettingsTab),
 }
 
 /// What to choose from in the media.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum TracksTab {
     Video,
     Audio,
@@ -29,7 +31,7 @@ pub enum TracksTab {
 }
 
 /// How the media is played, whatever its tracks.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SettingsTab {
     Playback,
     Video,
@@ -80,7 +82,6 @@ impl Tab {
         }
     }
 
-    /// Each has its own scroll position.
     fn scroll_id(self) -> &'static str {
         match self {
             Self::Tracks(TracksTab::Video) => "video-list",
@@ -91,6 +92,38 @@ impl Tab {
             Self::Settings(SettingsTab::Audio) => "audio-options",
             Self::Settings(SettingsTab::Subtitles) => "subtitle-options",
         }
+    }
+}
+
+/// What the panel remembers once closed, until the application quits.
+#[derive(Clone)]
+pub struct Memory {
+    /// The page of the settings to open.
+    pub settings: SettingsTab,
+    scrolls: HashMap<Tab, ScrollHandle>,
+}
+
+impl Default for Memory {
+    fn default() -> Self {
+        Self {
+            settings: SettingsTab::Playback,
+            scrolls: HashMap::new(),
+        }
+    }
+}
+
+impl Memory {
+    /// To be called when the user opens a page.
+    pub fn opened(&mut self, tab: Tab) {
+        if let Tab::Settings(settings) = tab {
+            self.settings = settings;
+        }
+        self.scrolls.entry(tab).or_default();
+    }
+
+    /// How far a page is scrolled.
+    fn scroll(&self, tab: Tab) -> ScrollHandle {
+        self.scrolls.get(&tab).cloned().unwrap_or_default()
     }
 }
 
@@ -108,6 +141,7 @@ pub enum Content {
 pub fn panel(
     active: Tab,
     content: &Content,
+    memory: &Memory,
     sleep: Option<&Sleep>,
     cx: &mut Context<PlayerView>,
 ) -> impl IntoElement {
@@ -161,6 +195,7 @@ pub fn panel(
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
+                .track_scroll(&memory.scroll(active))
                 .px_3()
                 .py_2()
                 .children(rows),

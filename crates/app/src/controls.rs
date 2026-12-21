@@ -43,6 +43,8 @@ pub struct Status {
     pub muted: bool,
     /// What the panel over the video shows, if it is open.
     pub panel_open: Option<Tab>,
+    /// The page that the button of the settings opens.
+    pub settings_tab: SettingsTab,
 }
 
 /// What the bottom bar shows of the lists beside the video.
@@ -499,7 +501,7 @@ pub fn bottom_bar(
                 (
                     "settings",
                     icon!("playback-settings"),
-                    Tab::Settings(SettingsTab::Playback),
+                    Tab::Settings(status.settings_tab),
                     matches!(status.panel_open, Some(Tab::Settings(_))),
                 ),
             ]

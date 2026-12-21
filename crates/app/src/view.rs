@@ -139,6 +139,7 @@ pub struct PlayerView {
     reading: Vec<Task<()>>,
     /// What the panel over the video shows, if it is open.
     panel_open: Option<Tab>,
+    panel_memory: panel::Memory,
     /// An error to show, until the next click or key.
     message: Option<SharedString>,
     volume: f32,
@@ -203,6 +204,7 @@ impl PlayerView {
             opening: None,
             reading: Vec::new(),
             panel_open: None,
+            panel_memory: panel::Memory::default(),
             message: None,
             volume: 1.0,
             muted: false,
@@ -323,6 +325,7 @@ impl PlayerView {
             muted: self.muted,
             speed: self.speed,
             sleep: self.sleep.take(),
+            panel_memory: self.panel_memory.clone(),
             ..Self::new(self.settings.clone(), window, cx)
         };
         window.set_window_title(crate::NAME);
@@ -523,6 +526,9 @@ impl PlayerView {
 
     /// Opens the panel on a tab, or closes it.
     pub fn show_panel(&mut self, tab: Option<Tab>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tab) = tab {
+            self.panel_memory.opened(tab);
+        }
         self.panel_open = tab;
         self.stop_typing(window, cx);
         self.show_bars(window, cx);
@@ -1089,6 +1095,7 @@ impl PlayerView {
             volume: self.volume,
             muted: self.muted,
             panel_open: self.panel_open,
+            settings_tab: self.panel_memory.settings,
         }
     }
 }
@@ -1220,7 +1227,13 @@ impl PlayerView {
                         .when(fullscreen, |area| {
                             area.pb(controls::BAR_OVER_VIDEO + px(12.0))
                         })
-                        .child(panel::panel(tab, &content, self.sleep.as_ref(), cx)),
+                        .child(panel::panel(
+                            tab,
+                            &content,
+                            &self.panel_memory,
+                            self.sleep.as_ref(),
+                            cx,
+                        )),
                 )
             })
             .into_any_element()
