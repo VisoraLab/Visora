@@ -89,7 +89,6 @@ pub enum Command {
     /// Goes forward by that many seconds, or back.
     SeekBy(f64),
     Repeat(Repeat),
-    ToggleShuffle,
     ToggleMute,
     /// Changes the audio or the subtitles.
     Select(Selection),
@@ -98,7 +97,6 @@ pub enum Command {
     ToggleFullscreen,
     /// Shows only the video, or everything again.
     ToggleUi,
-    ToggleLists,
     About,
     Quit,
 }
@@ -424,7 +422,6 @@ impl Shell {
         let status = player.status();
         let has_media = player.media().is_some();
         let hides_ui = player.hides_ui();
-        let is_shuffled = self.state.read(cx).data().queue.is_shuffled();
         let repeat = self.repeat(cx);
 
         let seek = |name, by, key| {
@@ -463,11 +460,6 @@ impl Shell {
                 .enabled(has_media)
                 .separated(),
         );
-        let playlist = vec![
-            Item::new("Show Playlist", Command::ToggleLists)
-                .checked(around.lists_open && !hides_ui),
-            Item::new("Shuffle", Command::ToggleShuffle).checked(is_shuffled),
-        ];
 
         let (play, play_icon) = if status.playing {
             ("Pause", icon!("pause-two-tone"))
@@ -490,7 +482,6 @@ impl Shell {
                 .icon(icon!("next-two-tone"))
                 .shortcut(Shortcut::Key("N"))
                 .enabled(around.has_next),
-            Item::unavailable("Record").icon(icon!("record-two-tone")),
             Item::new(
                 if hides_ui { "Show UI" } else { "Hide UI" },
                 Command::ToggleUi,
@@ -507,7 +498,6 @@ impl Shell {
             Item::unavailable("More Settings")
                 .icon(icon!("settings-two-tone"))
                 .separated(),
-            Item::submenu("Playlist", playlist).icon(icon!("playlist-two-tone")),
             Item::submenu("Open Media", open_items()).icon(icon!("file-two-tone")),
             Item::new("Quit", Command::Quit)
                 .shortcut(Shortcut::Secondary("Q"))
@@ -615,9 +605,6 @@ impl Shell {
             Command::Repeat(repeat) => {
                 store::update(&self.settings, cx, |settings| settings.repeat = repeat);
             }
-            Command::ToggleShuffle => {
-                store::update(&self.state, cx, |state| state.queue.toggle_shuffle());
-            }
             Command::ToggleMute => self.player.update(cx, |player, cx| {
                 player.toggle_mute(window, cx);
             }),
@@ -629,15 +616,6 @@ impl Shell {
             }),
             Command::ToggleFullscreen => window.toggle_fullscreen(),
             Command::ToggleUi => self.toggle_ui(window, cx),
-            Command::ToggleLists => {
-                let hides_ui = self.player.read(cx).hides_ui();
-                if hides_ui {
-                    self.toggle_ui(window, cx); // to see them
-                }
-                if !hides_ui || !self.lists.read(cx).is_visible() {
-                    self.toggle_lists(cx);
-                }
-            }
             Command::About => self.show_about(cx),
             Command::Quit => cx.quit(),
         }
