@@ -111,7 +111,7 @@ sudo dnf install ffmpeg-free-devel clang pkg-config fontconfig-devel libxkbcommo
 
 ## Modifier GPUI
 
-`gpui` vient de la branche `vlc2` du fork `wiiznokes/gpui`. Le modifier est accepté si c'est nécessaire, avec des patchs petits et isolés pour pouvoir suivre les nouvelles versions. Cloner le fork à côté de ce dépôt (`git clone -b vlc2 https://github.com/wiiznokes/gpui ../gpui`), puis créer `.cargo/config.toml`, ignoré par git :
+`gpui` vient de la branche `visora` du fork `wiiznokes/gpui`. Le modifier est accepté si c'est nécessaire, avec des patchs petits et isolés pour pouvoir suivre les nouvelles versions. Cloner le fork à côté de ce dépôt (`git clone -b visora https://github.com/wiiznokes/gpui ../gpui`), puis créer `.cargo/config.toml`, ignoré par git :
 
 ```toml
 [patch."https://github.com/wiiznokes/gpui"]

@@ -23,8 +23,8 @@ winit = "0.30"
 softbuffer = "0.4"
 # Our fork of GPUI. To work on it, clone it next to this repository and patch
 # it in `.cargo/config.toml` (see CLAUDE.md).
-gpui = { git = "https://github.com/wiiznokes/gpui", branch = "vlc2", default-features = false, features = ["wayland", "x11", "font-kit"] }
-gpui_platform = { git = "https://github.com/wiiznokes/gpui", branch = "vlc2", default-features = false, features = ["wayland", "x11", "font-kit"] }
+gpui = { git = "https://github.com/wiiznokes/gpui", branch = "visora", default-features = false, features = ["wayland", "x11", "font-kit"] }
+gpui_platform = { git = "https://github.com/wiiznokes/gpui", branch = "visora", default-features = false, features = ["wayland", "x11", "font-kit"] }
 keepawake = "0.6"
 anyhow = "1"
 env_logger = "0.11"
