@@ -34,6 +34,7 @@ engine → ffmpeg, cpal
 - **Interface** : GPUI, depuis notre fork (voir « Modifier GPUI »).
 - **Vignettes en cache** : `image` (JPEG seulement).
 - **Fichiers de l'application** : `zconf` (JSON, toute modification est écrite) et `dirs` (dossiers de chaque système).
+- **Instance unique** : `interprocess` (socket Unix, ou tube nommé sous Windows).
 - **Écran allumé pendant la lecture** : `keepawake` (GPUI n'empêche que la mise en veille, pas l'extinction de l'écran).
 
 ## Architecture du moteur (modèle `ffplay`)
@@ -51,6 +52,7 @@ engine → ffmpeg, cpal
 - `shell.rs` : la vue racine. Place le lecteur et la library selon `Screen`, reçoit le clavier, les fichiers déposés et les commandes du menu. Les deux autres vues ne se connaissent pas : elles lui envoient des événements (`PlayerEvent`, `LibraryEvent`).
 - `view.rs` : le lecteur, en grand ou en miniature (`Placement`).
 - `store.rs` : des données et leur fichier JSON (`Store`, sur `zconf`). `update` est le seul moyen de les modifier, et écrit toujours le fichier, depuis un thread : l'interface n'attend jamais le disque.
+- `instance.rs` : une seule application à la fois, car chacune réécrit ses fichiers en entier. La première tient un verrou dans le dossier d'état ; les suivantes lui envoient leur fichier par un socket et se ferment. Si elle ne répond pas, la nouvelle s'ouvre sans rien enregistrer (`Access::ReadOnly`).
 - `state.rs` : ce que l'application retient sur cette machine (dossiers de la library, positions de lecture de `history.rs`), dans un seul `state.json`. `~/.local/state/visora` sous Linux, le dossier local de l'application ailleurs.
 - `settings.rs` : ce que l'utilisateur choisit et voudrait retrouver sur une autre machine (tri, grille ou liste), dans `settings.json`, dans le dossier de configuration.
 - `paths.rs` : ces dossiers. En debug, ce sont `state/`, `settings/` et `cache/` à la racine du dépôt, ignorés par git.

@@ -8,5 +8,6 @@ Comment[fr]=Lire des fichiers vidéo et audio
 Exec=visora %f
 Icon=io.github.wiiznokes.visora
 Terminal=false
+StartupNotify=true
 Categories=AudioVideo;Player;
 StartupWMClass=io.github.wiiznokes.visora

@@ -9,6 +9,7 @@ mod controls;
 mod dialog;
 mod history;
 mod icons;
+mod instance;
 mod layout;
 mod library;
 mod menu;
@@ -35,7 +36,9 @@ use gpui::WindowDecorations;
 use gpui::{
     App, AppContext as _, BgraImage, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size,
 };
+use instance::{Request, Role};
 use shell::{Shell, Target};
+use store::Access;
 
 const NAME: &str = "Visora";
 /// Also names the launcher and the icon, in `assets/linux`.
@@ -63,8 +66,20 @@ fn main() {
     let target = std::env::args_os()
         .nth(1)
         .map(|arg| Target::at(Path::new(&arg)));
-    let state = state::open();
-    let settings = settings::open();
+    let request = Request {
+        open: (target.as_ref()).map(|target| target.path().as_os_str().to_owned()),
+        // GPUI removes it from the environment.
+        activation_token: (std::env::var("XDG_ACTIVATION_TOKEN").ok())
+            .filter(|token| !token.is_empty()),
+    };
+    // The lock is held until the very end, once everything is saved.
+    let (_lock, requests, access) = match instance::claim(&paths::state(), &request) {
+        Role::First { lock, requests } => (Some(lock), Some(requests), Access::ReadWrite),
+        Role::Extra => (None, None, Access::ReadOnly),
+        Role::Forwarded => return,
+    };
+    let state = state::open(access);
+    let settings = settings::open(access);
 
     gpui_platform::application().run(move |cx: &mut App| {
         cx.on_window_closed(|cx, _| {
@@ -90,7 +105,7 @@ fn main() {
             ..Default::default()
         };
         cx.open_window(options, move |window, cx| {
-            cx.new(|cx| Shell::new(target, state, settings, window, cx))
+            cx.new(|cx| Shell::new(target, requests, state, settings, window, cx))
         })
         .detach_and_log_err(cx);
         cx.activate(true);

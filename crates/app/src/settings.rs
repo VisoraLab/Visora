@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::paths;
-use crate::store::Store;
+use crate::store::{Access, Store};
 
 /// A field missing from the file, such as a new one, takes its default value.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -68,6 +68,6 @@ pub enum SortBy {
 }
 
 /// Reads the settings, or starts with the default ones. Blocks.
-pub fn open() -> Store<Settings> {
-    Store::open(paths::settings().join("settings.json"))
+pub fn open(access: Access) -> Store<Settings> {
+    Store::open(paths::settings().join("settings.json"), access)
 }

@@ -29,6 +29,9 @@ keepawake = "0.6"
 anyhow = "1"
 env_logger = "0.11"
 embed-resource = "3"
+# Between two processes of the application: Unix sockets, or pipes on Windows.
+interprocess = "2.4"
+async-channel = "2"
 image = { version = "0.25", default-features = false, features = ["jpeg"] }
 dirs = "6"
 serde = { version = "1", features = ["derive"] }

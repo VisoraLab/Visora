@@ -15,16 +15,18 @@ gpui.workspace = true
 gpui_platform.workspace = true
 keepawake.workspace = true
 anyhow.workspace = true
+async-channel.workspace = true
 env_logger.workspace = true
 log.workspace = true
 dirs.workspace = true
 image.workspace = true
+interprocess.workspace = true
 serde.workspace = true
+serde_json.workspace = true
 unicode-segmentation.workspace = true
 zconf.workspace = true
 
 [dev-dependencies]
-serde_json.workspace = true
 tempfile.workspace = true
 
 [build-dependencies]

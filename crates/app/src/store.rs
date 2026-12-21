@@ -9,12 +9,20 @@ use log::{debug, error};
 use serde::{Serialize, de::DeserializeOwned};
 use zconf::{ConfigManager, Json};
 
+/// Whether changes reach the file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Access {
+    ReadWrite,
+    /// They are lost at the end: the file belongs to another process.
+    ReadOnly,
+}
+
 /// Data and its JSON file. The only way to change one also writes the other,
 /// from a thread: the interface never waits for the disk. Dropping it waits for
 /// the last change to be written.
 pub struct Store<T> {
     data: T,
-    /// What to write. `None` once closed.
+    /// What to write. `None` once closed, or if nothing is written.
     changes: Option<Sender<T>>,
     writer: Option<JoinHandle<()>>,
 }
@@ -24,9 +32,16 @@ where
     T: Debug + Clone + Default + Serialize + DeserializeOwned + Send + 'static,
 {
     /// Reads the file, or starts with the default data. Blocks.
-    pub fn open(path: PathBuf) -> Self {
+    pub fn open(path: PathBuf, access: Access) -> Self {
         let file = ConfigManager::<T, Json>::new(path);
         let data = file.data().clone();
+        if access == Access::ReadOnly {
+            return Self {
+                data,
+                changes: None,
+                writer: None,
+            };
+        }
         let (changes, to_write) = channel();
         let writer = thread::Builder::new()
             .name("store".into())

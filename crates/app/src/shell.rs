@@ -10,6 +10,7 @@ use gpui::{
 };
 
 use crate::dialog::{self, Wanted};
+use crate::instance::{Received, Requests};
 use crate::library::{self, Display, Library, LibraryEvent, Place};
 use crate::menu::{self, Item, Menu};
 use crate::settings::{Settings, SortBy};
@@ -35,6 +36,12 @@ impl Target {
             Self::Media(library::absolute(path)) // as the library knows it
         } else {
             Self::Media(path.to_owned()) // an address, or an error to show
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        match self {
+            Self::Media(path) | Self::Folder(path) => path,
         }
     }
 }
@@ -75,15 +82,17 @@ pub struct Shell {
     /// The media whose folder the panel already went to.
     followed: Option<PathBuf>,
     menu: Option<Menu>,
-    /// Looks at what was dropped. Dropping something else cancels it.
-    dropped: Option<Task<()>>,
+    /// Looks at what to open. Asking for something else cancels it.
+    looking: Option<Task<()>>,
     _events: [Subscription; 2],
 }
 
 impl Shell {
-    /// Without a `target`, shows the library.
+    /// Without a `target`, shows the library. `requests` are those of the
+    /// applications started later.
     pub fn new(
         target: Option<Target>,
+        requests: Option<Requests>,
         state: Store<State>,
         settings: Store<Settings>,
         window: &mut Window,
@@ -104,7 +113,7 @@ impl Shell {
             library,
             followed: None,
             menu: None,
-            dropped: None,
+            looking: None,
             _events: events,
         };
         // The window closes, or the application quits: both may come first.
@@ -114,6 +123,19 @@ impl Shell {
             async {}
         })
         .detach();
+        if let Some(requests) = requests {
+            cx.spawn_in(window, async move |shell, cx| {
+                while let Ok(received) = requests.recv().await {
+                    let result = shell.update_in(cx, |shell, window, cx| {
+                        shell.requested(received, window, cx);
+                    });
+                    if result.is_err() {
+                        break; // the window is closed
+                    }
+                }
+            })
+            .detach();
+        }
         match target {
             Some(target) => shell.open(target, window, cx),
             None => shell.show(Screen::Library, window, cx),
@@ -328,11 +350,27 @@ impl Shell {
     }
 
     fn dropped(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = paths.0.first().cloned() else {
-            return;
-        };
+        if let Some(path) = paths.0.first() {
+            self.look_at(path.clone(), window, cx);
+        }
+    }
+
+    /// The user started the application again: this window answers instead.
+    fn requested(&mut self, received: Received, window: &mut Window, cx: &mut Context<Self>) {
+        let request = received.take();
+        match request.activation_token {
+            Some(token) => window.activate_window_with_token(token),
+            None => window.activate_window(),
+        }
+        if let Some(path) = request.open {
+            self.look_at(path.into(), window, cx);
+        }
+    }
+
+    /// Opens a file or a folder, once it is known which one it is.
+    fn look_at(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let target = cx.background_spawn(async move { Target::at(&path) });
-        self.dropped = Some(cx.spawn_in(window, async move |shell, cx| {
+        self.looking = Some(cx.spawn_in(window, async move |shell, cx| {
             let target = target.await;
             let _ = shell.update_in(cx, |shell, window, cx| shell.open(target, window, cx));
         }));

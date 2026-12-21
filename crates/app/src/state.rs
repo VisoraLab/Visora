@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::history::History;
 use crate::library::Folders;
 use crate::paths;
-use crate::store::Store;
+use crate::store::{Access, Store};
 
 /// Paths and such, which mean nothing on another machine: what the user would
 /// want to find there belongs to the settings instead.
@@ -19,8 +19,8 @@ pub struct State {
 }
 
 /// Reads the state, or starts with the default one. Blocks.
-pub fn open() -> Store<State> {
-    Store::open(paths::state().join("state.json"))
+pub fn open(access: Access) -> Store<State> {
+    Store::open(paths::state().join("state.json"), access)
 }
 
 #[cfg(test)]
@@ -34,7 +34,7 @@ mod tests {
         let file = dir.path().join("new").join("state.json");
         let film = Path::new("film.mkv");
 
-        let mut state = Store::<State>::open(file.clone());
+        let mut state = Store::<State>::open(file.clone(), Access::ReadWrite);
         state.update(|state| {
             for folder in Folders::default().iter() {
                 state.folders.remove(folder);
@@ -45,7 +45,12 @@ mod tests {
         }
         drop(state);
 
-        let state = Store::<State>::open(file);
+        let mut other = Store::<State>::open(file.clone(), Access::ReadOnly);
+        other.update(|state| state.history.forget(film));
+        assert_eq!(other.data().history.resume_at(film), None);
+        drop(other);
+
+        let state = Store::<State>::open(file, Access::ReadWrite);
         let folders = &state.data().folders;
         assert_eq!(folders.iter().count(), 0, "the default does not come back");
         assert_eq!(state.data().history.resume_at(film), Some(30.0));
