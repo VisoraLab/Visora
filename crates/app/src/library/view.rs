@@ -20,7 +20,7 @@ use log::warn;
 use super::folders::Folders;
 use super::listing::{self, Entry, Kind};
 use super::selection::Selection;
-use super::thumbnails::{self, Thumbnails};
+use super::thumbnails::Thumbnails;
 use crate::choices::Chosen;
 use crate::controls::{self, button, colored_button, glyph, unavailable};
 use crate::dialog::{self, Wanted};
@@ -36,7 +36,7 @@ use crate::state::State;
 use crate::store::{self, Store};
 use crate::text_field::{FieldEvent, TextField};
 use crate::view::Position;
-use crate::{paths, theme, view};
+use crate::{theme, view};
 
 /// Width of [`Display::Panel`].
 const PANEL_WIDTH: Pixels = px(320.0);
@@ -337,7 +337,7 @@ impl Library {
         while let Some(path) = self.thumbnails.start() {
             let image = cx.background_spawn({
                 let path = path.clone();
-                async move { thumbnails::load(&path, &paths::cache().join("thumbnails")) }
+                async move { super::thumbnail(&path) }
             });
             cx.spawn(async move |library, cx| {
                 let image = image.await;
@@ -1255,6 +1255,7 @@ impl Render for Library {
                             Display::Full => SIDEBAR_WIDTH,
                         })
                     .h_full()
+                    .rounded(theme::CORNER)
                     .bg(rgb(theme::SURFACE_100))
                     .child(motion::appear(
                         ("display", self.display as usize),

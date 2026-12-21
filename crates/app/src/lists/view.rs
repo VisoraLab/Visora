@@ -592,7 +592,7 @@ impl Render for Lists {
             .size_full()
             .flex()
             .flex_col()
-            .rounded(px(8.0))
+            .rounded(theme::CORNER)
             .overflow_hidden()
             .bg(rgb(theme::SURFACE_100))
             .text_color(rgb(theme::INK))

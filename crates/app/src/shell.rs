@@ -32,7 +32,7 @@ use crate::view::{Placement, PlayerEvent, PlayerView};
 use crate::window_bounds::{self, SavedBounds};
 use crate::{about, controls, layout, theme};
 
-/// Space around the lists.
+/// Between the lists and what is beside them.
 const LISTS_MARGIN: Pixels = px(6.0);
 
 /// What the user asks to open.
@@ -541,7 +541,10 @@ impl Shell {
         let queue = &self.state.read(cx).data().queue;
         let next = queue.resume().next().map(Path::to_owned);
         if let Some(path) = next {
-            self.player.update(cx, |player, cx| player.offer(&path, cx));
+            let history = &self.state.read(cx).data().history;
+            let done = history.get(&path).map(|progress| progress.done());
+            self.player
+                .update(cx, |player, cx| player.offer(&path, done, cx));
             self.library
                 .update(cx, |library, cx| library.set_playing(Some(path), cx));
             cx.notify();
@@ -1260,7 +1263,7 @@ impl Render for Shell {
         let lists = div()
             .flex_none()
             .w(lists::PANEL_WIDTH)
-            .p(LISTS_MARGIN)
+            .px(LISTS_MARGIN)
             .child((self.lists.clone()).cached(StyleRefinement::default().size_full()));
 
         let library = (library_shown > 0.0).then(|| {
@@ -1307,6 +1310,7 @@ impl Render for Shell {
                                     .top_0()
                                     .right(-lists::PANEL_WIDTH * (1.0 - lists_shown))
                                     .bottom(controls::BAR_OVER_VIDEO)
+                                    .py(LISTS_MARGIN)
                             } else {
                                 div()
                                     .flex_none()

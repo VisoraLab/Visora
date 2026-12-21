@@ -40,3 +40,7 @@ pub const SUBTITLE_CHOICES: [(&str, u32); 8] = [
 ];
 /// Errors only.
 pub const DANGER: u32 = 0xFF6B5B;
+
+/// Radius of the corners of the large areas: the video, the library and the
+/// lists.
+pub const CORNER: gpui::Pixels = gpui::px(8.0);

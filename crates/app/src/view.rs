@@ -50,10 +50,11 @@ const SETTLED_AFTER: Duration = Duration::from_millis(300);
 const WHEEL_PIXELS: f32 = 40.0;
 /// Marks of subtitles closer than that, for a timeline of 1, are not told apart.
 const MARKS_GAP: f32 = 0.0005;
-/// Space between the video and the edges of the window.
+/// Space between the video and what is beside it.
 const FRAME: Pixels = px(6.0);
-/// Radius of the corners of the video.
-const CORNER: Pixels = px(8.0);
+/// How far around the video what rounds its corners goes: enough to cover
+/// them.
+const CORNER_COVER: Pixels = px(4.0);
 const MINI_WIDTH: Pixels = px(292.0);
 /// At least the height of the card of [`Placement::Mini`], with its margins.
 pub const MINI_HEIGHT: Pixels = px(270.0);
@@ -147,6 +148,12 @@ pub struct PlayerView {
     media: Option<PathBuf>,
     /// Without a media, the title is that of what the user may resume.
     can_resume: bool,
+    /// The picture of what the user may resume, from the library.
+    cover: Option<Arc<RenderImage>>,
+    /// How much of it was played, from 0 to 1, if it is known.
+    offered_done: Option<f32>,
+    /// Reads it. Playing something else cancels it.
+    covering: Option<Task<()>>,
     title: SharedString,
     /// Name of the folder of the file.
     folder: Option<SharedString>,
@@ -233,6 +240,9 @@ impl PlayerView {
             player: None,
             media: None,
             can_resume: false,
+            cover: None,
+            offered_done: None,
+            covering: None,
             title: crate::NAME.into(),
             folder: None,
             picture: None,
@@ -296,13 +306,33 @@ impl PlayerView {
         (self.player.as_ref()).map_or(&[], |player| &player.info().chapters)
     }
 
-    /// Without a media, offers to play `path`: [`PlayerEvent::Resume`] follows
-    /// if the user accepts.
-    pub fn offer(&mut self, path: &Path, cx: &mut Context<Self>) {
+    /// Without a media, offers to play `path`, of which `done` was played
+    /// (from 0 to 1): [`PlayerEvent::Resume`] follows if the user accepts.
+    pub fn offer(&mut self, path: &Path, done: Option<f32>, cx: &mut Context<Self>) {
         if self.player.is_none() && self.opening.is_none() {
             self.can_resume = true;
+            self.offered_done = done;
             self.set_names(path);
+            self.drop_cover(cx);
+            let path = path.to_owned();
+            let reading = cx.background_spawn(async move { crate::library::thumbnail(&path) });
+            self.covering = Some(cx.spawn(async move |view, cx| {
+                let cover = reading.await;
+                let _ = view.update(cx, |view, cx| {
+                    view.cover = cover;
+                    view.covering = None;
+                    cx.notify();
+                });
+            }));
             cx.notify();
+        }
+    }
+
+    /// Forgets the picture of what the user could resume, and frees it.
+    fn drop_cover(&mut self, cx: &mut Context<Self>) {
+        self.covering = None;
+        if let Some(cover) = self.cover.take() {
+            cx.drop_image(cover, None);
         }
     }
 
@@ -413,6 +443,7 @@ impl PlayerView {
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.report(cx);
         self.show_picture(None, window, cx);
+        self.drop_cover(cx);
         *self = Self {
             placement: self.placement,
             volume: self.volume,
@@ -439,6 +470,7 @@ impl PlayerView {
     ) {
         self.message = None;
         self.can_resume = false;
+        self.drop_cover(cx);
         let hw = match self.settings.read(cx).data().video.hardware {
             true => HwMode::Auto,
             false => HwMode::Disabled,
@@ -1591,7 +1623,11 @@ impl PlayerView {
             .child(
                 div()
                     .absolute()
-                    .inset(if fullscreen { Pixels::ZERO } else { FRAME })
+                    // As high as the library and the lists beside it.
+                    .top_0()
+                    .bottom_0()
+                    .left(if fullscreen { Pixels::ZERO } else { FRAME })
+                    .right(if fullscreen { Pixels::ZERO } else { FRAME })
                     .bg(rgb(theme::SURFACE_100))
                     .child(video(
                         self.picture.clone(),
@@ -1601,13 +1637,17 @@ impl PlayerView {
                     )),
             )
             .when(!fullscreen, |area| {
-                // Pictures have square corners: this covers them.
+                // Pictures have square corners: this covers them, in the
+                // colour of the window around.
                 area.child(
                     div()
                         .absolute()
-                        .size_full()
-                        .border(FRAME)
-                        .rounded(FRAME + CORNER)
+                        .top(-CORNER_COVER)
+                        .bottom(-CORNER_COVER)
+                        .left(FRAME - CORNER_COVER)
+                        .right(FRAME - CORNER_COVER)
+                        .border(CORNER_COVER)
+                        .rounded(theme::CORNER + CORNER_COVER)
                         .border_color(rgb(theme::SURFACE_200)),
                 )
             })
@@ -1699,6 +1739,24 @@ impl PlayerView {
             .into_any_element()
     }
 
+    /// How much was played of what the card shows, from 0 to 1.
+    fn done(&self, cx: &App) -> Option<f32> {
+        match self.can_resume {
+            true => self.offered_done,
+            false => self.status(cx).done(),
+        }
+    }
+
+    /// What [`Self::cover`] shows, with its size.
+    fn cover(&self) -> Option<Picture> {
+        let image = self.cover.clone()?;
+        let size = image.size(0);
+        Some(Picture {
+            size: Size::new(size.width.0 as f32, size.height.0 as f32),
+            source: Source::Image(image),
+        })
+    }
+
     /// The video, how far it is, and its name. A click goes back to it.
     fn render_mini(&self, cx: &mut Context<Self>) -> AnyElement {
         let (name, color) = match &self.message {
@@ -1710,7 +1768,7 @@ impl PlayerView {
             .flex()
             .flex_col()
             .gap(FRAME)
-            .child(controls::progress(self.status(cx).done()).h(px(6.0)))
+            .child(controls::progress(self.done(cx)).h(px(6.0)))
             .child(div().px_1().truncate().text_color(rgb(color)).child(name))
             .when_some(self.folder.clone(), |about, folder| {
                 about.child(
@@ -1755,14 +1813,14 @@ impl PlayerView {
                     .items_center()
                     .justify_center()
                     .bg(rgb(theme::SURFACE_100))
-                    .map(|area| match &self.picture {
+                    .map(|area| match self.picture.clone().or_else(|| self.cover()) {
                         Some(picture) => {
                             let framing = Framing {
                                 zoom: Zoom::Fit,
                                 ..self.chosen.framing
                             };
                             area.child(video(
-                                Some(picture.clone()),
+                                Some(picture),
                                 framing,
                                 self.glide,
                                 self.drawn.clone(),

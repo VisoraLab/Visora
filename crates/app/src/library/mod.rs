@@ -11,8 +11,17 @@ pub use listing::{media_in, natural};
 pub use view::{Display, Library, LibraryEvent, Place};
 
 use std::path::Path;
+use std::sync::Arc;
 
-use gpui::SharedString;
+use gpui::{RenderImage, SharedString};
+
+use crate::paths;
+
+/// The picture of a media, as the library shows it. `None` if there is none.
+/// Blocks.
+pub fn thumbnail(media: &Path) -> Option<Arc<RenderImage>> {
+    thumbnails::load(media, &paths::cache().join("thumbnails"))
+}
 
 /// The name to show for a folder or a file.
 pub fn name(path: &Path) -> SharedString {

@@ -674,8 +674,7 @@ pub fn bottom_bar(
                     .bg(rgba(theme::PANEL))
                     .h(BAR_OVER_VIDEO)
             } else {
-                // The frame of the video already leaves some space above.
-                bar.h(px(44.0)).pb(px(6.0))
+                bar.h(px(44.0))
             }
         })
         .child(step_button(
