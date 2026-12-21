@@ -12,6 +12,7 @@ use gpui::{
 
 use crate::controls::Around;
 use crate::dialog::{self, Wanted};
+use crate::framing::FramingChange;
 use crate::icons::icon;
 use crate::instance::{Received, Requests};
 use crate::library::{self, Display, Library, LibraryEvent, Place};
@@ -98,6 +99,7 @@ pub enum Command {
     /// `None` to cancel it.
     SleepTimer(Option<SleepTimer>),
     Visualizer(Visualizer),
+    Framing(FramingChange),
     Audio(AudioChange),
     Subtitles(SubtitleChange),
     /// Writes what the engine is doing over the video, or not anymore.
@@ -630,6 +632,9 @@ impl Shell {
             }),
             Command::Visualizer(visualizer) => store::update(&self.settings, cx, |settings| {
                 settings.playback.visualizer = visualizer;
+            }),
+            Command::Framing(change) => self.player.update(cx, |player, cx| {
+                player.change_framing(change, window, cx);
             }),
             Command::Audio(change) => self.player.update(cx, |player, cx| {
                 player.change_audio(change, cx);

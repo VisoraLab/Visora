@@ -17,6 +17,7 @@ use crate::shell::Command;
 use crate::subtitle_options::SubtitleField;
 use crate::text_field::TextField;
 use crate::theme;
+use crate::video_options::ColorField;
 use crate::view::{PlayerEvent, PlayerView};
 
 /// The slider of a delay goes that far on both sides, in seconds.
@@ -28,6 +29,7 @@ const DELAY_STEP: f64 = 0.1;
 pub enum Typed {
     Speed,
     AudioDelay,
+    Color(ColorField),
     Subtitles(SubtitleField),
 }
 
@@ -125,6 +127,43 @@ pub fn switch_row(
                 .on_click(cx.listener(move |view, _, window, cx| toggle(view, window, cx))),
             false => row.opacity(0.5),
         })
+}
+
+/// Buttons side by side, one of which is on. Each has its name, whether it is that
+/// one, and what `choose` is given once clicked.
+pub fn segments<T: Copy + 'static, const N: usize>(
+    choices: [(&'static str, bool, T); N],
+    cx: &mut Context<PlayerView>,
+    choose: fn(&mut PlayerView, T, &mut Window, &mut Context<PlayerView>),
+) -> Div {
+    div()
+        .flex()
+        .gap_1()
+        .children(choices.map(|(name, on, value)| {
+            div()
+                .id(name)
+                .flex_1()
+                .h(px(28.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(6.0))
+                .bg(rgb(theme::SURFACE_100))
+                .border_1()
+                .map(|button| match on {
+                    true => button
+                        .border_color(rgb(theme::BRAND))
+                        .text_color(rgb(theme::BRAND)),
+                    false => button
+                        .border_color(rgb(theme::BORDER))
+                        .cursor_pointer()
+                        .hover(|style| style.bg(rgb(theme::SURFACE_300)))
+                        .on_click(
+                            cx.listener(move |view, _, window, cx| choose(view, value, window, cx)),
+                        ),
+                })
+                .child(name)
+        }))
 }
 
 /// A box with a value that the user can change.

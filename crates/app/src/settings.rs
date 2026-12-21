@@ -3,7 +3,7 @@
 use std::fmt;
 use std::str::FromStr;
 
-use engine::StereoMode;
+use engine::{ColorChange, StereoMode};
 use gpui::SharedString;
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +18,7 @@ pub struct Settings {
     pub library: LibrarySettings,
     pub repeat: Repeat,
     pub playback: PlaybackSettings,
+    pub picture: PictureSettings,
     pub audio: AudioSettings,
     pub subtitles: SubtitleSettings,
 }
@@ -74,6 +75,31 @@ impl Visualizer {
             Self::Disabled => "Disabled",
             Self::Spectrum => "Spectrum",
             Self::Waveform => "Waveform",
+        }
+    }
+}
+
+/// How to correct colours: 0 changes nothing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PictureSettings {
+    /// In percent, like the next two: from -100 to 100.
+    pub brightness: i32,
+    pub contrast: i32,
+    pub saturation: i32,
+    /// In degrees, from -180 to 180.
+    pub hue: i32,
+}
+
+impl PictureSettings {
+    pub fn change(self) -> ColorChange {
+        let percent = |value: i32| f64::from(value) / 100.0;
+        ColorChange {
+            // At the end, only half of the picture is still there.
+            brightness: percent(self.brightness) / 2.0,
+            contrast: 1.0 + percent(self.contrast),
+            saturation: 1.0 + percent(self.saturation),
+            hue: f64::from(self.hue),
         }
     }
 }

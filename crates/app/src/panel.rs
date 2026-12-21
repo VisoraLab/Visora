@@ -13,6 +13,7 @@ use crate::icons::icon;
 use crate::playback::{Playback, Sleep};
 use crate::subtitle_options::SubtitleOptions;
 use crate::tracks::{self, Tracks};
+use crate::video_options::VideoOptions;
 use crate::view::PlayerView;
 use crate::{controls, theme};
 
@@ -134,10 +135,9 @@ pub enum Content {
     Video(Option<VideoInfo>),
     Tracks(Tracks),
     Playback(Playback),
+    VideoOptions(VideoOptions),
     AudioOptions(AudioOptions),
     SubtitleOptions(SubtitleOptions),
-    /// There are no options yet.
-    Empty,
 }
 
 pub fn panel(
@@ -151,9 +151,9 @@ pub fn panel(
         Content::Playback(playback) => playback.rows(sleep, cx),
         Content::Video(info) => tracks::video(info.as_ref()),
         Content::Tracks(tracks) => tracks.rows(cx),
+        Content::VideoOptions(options) => options.rows(cx),
         Content::AudioOptions(options) => options.rows(cx),
         Content::SubtitleOptions(options) => options.rows(cx),
-        Content::Empty => Vec::new(),
     };
 
     div()

@@ -14,6 +14,7 @@ use gpui::{
 use crate::icons::icon;
 use crate::panel::{SettingsTab, Tab, TracksTab};
 use crate::subtitle_options::SubtitleSlider;
+use crate::video_options::ColorField;
 use crate::view::{PlayerEvent, PlayerView};
 use crate::{layout, theme};
 
@@ -31,6 +32,7 @@ pub enum Slider {
     Volume,
     Speed,
     AudioDelay,
+    Color(ColorField),
     Subtitles(SubtitleSlider),
 }
 

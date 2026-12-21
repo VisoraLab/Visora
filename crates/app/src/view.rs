@@ -6,10 +6,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use engine::subtitles::{self as engine_subtitles, SubtitleFile, TrackId};
-use engine::{Chapter, Options, Player, State, VideoFrame};
+use engine::{Chapter, Look, Options, Player, State, VideoFrame};
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Corners, Entity, EventEmitter, ImageFrame,
-    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
+    AnyElement, App, AppContext as _, ContentMask, Context, Corners, Entity, EventEmitter,
+    ImageFrame, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, ParentElement as _, Pixels, Point, Render, RenderImage, ScrollDelta,
     ScrollEvent, SharedString, Size, StatefulInteractiveElement as _, Styled as _, Subscription,
     Task, Window, canvas, div, prelude::FluentBuilder as _, px, rgb, rgba, size,
@@ -20,6 +20,7 @@ use crate::audio_options::AudioOptions;
 use crate::awake::Awake;
 use crate::controls::{self, Slider, Status, glyph};
 use crate::dialog::{self, Wanted};
+use crate::framing::{Framing, FramingChange, Placed, Zoom};
 use crate::icons::icon;
 use crate::language::Language;
 use crate::menu::Item;
@@ -31,6 +32,7 @@ use crate::store::{self, Store};
 use crate::subtitle_options::{Edit, SubtitleOptions};
 use crate::text_field::{FieldEvent, TextField};
 use crate::tracks::{self, Selection, Tracks};
+use crate::video_options::{ColorField, VideoOptions};
 use crate::visualizer::Drawing;
 use crate::{layout, statistics, subtitles, theme};
 
@@ -56,7 +58,7 @@ pub const MINI_HEIGHT: Pixels = px(270.0);
 #[derive(Clone)]
 struct Picture {
     source: Source,
-    /// Its proportions once displayed.
+    /// In pixels, once square and oriented.
     size: Size<f32>,
 }
 
@@ -134,6 +136,10 @@ pub struct PlayerView {
     /// Name of the folder of the file.
     folder: Option<SharedString>,
     picture: Option<Picture>,
+    /// Of the current media.
+    framing: Framing,
+    /// The picture on screen does not have the look that the user wants.
+    is_outdated: bool,
     /// The file being opened. Opening another one cancels it.
     opening: Option<Task<()>>,
     /// Subtitle files being read for the current media.
@@ -204,6 +210,8 @@ impl PlayerView {
             title: crate::NAME.into(),
             folder: None,
             picture: None,
+            framing: Framing::default(),
+            is_outdated: false,
             opening: None,
             reading: Vec::new(),
             panel_open: None,
@@ -396,6 +404,13 @@ impl PlayerView {
         if let Some(track) = (audio.language).and_then(|wanted| tracks::audio_in(wanted, &player)) {
             player.select_audio(Some(track));
         }
+        self.framing = Framing::default();
+        self.is_outdated = false;
+        let look = self.look(cx);
+        if look != Look::default() {
+            player.set_look(look);
+            player.refresh();
+        }
         self.reported = player.position(Instant::now());
         self.player = Some(player);
         self.show_picture(None, window, cx);
@@ -501,7 +516,12 @@ impl PlayerView {
                 speed: self.speed,
                 typing: self.typing(window, cx),
             }),
-            Tab::Settings(SettingsTab::Video) => Content::Empty,
+            Tab::Settings(SettingsTab::Video) => Content::VideoOptions(VideoOptions {
+                framing: (player.filter(|player| player.info().video.is_some()))
+                    .map(|_| self.framing),
+                picture: self.settings.read(cx).data().picture,
+                typing: self.typing(window, cx),
+            }),
             Tab::Settings(SettingsTab::Audio) => Content::AudioOptions(AudioOptions {
                 settings: self.settings.read(cx).data().audio,
                 delay: (player.filter(|player| player.can_delay_audio()))
@@ -574,7 +594,7 @@ impl PlayerView {
             engine::Picture::Pixels(pixels) => Ok(pixels),
             #[cfg(target_os = "linux")]
             engine::Picture::Surface(surface) => {
-                match crate::surface::share(&surface, width, height) {
+                match crate::surface::share(&surface) {
                     Ok(shared) if window.prepare_surface(&shared) => {
                         return Some(Picture {
                             source: Source::Surface(shared),
@@ -620,6 +640,19 @@ impl PlayerView {
         {
             scrub.asked = scrub.target;
             player.seek(scrub.target);
+        }
+        if self.is_outdated && self.scrub.is_none() && player.state() != State::Loading {
+            let moves = !player.is_paused()
+                && !matches!(player.state(), State::Ended | State::Failed)
+                && player.has_motion();
+            // The next pictures are right. A cover has none, and replacing it cuts
+            // the sound: only once the user is done.
+            if moves {
+                self.is_outdated = false;
+            } else if player.is_paused() || self.dragged.is_none() {
+                self.is_outdated = false;
+                player.refresh();
+            }
         }
 
         let marks_cues = self.settings.read(cx).data().playback.subtitle_timeline;
@@ -806,6 +839,57 @@ impl PlayerView {
         cx.notify();
     }
 
+    /// How the user wants the pictures of the current media.
+    fn look(&self, cx: &App) -> Look {
+        Look {
+            orientation: self.framing.orientation,
+            colors: self.settings.read(cx).data().picture.change(),
+        }
+    }
+
+    fn update_look(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let look = self.look(cx);
+        self.is_outdated = true;
+        self.command(window, cx, |player| player.set_look(look));
+        cx.notify();
+    }
+
+    /// Only for this media.
+    pub fn change_framing(
+        &mut self,
+        change: FramingChange,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.player.is_none() {
+            return;
+        }
+        let before = self.framing.orientation;
+        change.apply(&mut self.framing);
+        if self.framing.orientation != before {
+            self.update_look(window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Changes a colour setting, for all media.
+    fn set_color(
+        &mut self,
+        field: ColorField,
+        value: f64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let current = self.settings.read(cx).data().picture;
+        let mut changed = current;
+        field.set(&mut changed, value);
+        // Sliders often stay on the same value.
+        if changed != current {
+            store::update(&self.settings, cx, |settings| settings.picture = changed);
+            self.update_look(window, cx);
+        }
+    }
+
     /// Changes an option of the sound, for all media.
     pub fn change_audio(&mut self, change: AudioChange, cx: &mut Context<Self>) {
         store::update(&self.settings, cx, |settings| {
@@ -850,6 +934,7 @@ impl PlayerView {
             Typed::AudioDelay => {
                 options::delay_text(self.player.as_ref().map_or(0.0, Player::audio_delay))
             }
+            Typed::Color(field) => field.text(&self.settings.read(cx).data().picture),
             Typed::Subtitles(value) => {
                 let timing = self.player.as_ref().map(Player::subtitle_timing);
                 let settings = &self.settings.read(cx).data().subtitles;
@@ -902,6 +987,11 @@ impl PlayerView {
                     Typed::AudioDelay => {
                         if let Some(delay) = options::number(text) {
                             self.set_audio_delay(delay, window, cx);
+                        }
+                    }
+                    Typed::Color(color) => {
+                        if let Some(value) = color.parse(text) {
+                            self.set_color(color, value, window, cx);
                         }
                     }
                     Typed::Subtitles(value) => {
@@ -1006,6 +1096,7 @@ impl PlayerView {
                 self.audio_delay = Some(options::delay_at(to));
                 cx.notify();
             }
+            Some(Slider::Color(field)) => self.set_color(field, field.at(to), window, cx),
             Some(Slider::Subtitles(slider)) => self.edit_subtitles(slider.at(to), window, cx),
             Some(Slider::Timeline) => {
                 let duration = self.player.as_ref().and_then(|p| p.info().duration);
@@ -1026,6 +1117,9 @@ impl PlayerView {
         }
         if let Some(delay) = self.audio_delay.take() {
             self.set_audio_delay(delay, window, cx);
+        }
+        if self.is_outdated {
+            self.tick(window, cx);
         }
         if let Some(scrub) = self.scrub.take() {
             self.command(window, cx, |player| {
@@ -1150,21 +1244,24 @@ impl PlayerView {
     }
 }
 
-/// Proportions of a picture once displayed.
+/// Size of a picture once its pixels are square.
 fn display_size(width: u32, height: u32, pixel_aspect: f64) -> Size<f32> {
     size(width as f32 * pixel_aspect as f32, height as f32)
 }
 
-/// Draws a picture as large as possible, in the middle.
-fn video(picture: Option<Picture>) -> impl IntoElement {
+fn video(picture: Option<Picture>, framing: Framing) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds, (), window, _| {
             let Some(Picture { source, size }) = picture else {
                 return;
             };
-            let area = layout::fit(size, bounds);
-            match source {
+            let Placed {
+                picture: area,
+                visible,
+            } = framing.place(size, bounds, window.scale_factor());
+            let mask = ContentMask { bounds: visible };
+            window.with_content_mask(Some(mask), |window| match source {
                 Source::Image(image) => {
                     if let Err(e) =
                         window.paint_image(area, area, Corners::default(), image, 0, false)
@@ -1174,7 +1271,7 @@ fn video(picture: Option<Picture>) -> impl IntoElement {
                 }
                 #[cfg(target_os = "linux")]
                 Source::Surface(frame) => window.paint_surface(area, frame),
-            }
+            });
         },
     )
     .size_full()
@@ -1226,7 +1323,7 @@ impl PlayerView {
                     .absolute()
                     .inset(if fullscreen { Pixels::ZERO } else { FRAME })
                     .bg(rgb(theme::SURFACE_100))
-                    .child(video(self.picture.clone())),
+                    .child(video(self.picture.clone(), self.framing)),
             )
             .when(!fullscreen, |area| {
                 // Pictures have square corners: this covers them.
@@ -1326,7 +1423,13 @@ impl PlayerView {
                     .justify_center()
                     .bg(rgb(theme::SURFACE_100))
                     .map(|area| match &self.picture {
-                        Some(picture) => area.child(video(Some(picture.clone()))),
+                        Some(picture) => {
+                            let framing = Framing {
+                                zoom: Zoom::Fit,
+                                ..self.framing
+                            };
+                            area.child(video(Some(picture.clone()), framing))
+                        }
                         None => area.child(glyph(icon!("music"), theme::MUTED).size(px(40.0))),
                     })
                     .child(

@@ -9,6 +9,7 @@ mod audio_options;
 mod awake;
 mod controls;
 mod dialog;
+mod framing;
 mod history;
 mod icons;
 mod instance;
@@ -34,6 +35,7 @@ mod text_field;
 mod theme;
 mod title_bar;
 mod tracks;
+mod video_options;
 mod view;
 mod visualizer;
 
