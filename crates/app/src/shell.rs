@@ -69,11 +69,17 @@ pub enum Command {
     Refresh,
     SortBy(SortBy),
     ReverseSort,
-    ForgetProgress(PathBuf),
-    /// Plays it after the current media.
-    PlayNext(PathBuf),
-    /// Plays it after the whole queue.
-    Enqueue(PathBuf),
+    MarkWatched(Vec<PathBuf>),
+    /// Also forgets where the user stopped.
+    MarkUnwatched(Vec<PathBuf>),
+    /// Plays one with its series, or several in that order.
+    Play(Vec<PathBuf>),
+    /// Plays them after the current media.
+    PlayNext(Vec<PathBuf>),
+    /// Plays them after the whole queue.
+    Enqueue(Vec<PathBuf>),
+    /// Shows it in the file manager of the system.
+    Reveal(PathBuf),
     TogglePlay,
     /// Closes the media.
     Stop,
@@ -564,18 +570,36 @@ impl Shell {
                     .update(cx, |library, cx| library.sort_by(by, cx));
             }
             Command::ReverseSort => self.library.update(cx, Library::reverse_sort),
-            Command::ForgetProgress(path) => {
+            Command::MarkWatched(paths) => {
                 self.library
-                    .update(cx, |library, cx| library.forget_progress(&path, cx));
+                    .update(cx, |library, cx| library.mark_watched(&paths, cx));
             }
-            Command::PlayNext(path) => {
-                store::update(&self.state, cx, |state| state.queue.add_next(path));
+            Command::MarkUnwatched(paths) => {
+                self.library
+                    .update(cx, |library, cx| library.mark_unwatched(&paths, cx));
+            }
+            Command::Play(paths) => {
+                self.library.update(cx, Library::clear_selection);
+                match <[PathBuf; 1]>::try_from(paths) {
+                    Ok([path]) => self.play_from_library(path, window, cx),
+                    Err(paths) => self.play_only(paths, window, cx),
+                }
+            }
+            Command::PlayNext(paths) => {
+                self.library.update(cx, Library::clear_selection);
+                store::update(&self.state, cx, |state| state.queue.add_all_next(paths));
                 self.offer_queue(cx);
             }
-            Command::Enqueue(path) => {
-                store::update(&self.state, cx, |state| state.queue.add(path));
+            Command::Enqueue(paths) => {
+                self.library.update(cx, Library::clear_selection);
+                store::update(&self.state, cx, |state| {
+                    for path in paths {
+                        state.queue.add(path);
+                    }
+                });
                 self.offer_queue(cx);
             }
+            Command::Reveal(path) => cx.reveal_path(&path),
             Command::TogglePlay => self.player.update(cx, |player, cx| {
                 player.toggle_play(window, cx);
             }),
@@ -738,8 +762,7 @@ impl Shell {
     ) {
         match event {
             LibraryEvent::Play(path) => {
-                self.followed = Some(path.clone()); // the library is already there
-                self.play(path.clone(), window, cx);
+                self.play_from_library(path.clone(), window, cx);
             }
             LibraryEvent::SearchCancelled => window.focus(&self.focus, cx),
             LibraryEvent::Expand => self.show(Screen::Library, window, cx),
@@ -767,7 +790,16 @@ impl Shell {
             self.look_at(first, window, cx);
             return;
         }
-        // Exactly those, without their series.
+        self.play_only(media, window, cx);
+    }
+
+    fn play_from_library(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.followed = Some(path.clone()); // the library is already there
+        self.play(path, window, cx);
+    }
+
+    /// Plays exactly those, in that order, without their series.
+    fn play_only(&mut self, media: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         store::update(&self.state, cx, |state| state.queue.replace(media));
         self.finding = None;
         if self.screen == Screen::Library {
@@ -806,6 +838,7 @@ impl Shell {
             }
             return;
         }
+        let shows_library = self.screen != (Screen::Player { panel: false });
         // Ctrl, or Cmd on a Mac.
         if keystroke.modifiers.secondary(cx) {
             match key {
@@ -816,9 +849,12 @@ impl Shell {
                 "\\" if !event.is_held && self.screen != Screen::Library => {
                     self.toggle_ui(window, cx);
                 }
-                "f" if self.screen != (Screen::Player { panel: false }) => {
+                "f" if shows_library => {
                     self.library
                         .update(cx, |library, cx| library.focus_search(window, cx));
+                }
+                "a" if shows_library && !self.library.read(cx).is_searching(window, cx) => {
+                    self.library.update(cx, Library::select_all);
                 }
                 _ => {}
             }
@@ -837,6 +873,9 @@ impl Shell {
             "n" => return self.next(window, cx),
             "p" => return self.previous(window, cx),
             "s" if self.player.read(cx).media().is_some() => return self.stop(window, cx),
+            "escape" if shows_library && self.library.read(cx).has_selection() => {
+                return self.library.update(cx, Library::clear_selection);
+            }
             _ => {}
         }
         match (self.screen, key) {

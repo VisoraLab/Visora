@@ -268,6 +268,13 @@ impl Queue {
         }
     }
 
+    /// Same as [`Self::add_next`] for several media, to play in that order.
+    pub fn add_all_next(&mut self, paths: Vec<PathBuf>) {
+        for path in paths.into_iter().rev() {
+            self.add_next(path);
+        }
+    }
+
     /// Prepares to add `path`. Returns `false` if it is playing: it stays where
     /// it is.
     fn make_room(&mut self, path: &Path) -> bool {
@@ -396,6 +403,7 @@ mod tests {
         assert_eq!(after(|q| q.add("1".into())), "2 [3] 4 5 1");
         assert_eq!(after(|q| q.add_next("1".into())), "2 [3] 1 4 5");
         assert_eq!(after(|q| q.add("3".into())), "1 2 [3] 4 5");
+        assert_eq!(after(|q| q.add_all_next(paths("x 5 1"))), "2 [3] x 5 1 4");
     }
 
     #[test]

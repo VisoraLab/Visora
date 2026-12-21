@@ -9,15 +9,17 @@ use std::time::Duration;
 
 use engine::MediaKind;
 use gpui::{
-    AnyElement, App, AppContext as _, Context, Div, Entity, EventEmitter, InteractiveElement as _,
-    IntoElement, MouseButton, ObjectFit, ParentElement as _, Pixels, Render, SharedString,
-    Stateful, StatefulInteractiveElement as _, Styled as _, StyledImage as _, Subscription, Task,
-    UniformListScrollHandle, Window, div, img, prelude::FluentBuilder as _, px, rgb, uniform_list,
+    AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter,
+    InteractiveElement as _, IntoElement, MouseButton, ObjectFit, ParentElement as _, Pixels,
+    Render, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, StyledImage as _,
+    Subscription, Task, UniformListScrollHandle, Window, div, img, prelude::FluentBuilder as _, px,
+    rgb, uniform_list,
 };
 use log::warn;
 
 use super::folders::Folders;
 use super::listing::{self, Entry, Kind};
+use super::selection::Selection;
 use super::thumbnails::{self, Thumbnails};
 use crate::controls::{self, button, colored_button, glyph, unavailable};
 use crate::dialog::{self, Wanted};
@@ -97,6 +99,8 @@ pub struct Library {
     back: Vec<Place>,
     forward: Vec<Place>,
     entries: Vec<Entry>,
+    /// Some of the media among the entries.
+    selection: Selection,
     /// Reads the current place. Going elsewhere cancels it.
     reading: Option<Task<()>>,
     /// An error to show, until the next move.
@@ -130,6 +134,7 @@ impl Library {
             back: Vec::new(),
             forward: Vec::new(),
             entries: Vec::new(),
+            selection: Selection::default(),
             reading: None,
             message: None,
             playing: None,
@@ -192,6 +197,7 @@ impl Library {
     fn move_to(&mut self, place: Place, cx: &mut Context<Self>) {
         self.place = place;
         self.entries.clear();
+        self.selection.clear();
         self.message = None;
         self.scroll = UniformListScrollHandle::default();
         self.search_open = false;
@@ -249,10 +255,13 @@ impl Library {
                 match result {
                     Ok(entries) => {
                         library.entries = entries;
+                        let shown = library.entries.iter().map(|entry| entry.path.as_path());
+                        library.selection.retain(shown);
                         library.message = None;
                     }
                     Err(e) => {
                         library.entries.clear();
+                        library.selection.clear();
                         library.message = Some(format!("Cannot read the folder: {e}").into());
                     }
                 }
@@ -366,8 +375,39 @@ impl Library {
         }
     }
 
-    pub fn forget_progress(&mut self, media: &Path, cx: &mut Context<Self>) {
-        store::update(&self.state, cx, |state| state.history.forget(media));
+    pub fn mark_watched(&mut self, media: &[PathBuf], cx: &mut Context<Self>) {
+        store::update(&self.state, cx, |state| {
+            for path in media {
+                state.history.mark_watched(path);
+            }
+        });
+        self.clear_selection(cx);
+    }
+
+    /// Also forgets where the user stopped.
+    pub fn mark_unwatched(&mut self, media: &[PathBuf], cx: &mut Context<Self>) {
+        store::update(&self.state, cx, |state| {
+            for path in media {
+                state.history.forget(path);
+            }
+        });
+        self.clear_selection(cx);
+    }
+
+    // The selection.
+
+    pub fn has_selection(&self) -> bool {
+        !self.selection.is_empty()
+    }
+
+    pub fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        self.selection.clear();
+        cx.notify();
+    }
+
+    /// Selects all the media that are shown, after those already selected.
+    pub fn select_all(&mut self, cx: &mut Context<Self>) {
+        self.selection.add(media(&self.entries));
         cx.notify();
     }
 
@@ -414,10 +454,28 @@ impl Library {
 
     // Events.
 
-    fn clicked(&mut self, index: usize, cx: &mut Context<Self>) {
+    /// Opens an entry. With Ctrl or Shift, selects it instead: only media can
+    /// be.
+    fn clicked(&mut self, index: usize, event: &ClickEvent, cx: &mut Context<Self>) {
         let Some(entry) = self.entries.get(index) else {
             return;
         };
+        let modifiers = event.modifiers();
+        if modifiers.shift || modifiers.secondary(cx) {
+            if entry.kind == Kind::Folder {
+                return;
+            }
+            if modifiers.shift {
+                let shown: Vec<_> = media(&self.entries).collect();
+                self.selection.extend(&entry.path, &shown);
+            } else {
+                self.selection.toggle(&entry.path);
+            }
+            cx.notify();
+            return;
+        }
+        self.selection.clear();
+        cx.notify();
         match entry.kind {
             Kind::Folder => self.go(Place::Folder(entry.path.clone()), cx),
             Kind::Media(_) => cx.emit(LibraryEvent::Play(entry.path.clone())),
@@ -429,38 +487,67 @@ impl Library {
         let path = folder.to_owned();
         if self.state.read(cx).data().folders.contains(folder) {
             Item::new("Remove from Library", Command::RemoveFolder(path))
+                .icon(icon!("folder-two-tone"))
         } else {
             Item::new("Add to Library", Command::AddThisFolder(path))
+                .icon(icon!("new-folder-two-tone"))
         }
     }
 
+    /// The menu of an entry, or of the whole selection if it is part of it.
     fn show_entry_menu(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(Entry { path, kind, .. }) = self.entries.get(index) else {
+        let Some(Entry { path, kind, .. }) = self.entries.get(index).cloned() else {
             return;
         };
+        if self.selection.number(&path).is_none() {
+            self.clear_selection(cx);
+        }
         let items = match kind {
-            Kind::Folder => vec![self.toggle_command(path, cx)],
-            Kind::Media(_) => {
-                let mut items = vec![
-                    Item::new("Play Next", Command::PlayNext(path.clone())),
-                    Item::new("Add to Queue", Command::Enqueue(path.clone())),
-                ];
-                if self.state.read(cx).data().history.get(path).is_some() {
-                    let forget = Command::ForgetProgress(path.clone());
-                    items.push(Item::new("Forget Progress", forget));
-                }
-                items
+            Kind::Folder => vec![self.toggle_command(&path, cx), reveal_item(path)],
+            Kind::Media(_) if self.has_selection() => {
+                self.media_items(path, self.selection.paths().to_vec(), cx)
             }
+            Kind::Media(_) => self.media_items(path.clone(), vec![path], cx),
         };
         cx.emit(LibraryEvent::Menu(items));
     }
 
+    /// What to do with `media`. `clicked` is the one under the mouse.
+    fn media_items(&self, clicked: PathBuf, media: Vec<PathBuf>, cx: &App) -> Vec<Item> {
+        let history = &self.state.read(cx).data().history;
+        // Songs are not.
+        let watchable: Vec<_> = (media.iter())
+            .filter(|path| History::accepts(path))
+            .cloned()
+            .collect();
+        let is_watched = |path: &PathBuf| history.get(path).is_some_and(Progress::is_finished);
+        let can_mark = !watchable.is_empty();
+        let mark = if can_mark && watchable.iter().all(is_watched) {
+            Item::new("Mark as Unwatched", Command::MarkUnwatched(watchable))
+        } else {
+            Item::new("Mark as Watched", Command::MarkWatched(watchable))
+        };
+        vec![
+            Item::new("Play", Command::Play(media.clone())).icon(icon!("playback-two-tone")),
+            Item::new("Play Next", Command::PlayNext(media.clone())).icon(icon!("next-two-tone")),
+            Item::new("Add to Queue", Command::Enqueue(media)).icon(icon!("queue-two-tone")),
+            mark.icon(icon!("check-selected-two-tone"))
+                .enabled(can_mark)
+                .separated(),
+            reveal_item(clicked),
+        ]
+    }
+
     fn show_place_menu(&mut self, cx: &mut Context<Self>) {
-        let mut items = vec![Item::new("Refresh", Command::Refresh)];
+        let mut items =
+            vec![Item::new("Refresh", Command::Refresh).icon(icon!("refresh-two-tone"))];
         if let Place::Folder(path) = &self.place {
             if let Some(parent) = path.parent() {
                 let parent = Place::Folder(parent.to_owned());
-                items.push(Item::new("Parent Folder", Command::Browse(parent)));
+                items.push(
+                    Item::new("Parent Folder", Command::Browse(parent))
+                        .icon(icon!("arrow-up-two-tone")),
+                );
             }
             items.push(self.toggle_command(path, cx));
         }
@@ -606,9 +693,10 @@ impl Library {
     }
 
     fn count(&self) -> Div {
-        let text = match self.entries.len() {
-            1 => "1 item".into(),
-            n => format!("{n} items"),
+        let text = match (self.selection.paths().len(), self.entries.len()) {
+            (0, 1) => "1 item".into(),
+            (0, n) => format!("{n} items"),
+            (selected, n) => format!("{selected} of {n} selected"),
         };
         div().flex_none().text_xs().child(text)
     }
@@ -729,7 +817,9 @@ impl Library {
             .id(("entry", index))
             .cursor_pointer()
             .text_color(rgb(color))
-            .on_click(cx.listener(move |library, _, _, cx| library.clicked(index, cx)))
+            .on_click(cx.listener(move |library, event, _, cx| {
+                library.clicked(index, event, cx);
+            }))
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |library, _, _, cx| library.show_entry_menu(index, cx)),
@@ -738,10 +828,11 @@ impl Library {
 
     /// Lines of the list. Those after the last entry are empty.
     fn lines(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let line = |index| {
+        let line = |index: usize| {
             let Some(entry) = self.entries.get(index) else {
                 return div().w_full().h(LINE).into_any_element();
             };
+            let number = self.selection.number(&entry.path);
             self.entry(index, entry, cx)
                 .w_full()
                 .h(LINE)
@@ -751,7 +842,11 @@ impl Library {
                 .gap_2()
                 .rounded(px(6.0))
                 .hover(|style| style.bg(rgb(theme::SURFACE_300)))
-                .child(glyph(kind_icon(entry.kind), theme::MUTED))
+                .when(number.is_some(), |line| line.bg(rgb(theme::SURFACE_300)))
+                .child(match number {
+                    Some(number) => badge(number).into_any_element(),
+                    None => glyph(kind_icon(entry.kind), theme::MUTED).into_any_element(),
+                })
                 .child(div().min_w_0().truncate().child(entry.name.clone()))
                 .into_any_element()
         };
@@ -768,8 +863,9 @@ impl Library {
             .want(media.map(|entry| entry.path.as_path()));
         self.make_thumbnails(cx);
 
-        let mut card = |index| {
+        let mut card = |index: usize| {
             let entry = self.entries.get(index)?;
+            let number = self.selection.number(&entry.path);
             let card = self
                 .entry(index, entry, cx)
                 .group("card")
@@ -793,7 +889,21 @@ impl Library {
                                 let bar = controls::progress(Some(at.done())).h(px(3.0));
                                 area.child(bar.absolute().bottom_0().left_0())
                             },
-                        ),
+                        )
+                        .when_some(number, |area, number| {
+                            area.child(
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .p_2()
+                                    .flex()
+                                    .items_start()
+                                    .rounded(px(8.0))
+                                    .border_2()
+                                    .border_color(rgb(theme::BRAND))
+                                    .child(badge(number)),
+                            )
+                        }),
                 )
                 .child(
                     div()
@@ -884,6 +994,34 @@ fn picture_height(grid: Grid) -> Pixels {
 
 fn row_height(grid: Grid) -> Pixels {
     picture_height(grid) + LINE + GAP
+}
+
+/// The media among `entries`, without the folders.
+fn media(entries: &[Entry]) -> impl Iterator<Item = &Path> {
+    (entries.iter())
+        .filter(|entry| entry.kind != Kind::Folder)
+        .map(|entry| entry.path.as_path())
+}
+
+fn reveal_item(path: PathBuf) -> Item {
+    Item::new("Show in File Explorer", Command::Reveal(path)).icon(icon!("arrow-right-two-tone"))
+}
+
+/// The place of an entry in the selection.
+fn badge(number: usize) -> Div {
+    div()
+        .flex_none()
+        .min_w(px(20.0))
+        .h(px(20.0))
+        .px_1()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(rgb(theme::BRAND))
+        .text_color(rgb(theme::ON_BRAND))
+        .text_xs()
+        .child(number.to_string())
 }
 
 fn kind_icon(kind: Kind) -> &'static [u8] {

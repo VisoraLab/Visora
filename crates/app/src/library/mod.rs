@@ -2,6 +2,7 @@
 
 mod folders;
 mod listing;
+mod selection;
 mod thumbnails;
 mod view;
 
