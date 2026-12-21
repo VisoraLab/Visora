@@ -117,6 +117,8 @@ pub struct Player {
     error: Option<Error>,
     video_done: bool,
     dropped: u64,
+    volume: f32,
+    muted: bool,
     threads: Vec<JoinHandle<()>>,
 }
 
@@ -212,6 +214,8 @@ impl Player {
             error: None,
             video_done: video.is_none(),
             dropped: 0,
+            volume: 1.0,
+            muted: false,
             threads: Vec::new(),
         };
 
@@ -331,6 +335,42 @@ impl Player {
         if self.seeks.as_ref().is_none_or(|s| s.send(request).is_err()) {
             debug!("seek ignored: nothing is being read");
         }
+    }
+
+    /// From 0 to 1.
+    pub fn volume(&self) -> f32 {
+        self.volume
+    }
+
+    /// Sets the volume, from 0 to 1.
+    pub fn set_volume(&mut self, volume: f32) {
+        if volume.is_finite() {
+            self.volume = volume.clamp(0.0, 1.0);
+            self.update_gain();
+        }
+    }
+
+    pub fn is_muted(&self) -> bool {
+        self.muted
+    }
+
+    /// Silences the sound without forgetting the volume.
+    pub fn set_muted(&mut self, muted: bool) {
+        self.muted = muted;
+        self.update_gain();
+    }
+
+    fn update_gain(&self) {
+        // We hear loudness roughly logarithmically: a cube makes the whole
+        // range of the volume useful, instead of only its lower end.
+        let volume = if self.muted { 0.0 } else { self.volume };
+        self.control.gain.set(volume.powi(3));
+    }
+
+    /// Takes the current frame out of the player, which saves copying it.
+    /// Until the next one, polling returns no frame.
+    pub fn take_frame(&mut self) -> Option<VideoFrame> {
+        self.current.take()
     }
 
     /// The frame that should currently be on screen, as of the last [`poll`](Self::poll).
@@ -791,6 +831,34 @@ mod tests {
         let heard_at = player.position(Instant::now()) + LATENCY;
         close(heard_at, 2.0, 0.03);
         close(*shown.last().unwrap(), 1.8, 1e-3); // on screen at 1.85 s
+    }
+
+    #[test]
+    fn volume_is_applied_without_clicks() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(path) = generate(dir.path(), 4.0) else {
+            return;
+        };
+        let room = Arc::new(Room::default());
+        let mut player = open(&path, Some(&room));
+        run(&mut player, |p| p.state() == State::Playing);
+        player.seek(2.5); // loud: peaks at 0.5
+        let peak = |player: &mut Player| {
+            run_for(player, 100 * MS);
+            room.peaks.lock().unwrap().clear();
+            run_for(player, 100 * MS);
+            let peaks = room.peaks.lock().unwrap();
+            peaks.iter().copied().fold(0.0, f32::max)
+        };
+        close(peak(&mut player).into(), 0.5, 0.02);
+        player.set_volume(0.5);
+        close(peak(&mut player).into(), 0.5 / 8.0, 0.01);
+        player.set_muted(true);
+        assert_eq!(peak(&mut player), 0.0);
+        player.set_muted(false);
+        player.set_volume(7.0);
+        assert_eq!(player.volume(), 1.0);
+        close(peak(&mut player).into(), 0.5, 0.02);
     }
 
     #[test]

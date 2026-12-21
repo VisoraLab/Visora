@@ -41,8 +41,11 @@ pub struct VideoFrame {
     pub height: u32,
     /// Decoded by the GPU rather than the CPU.
     pub hardware: bool,
-    /// `width * height` pixels, row by row, each `0x00RRGGBB`.
-    pub data: Vec<u32>,
+    /// Width of a pixel divided by its height. Not 1 for some videos, such as
+    /// those of DVDs: they must be stretched when displayed.
+    pub pixel_aspect: f64,
+    /// `width * height` opaque pixels, row by row, each the bytes B, G, R, A.
+    pub data: Vec<u8>,
 }
 
 impl present::Timed for VideoFrame {

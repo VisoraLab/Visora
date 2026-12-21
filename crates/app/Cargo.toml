@@ -1,0 +1,22 @@
+[package]
+name = "app"
+description = "The media player: GPUI window and controls on top of the engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "vlc2"
+path = "src/main.rs"
+
+[dependencies]
+engine.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
+keepawake.workspace = true
+anyhow.workspace = true
+env_logger.workspace = true
+log.workspace = true
+
+[lints]
+workspace = true
