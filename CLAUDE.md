@@ -30,6 +30,7 @@ engine → ffmpeg, cpal
 - **Décodage, démuxage** : FFmpeg via `ffmpeg-next` (version alignée sur FFmpeg 9.x). C'est l'essentiel de ce que VLC utilise lui-même pour décoder.
 - **Conversion** : `swscale` (vidéo, vers RGBA/BGRA) et `swresample` (audio, vers le format de la carte son), fournis par FFmpeg.
 - **Sortie audio** : `cpal`.
+- **Encodage des vieux sous-titres** : `chardetng` (le deviner) et `encoding_rs` (le convertir).
 - **Interface** : GPUI, depuis notre fork (voir « Modifier GPUI »).
 - **Écran allumé pendant la lecture** : `keepawake` (GPUI n'empêche que la mise en veille, pas l'extinction de l'écran).
 
@@ -38,9 +39,10 @@ engine → ffmpeg, cpal
 1. **Thread de démuxage** : lit les paquets du fichier (`format::input`) et les répartit par flux dans des files (vidéo, audio). Pour éviter un interblocage sur les fichiers mal entrelacés, les files ne bloquent pas : le démuxeur fait une pause quand toutes sont assez remplies, ou au-delà d'un plafond en octets (comme `ffplay`).
 2. **Thread de décodage vidéo** : paquets → frames → conversion `swscale` → file de frames avec leur PTS (en secondes, via le `time_base` du flux). Avec `Options::gpu_pictures` (l'application, pas `play`), une image décodée par le GPU y reste (`surface.rs`) : pas de conversion. Tant qu'elle est tenue, le décodeur ne peut pas réutiliser sa mémoire, et il n'en a que quelques-unes (`HELD_SURFACES`).
 3. **Thread de décodage audio** : paquets → frames → `swresample` → ring buffer lu par le callback `cpal`.
-4. **Horloge maîtresse = l'audio** : la position de lecture est déduite de ce que la carte son a réellement consommé. S'il n'y a pas de piste audio, on se rabat sur l'horloge murale (`Instant`).
-5. **Présentation** : le front-end demande « quelle frame afficher maintenant ? ». Le moteur renvoie celle dont le PTS correspond à l'horloge et jette les frames en retard.
-6. **Commandes** (`play`, `pause`, `seek`) : elles prennent effet au `poll` suivant. Chaque seek ouvre une nouvelle *génération* : paquets, images et sons d'une génération passée sont jetés (`control.rs`). Les threads restent en vie à la fin du fichier, en attente d'un seek.
+4. **Thread de sous-titres** (`subtitles/`) : décode toutes les pistes texte, affichées ou non, ce qui rend le changement de piste immédiat. FFmpeg les convertit en ASS, dont on ne garde que le texte, le gras et l'italique. Les répliques restent valables après un seek : elles ignorent les générations. Leurs paquets sont trop rares pour rythmer le démuxeur (`Route::paced`). Les fichiers externes sont lus en entier et convertis en UTF-8.
+5. **Horloge maîtresse = l'audio** : la position de lecture est déduite de ce que la carte son a réellement consommé. S'il n'y a pas de piste audio, on se rabat sur l'horloge murale (`Instant`).
+6. **Présentation** : le front-end demande « quelle frame afficher maintenant ? ». Le moteur renvoie celle dont le PTS correspond à l'horloge et jette les frames en retard.
+7. **Commandes** (`play`, `pause`, `seek`) : elles prennent effet au `poll` suivant. Chaque seek ouvre une nouvelle *génération* : paquets, images et sons d'une génération passée sont jetés (`control.rs`). Les threads restent en vie à la fin du fichier, en attente d'un seek.
 
 ## Règles
 
@@ -51,7 +53,7 @@ engine → ffmpeg, cpal
 - **Pas d'async dans le moteur.** Threads OS et canaux (`crossbeam-channel` ou `std::sync::mpsc`).
 - **Ne jamais bloquer le thread de l'interface.** L'ouverture d'un fichier et tout appel système lent passent par `cx.background_spawn` ou un thread, et le résultat est appliqué dans `update`, terminé par `cx.notify()`. Garder la `Task` dans un champ si une nouvelle demande doit annuler l'ancienne.
 - **Pas d'`unwrap()` sur une erreur d'exécution** (fichier illisible, flux corrompu…).
-- **`unsafe` est interdit** (`unsafe_code = "deny"`). Si un appel FFI direct devient inévitable : `#[allow(unsafe_code)]` local, avec un commentaire `// SAFETY:` qui justifie l'appel. Aujourd'hui, seuls `hw.rs` (VAAPI), `surface.rs` (dma-buf), `color.rs` (norme de couleur) et `demux.rs` (effacement d'une erreur de lecture) en contiennent.
+- **`unsafe` est interdit** (`unsafe_code = "deny"`). Si un appel FFI direct devient inévitable : `#[allow(unsafe_code)]` local, avec un commentaire `// SAFETY:` qui justifie l'appel. Aujourd'hui, seuls `hw.rs` (VAAPI), `surface.rs` (dma-buf), `color.rs` (norme de couleur) et `demux.rs` (effacement d'une erreur de lecture) et `subtitles/decode.rs` (libération des sous-titres décodés) en contiennent.
 - **Les fichiers générés sont régénérés, jamais modifiés.** L'icône de Windows vient de celle de Linux :
   ```sh
   magick -background none -density 384 assets/linux/io.github.wiiznokes.visora.svg -define icon:auto-resize=256,128,64,48,32,24,16 assets/windows/icon.ico
@@ -144,7 +146,9 @@ Une ligne par puce, en anglais, en minuscules, à l'impératif, qui décrit le c
 - [x] **Phase 5a, décodage matériel** : décodage VAAPI sur le GPU, retour automatique au CPU (`play --no-hw` pour forcer le CPU).
 - [x] **Phase 5b, rendu GPU (Linux)** : l'image reste en mémoire GPU, partagée en dma-buf entre VAAPI et Vulkan ; un shader de GPUI fait la conversion YUV→RGB. Retour automatique aux pixels en mémoire centrale si le GPU ou le format ne conviennent pas.
 - [ ] **Phase 5c, GPU sous Windows et macOS** : décodage D3D11VA et VideoToolbox, et affichage sans copie (`draw_surfaces` de GPUI est vide sous Windows, déjà fait sous macOS).
-- [ ] **Phase 6, fonctionnalités** : sous-titres, choix des pistes, playlists, flux réseau.
+- [x] **Phase 6a, sous-titres texte** : pistes intégrées et fichiers externes, panneau de choix.
+- [ ] **Phase 6b, suite des sous-titres** : sous-titres en images (Blu-ray, DVD), rendu ASS complet avec `libass`, réglages.
+- [ ] **Phase 6c, autres fonctionnalités** : choix des pistes vidéo et audio, playlists, flux réseau.
 
 Coche les cases au fur et à mesure.
 

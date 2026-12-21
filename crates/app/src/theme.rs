@@ -25,5 +25,7 @@ pub const INK: u32 = 0xF5EFE9;
 pub const MUTED: u32 = 0xA39A92;
 /// Separators.
 pub const BORDER: u32 = 0x3A332E;
+pub const SUBTITLE: u32 = 0xFFFFFF;
+pub const SUBTITLE_OUTLINE: u32 = 0x000000;
 /// Errors only.
 pub const DANGER: u32 = 0xFF6B5B;

@@ -7,9 +7,11 @@ mod awake;
 mod controls;
 mod icons;
 mod layout;
+mod subtitles;
 #[cfg(target_os = "linux")]
 mod surface;
 mod theme;
+mod tracks;
 mod view;
 
 use std::path::PathBuf;

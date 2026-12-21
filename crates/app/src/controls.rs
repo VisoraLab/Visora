@@ -19,6 +19,8 @@ use crate::{layout, theme};
 const EDGE: Pixels = px(6.0);
 /// Side of a button.
 const BUTTON: Pixels = px(24.0);
+/// Height of the bottom bar in full screen, where it covers the video.
+pub const BAR_OVER_VIDEO: Pixels = px(46.0);
 /// Width of the mark at the current position of the timeline.
 const HANDLE: Pixels = px(5.0);
 
@@ -40,15 +42,27 @@ pub struct Status {
     pub duration: Option<f64>,
     pub volume: f32,
     pub muted: bool,
+    /// The panel to choose the subtitles is open.
+    pub tracks_open: bool,
 }
 
-fn button(
+pub fn button(
     id: impl Into<ElementId>,
     icon: &'static [u8],
     cx: &mut Context<PlayerView>,
     action: impl Fn(&mut PlayerView, &mut Window, &mut Context<PlayerView>) + 'static,
 ) -> Stateful<Div> {
-    icon_box(icon, theme::INK)
+    colored_button(id, icon, theme::INK, cx, action)
+}
+
+fn colored_button(
+    id: impl Into<ElementId>,
+    icon: &'static [u8],
+    color: u32,
+    cx: &mut Context<PlayerView>,
+    action: impl Fn(&mut PlayerView, &mut Window, &mut Context<PlayerView>) + 'static,
+) -> Stateful<Div> {
+    icon_box(icon, color)
         .id(id)
         .cursor_pointer()
         .hover(|style| style.bg(rgb(theme::SURFACE_300)))
@@ -56,7 +70,7 @@ fn button(
 }
 
 /// Holds the place of a button whose feature does not exist yet.
-fn unavailable(icon: &'static [u8]) -> Div {
+pub fn unavailable(icon: &'static [u8]) -> Div {
     icon_box(icon, theme::MUTED).opacity(0.5)
 }
 
@@ -71,7 +85,7 @@ fn icon_box(icon: &'static [u8], color: u32) -> Div {
         .child(glyph(icon, color))
 }
 
-fn glyph(icon: &'static [u8], color: u32) -> Svg {
+pub fn glyph(icon: &'static [u8], color: u32) -> Svg {
     svg()
         .data(icon)
         .flex_none()
@@ -264,7 +278,7 @@ pub fn bottom_bar(status: &Status, window: &Window, cx: &mut Context<PlayerView>
                     .bottom_0()
                     .left_0()
                     .bg(rgba(theme::PANEL))
-                    .h(px(46.0))
+                    .h(BAR_OVER_VIDEO)
             } else {
                 // The frame of the video already leaves some space above.
                 bar.h(px(44.0)).pb(px(6.0))
@@ -287,7 +301,17 @@ pub fn bottom_bar(status: &Status, window: &Window, cx: &mut Context<PlayerView>
                 .w(px(56.0)),
         )
         .child(unavailable(icon!("audio")))
-        .child(unavailable(icon!("subtitles")))
+        .child(colored_button(
+            "subtitles",
+            icon!("subtitles"),
+            if status.tracks_open {
+                theme::BRAND
+            } else {
+                theme::INK
+            },
+            cx,
+            PlayerView::toggle_tracks,
+        ))
         .child(unavailable(icon!("playback-settings")))
         .child(unavailable(icon!("lists")))
         .when(window.is_fullscreen(), |bar| {

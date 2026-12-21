@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use engine::subtitles::{self as engine_subtitles, SubtitleFile, TrackId};
 use engine::{Options, Player, State, VideoFrame};
 use gpui::{
     AppContext as _, Context, Corners, ExternalPaths, FocusHandle, ImageFrame,
@@ -16,7 +17,8 @@ use log::{error, info, warn};
 
 use crate::awake::Awake;
 use crate::controls::{self, Slider, Status};
-use crate::{layout, theme};
+use crate::tracks::{self, Tracks};
+use crate::{layout, subtitles, theme};
 
 /// The cursor, and in full screen the bar, disappear after that long without a move.
 const HIDE_AFTER: Duration = Duration::from_secs(3);
@@ -65,6 +67,10 @@ pub struct PlayerView {
     picture: Option<Picture>,
     /// The file being opened. Opening another one cancels it.
     opening: Option<Task<()>>,
+    /// Subtitle files being read for the current media.
+    reading: Vec<Task<()>>,
+    /// The panel to choose the subtitles is open.
+    tracks_open: bool,
     /// An error to show, until the next click or key.
     message: Option<SharedString>,
     volume: f32,
@@ -98,6 +104,8 @@ impl PlayerView {
             folder: None,
             picture: None,
             opening: None,
+            reading: Vec::new(),
+            tracks_open: false,
             message: None,
             volume: 1.0,
             muted: false,
@@ -161,6 +169,8 @@ impl PlayerView {
         self.show_picture(None, window, cx);
         self.scrub = None;
         self.dragged = None;
+        self.reading.clear(); // meant for the previous media
+        self.find_subtitles(path, window, cx);
         let name = path.file_name().unwrap_or(path.as_os_str());
         self.title = name.to_string_lossy().into_owned().into();
         self.folder = std::path::absolute(path)
@@ -170,6 +180,79 @@ impl PlayerView {
         window.set_window_title(&format!("{} - {}", self.title, crate::NAME));
         self.show_bars(window, cx);
         self.tick(window, cx);
+    }
+
+    /// Lists the subtitle files that go with `media`, without showing them.
+    fn find_subtitles(&mut self, media: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let media = media.to_owned();
+        let files = cx.background_spawn(async move {
+            let open = |path: PathBuf| {
+                SubtitleFile::open(&path)
+                    .inspect_err(|e| warn!("ignoring subtitles: {e}"))
+                    .ok()
+            };
+            let found = engine_subtitles::beside(&media).into_iter();
+            found.filter_map(open).collect::<Vec<_>>()
+        });
+        self.reading
+            .push(cx.spawn_in(window, async move |view, cx| {
+                let files = files.await;
+                let _ = view.update(cx, |view, cx| {
+                    if let Some(player) = &mut view.player {
+                        for file in files {
+                            player.add_subtitles(file);
+                        }
+                        cx.notify();
+                    }
+                });
+            }));
+    }
+
+    /// Reads a subtitle file and shows it.
+    fn open_subtitles(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let file = cx.background_spawn(async move { SubtitleFile::open(path) });
+        self.reading
+            .push(cx.spawn_in(window, async move |view, cx| {
+                let result = file.await;
+                let _ = view.update_in(cx, |view, window, cx| match result {
+                    Ok(file) => {
+                        let track = view
+                            .player
+                            .as_mut()
+                            .map(|player| player.add_subtitles(file));
+                        view.select_subtitles(track, window, cx);
+                    }
+                    Err(e) => {
+                        error!("{e}");
+                        view.message = Some(e.to_string().into());
+                        cx.notify();
+                    }
+                });
+            }));
+    }
+
+    pub fn select_subtitles(
+        &mut self,
+        track: Option<TrackId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.command(window, cx, |player| player.select_subtitles(track));
+    }
+
+    pub fn toggle_tracks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.tracks_open = !self.tracks_open;
+        self.show_bars(window, cx);
+        cx.notify();
+    }
+
+    /// Opens a file given by the user, whatever it holds.
+    fn open_any(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if self.player.is_some() && engine_subtitles::is_subtitle_file(&path) {
+            self.open_subtitles(path, window, cx);
+        } else {
+            self.open(path, window, cx);
+        }
     }
 
     /// Replaces the picture on screen, and frees the memory of the old one.
@@ -245,6 +328,9 @@ impl PlayerView {
 
         let poll = player.poll(now);
         let (changed, mut deadline, ended) = (poll.changed, poll.next_deadline, poll.ended);
+        if poll.subtitles_changed {
+            cx.notify();
+        }
         let quarter = (poll.position * 4.0) as i64;
         let frame = if changed { player.take_frame() } else { None };
         let has_video = player.info().video.is_some();
@@ -347,8 +433,23 @@ impl PlayerView {
         cx.notify();
     }
 
-    /// Lets the user choose a file with the system's dialog.
+    /// Lets the user choose what to play.
     pub fn ask_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ask(Self::open_any, window, cx);
+    }
+
+    /// Lets the user choose a subtitle file.
+    pub fn ask_subtitles(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.ask(Self::open_subtitles, window, cx);
+    }
+
+    /// Gives `open` a file chosen with the system's dialog.
+    fn ask(
+        &mut self,
+        open: fn(&mut Self, PathBuf, &mut Window, &mut Context<Self>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let choice = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -360,7 +461,7 @@ impl PlayerView {
             let _ = view.update_in(cx, |view, window, cx| match result {
                 Ok(Ok(Some(paths))) => {
                     if let Some(path) = paths.into_iter().next() {
-                        view.open(path, window, cx);
+                        open(view, path, window, cx);
                     }
                 }
                 Ok(Ok(None)) | Err(_) => {} // cancelled
@@ -456,7 +557,8 @@ impl PlayerView {
         let has_picture = self.picture.is_some();
         // GPUI believes the mouse is in the top left corner until it enters.
         let over_bar = self.over_bar && window.is_window_hovered();
-        if has_picture && self.is_playing() && !over_bar && self.dragged.is_none() {
+        let busy = over_bar || self.tracks_open || self.dragged.is_some();
+        if has_picture && self.is_playing() && !busy {
             self.bars_visible = false;
             cx.hide_cursor_until_mouse_moves();
             cx.notify();
@@ -479,7 +581,7 @@ impl PlayerView {
     }
 
     fn clicked(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        if self.message.take().is_some() {
+        if self.message.take().is_some() || std::mem::take(&mut self.tracks_open) {
             cx.notify();
         } else if event.click_count == 2 {
             window.toggle_fullscreen();
@@ -525,6 +627,7 @@ impl PlayerView {
             "space" => self.toggle_play(window, cx),
             "m" => self.toggle_mute(window, cx),
             "f" => window.toggle_fullscreen(),
+            "escape" if self.tracks_open && !had_message => self.toggle_tracks(window, cx),
             "escape" if window.is_fullscreen() && !had_message => window.toggle_fullscreen(),
             _ => {}
         }
@@ -544,6 +647,7 @@ impl PlayerView {
             duration: player.and_then(|p| p.info().duration),
             volume: self.volume,
             muted: self.muted,
+            tracks_open: self.tracks_open,
         }
     }
 }
@@ -585,6 +689,14 @@ impl Render for PlayerView {
             _ => None,
         };
         let owns_frame = controls::owns_frame(window);
+        let cues = self.player.as_ref().map_or(&[][..], Player::subtitles);
+        let tracks = self.tracks_open.then(|| Tracks {
+            list: (self.player.iter())
+                .flat_map(|player| player.subtitle_tracks().cloned())
+                .collect(),
+            selected: self.player.as_ref().and_then(Player::subtitle_track),
+            can_add: self.player.is_some(),
+        });
         let fullscreen = window.is_fullscreen();
         let bottom_bar = !fullscreen || self.bars_visible || !has_picture;
 
@@ -601,7 +713,7 @@ impl Render for PlayerView {
             .on_scroll(cx.listener(Self::scrolled))
             .on_drop(cx.listener(|view, paths: &ExternalPaths, window, cx| {
                 if let Some(path) = paths.0.first() {
-                    view.open(path.clone(), window, cx);
+                    view.open_any(path.clone(), window, cx);
                 }
             }))
             .when(!fullscreen, |root| {
@@ -636,6 +748,16 @@ impl Render for PlayerView {
                                 .border_color(rgb(theme::SURFACE_200)),
                         )
                     })
+                    .when(!cues.is_empty(), |area| {
+                        // The bar covers the bottom of the video.
+                        let raised = if fullscreen && bottom_bar {
+                            controls::BAR_OVER_VIDEO
+                        } else {
+                            Pixels::ZERO
+                        };
+                        let height = window.viewport_size().height;
+                        area.child(subtitles::overlay(cues, height, raised))
+                    })
                     .when_some(note, |area, (note, color)| {
                         area.child(
                             div()
@@ -654,6 +776,21 @@ impl Render for PlayerView {
                                         .text_color(rgb(color))
                                         .child(note),
                                 ),
+                        )
+                    })
+                    .when_some(tracks, |area, tracks| {
+                        area.child(
+                            div()
+                                .absolute()
+                                .size_full()
+                                .flex()
+                                .items_end()
+                                .justify_end()
+                                .p_3()
+                                .when(fullscreen, |area| {
+                                    area.pb(controls::BAR_OVER_VIDEO + px(12.0))
+                                })
+                                .child(tracks::panel(&tracks, cx)),
                         )
                     }),
             )

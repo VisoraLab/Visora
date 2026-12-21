@@ -18,6 +18,7 @@ use crate::clock::{Clock, WallClock};
 use crate::control::Control;
 use crate::demux::{Demuxer, Route, Seek};
 use crate::packets::{self, QueuedBytes};
+use crate::subtitles::{Cue, SubtitleFile, Subtitles, Track, TrackId, decode};
 use crate::timeline::{self, Timeline};
 use crate::{
     AudioInfo, AudioMode, ClockKind, Error, HwMode, MediaInfo, Options, Poll, Result, State,
@@ -119,6 +120,7 @@ pub struct Player {
     dropped: u64,
     volume: f32,
     muted: bool,
+    subtitles: Subtitles,
     threads: Vec<JoinHandle<()>>,
 }
 
@@ -199,6 +201,9 @@ impl Player {
             },
         };
 
+        let (subtitles, subtitle_decoder) = decode::open(&input, origin);
+        let subtitle_streams = subtitle_decoder.streams();
+
         let (seek_tx, seek_rx) = unbounded();
         // Built before spawning anything, so an error leaves no thread behind
         // that `Drop` does not know about.
@@ -219,6 +224,7 @@ impl Player {
             dropped: 0,
             volume: 1.0,
             muted: false,
+            subtitles,
             threads: Vec::new(),
         };
 
@@ -226,7 +232,11 @@ impl Player {
         let mut routes = Vec::new();
         if let Some((stream, decoder, _)) = video {
             let (queue, messages) = packets::queue(&queued);
-            routes.push(Route { stream, queue });
+            routes.push(Route {
+                stream,
+                queue,
+                paced: true,
+            });
             let (frame_tx, frame_rx) = bounded(FRAME_QUEUE);
             player.frames = Some(frame_rx);
             player.spawn("video", move || decoder.run(messages, frame_tx))?;
@@ -236,11 +246,21 @@ impl Player {
             routes.push(Route {
                 stream: setup.stream,
                 queue,
+                paced: true,
             });
             player.master = Master::Audio(setup.clock);
             player.audio = Some(setup.audio);
             let decoder = setup.decoder;
             player.spawn("audio", move || decoder.run(messages))?;
+        }
+        if !subtitle_streams.is_empty() {
+            let (queue, messages) = packets::queue(&queued);
+            routes.extend(subtitle_streams.into_iter().map(|stream| Route {
+                stream,
+                queue: queue.clone(),
+                paced: false,
+            }));
+            player.spawn("subtitles", move || subtitle_decoder.run(messages))?;
         }
         let demuxer = Demuxer {
             input,
@@ -330,6 +350,7 @@ impl Player {
         self.error = None;
         self.video_done = self.frames.is_none();
         self.loading = self.frames.is_some();
+        self.subtitles.expect_more();
         let request = Seek {
             generation,
             position,
@@ -368,6 +389,31 @@ impl Player {
         // range of the volume useful, instead of only its lower end.
         let volume = if self.muted { 0.0 } else { self.volume };
         self.control.gain.set(volume.powi(3));
+    }
+
+    /// The subtitle tracks: those of the media, then the files added.
+    pub fn subtitle_tracks(&self) -> impl Iterator<Item = &Track> {
+        self.subtitles.tracks()
+    }
+
+    /// The track being shown.
+    pub fn subtitle_track(&self) -> Option<TrackId> {
+        self.subtitles.selected()
+    }
+
+    /// Shows another track, or none. Ignored if it is not text.
+    pub fn select_subtitles(&mut self, track: Option<TrackId>) {
+        self.subtitles.select(track);
+    }
+
+    /// Adds a track, without showing it.
+    pub fn add_subtitles(&mut self, file: SubtitleFile) -> TrackId {
+        self.subtitles.add(file)
+    }
+
+    /// What is to be read on screen now, as of the last [`poll`](Self::poll).
+    pub fn subtitles(&self) -> &[Arc<Cue>] {
+        self.subtitles.shown()
     }
 
     /// Takes the current frame out of the player, which saves copying it.
@@ -441,7 +487,11 @@ impl Player {
             }
         }
 
-        let (next_deadline, starved) = if self.loading {
+        let position = self.position(now);
+        // During a seek, the picture is still that of the old position.
+        let subtitles_changed = self.subtitles.update((!self.loading).then_some(position));
+
+        let (mut next_deadline, starved) = if self.loading {
             (Some(now + STARVED_RETRY), true)
         } else if !moving || self.ended.is_some() {
             (None, false)
@@ -454,12 +504,23 @@ impl Player {
             (Some(now + AUDIO_ONLY_POLL), false)
         };
 
+        if moving && !self.loading && self.ended.is_none() {
+            // Pictures can be rarer than subtitles, or missing.
+            if let Some(at) = self.subtitles.next_change(position) {
+                let at = self.master.deadline(at, now);
+                next_deadline = next_deadline.map(|deadline| deadline.min(at));
+            }
+        } else if next_deadline.is_none() {
+            next_deadline = self.subtitles.late_ones(now);
+        }
+
         Poll {
             changed,
             next_deadline,
             ended: self.ended.is_some(),
             starved,
-            position: self.position(now),
+            position,
+            subtitles_changed,
             frame: self.current.as_ref(),
         }
     }

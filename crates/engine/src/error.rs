@@ -41,6 +41,16 @@ pub enum Error {
     #[error("cannot read a picture from the GPU: {0}")]
     Surface(#[source] ffmpeg_next::Error),
 
+    #[error("cannot read the subtitles {path}: {source}")]
+    ReadSubtitles {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+
+    #[error("{0} is not a subtitle file")]
+    NotSubtitles(PathBuf),
+
     #[error("cannot spawn a thread: {0}")]
     Thread(#[source] std::io::Error),
 }

@@ -24,6 +24,7 @@ mod hw;
 mod packets;
 mod player;
 pub mod present;
+pub mod subtitles;
 #[cfg(target_os = "linux")]
 mod surface;
 mod timeline;
@@ -163,6 +164,8 @@ pub struct Poll<'a> {
     pub starved: bool,
     /// Current position of the master clock, in seconds.
     pub position: f64,
+    /// [`Player::subtitles`] changed since the previous poll.
+    pub subtitles_changed: bool,
 }
 
 /// What a [`Player`] is doing, as of the last [`Player::poll`].

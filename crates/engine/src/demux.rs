@@ -18,6 +18,9 @@ const FULL_WAIT: Duration = Duration::from_millis(10);
 pub(crate) struct Route {
     pub stream: usize,
     pub queue: PacketTx,
+    /// Reading goes on until this queue is full enough. Not for subtitles:
+    /// they are so rare that it would never happen.
+    pub paced: bool,
 }
 
 /// Request to continue from `position` (media time, in seconds).
@@ -46,9 +49,11 @@ impl Demuxer {
     pub(crate) fn run(mut self) {
         let mut generation = 0;
         let mut at_end = false;
-        while !self.routes.is_empty() {
-            let full =
-                enough_buffered(self.routes.iter().map(|r| r.queue.len()), self.queued.get());
+        while self.routes.iter().any(|r| r.paced) {
+            let full = {
+                let paced = self.routes.iter().filter(|r| r.paced);
+                enough_buffered(paced.map(|r| r.queue.len()), self.queued.get())
+            };
             let request = if at_end {
                 self.seeks.recv().map(Some).map_err(|_| ())
             } else if full {

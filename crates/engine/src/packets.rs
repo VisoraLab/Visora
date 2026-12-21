@@ -52,6 +52,8 @@ impl Message {
 /// A message and the generation it belongs to (see `Control`).
 type Tagged = (u64, Message);
 
+/// Clones feed the same decoder.
+#[derive(Clone)]
 pub(crate) struct PacketTx {
     tx: Sender<Tagged>,
     bytes: QueuedBytes,

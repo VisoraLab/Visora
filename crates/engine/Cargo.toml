@@ -12,6 +12,8 @@ thiserror.workspace = true
 log.workspace = true
 cpal.workspace = true
 rtrb.workspace = true
+chardetng.workspace = true
+encoding_rs.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

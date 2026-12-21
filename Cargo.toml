@@ -16,6 +16,8 @@ thiserror = "2"
 log = "0.4"
 cpal = "0.18"
 rtrb = "0.4"
+chardetng = "1"
+encoding_rs = "0.8"
 
 winit = "0.30"
 softbuffer = "0.4"
