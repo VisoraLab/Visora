@@ -1,35 +1,37 @@
 # Visora
 
-Lecteur multimédia de bureau en Rust, alternative à VLC.
-Le moteur de lecture est construit sur FFmpeg, l'interface sur GPUI.
+Un lecteur multimédia de bureau, alternative à VLC.
+
+Écrit en Rust, avec un moteur de lecture construit sur FFmpeg et une interface en [GPUI](https://github.com/zed-industries/zed), le framework de Zed.
+Workspace Cargo, edition 2024, resolver 3.
+
+## Organisation des crates
+
+```
+crates/
+  engine/   bibliothèque : démuxage, décodage, horloge, sortie audio (aucune UI)
+  play/     binaire de dev : ouvre un fichier et l'affiche dans une fenêtre nue
+  app/      l'application GPUI : fenêtre, contrôles, thème
+```
+
+Le sens des dépendances est strict, ne jamais créer d'arête inverse :
+
+```
+app  → engine, gpui
+play → engine, winit, softbuffer. Binaire de test pour le dev
+engine → ffmpeg, cpal
+```
+
+- `engine` ne dépend d'aucune bibliothèque d'UI ni de fenêtrage. Il expose des frames décodées horodatées et accepte des commandes. Les front-ends ne font qu'afficher et envoyer des commandes.
+- `app` et `play` ne dépendent jamais l'un de l'autre. Ce qu'ils partagent va dans `engine`.
 
 ## Stack
 
 - **Décodage, démuxage** : FFmpeg via `ffmpeg-next` (version alignée sur FFmpeg 9.x). C'est l'essentiel de ce que VLC utilise lui-même pour décoder.
 - **Conversion** : `swscale` (vidéo, vers RGBA/BGRA) et `swresample` (audio, vers le format de la carte son), fournis par FFmpeg.
 - **Sortie audio** : `cpal`.
-- **Interface** : GPUI (le framework de Zed), depuis notre fork, branche `vlc2` de `https://github.com/wiiznokes/gpui` (dépendance git).
+- **Interface** : GPUI, depuis notre fork (voir « Modifier GPUI »).
 - **Écran allumé pendant la lecture** : `keepawake` (GPUI n'empêche que la mise en veille, pas l'extinction de l'écran).
-- **Lecteur de dev** (`play`) : `winit` + `softbuffer`, une fenêtre nue sans aucune UI.
-
-## Plateformes
-
-- **Visées** : Linux, Windows et macOS. **Plus tard** : Android.
-- Tout choix (dépendance, API système, rendu) doit rester compatible avec ces cibles. Le code propre à une plateforme est isolé derrière `#[cfg(...)]`, avec un repli portable (par exemple le décodage sur CPU).
-- **CI** : `.github/workflows/ci.yml` compile et teste sous Linux, Windows et macOS, seulement sur les pull requests. Elle utilise la branche `vlc2` du fork sur GitHub : la pousser avant d'ouvrir la pull request.
-- **Fork de GPUI** : accepté si une modification est nécessaire. Garder les patchs petits et isolés, pour pouvoir suivre les nouvelles versions.
-
-## Workspace
-
-```
-crates/
-  engine/   bibliothèque : moteur de lecture, indépendant de toute UI
-  play/     binaire de dev : ouvre un fichier et l'affiche, sans interface
-  app/      l'application GPUI
-```
-
-Règle d'architecture : `engine` ne dépend d'aucune bibliothèque d'UI ni de fenêtrage.
-Il expose des frames décodées horodatées et accepte des commandes. Les front-ends (`play`, puis `app`) ne font qu'afficher et envoyer des commandes.
 
 ## Architecture du moteur (modèle `ffplay`)
 
@@ -39,6 +41,98 @@ Il expose des frames décodées horodatées et accepte des commandes. Les front-
 4. **Horloge maîtresse = l'audio** : la position de lecture est déduite de ce que la carte son a réellement consommé. S'il n'y a pas de piste audio, on se rabat sur l'horloge murale (`Instant`).
 5. **Présentation** : le front-end demande « quelle frame afficher maintenant ? ». Le moteur renvoie celle dont le PTS correspond à l'horloge et jette les frames en retard.
 6. **Commandes** (`play`, `pause`, `seek`) : elles prennent effet au `poll` suivant. Chaque seek ouvre une nouvelle *génération* : paquets, images et sons d'une génération passée sont jetés (`control.rs`). Les threads restent en vie à la fin du fichier, en attente d'un seek.
+
+## Règles
+
+- **Réutiliser avant de construire.** Regarder d'abord `controls.rs`, `layout.rs` et `icons.rs` dans `crates/app/src`, et étendre l'existant plutôt que d'écrire un jumeau.
+- **Rester portable.** Cibles : Linux, Windows et macOS, plus tard Android. Tout choix (dépendance, API système, rendu) doit rester compatible avec elles. Le code propre à une plateforme est isolé derrière `#[cfg(...)]`, avec un repli portable (par exemple le décodage sur CPU).
+- **Aucune couleur en dur.** Passer par `crates/app/src/theme.rs`. Couleurs et logo viennent du système de design de l'application (artifact claude.ai), thème sombre.
+- **Pas d'async dans le moteur.** Threads OS et canaux (`crossbeam-channel` ou `std::sync::mpsc`).
+- **Ne jamais bloquer le thread de l'interface.** L'ouverture d'un fichier et tout appel système lent passent par `cx.background_spawn` ou un thread, et le résultat est appliqué dans `update`, terminé par `cx.notify()`. Garder la `Task` dans un champ si une nouvelle demande doit annuler l'ancienne.
+- **Pas d'`unwrap()` sur une erreur d'exécution** (fichier illisible, flux corrompu…).
+- **`unsafe` est interdit** (`unsafe_code = "deny"`). Si un appel FFI direct devient inévitable : `#[allow(unsafe_code)]` local, avec un commentaire `// SAFETY:` qui justifie l'appel. Aujourd'hui, seuls `hw.rs` (VAAPI), `surface.rs` (dma-buf), `color.rs` (norme de couleur) et `demux.rs` (effacement d'une erreur de lecture) en contiennent.
+- **Les fichiers générés sont régénérés, jamais modifiés.** L'icône de Windows vient de celle de Linux :
+  ```sh
+  magick -background none -density 384 assets/linux/io.github.wiiznokes.visora.svg -define icon:auto-resize=256,128,64,48,32,24,16 assets/windows/icon.ico
+  ```
+- **N'ajouter que des tests utiles.** Un test se justifie s'il fixe une règle, un cas limite délicat ou un bug qui pourrait revenir, pas s'il répète le code. Générer de petits fichiers avec `ffmpeg -f lavfi -i testsrc=...` plutôt que d'ajouter de gros médias au dépôt. Aucun test n'utilise la vraie carte son : `audio/output.rs` en fournit une simulée (`fake`).
+
+## Conception
+
+- **Le sens est dans les types.** Ce qu'une valeur dit d'elle-même est un type ou un champ, jamais un motif dans un texte ni un `bool` ambigu. Exemples : `Slider::Timeline`, `Source::Surface`. Le texte n'existe qu'aux frontières (fichiers, ligne de commande, système) et y est converti une seule fois.
+- **Une seule raison de changer.** `engine` change quand la lecture change, `app` quand l'interface change. Un module a un seul rôle et porte son nom.
+- **L'interface est composée d'éléments.** Une fonction qui renvoie un élément suffit pour un usage simple. Dès qu'un élément a des options, en faire une structure `#[derive(IntoElement)]` avec `impl RenderOnce` et des méthodes de construction. Un état qui survit à une frame vit dans une `Entity`.
+
+## Compiler et vérifier
+
+```sh
+cargo build                              # tout le workspace
+cargo run --release -p app -- <fichier>  # lancer l'application
+cargo run -p play -- <fichier>           # lancer le lecteur de dev
+cargo fmt
+cargo clippy --all-targets -- -D warnings
+cargo test
+just                                     # compiler en release
+just install                             # installer ce qui est compilé (Linux), dans ~/.local par défaut
+just metainfo-check                      # valider le metainfo
+```
+
+Avant de considérer une tâche finie : `cargo build`, `cargo clippy --all-targets -- -D warnings` et `cargo test` passent.
+
+La CI (`.github/workflows/ci.yml`) compile et teste sous Linux, Windows et macOS, seulement sur les pull requests.
+
+Prérequis sous Fedora :
+
+```sh
+sudo dnf install ffmpeg-free-devel clang pkg-config fontconfig-devel libxkbcommon-x11-devel
+```
+
+`ffmpeg-free` ne contient pas les codecs brevetés (H.264, HEVC…). Pour tout lire, il faut installer `ffmpeg` et `ffmpeg-devel` depuis RPM Fusion. Pour décoder le H.264 et le HEVC sur un GPU Intel, il faut aussi `intel-media-driver` (RPM Fusion nonfree).
+`clang` est nécessaire à `bindgen` (via `ffmpeg-sys-next`).
+
+## Modifier GPUI
+
+`gpui` vient de la branche `vlc2` du fork `wiiznokes/gpui`. Le modifier est accepté si c'est nécessaire, avec des patchs petits et isolés pour pouvoir suivre les nouvelles versions. Cloner le fork à côté de ce dépôt (`git clone -b vlc2 https://github.com/wiiznokes/gpui ../gpui`), puis créer `.cargo/config.toml`, ignoré par git :
+
+```toml
+[patch."https://github.com/wiiznokes/gpui"]
+gpui = { path = "../gpui/crates/gpui" }
+gpui_platform = { path = "../gpui/crates/gpui_platform" }
+```
+
+Lancer les tests du fork depuis son dossier, avec son propre `target` (ne pas définir `CARGO_TARGET_DIR`). Ne pas supprimer ce `target` après les tests : le recompiler prend plusieurs minutes.
+
+```sh
+cd ../gpui && cargo test -p gpui_renderer_wgpu --lib
+```
+
+La CI utilise la branche sur GitHub : la pousser avant d'ouvrir la pull request. Le `[patch]` n'est jamais commité.
+
+## Style de code
+
+- Code, identifiants et commentaires en anglais. Les échanges et ce fichier restent en français.
+- Tout type ou fonction dont le comportement ne se devine pas à son nom porte un commentaire `///` : à quoi il sert et ce que l'appelant doit savoir, en une ou deux phrases simples.
+- Ordre d'un module : `use`, `const`, types, `impl`, fonctions privées, puis `#[cfg(test)] mod tests` à la fin. Les traits utilisés pour leurs seules méthodes sont importés anonymement (`use gpui::Styled as _;`).
+- Dans `render`, préférer `.when()`, `.when_some()` et `.map()` aux branchements. Utiliser `let … else` et les retours anticipés.
+- Erreurs : `thiserror` dans `engine`, `anyhow` dans les binaires. Messages en minuscules, sous la forme `cannot …`.
+- Dépendances partagées dans `[workspace.dependencies]`. `gpui` et `gpui_platform` évoluent ensemble.
+
+## Commits
+
+Conventional Commits, en anglais : `type(scope): description`, à l'impératif, en minuscules, sans point final ni corps. Scopes : `engine`, `app`, `play`, `linux`, `windows`, `macos`, `ci`.
+
+## Pull requests
+
+Un titre, une liste et, pour un changement visible, des captures d'écran. Rien d'autre :
+
+```markdown
+## Summary
+
+- add subtitle track selection
+- keep the volume between two files
+```
+
+Une ligne par puce, en anglais, en minuscules, à l'impératif, qui décrit le comportement et non les fichiers. Si le changement modifie un élément existant, montrer avant et après. Un changement invisible n'a pas besoin de capture.
 
 ## Feuille de route
 
@@ -52,64 +146,6 @@ Il expose des frames décodées horodatées et accepte des commandes. Les front-
 - [ ] **Phase 6, fonctionnalités** : sous-titres, choix des pistes, playlists, flux réseau.
 
 Coche les cases au fur et à mesure.
-
-## Prérequis système (Fedora)
-
-```bash
-sudo dnf install ffmpeg-free-devel clang pkg-config fontconfig-devel libxkbcommon-x11-devel
-```
-
-`ffmpeg-free` ne contient pas les codecs brevetés (H.264, HEVC…). Pour tout lire, il faut installer `ffmpeg` et `ffmpeg-devel` depuis RPM Fusion. Pour décoder le H.264 et le HEVC sur un GPU Intel, il faut aussi `intel-media-driver` (RPM Fusion nonfree).
-`clang` est nécessaire à `bindgen` (via `ffmpeg-sys-next`).
-
-## Modifier GPUI
-
-Cloner le fork à côté de ce dépôt (`git clone -b vlc2 https://github.com/wiiznokes/gpui ../gpui`), puis créer `.cargo/config.toml`, ignoré par git :
-
-```toml
-[patch."https://github.com/wiiznokes/gpui"]
-gpui = { path = "../gpui/crates/gpui" }
-gpui_platform = { path = "../gpui/crates/gpui_platform" }
-```
-
-Lancer les tests du fork depuis son dossier, avec son propre `target` (ne pas définir `CARGO_TARGET_DIR`). Ne pas supprimer ce `target` après les tests : le recompiler prend plusieurs minutes.
-
-```bash
-cd ../gpui && cargo test -p gpui_renderer_wgpu --lib
-```
-
-## Commandes
-
-```bash
-cargo build                       # tout le workspace
-cargo run --release -p app -- <fichier>  # lancer l'application
-cargo run -p play -- <fichier>    # lancer le lecteur de dev
-just                              # compiler en release
-just install                      # installer ce qui est compilé (Linux), dans ~/.local par défaut
-cargo test
-cargo clippy --all-targets -- -D warnings
-cargo fmt
-```
-
-Avant de considérer une tâche finie : `cargo build`, `cargo clippy --all-targets -- -D warnings` et `cargo test` passent.
-
-## Conventions
-
-- Edition 2024, `resolver = "3"`, dépendances partagées déclarées dans `[workspace.dependencies]`.
-- Code, identifiants et commentaires en anglais. Les échanges et ce fichier restent en français.
-- Erreurs : `thiserror` dans `engine`, `anyhow` dans les binaires. Pas d'`unwrap()` sur une erreur qui peut arriver à l'exécution (fichier illisible, flux corrompu…).
-- `unsafe` est interdit dans le workspace (`unsafe_code = "deny"`). Si un appel FFI direct devient inévitable : `#[allow(unsafe_code)]` local, avec un commentaire `// SAFETY:` qui justifie l'appel. Aujourd'hui, seuls `hw.rs` (VAAPI), `surface.rs` (dma-buf), `color.rs` (norme de couleur) et `demux.rs` (effacement d'une erreur de lecture) en contiennent.
-- Concurrence : threads OS et canaux (`crossbeam-channel` ou `std::sync::mpsc`), pas d'async dans le moteur.
-- Pour les tests, générer de petits fichiers avec `ffmpeg -f lavfi -i testsrc=...` plutôt que d'ajouter de gros médias au dépôt. Aucun test n'utilise la vraie carte son : `audio/output.rs` en fournit une simulée (`fake`).
-
-## Identité visuelle
-
-Couleurs et logo viennent du système de design de l'application (artifact claude.ai), thème sombre. Aucune couleur en dur dans l'interface : passer par `crates/app/src/theme.rs`.
-L'icône source est `assets/linux/io.github.wiiznokes.visora.svg` ; après une modification, régénérer celle de Windows :
-
-```bash
-magick -background none -density 384 assets/linux/io.github.wiiznokes.visora.svg -define icon:auto-resize=256,128,64,48,32,24,16 assets/windows/icon.ico
-```
 
 ## Notes pour Claude
 
