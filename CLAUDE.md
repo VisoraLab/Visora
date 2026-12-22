@@ -35,7 +35,7 @@ engine → ffmpeg, cpal
 - **Conversion** : `swscale` (vidéo, vers RGBA/BGRA) et `swresample` (audio, vers le format de la carte son), fournis par FFmpeg.
 - **Sortie audio** : `cpal`.
 - **Sous-titres en ligne** : API REST d'OpenSubtitles.com via `ureq` (HTTP bloquant, `rustls`). L'API ne répond à rien sans clé : `VISORA_OPENSUBTITLES_KEY` est lue à la compilation (la CI la donne depuis un secret du dépôt), et au lancement, qui passe avant. Sans elle, la recherche affiche ce qui manque.
-- **Corbeille** (sous-titres jetés depuis le panneau) : `trash`.
+- **Corbeille** (sous-titres jetés depuis le panneau) : `trash`, ou le portail de corbeille via `ashpd` dans un sandbox (Flatpak), où `trash` remplirait une corbeille invisible (`trash.rs`).
 - **Compte OpenSubtitles** : `keyring` garde le mot de passe dans le trousseau du système (Secret Service, Gestionnaire d'identification, Trousseau) ; jamais dans un fichier.
 - **Encodage des vieux sous-titres** : `chardetng` (le deviner) et `encoding_rs` (le convertir).
 - **Interface** : GPUI, depuis notre fork (voir « Modifier GPUI »).

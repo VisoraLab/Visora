@@ -32,6 +32,9 @@ sys-locale.workspace = true
 unicode-segmentation.workspace = true
 zconf.workspace = true
 
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd.workspace = true
+
 [dev-dependencies]
 tempfile.workspace = true
 
