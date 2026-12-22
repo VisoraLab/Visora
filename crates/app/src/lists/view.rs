@@ -22,7 +22,7 @@ use crate::icons::icon;
 use crate::settings::{Repeat, Settings};
 use crate::state::State;
 use crate::store::{self, Store};
-use crate::{layout, library, motion, theme};
+use crate::{layout, library, motion};
 
 pub const PANEL_WIDTH: Pixels = px(320.0);
 /// Height of a line.

@@ -15,8 +15,6 @@ use gpui::{
 use log::warn;
 use unicode_segmentation::UnicodeSegmentation as _;
 
-use crate::theme;
-
 /// Width of the caret.
 const CARET: Pixels = px(1.5);
 /// Drawn in place of each character of a hidden text.

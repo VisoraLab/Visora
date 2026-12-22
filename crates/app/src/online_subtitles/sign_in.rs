@@ -14,7 +14,6 @@ use crate::options;
 use crate::state::State;
 use crate::store::{self, Store};
 use crate::text_field::{FieldEvent, TextField};
-use crate::theme;
 
 /// Where the user finds their username, which the API asks for rather than
 /// the email that the site also takes.

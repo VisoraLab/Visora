@@ -8,7 +8,7 @@ use gpui::{
 use crate::shell::Shell;
 use crate::text_field::TextField;
 use crate::title_bar::LOGO;
-use crate::{menu, motion, theme};
+use crate::{menu, motion};
 
 /// Covers the window, until a click outside of the card.
 /// `version` is the field that shows it, which the user can select.

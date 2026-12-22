@@ -17,7 +17,7 @@ use crate::subtitle_options::SubtitleSlider;
 use crate::tooltip::tooltip;
 use crate::video_options::ColorField;
 use crate::view::{PlayerEvent, PlayerView};
-use crate::{layout, motion, theme};
+use crate::{layout, motion};
 
 /// Side of a button.
 pub const BUTTON: Pixels = px(24.0);

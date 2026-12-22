@@ -25,7 +25,6 @@ use crate::state::State;
 use crate::store::{self, Store};
 use crate::subtitle_options::{Edit, SubtitleField, SubtitleSlider};
 use crate::text_field::{FieldEvent, TextField};
-use crate::theme;
 use pages::{Builder, Control, Group, Line, erase_button};
 use quantity::Quantity;
 use undo::Undo;

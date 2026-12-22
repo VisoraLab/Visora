@@ -17,7 +17,7 @@ use crate::subtitle_options::SubtitleOptions;
 use crate::tracks::{self, Tracks};
 use crate::video_options::VideoOptions;
 use crate::view::{PlayerEvent, PlayerView};
-use crate::{controls, motion, theme};
+use crate::{controls, motion};
 
 /// A page of the panel. Its tabs only lead to the others of the same group.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

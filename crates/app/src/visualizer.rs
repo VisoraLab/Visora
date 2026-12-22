@@ -9,7 +9,6 @@ use gpui::{
 };
 
 use crate::settings::Visualizer;
-use crate::theme;
 
 /// Samples to look at: 43 ms at 48 kHz. More would be late, fewer would mix up
 /// the low notes.

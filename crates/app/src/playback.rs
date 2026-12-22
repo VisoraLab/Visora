@@ -9,12 +9,12 @@ use gpui::{
 };
 
 use crate::controls::{self, Slider};
+use crate::layout;
 use crate::menu::Item;
 use crate::options::{Typed, Typing, dropdown, number, row, switch_row, typed_field};
 use crate::settings::{PlaybackSettings, Visualizer};
 use crate::shell::Command;
 use crate::view::PlayerView;
-use crate::{layout, theme};
 
 /// Those written below the slider.
 pub const SPEEDS: [f64; 8] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];

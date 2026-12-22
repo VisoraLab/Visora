@@ -9,8 +9,8 @@ use gpui::SharedString;
 use serde::{Deserialize, Serialize};
 
 use crate::language::Language;
+use crate::paths;
 use crate::store::{Access, Store};
-use crate::{paths, theme};
 
 /// A field missing from the file, such as a new one, takes its default value.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

@@ -10,6 +10,7 @@ license = "GPL-3.0-or-later"
 [workspace.dependencies]
 engine = { path = "crates/engine" }
 opensubtitles = { path = "crates/opensubtitles" }
+theme = { path = "crates/theme" }
 
 ffmpeg-next = "9.1"
 crossbeam-channel = "0.5"

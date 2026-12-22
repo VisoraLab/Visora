@@ -9,7 +9,6 @@ use gpui::{
 };
 
 use crate::settings::{Color, SubtitleSettings};
-use crate::theme;
 
 /// Size of the letters for a height of the video of 1.
 const SCALE: f32 = 0.05;

@@ -33,7 +33,7 @@ use crate::title_bar::{self, PanelButton};
 use crate::tracks::Selection;
 use crate::view::{Placement, PlayerEvent, PlayerView};
 use crate::window_bounds::{self, SavedBounds};
-use crate::{about, controls, layout, theme};
+use crate::{about, controls, layout};
 use engine::subtitles::TrackId;
 
 /// Between the lists and what is beside them.

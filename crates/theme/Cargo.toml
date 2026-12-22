@@ -1,0 +1,12 @@
+[package]
+name = "theme"
+description = "Colours and sizes of the design system, shared by the desktop and mobile applications"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+gpui.workspace = true
+
+[lints]
+workspace = true

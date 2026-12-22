@@ -11,7 +11,6 @@ use crate::menu::Item;
 use crate::options::{self, Typed, Typing, number, place, row, section, separator, value_at};
 use crate::settings::{Color, FontSize, Outline, SubtitleChange, SubtitleSettings};
 use crate::shell::Command;
-use crate::theme;
 use crate::view::PlayerView;
 
 /// The slider of the speed goes that far on both sides of 1. The usual mistakes, between 24, 25 and

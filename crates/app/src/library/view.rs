@@ -36,8 +36,8 @@ use crate::state::State;
 use crate::store::{self, Store};
 use crate::text_field::{FieldEvent, TextField};
 use crate::tooltip::tooltip;
+use crate::view;
 use crate::view::Position;
-use crate::{theme, view};
 
 /// Width of [`Display::Panel`].
 const PANEL_WIDTH: Pixels = px(320.0);

@@ -12,7 +12,6 @@ use gpui::{
 use crate::controls::{self, BUTTON, bar, button, glyph};
 use crate::icons::icon;
 use crate::shell::{Command, Shell};
-use crate::theme;
 use crate::tooltip::tooltip;
 
 /// Thickness of the invisible borders that resize the window.

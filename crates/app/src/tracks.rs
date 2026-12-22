@@ -14,7 +14,6 @@ use crate::language::Language;
 use crate::menu::Item;
 use crate::online_subtitles::Rows;
 use crate::shell::Command;
-use crate::theme;
 use crate::tooltip::tooltip;
 use crate::view::PlayerView;
 
