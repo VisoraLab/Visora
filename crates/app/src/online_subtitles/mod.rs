@@ -450,6 +450,10 @@ mod tests {
         let videos = dir.path().join("videos");
         fs::create_dir(&videos).unwrap();
         fs::set_permissions(&videos, fs::Permissions::from_mode(0o555)).unwrap();
+        // Root writes there anyway, as in the Linux CI container: nothing to check.
+        if fs::write(videos.join("probe"), "").is_ok() {
+            return;
+        }
         let cache = dir.path().join("cache");
         let saved = save(
             &downloaded("a", "x.srt"),
