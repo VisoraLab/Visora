@@ -61,6 +61,12 @@ zconf = { version = "0.1.4-rc.2", default-features = false, features = ["json"] 
 
 tempfile = "3"
 
+# The Vulkan shim of ffmpeg-sys-next 9.1.1 assumes 64-bit pointers, which breaks bindgen on 32-bit
+# ARM (Android armeabi-v7a). Fixed in zmwangx/rust-ffmpeg-sys#143, not yet released: remove this
+# once a version after 9.1.1 is out.
+[patch.crates-io]
+ffmpeg-sys-next = { git = "https://github.com/zmwangx/rust-ffmpeg-sys", rev = "551737f5bd771e78aee8349a5e7c4cfb0f7b771c" }
+
 [workspace.lints.rust]
 unsafe_code = "deny"
 
