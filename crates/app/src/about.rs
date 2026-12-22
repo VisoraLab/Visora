@@ -28,7 +28,7 @@ pub fn overlay(cx: &mut Context<Shell>) -> impl IntoElement {
         .occlude()
         .child(img(LOGO.clone()).size(px(64.0)))
         .child(div().text_xl().child(crate::NAME))
-        .child(muted(concat!("Version ", env!("CARGO_PKG_VERSION"))))
+        .child(muted(concat!("Version ", env!("VISORA_FULL_VERSION"))))
         .child("Play video and audio files")
         .child(muted(concat!("License: ", env!("CARGO_PKG_LICENSE"))));
     menu::backdrop(cx)
