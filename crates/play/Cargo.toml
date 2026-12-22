@@ -11,20 +11,19 @@ license.workspace = true
 path = "src/lib.rs"
 
 [dependencies]
+engine.workspace = true
 winit.workspace = true
 softbuffer.workspace = true
 anyhow.workspace = true
 log.workspace = true
-
-# Until FFmpeg is built for Android, the engine is only on the desktop.
-[target.'cfg(not(target_os = "android"))'.dependencies]
-engine.workspace = true
+# Only for the binary of the desktop, but they build anywhere.
 clap.workspace = true
 env_logger.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 winit = { workspace = true, features = ["android-native-activity"] }
 android_logger.workspace = true
+jni.workspace = true
 
 [lints]
 workspace = true

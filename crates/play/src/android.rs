@@ -1,105 +1,19 @@
-//! Entry point on Android: for now, only a window painted with one color, to
-//! check that the application builds, installs and starts on a phone.
+//! Entry point on Android: plays the media that the app was chosen to open
+//! ("Open with" in another app), or else the newest file in the folder of the
+//! application, where `just android-push` puts it.
 
-use std::num::NonZeroU32;
-use std::rc::Rc;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
-use anyhow::{Context as _, Result, anyhow};
+use anyhow::{Context as _, Result};
+use engine::{Location, Player};
+use jni::objects::{JObject, JString};
+use jni::{Env, JavaVM, jni_sig, jni_str};
 use log::{LevelFilter, error, info};
-use winit::application::ApplicationHandler;
-use winit::event::WindowEvent;
-use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::event_loop::EventLoop;
 use winit::platform::android::EventLoopBuilderExtAndroid as _;
 use winit::platform::android::activity::AndroidApp;
-use winit::window::{Window, WindowId};
-
-/// Painted over the whole window, as `0x00RRGGBB`.
-const COLOR: u32 = 0x0020_6080;
-
-type Surface = softbuffer::Surface<Rc<Window>, Rc<Window>>;
-
-#[derive(Default)]
-struct App {
-    /// Only between `resumed` and `suspended`: Android destroys the surface of
-    /// the window when the application goes to the background.
-    window: Option<(Rc<Window>, Surface)>,
-    /// First fatal error from the event loop, reported by `android_main`.
-    error: Option<anyhow::Error>,
-}
-
-impl App {
-    fn create_window(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
-        let window = Rc::new(
-            event_loop
-                .create_window(Window::default_attributes())
-                .context("cannot create window")?,
-        );
-        let context =
-            softbuffer::Context::new(window.clone()).map_err(|e| anyhow!("softbuffer: {e}"))?;
-        let surface =
-            Surface::new(&context, window.clone()).map_err(|e| anyhow!("softbuffer: {e}"))?;
-        info!("window of {:?}", window.inner_size());
-        self.window = Some((window, surface));
-        Ok(())
-    }
-
-    fn redraw(&mut self) -> Result<()> {
-        let Some((window, surface)) = &mut self.window else {
-            return Ok(());
-        };
-        let size = window.inner_size();
-        let (Some(w), Some(h)) = (NonZeroU32::new(size.width), NonZeroU32::new(size.height)) else {
-            return Ok(());
-        };
-        surface
-            .resize(w, h)
-            .map_err(|e| anyhow!("softbuffer resize: {e}"))?;
-        let mut buffer = surface
-            .buffer_mut()
-            .map_err(|e| anyhow!("softbuffer buffer: {e}"))?;
-        buffer.fill(COLOR);
-        buffer
-            .present()
-            .map_err(|e| anyhow!("softbuffer present: {e}"))?;
-        Ok(())
-    }
-
-    fn fail(&mut self, event_loop: &ActiveEventLoop, err: anyhow::Error) {
-        self.error.get_or_insert(err);
-        event_loop.exit();
-    }
-}
-
-impl ApplicationHandler for App {
-    fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.window.is_none()
-            && let Err(e) = self.create_window(event_loop)
-        {
-            self.fail(event_loop, e);
-        }
-    }
-
-    fn suspended(&mut self, _event_loop: &ActiveEventLoop) {
-        self.window = None;
-    }
-
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
-        match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
-            WindowEvent::Resized(_) => {
-                if let Some((window, _)) = &self.window {
-                    window.request_redraw();
-                }
-            }
-            WindowEvent::RedrawRequested => {
-                if let Err(e) = self.redraw() {
-                    self.fail(event_loop, e);
-                }
-            }
-            _ => {}
-        }
-    }
-}
 
 /// Called by Android, through `android-activity`, on a thread of its own.
 #[allow(unsafe_code)]
@@ -115,16 +29,119 @@ fn android_main(app: AndroidApp) {
     if let Err(e) = run(app) {
         error!("{e:#}");
     }
+    // Android keeps the process for the next launch, which calls
+    // `android_main` again, but winit cannot create a second event loop in a
+    // process. Leaving it makes the next launch start from scratch.
+    std::process::exit(0);
 }
 
 fn run(app: AndroidApp) -> Result<()> {
+    let location = match requested(&app)? {
+        Some(location) => location,
+        None => Location::File(pushed(&app)?),
+    };
+    info!("opening {location}");
+    let player = Player::open(location.clone())?;
+    let title = location.to_string();
+
     let event_loop = EventLoop::builder()
         .with_android_app(app)
         .build()
         .context("cannot create the event loop")?;
-    let mut handler = App::default();
-    event_loop
-        .run_app(&mut handler)
-        .context("event loop failed")?;
-    handler.error.map_or(Ok(()), Err)
+    crate::run(event_loop, player, title)
+}
+
+/// The media that the app was launched to open, if any. Also lets FFmpeg call
+/// Java, which it needs to read a `content://` URI.
+fn requested(app: &AndroidApp) -> Result<Option<Location>> {
+    let vm = JavaVM::singleton().context("cannot find the Java VM")?;
+    vm.attach_current_thread(|env| -> Result<_> {
+        // SAFETY: `activity_as_ptr` is a global reference to the activity,
+        // valid for as long as `app`. `JObject` does not own it: dropping it
+        // deletes nothing.
+        #[allow(unsafe_code)]
+        let activity = unsafe { JObject::from_raw(env, app.activity_as_ptr().cast()) };
+        let context = env
+            .call_method(
+                &activity,
+                jni_str!("getApplicationContext"),
+                jni_sig!(() -> android.content.Context),
+                &[],
+            )?
+            .l()?;
+        engine::android::use_java(&vm, env.new_global_ref(&context)?)?;
+
+        let intent = env
+            .call_method(
+                &activity,
+                jni_str!("getIntent"),
+                jni_sig!(() -> android.content.Intent),
+                &[],
+            )?
+            .l()?;
+        let uri = env
+            .call_method(
+                &intent,
+                jni_str!("getData"),
+                jni_sig!(() -> android.net.Uri),
+                &[],
+            )?
+            .l()?;
+        if uri.is_null() {
+            return Ok(None);
+        }
+        let location = match string(env, &uri, jni_str!("getScheme"))?.as_deref() {
+            // A path is all FFmpeg needs, and it tells what lies beside the file.
+            Some("file") => {
+                string(env, &uri, jni_str!("getPath"))?.map(|p| Location::File(p.into()))
+            }
+            _ => string(env, &uri, jni_str!("toString"))?.map(Location::Url),
+        };
+        Ok(location)
+    })
+}
+
+/// Calls `method`, which returns a `String` and takes nothing, on `object`.
+fn string(
+    env: &mut Env,
+    object: &JObject,
+    method: &jni::strings::JNIStr,
+) -> Result<Option<String>> {
+    let value = env
+        .call_method(object, method, jni_sig!(() -> java.lang.String), &[])?
+        .l()?;
+    if value.is_null() {
+        return Ok(None);
+    }
+    Ok(Some(env.cast_local::<JString>(value)?.try_to_string(env)?))
+}
+
+/// The newest file sent by `just android-push`.
+fn pushed(app: &AndroidApp) -> Result<PathBuf> {
+    // `/sdcard/Android/data/<id>/files`: readable by the application without
+    // any permission, and writable with `adb push`.
+    let folder = app
+        .external_data_path()
+        .context("cannot find the folder of the application")?;
+    newest_file(&folder).with_context(|| {
+        format!(
+            "no file in {}: open a video with Visora Play, or push one with `just android-push <file>`",
+            folder.display()
+        )
+    })
+}
+
+/// The file of `folder` modified last.
+fn newest_file(folder: &Path) -> Option<PathBuf> {
+    fs::read_dir(folder)
+        .ok()?
+        .flatten()
+        .filter(|entry| entry.file_type().is_ok_and(|t| t.is_file()))
+        .max_by_key(|entry| {
+            entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .unwrap_or(SystemTime::UNIX_EPOCH)
+        })
+        .map(|entry| entry.path())
 }

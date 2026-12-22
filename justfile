@@ -37,6 +37,8 @@ android-bindgen-args := '--target=' + android-triple + android-api + ' --sysroot
 android-play-id := appid + '.Play'
 # The logs of the dev player, and what Rust writes to stdout and stderr (panics).
 android-log-tags := '-s play RustStdoutStderr'
+# The test video of `android-sample`, in the folder of debug builds.
+android-sample := 'debug/android/sample.mp4'
 
 default: build
 
@@ -78,13 +80,55 @@ fmt-just:
 
 # `am start -S` stops the running one first, which would keep the previous library. The logs start from
 # the launch, on the clock of the phone: Ctrl+C stops them, not the player.
-# Build the dev player for Android, install it on the phone connected to adb, start it and follow its logs.
+# Build the dev player for Android, install it on the phone connected to adb, start it and follow its logs. It plays the newest file sent by `android-push`.
+android-play: android-install
+    since="$(adb shell "date '+%m-%d %H:%M:%S.000'")" && adb shell am start -S -n {{ android-play-id }}/android.app.NativeActivity && adb logcat -T "$since" {{ android-log-tags }}
+
+# Open a media file of this computer with the dev player, as another app of the phone would ("Open with"), and follow its logs: the file is copied to Movies/Visora on the phone, and given by a content:// URI of the media store.
+android-open file: android-install
+    #!/usr/bin/env bash
+    set -euo pipefail
+    name="$(basename {{ quote(file) }})"
+    adb push {{ quote(file) }} "/sdcard/Movies/Visora/$name"
+    adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "'file:///sdcard/Movies/Visora/$name'" >/dev/null
+    # The media store reads the file in the background: wait for its row, such as
+    # `Row: 0 _id=1000068061, mime_type=video/mp4, _display_name=sample.mp4`.
+    row=''
+    for _ in $(seq 20); do
+        row="$(adb shell content query --uri content://media/external/file --projection _id:mime_type:_display_name --where "\"relative_path='Movies/Visora/'\"" \
+            | tr -d '\r' | awk -v end=", _display_name=$name" 'substr($0, length($0) - length(end) + 1) == end' | head -n 1)"
+        [ -n "$row" ] && break
+        sleep 0.5
+    done
+    if [ -z "$row" ]; then
+        echo "the phone did not add $name to its media store" >&2
+        exit 1
+    fi
+    id="$(sed -E 's/.* _id=([0-9]+),.*/\1/' <<< "$row")"
+    mime="$(sed -E 's/.* mime_type=([^,]*),.*/\1/' <<< "$row")"
+    since="$(adb shell "date '+%m-%d %H:%M:%S.000'")"
+    adb shell am start -S -a android.intent.action.VIEW --grant-read-uri-permission -t "$mime" -d "content://media/external/file/$id" -n {{ android-play-id }}/android.app.NativeActivity
+    adb logcat -T "$since" {{ android-log-tags }}
+
+# Make a video of 20 s with a test pattern and a beep (720p, H.264 and AAC), once, and open it on the phone as `android-open` does.
+android-sample: _android-sample (android-open android-sample)
+
+_android-sample:
+    mkdir -p {{ parent_directory(android-sample) }}
+    test -f {{ android-sample }} || ffmpeg -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=30:duration=20 -f lavfi -i sine=frequency=440:duration=20 -c:v libx264 -pix_fmt yuv420p -c:a aac {{ android-sample }}
+
+# Send a media file to the folder of the dev player on the phone, which it plays when started from its icon, and reads without any permission.
+android-push file:
+    adb push {{ quote(file) }} /sdcard/Android/data/{{ android-play-id }}/files/
+
+# Build the dev player for Android and install it on the phone connected to adb.
+[env('BINDGEN_EXTRA_CLANG_ARGS_' + android-triple, android-bindgen-args)]
 [env('ANDROID_HOME', android-sdk)]
 [env('ANDROID_NDK_HOME', android-ndk)]
-android-play:
+[env('FFMPEG_DIR', android-ffmpeg-dir)]
+android-install: android-ffmpeg
     cargo ndk -t {{ android-abi }} -P {{ android-api }} -o packaging/android/play/src/main/jniLibs rustc -p play --lib --crate-type cdylib {{ profile-flag }}
     cd packaging/android && ./gradlew :play:installDebug
-    since="$(adb shell "date '+%m-%d %H:%M:%S.000'")" && adb shell am start -S -n {{ android-play-id }}/android.app.NativeActivity && adb logcat -T "$since" {{ android-log-tags }}
 
 # Build FFmpeg and dav1d for Android, once: packaging/android/ffmpeg/build.sh.
 [env('ANDROID_NDK_HOME', android-ndk)]
