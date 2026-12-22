@@ -5,7 +5,6 @@
 //! first, while the segment before is being decoded.
 
 use std::collections::VecDeque;
-use std::path::Path;
 use std::sync::Arc;
 use std::thread;
 
@@ -17,7 +16,7 @@ use crate::color::Colors;
 use crate::control::Control;
 use crate::present::TOLERANCE;
 use crate::timeline::Timeline;
-use crate::{aspect, hw, streams};
+use crate::{Location, aspect, hw, streams};
 
 /// Memory for the pictures of a segment, in bytes: 60 pictures in full HD, 15
 /// in 4K. Up to three segments exist at once. Where key frames are further
@@ -87,13 +86,13 @@ pub(crate) struct BackwardReader {
 
 impl BackwardReader {
     pub(crate) fn open(
-        path: &Path,
+        location: &Location,
         stream: usize,
         decoder: decoder::Video,
         timeline: Timeline,
         pixel_aspect: Option<f64>,
     ) -> Result<Self, ffmpeg::Error> {
-        let mut input = ffmpeg::format::input(path)?;
+        let mut input = location.open()?;
         streams::read_only(&mut input, |index| index == stream);
         Ok(Self {
             input,

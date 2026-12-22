@@ -41,7 +41,7 @@ pub fn duration(path: impl AsRef<Path>) -> Result<Option<f64>> {
     let path = path.as_ref();
     ffmpeg::init().map_err(Error::Init)?;
     let input = ffmpeg::format::input(path).map_err(|source| Error::Open {
-        path: path.to_owned(),
+        location: path.into(),
         source,
     })?;
     Ok(duration_of(&input))

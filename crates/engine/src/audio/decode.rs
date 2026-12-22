@@ -401,7 +401,7 @@ mod tests {
         let mut input = ffmpeg::format::input(path).unwrap();
         let stream = input.streams().best(media::Type::Audio).unwrap();
         let index = stream.index();
-        let tracks = AudioTracks::list(path, &input, 0.0);
+        let tracks = AudioTracks::list(&path.into(), &input, 0.0);
         let source = tracks.open(tracks.default(index).unwrap());
 
         let (tx, rx) = packets::queue(&QueuedBytes::default());

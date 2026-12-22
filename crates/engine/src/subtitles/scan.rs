@@ -1,6 +1,5 @@
 //! Finds all the subtitles of a media, without waiting for them to be played.
 
-use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::Duration;
@@ -11,18 +10,23 @@ use log::{debug, warn};
 
 use super::{Cue, TrackId, decode};
 use crate::control::Control;
-use crate::streams;
+use crate::{Location, streams};
 
 /// How long to leave the disk alone when playback waits for it.
 const GIVE_WAY: Duration = Duration::from_millis(50);
 
 /// Reads the file from start to end, for its subtitles only. That can take a
 /// while: some formats have no list of what is where.
-pub(crate) fn run(path: &Path, origin: f64, cues: Sender<(TrackId, Cue)>, control: &Control) {
-    let mut input = match ffmpeg::format::input(path) {
+pub(crate) fn run(
+    location: &Location,
+    origin: f64,
+    cues: Sender<(TrackId, Cue)>,
+    control: &Control,
+) {
+    let mut input = match location.open() {
         Ok(input) => input,
         Err(e) => {
-            warn!("subtitles: cannot read {} again: {e}", path.display());
+            warn!("subtitles: cannot read {location} again: {e}");
             return;
         }
     };
