@@ -1,7 +1,7 @@
 <div align="center">
   <img src="assets/linux/io.github.VisoraLab.Visora.svg" width="96" alt="">
   <h1>Visora</h1>
-  <p>A media player, written in Rust on top of FFmpeg.</p>
+  <p>A media player written in Rust. Like VLC, it decodes with FFmpeg; its interface is built with <a href="https://github.com/zed-industries/zed">GPUI</a>, the framework of Zed.</p>
 </div>
 
 ![Visora playing a video](docs/screenshots/player.png)
@@ -55,6 +55,11 @@ Open an [issue](https://github.com/VisoraLab/Visora/issues/new/choose). For play
 ```sh
 RUST_LOG=info flatpak run io.github.VisoraLab.Visora path/to/video.mkv
 ```
+
+## Credits
+
+- [I Redesigned VLC After 25 Years](https://www.youtube.com/watch?v=ERFeOgqk324), by [Juxtopposed](https://www.youtube.com/@juxtopposed): the design, the icons and the UX of Visora come from this redesign. Visora is close to a clone of it, with some adaptations.
+- [Sonora](https://github.com/sonorahq/sonora), a music client also built with GPUI, for the way the project is developed.
 
 ## License
 
