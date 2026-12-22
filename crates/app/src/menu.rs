@@ -4,10 +4,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    Anchor, Bounds, Context, Div, Image, InteractiveElement as _, IntoElement, MouseButton,
-    ParentElement as _, Pixels, Point, ScrollHandle, SharedString, Stateful,
+    Anchor, Bounds, Context, Div, FontWeight, Image, InteractiveElement as _, IntoElement,
+    MouseButton, ParentElement as _, Pixels, Point, ScrollHandle, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Task, Window, anchored, div, img, point,
-    prelude::FluentBuilder as _, px, rgb, size,
+    prelude::FluentBuilder as _, px, rgb, rgba, size,
 };
 
 use crate::controls::glyph;
@@ -63,13 +63,22 @@ enum Action {
     Unavailable,
 }
 
+/// What is shown at the end of an item that can be chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mark {
+    Check(bool),
+    /// Its place among the chosen items, from 1, which a click gives or takes
+    /// away: the items chosen after it move up.
+    Rank(Option<usize>),
+}
+
 #[derive(Debug, Clone)]
 pub struct Item {
     name: SharedString,
     action: Action,
     icon: Option<Arc<Image>>,
     shortcut: Option<Shortcut>,
-    checked: bool,
+    mark: Mark,
     separated: bool,
 }
 
@@ -78,9 +87,12 @@ impl Item {
         Self::with_action(name, Action::Run(command))
     }
 
-    /// One of several choices that can all be made: the menu stays open.
-    pub fn toggle(name: impl Into<SharedString>, command: Command) -> Self {
-        Self::with_action(name, Action::Toggle(command))
+    /// One of several choices made in order: shows its place among them, from
+    /// 1. The menu stays open.
+    pub fn ranked(name: impl Into<SharedString>, command: Command, rank: Option<usize>) -> Self {
+        let mut item = Self::with_action(name, Action::Toggle(command));
+        item.mark = Mark::Rank(rank);
+        item
     }
 
     /// Opens other items beside this one.
@@ -94,7 +106,7 @@ impl Item {
             action,
             icon: None,
             shortcut: None,
-            checked: false,
+            mark: Mark::Check(false),
             separated: false,
         }
     }
@@ -112,7 +124,7 @@ impl Item {
 
     /// Marks what is chosen or active.
     pub fn checked(mut self, checked: bool) -> Self {
-        self.checked = checked;
+        self.mark = Mark::Check(checked);
         self
     }
 
@@ -182,8 +194,7 @@ impl Menu {
                 _ => None,
             },
         };
-        if let Some(item) = items.and_then(|items| items.get_mut(index)) {
-            item.checked = !item.checked;
+        if items.is_some_and(|items| flip(items, index)) {
             cx.notify();
         }
     }
@@ -217,6 +228,33 @@ impl Menu {
             size(menu.size.width, ROW),
         ))
     }
+}
+
+/// Checks or unchecks an item of `items`, or gives or takes its rank. Returns
+/// whether there was such an item.
+fn flip(items: &mut [Item], index: usize) -> bool {
+    let Some(mark) = items.get(index).map(|item| item.mark) else {
+        return false;
+    };
+    let rank = |item: &Item| match item.mark {
+        Mark::Rank(rank) => rank,
+        Mark::Check(_) => None,
+    };
+    items[index].mark = match mark {
+        Mark::Check(checked) => Mark::Check(!checked),
+        Mark::Rank(Some(taken)) => {
+            for item in items.iter_mut() {
+                if let Mark::Rank(Some(rank)) = &mut item.mark
+                    && *rank > taken
+                {
+                    *rank -= 1;
+                }
+            }
+            Mark::Rank(None)
+        }
+        Mark::Rank(None) => Mark::Rank(Some(items.iter().filter_map(rank).max().unwrap_or(0) + 1)),
+    };
+    true
 }
 
 /// Whether a list is the menu itself or what an item of it opened.
@@ -301,8 +339,23 @@ fn row(
                     .child(shortcut.label(is_mac)),
             )
         })
-        .when(item.checked, |row| {
-            row.child(glyph(icon!("check-active"), theme::BRAND))
+        .map(|row| match item.mark {
+            Mark::Check(true) => row.child(glyph(icon!("check-active"), theme::BRAND)),
+            Mark::Rank(Some(rank)) => row.child(
+                div()
+                    .flex_none()
+                    .size(px(20.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_full()
+                    .bg(rgba(theme::BRAND_DIM))
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(rgb(theme::BRAND_STRONG))
+                    .child(rank.to_string()),
+            ),
+            Mark::Check(false) | Mark::Rank(None) => row,
         })
         .when(matches!(item.action, Action::Open(_)), |row| {
             row.child(glyph(icon!("chevron-right"), theme::MUTED))
@@ -357,7 +410,10 @@ fn list(
 /// Covers the window: a click outside of what is above only closes it.
 pub fn backdrop(cx: &mut Context<Shell>) -> Div {
     let close = |button, area: Div, cx: &mut Context<Shell>| {
-        area.on_mouse_down(button, cx.listener(|shell, _, _, cx| shell.close_popup(cx)))
+        area.on_mouse_down(
+            button,
+            cx.listener(|shell, _, window, cx| shell.dismiss_popup(window, cx)),
+        )
     };
     let area = div().absolute().inset_0().occlude();
     let area = close(MouseButton::Left, area, cx);
@@ -397,4 +453,38 @@ pub fn overlay(menu: &Menu, window: &Window, cx: &mut Context<Shell>) -> impl In
                 )),
         )
         .children(submenu)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::language::Language;
+
+    #[test]
+    fn taking_a_rank_moves_up_those_chosen_after() {
+        let item = |rank| {
+            Item::ranked(
+                "",
+                Command::ToggleSearchLanguage(Language::from_tag("fr").unwrap()),
+                rank,
+            )
+        };
+        let mut items = vec![item(None), item(Some(1)), item(Some(2))];
+        let ranks = |items: &[Item]| -> Vec<_> { items.iter().map(|item| item.mark).collect() };
+        flip(&mut items, 1);
+        assert_eq!(
+            ranks(&items),
+            [Mark::Rank(None), Mark::Rank(None), Mark::Rank(Some(1))]
+        );
+        flip(&mut items, 0);
+        flip(&mut items, 1);
+        assert_eq!(
+            ranks(&items),
+            [
+                Mark::Rank(Some(2)),
+                Mark::Rank(Some(3)),
+                Mark::Rank(Some(1))
+            ]
+        );
+    }
 }

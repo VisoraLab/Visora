@@ -21,6 +21,7 @@ use crate::library::{self, Display, Library, LibraryEvent, Place};
 use crate::lists::{self, Lists, ListsEvent, Opened};
 use crate::menu::{self, Item, Menu, Shortcut};
 use crate::motion::{self, Presence};
+use crate::online_subtitles::sign_in::{SignIn, SignInEvent};
 use crate::pip::Pip;
 use crate::playback::SleepTimer;
 use crate::preferences::{self, Page, Preferences, PreferencesEvent, Step};
@@ -28,10 +29,11 @@ use crate::settings::{Change, Repeat, Settings, SortBy, SubtitleChange};
 use crate::state::State;
 use crate::store::{self, Store};
 use crate::title_bar::{self, PanelButton};
-use crate::tracks::Selection;
+use crate::tracks::{Removal, Selection};
 use crate::view::{Placement, PlayerEvent, PlayerView};
 use crate::window_bounds::{self, SavedBounds};
 use crate::{about, controls, layout, theme};
+use engine::subtitles::TrackId;
 
 /// Between the lists and what is beside them.
 const LISTS_MARGIN: Pixels = px(6.0);
@@ -105,6 +107,10 @@ pub enum Command {
     /// Looks for subtitles in this language on the internet too, or not
     /// anymore.
     ToggleSearchLanguage(Language),
+    /// Takes away a track read from a file.
+    RemoveSubtitles(TrackId, Removal),
+    /// Shows the popup to sign in to OpenSubtitles, or out.
+    SignIn,
     /// `None` to cancel it.
     SleepTimer(Option<SleepTimer>),
     Framing(FramingChange),
@@ -136,6 +142,7 @@ impl Command {
 enum Popup {
     Menu(Menu),
     About,
+    SignIn,
 }
 
 /// What takes most of the window.
@@ -159,6 +166,8 @@ pub struct Shell {
     /// Beside the video.
     lists: Entity<Lists>,
     preferences: Entity<Preferences>,
+    /// Kept while hidden, not to stop a sign in.
+    sign_in: Entity<SignIn>,
     /// The preferences are over the rest.
     shows_preferences: bool,
     /// How much is shown of the library and the lists beside the video, and of
@@ -208,6 +217,7 @@ impl Shell {
         let lists = cx.new(|cx| Lists::new(state.clone(), settings.clone(), cx));
         let preferences =
             cx.new(|cx| Preferences::new(state.clone(), settings.clone(), window, cx));
+        let sign_in = cx.new(|cx| SignIn::new(state.clone(), cx));
         let volume = (state.read(cx).data().volume)
             .filter(|_| settings.read(cx).data().audio.remember_volume);
         if let Some(volume) = volume {
@@ -233,6 +243,7 @@ impl Shell {
             library,
             lists,
             preferences,
+            sign_in,
             shows_preferences: false,
             // Not there at all if there is something to play.
             library_shown: Presence::new(!matches!(target, Some(Target::Media(_)))),
@@ -291,6 +302,7 @@ impl Shell {
             cx.subscribe_in(&self.library, window, Self::library_event),
             cx.subscribe_in(&self.lists, window, Self::lists_event),
             cx.subscribe_in(&self.preferences, window, Self::preferences_event),
+            cx.subscribe_in(&self.sign_in, window, Self::sign_in_event),
         ];
         if self.pip.is_none() {
             attached.push(cx.observe_window_bounds(window, |shell, window, _| {
@@ -710,13 +722,38 @@ impl Shell {
     pub fn menu(&mut self) -> Option<&mut Menu> {
         match &mut self.popup {
             Some(Popup::Menu(menu)) => Some(menu),
-            Some(Popup::About) | None => None,
+            Some(Popup::About | Popup::SignIn) | None => None,
+        }
+    }
+
+    fn show_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.popup = Some(Popup::SignIn);
+        self.sign_in
+            .update(cx, |sign_in, cx| sign_in.shown(window, cx));
+        cx.notify();
+    }
+
+    fn sign_in_event(
+        &mut self,
+        _: &Entity<SignIn>,
+        event: &SignInEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            SignInEvent::Close => self.dismiss_popup(window, cx),
         }
     }
 
     fn show_about(&mut self, cx: &mut Context<Self>) {
         self.popup = Some(Popup::About);
         cx.notify();
+    }
+
+    /// Closes the popup, and takes back the keys from a field it may have.
+    pub fn dismiss_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_popup(cx);
+        window.focus(&self.focus, cx);
     }
 
     pub fn close_popup(&mut self, cx: &mut Context<Self>) {
@@ -806,6 +843,10 @@ impl Shell {
             }),
             Command::AddSubtitles => self.player.update(cx, |player, cx| {
                 player.ask_subtitles(window, cx);
+            }),
+            Command::SignIn => self.show_sign_in(window, cx),
+            Command::RemoveSubtitles(track, removal) => self.player.update(cx, |player, cx| {
+                player.remove_subtitles(track, removal, window, cx);
             }),
             Command::ToggleSearchLanguage(language) => {
                 store::update(&self.settings, cx, |settings| {
@@ -953,6 +994,7 @@ impl Shell {
             PlayerEvent::Choose { items, at } => self.show_items(items.clone(), *at, cx),
             PlayerEvent::Typed => window.focus(&self.focus, cx),
             PlayerEvent::MoreSettings(page) => self.show_preferences(Some(*page), window, cx),
+            PlayerEvent::SignIn => self.show_sign_in(window, cx),
         }
     }
 
@@ -1420,6 +1462,16 @@ impl Render for Shell {
             .when_some(self.popup.as_ref(), |root, popup| match popup {
                 Popup::Menu(menu) => root.child(menu::overlay(menu, window, cx)),
                 Popup::About => root.child(about::overlay(cx)),
+                Popup::SignIn => root.child(
+                    menu::backdrop(cx)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(motion::rise(
+                            "sign-in-rises",
+                            div().child(self.sign_in.clone()),
+                        )),
+                ),
             })
             .when(
                 title_bar::owns_frame(window) && !window.is_maximized(),

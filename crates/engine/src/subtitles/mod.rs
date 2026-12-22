@@ -195,7 +195,9 @@ impl Cues {
 
 /// The tracks of a player, and which one is shown.
 pub(crate) struct Subtitles {
+    /// A track keeps its place once removed, since its id is its index.
     tracks: Vec<(Track, Cues)>,
+    removed: Vec<TrackId>,
     /// To `incoming`.
     sender: Sender<(TrackId, Cue)>,
     /// Cues of the media, as they are decoded.
@@ -219,6 +221,7 @@ impl Subtitles {
     fn new(sender: Sender<(TrackId, Cue)>, incoming: Receiver<(TrackId, Cue)>) -> Self {
         Self {
             tracks: Vec::new(),
+            removed: Vec::new(),
             sender,
             incoming,
             selected: None,
@@ -245,7 +248,27 @@ impl Subtitles {
     }
 
     pub(crate) fn tracks(&self) -> impl Iterator<Item = &Track> {
-        self.tracks.iter().map(|(track, _)| track)
+        (self.tracks.iter())
+            .map(|(track, _)| track)
+            .filter(|track| !self.removed.contains(&track.id))
+    }
+
+    /// Forgets a track read from a file, and stops showing it. Returns whether
+    /// there was one.
+    pub(crate) fn remove(&mut self, id: TrackId) -> bool {
+        let Some((track, cues)) = self.tracks.get_mut(id.0) else {
+            return false;
+        };
+        if !matches!(track.origin, Origin::File(_)) || self.removed.contains(&id) {
+            return false;
+        }
+        *cues = Cues::default();
+        self.removed.push(id);
+        if self.selected == Some(id) {
+            self.selected = None;
+            self.shown.clear();
+        }
+        true
     }
 
     pub(crate) fn selected(&self) -> Option<TrackId> {
@@ -253,7 +276,9 @@ impl Subtitles {
     }
 
     pub(crate) fn select(&mut self, id: Option<TrackId>) {
-        let known = |id: TrackId| self.tracks.get(id.0).is_some_and(|(t, _)| t.supported);
+        let known = |id: TrackId| {
+            !self.removed.contains(&id) && self.tracks.get(id.0).is_some_and(|(t, _)| t.supported)
+        };
         if id.is_none_or(known) {
             self.selected = id;
         }
@@ -439,5 +464,29 @@ mod tests {
         assert_eq!(subtitles.next_change(4.5, Direction::Backward), Some(4.0));
         assert!(subtitles.update(5.0));
         assert!(subtitles.shown().is_empty());
+    }
+
+    #[test]
+    fn a_removed_file_keeps_the_ids_of_the_others() {
+        let (sender, incoming) = crossbeam_channel::unbounded();
+        let mut subtitles = Subtitles::new(sender, incoming);
+        let label = Label::default();
+        let embedded = subtitles.push(Origin::Embedded(label), true, Cues::default());
+        let mut cues = Cues::default();
+        cues.insert(cue(0.0, 2.0, "a"));
+        let file = subtitles.push(Origin::File("a.srt".into()), true, cues);
+        let other = subtitles.push(Origin::File("b.srt".into()), true, Cues::default());
+        subtitles.select(Some(file));
+        assert!(subtitles.update(1.0));
+
+        assert!(!subtitles.remove(embedded), "only files");
+        assert!(subtitles.remove(file));
+        assert!(!subtitles.remove(file));
+        assert_eq!(subtitles.selected(), None);
+        assert!(subtitles.shown().is_empty());
+        let ids: Vec<_> = subtitles.tracks().map(|track| track.id).collect();
+        assert_eq!(ids, [embedded, other]);
+        subtitles.select(Some(file));
+        assert_eq!(subtitles.selected(), None, "cannot be shown again");
     }
 }

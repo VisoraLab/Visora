@@ -6,6 +6,7 @@
 pub mod account;
 mod guess;
 mod rows;
+pub mod sign_in;
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write as _};
@@ -165,7 +166,32 @@ pub fn search(
             .flat_map(|&language| codes(language))
             .collect(),
     };
-    client()?.search(&query).map_err(|e| e.to_string().into())
+    let mut found = client()?.search(&query).map_err(|e| e.to_string())?;
+    sort(&mut found, languages);
+    Ok(found)
+}
+
+/// The best first: in the order of the languages the user chose, then made
+/// for this very file (by hash), then by people rather than machines, then
+/// the most downloaded.
+fn sort(found: &mut [Found], languages: &[Language]) {
+    found.sort_by_key(|found| {
+        (
+            rank(languages, found.language.as_deref()),
+            !found.matches_file,
+            found.machine_translated,
+            std::cmp::Reverse(found.downloads),
+        )
+    });
+}
+
+/// The place of the language of a result among those the user chose, in the
+/// order they chose them. Those in another language come last.
+fn rank(languages: &[Language], code: Option<&str>) -> usize {
+    let language = code.and_then(Language::from_tag);
+    (languages.iter())
+        .position(|known| Some(*known) == language)
+        .unwrap_or(languages.len())
 }
 
 /// Downloads `file` and writes it where it will be found with `media`, unless
@@ -192,7 +218,7 @@ pub fn download(
         (
             e @ (opensubtitles::Error::Quota { .. } | opensubtitles::Error::AccountRequired),
             None,
-        ) => format!("{e}: sign in to OpenSubtitles in the settings for more").into(),
+        ) => format!("{e} ({})", account::LIMITS).into(),
         (e, _) => SharedString::from(e.to_string()),
     })?;
     let cache = crate::paths::cache()
@@ -208,8 +234,9 @@ pub fn download(
 pub fn language_items(chosen: &[Language]) -> Vec<Item> {
     (Language::all())
         .map(|language| {
-            Item::toggle(language.name(), Command::ToggleSearchLanguage(language))
-                .checked(chosen.contains(&language))
+            let rank = chosen.iter().position(|known| *known == language);
+            let command = Command::ToggleSearchLanguage(language);
+            Item::ranked(language.name(), command, rank.map(|rank| rank + 1))
         })
         .collect()
 }
@@ -324,6 +351,40 @@ fn save(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_language_counts_first_then_the_hash() {
+        let languages = ["en", "fr"].map(|code| Language::from_tag(code).unwrap());
+        let found = |file, language: &str, matches_file, machine_translated, downloads| Found {
+            file: serde_json::from_str(&format!("{file}")).unwrap(),
+            language: Some(language.to_owned()),
+            name: String::new(),
+            downloads,
+            hearing_impaired: false,
+            machine_translated,
+            matches_file,
+        };
+        let mut results = vec![
+            found(1, "fr", true, false, 900),
+            found(2, "en", false, false, 900),
+            found(3, "en", false, true, 5000),
+            found(4, "en", true, false, 10),
+            found(5, "de", true, false, 9000),
+            found(6, "en", false, false, 1000),
+        ];
+        sort(&mut results, &languages);
+        let files: Vec<_> = results.iter().map(|found| found.file.to_string()).collect();
+        assert_eq!(files, ["4", "6", "2", "3", "1", "5"]);
+    }
+
+    #[test]
+    fn results_follow_the_order_of_the_languages() {
+        let languages = ["en", "fr"].map(|code| Language::from_tag(code).unwrap());
+        assert_eq!(rank(&languages, Some("fr")), 1);
+        assert_eq!(rank(&languages, Some("en")), 0);
+        assert_eq!(rank(&languages, Some("de")), 2);
+        assert_eq!(rank(&languages, None), 2);
+    }
 
     fn downloaded(text: &str, name: &str) -> Downloaded {
         Downloaded {

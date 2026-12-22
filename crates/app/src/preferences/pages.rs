@@ -1,19 +1,19 @@
 //! What each page holds.
 
 use gpui::{
-    AnyElement, Context, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    AnyElement, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div, px, rgb,
 };
 
 use super::graph::graph;
 use super::quantity::Quantity;
-use super::{AccountNews, Erase, Page, Preferences, PreferencesEvent, Slider, Typed};
+use super::{Erase, Page, Preferences, PreferencesEvent, Slider, Typed};
 use crate::audio_options::audio_language;
 use crate::controls;
 use crate::equalizer::Preset;
 use crate::library::Folders;
 use crate::menu::{Item, Shortcut};
-use crate::online_subtitles::account::SignedIn;
+use crate::online_subtitles::account;
 use crate::options::{self, Typing};
 use crate::playback::{SPEEDS, speed_name};
 use crate::settings::{
@@ -24,10 +24,8 @@ use crate::shell::Command;
 use crate::subtitle_options::{
     DEFAULT_FONT, SubtitleField, SubtitleSlider, colors, fonts, place_of,
 };
-use crate::text_field::TextField;
 use crate::video_options::ColorField;
 use crate::{online_subtitles, paths, theme};
-use opensubtitles::Rights;
 
 pub struct Group {
     pub name: SharedString,
@@ -68,20 +66,12 @@ impl Line {
     }
 }
 
-/// The OpenSubtitles account, as the settings show it.
-pub struct AccountView {
-    /// Who is signed in.
-    pub user: Option<String>,
-    pub news: AccountNews,
-    pub username: Entity<TextField>,
-    pub password: Entity<TextField>,
-}
-
 /// Makes the lines from the current settings.
 pub struct Builder<'a, 'b> {
     pub settings: Settings,
     pub folders: Folders,
-    pub account: AccountView,
+    /// Who is signed in to OpenSubtitles.
+    pub account: Option<String>,
     pub confirming: Option<Erase>,
     pub typing: Option<Typing<Typed>>,
     pub cx: &'a mut Context<'b, Preferences>,
@@ -611,58 +601,19 @@ impl Builder<'_, '_> {
         Line::beside(name, div().flex().gap_2().child(text).child(swatch))
     }
 
-    /// Who is signed in to OpenSubtitles, or how to sign in.
+    /// Who is signed in to OpenSubtitles: the popup signs in or out.
     fn account(&mut self) -> Vec<Line> {
-        let AccountView {
-            user,
-            news,
-            username,
-            password,
-        } = &self.account;
-        let (username, password) = (username.clone(), password.clone());
-        if let Some(user) = user.clone() {
-            let note = match news {
-                AccountNews::SignedIn(SignedIn { kept: false, .. }) => {
-                    "The keychain of the system cannot keep the password: sign in again next time"
-                        .into()
-                }
-                AccountNews::SignedIn(SignedIn { rights, .. }) => rights_text(*rights),
-                _ => "Downloads count on this account".into(),
-            };
-            let sign_out = push_button("Sign Out")
-                .on_click((self.cx).listener(|view, _, _, cx| view.sign_out(cx)));
-            let control = (div().w_full().flex().items_center().gap_2())
-                .child(div().flex_1().min_w_0().truncate().child(user))
-                .child(sign_out);
-            return vec![Line::beside("Account", control).note(note)];
-        }
-        let note: SharedString = match news {
-            AccountNews::SigningIn => "Signing in…".into(),
-            AccountNews::Failed(e) => e.clone(),
-            _ => "Optional: downloads then count on your account, not on this address".into(),
-        };
-        let sign_in = match news {
-            AccountNews::SigningIn => push_button("Signing In…"),
-            _ => push_button("Sign In")
-                .on_click((self.cx).listener(|view, _, _, cx| view.sign_in(cx))),
-        };
-        let password = (div().w_full().flex().items_center().gap_2())
-            .child(
-                options::field("opensubtitles-password")
-                    .flex_1()
-                    .min_w_0()
-                    .child(password),
-            )
-            .child(sign_in);
-        vec![
-            Line::beside(
-                "Username",
-                options::field("opensubtitles-username")
-                    .w_full()
-                    .child(username),
+        let (user, button) = match &self.account {
+            Some(user) => (div().truncate().child(user.clone()), "Sign Out…"),
+            None => (
+                div().text_color(rgb(theme::MUTED)).child("Not signed in"),
+                "Sign In…",
             ),
-            Line::beside("Password", password).note(note),
-        ]
+        };
+        let control = (div().w_full().flex().items_center().gap_2())
+            .child(user.flex_1().min_w_0())
+            .child(self.runs(button, Command::SignIn));
+        vec![Line::beside("Account", control).note(account::LIMITS)]
     }
 
     fn runs(&mut self, name: &'static str, command: Command) -> Stateful<Div> {
@@ -720,16 +671,6 @@ pub fn erase_button(
         push_button(name)
     };
     button.on_click(cx.listener(move |view, _, _, cx| view.erase(what, cx)))
-}
-
-/// What an account may download.
-fn rights_text(rights: Rights) -> SharedString {
-    let Rights { downloads, vip } = rights;
-    let vip = if vip { ", VIP account" } else { "" };
-    match downloads {
-        Some(count) => format!("Downloads count on this account: {count} a day{vip}").into(),
-        None => format!("Downloads count on this account{vip}").into(),
-    }
 }
 
 fn push_button(name: &'static str) -> Stateful<Div> {

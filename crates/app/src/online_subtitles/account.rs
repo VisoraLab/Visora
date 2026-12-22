@@ -12,6 +12,9 @@ use opensubtitles::{Rights, Session};
 
 use super::client;
 
+/// What an account changes, as OpenSubtitles counts.
+pub const LIMITS: &str = "5 downloads a day without an account, 20 with a free one";
+
 /// Names the passwords of Visora in the keychain.
 const SERVICE: &str = "io.github.wiiznokes.visora.opensubtitles";
 
@@ -95,6 +98,28 @@ pub fn session(renew: bool) -> Result<Option<Session>, SharedString> {
         account.session = Some(session.clone());
     }
     Ok(Some(session))
+}
+
+/// How many files the account may still download today, `None` if nobody
+/// signed in or if it is not told. Does not count as a download. Blocks.
+pub fn remaining() -> Result<Option<u32>, SharedString> {
+    let Some(open) = session(false)? else {
+        return Ok(None);
+    };
+    let client = client()?;
+    let remaining = match client.remaining(&open) {
+        Err(opensubtitles::Error::SessionExpired) => match session(true)? {
+            Some(renewed) => client.remaining(&renewed),
+            None => return Ok(None),
+        },
+        remaining => remaining,
+    };
+    remaining.map_err(|e| e.to_string().into())
+}
+
+/// Who signed in, if someone did.
+pub fn username() -> Option<String> {
+    lock().as_ref().map(|account| account.username.clone())
 }
 
 fn keychain(username: &str) -> keyring::Result<keyring::Entry> {

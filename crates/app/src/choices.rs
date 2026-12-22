@@ -87,6 +87,11 @@ impl Chosen {
         downloaded.map(|downloaded| downloaded.path.as_path())
     }
 
+    /// Forgets a downloaded file that the user threw away.
+    pub fn forget_download(&mut self, path: &Path) {
+        self.downloaded.retain(|downloaded| downloaded.path != path);
+    }
+
     /// Remembers where `file` was written, in place of where it was before.
     pub fn remember_download(&mut self, file: FileId, path: PathBuf) {
         self.downloaded.retain(|downloaded| downloaded.file != file);

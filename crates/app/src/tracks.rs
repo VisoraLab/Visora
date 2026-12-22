@@ -3,9 +3,9 @@
 use engine::subtitles::{Origin, Track, TrackId};
 use engine::{AudioTrack, AudioTrackId, Label, Player, VideoInfo};
 use gpui::{
-    AnyElement, Context, Div, ElementId, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div,
-    prelude::FluentBuilder as _, px, rgb,
+    AnyElement, Context, Div, ElementId, InteractiveElement as _, IntoElement, MouseButton,
+    MouseDownEvent, ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, div, prelude::FluentBuilder as _, px, rgb,
 };
 
 use crate::controls::{button, glyph, turning_button, unavailable};
@@ -123,6 +123,15 @@ pub enum Selection {
     Subtitles(Option<TrackId>),
 }
 
+/// How a track read from a file is taken away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Removal {
+    /// The file stays: it comes back with a refresh if it is beside the media.
+    FromList,
+    /// The file goes to the trash of the system.
+    ToTrash,
+}
+
 /// The video being played: there is no choice yet.
 pub fn video(info: Option<&VideoInfo>) -> Vec<AnyElement> {
     let name = match info {
@@ -197,6 +206,16 @@ fn subtitles(
             (track.supported).then_some(Selection::Subtitles(Some(track.id))),
             cx,
         );
+        let id = track.id;
+        let row = match &track.origin {
+            Origin::Embedded(_) => row,
+            Origin::File(_) => row.on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |view, event: &MouseDownEvent, _, cx| {
+                    view.show_track_menu(id, event.position, cx);
+                }),
+            ),
+        };
         rows.push(row.into_any_element());
     }
     let (refresh, add) = if can_add {

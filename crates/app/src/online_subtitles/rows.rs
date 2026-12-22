@@ -1,9 +1,9 @@
 //! The subtitles found on the internet, below the tracks in the panel.
 
 use gpui::{
-    AnyElement, App, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _,
-    px, rgb,
+    AnyElement, App, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
+    ParentElement as _, ScrollAnchor, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, div, prelude::FluentBuilder as _, px, rgb, rgba,
 };
 use opensubtitles::{FileId, Found};
 
@@ -36,6 +36,8 @@ pub struct Rows {
     /// How many more files can be downloaded today, once it is known.
     left: Option<u32>,
     typing: Option<Typing>,
+    /// Lets the panel show the request and the results.
+    anchor: ScrollAnchor,
 }
 
 impl Rows {
@@ -45,6 +47,7 @@ impl Rows {
         downloaded: Vec<FileId>,
         left: Option<u32>,
         typing: Option<Typing>,
+        anchor: ScrollAnchor,
     ) -> Self {
         let Online {
             request,
@@ -65,16 +68,20 @@ impl Rows {
             downloaded,
             left,
             typing,
+            anchor,
         }
     }
 
     pub fn rows(&self, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
         let mut content = vec![self.header(cx).into_any_element()];
+        // Each change of what the card holds rises into place.
         let request = match self.edits {
-            true => card().children(self.form(cx)),
-            false => card().child(self.summary(cx)),
+            true => motion::rise("online-form", div().children(self.form(cx))).into_any_element(),
+            false => {
+                motion::rise("online-summary", div().child(self.summary(cx))).into_any_element()
+            }
         };
-        content.push(request.into_any_element());
+        content.push(card().child(request).into_any_element());
         let Some(answer) = &self.answer else {
             return content;
         };
@@ -104,25 +111,54 @@ impl Rows {
     }
 
     /// The title, and the two things to do: change the request, search.
-    fn header(&self, cx: &mut Context<PlayerView>) -> Div {
+    fn header(&self, cx: &mut Context<PlayerView>) -> Stateful<Div> {
         let color = match self.edits {
             true => theme::BRAND,
             false => theme::INK,
         };
-        let edit = colored_button("online-edit", icon!("edit"), color, cx, |view, _, cx| {
-            view.toggle_request_editing(cx);
-        })
+        let edit = colored_button(
+            "online-edit",
+            icon!("edit"),
+            color,
+            cx,
+            |view, window, cx| {
+                view.toggle_request_editing(window, cx);
+            },
+        )
         .tooltip(tooltip(match self.edits {
             true => "Hide the Search Options",
             false => "Change the Search Options",
         }));
+        let (color, about) = match super::account::username() {
+            Some(user) => (
+                theme::BRAND,
+                format!("Signed In to OpenSubtitles as {user}"),
+            ),
+            None => (
+                theme::INK,
+                format!("Sign In to OpenSubtitles: {}", super::account::LIMITS),
+            ),
+        };
+        let account = colored_button(
+            "online-account",
+            icon!("profile"),
+            color,
+            cx,
+            |view, _, cx| {
+                view.sign_in(cx);
+            },
+        )
+        .tooltip(tooltip(about));
         let search = button("online-search", icon!("search"), cx, |view, window, cx| {
             view.search_subtitles(window, cx);
         })
         .tooltip(tooltip("Search OpenSubtitles.com"));
         heading("Online Tracks")
+            .id("online-tracks")
+            .anchor_scroll(Some(self.anchor.clone()))
             .mt_3()
             .child(div().flex_1())
+            .child(account)
             .child(edit)
             .child(search)
     }
@@ -157,7 +193,7 @@ impl Rows {
             .gap_1()
             .text_xs()
             .cursor_pointer()
-            .on_click(cx.listener(|view, _, _, cx| view.toggle_request_editing(cx)))
+            .on_click(cx.listener(|view, _, window, cx| view.toggle_request_editing(window, cx)))
             .child(title.flex_1().min_w_0().truncate())
             .children(episode.map(|episode| tag(episode.into()).text_color(rgb(theme::ACCENT))))
             .child(
@@ -225,19 +261,18 @@ fn result(
         matches_file,
     } = found;
     let is_downloading = downloading == Some(*file);
-    let mut about = vec![language_name(language.as_deref())];
+    let mut about: Vec<SharedString> = Vec::new();
     if is_downloading {
         about.push("Downloading…".into());
     } else if downloaded {
         about.push("Downloaded".into());
-    } else {
-        about.push(format!("{downloads} downloads").into());
-        if *hearing_impaired {
-            about.push("Hearing Impaired".into());
-        }
-        if *machine_translated {
-            about.push("Machine Translated".into());
-        }
+    }
+    about.push(format!("{downloads} downloads").into());
+    if *hearing_impaired {
+        about.push("Hearing Impaired".into());
+    }
+    if *machine_translated {
+        about.push("Machine Translated".into());
     }
     let about = about.join(" · ");
     let (file, language) = (*file, language.clone());
@@ -253,6 +288,15 @@ fn result(
                 .flex()
                 .items_center()
                 .gap_2()
+                .child(
+                    tag(language_name(language.as_deref()))
+                        .max_w(px(112.0))
+                        .truncate()
+                        .bg(rgba(theme::BRAND_DIM))
+                        .text_color(rgb(theme::BRAND_STRONG))
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD),
+                )
                 .child(div().flex_1().min_w_0().truncate().child(name.clone()))
                 .when(*matches_file, |row| {
                     row.child(

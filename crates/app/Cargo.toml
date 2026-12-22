@@ -16,6 +16,7 @@ gpui.workspace = true
 gpui_platform.workspace = true
 keepawake.workspace = true
 keyring.workspace = true
+trash.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 async-channel.workspace = true

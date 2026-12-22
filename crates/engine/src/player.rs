@@ -745,6 +745,12 @@ impl Player {
         self.subtitles.add(file)
     }
 
+    /// Forgets a track that was read from a file, and stops showing it.
+    /// Returns whether there was one. Those of the media itself stay.
+    pub fn remove_subtitles(&mut self, track: TrackId) -> bool {
+        self.subtitles.remove(track)
+    }
+
     /// What is to be read on screen now, as of the last [`poll`](Self::poll).
     pub fn subtitles(&self) -> &[Arc<Cue>] {
         self.subtitles.shown()

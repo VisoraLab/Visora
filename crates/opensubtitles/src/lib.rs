@@ -16,7 +16,7 @@ use ureq::tls::TlsConfig;
 
 pub use hash::MovieHash;
 
-use response::{DownloadAnswer, ErrorAnswer, LoginAnswer, SearchAnswer};
+use response::{DownloadAnswer, ErrorAnswer, InfoAnswer, LoginAnswer, SearchAnswer};
 
 /// The server of everyone. VIP accounts are given another one at sign in.
 const HOST: &str = "api.opensubtitles.com";
@@ -191,6 +191,23 @@ impl Client {
         match status {
             200 => Ok(serde_json::from_slice::<LoginAnswer>(&body)?.session()),
             401 => Err(Error::WrongCredentials),
+            _ => Err(refusal(status, &body)),
+        }
+    }
+
+    /// How many files the account may still download today. Free. Blocks.
+    pub fn remaining(&self, session: &Session) -> Result<Option<u32>, Error> {
+        let url = format!("https://{}/api/v1/infos/user", session.host);
+        let mut response = (self.agent.get(&url))
+            .header("Api-Key", &self.key)
+            .header("Authorization", format!("Bearer {}", session.token))
+            .header("Accept", "application/json")
+            .call()?;
+        let status = response.status().as_u16();
+        let body = response.body_mut().read_to_vec()?;
+        match status {
+            200 => Ok(serde_json::from_slice::<InfoAnswer>(&body)?.remaining()),
+            401 => Err(Error::SessionExpired),
             _ => Err(refusal(status, &body)),
         }
     }

@@ -4,8 +4,8 @@ use std::collections::HashMap;
 
 use engine::VideoInfo;
 use gpui::{
-    Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, ScrollHandle, Stateful,
-    StatefulInteractiveElement as _, Styled as _, div, px, rgb,
+    Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, ScrollAnchor,
+    ScrollHandle, Stateful, StatefulInteractiveElement as _, Styled as _, div, px, rgb,
 };
 
 use crate::audio_options::AudioOptions;
@@ -157,13 +157,17 @@ pub struct Memory {
     /// The page of the settings to open.
     pub settings: SettingsTab,
     scrolls: HashMap<Tab, ScrollHandle>,
+    /// Where the online tracks start, in the page of the subtitle tracks.
+    online: ScrollAnchor,
 }
 
 impl Default for Memory {
     fn default() -> Self {
+        let subtitles = ScrollHandle::new();
         Self {
             settings: SettingsTab::Playback,
-            scrolls: HashMap::new(),
+            online: ScrollAnchor::for_handle(subtitles.clone()),
+            scrolls: HashMap::from([(Tab::Tracks(TracksTab::Subtitles), subtitles)]),
         }
     }
 }
@@ -175,6 +179,12 @@ impl Memory {
             self.settings = settings;
         }
         self.scrolls.entry(tab).or_default();
+    }
+
+    /// To be given to the title of the online tracks, which can then be
+    /// scrolled to the top of the page.
+    pub fn online_anchor(&self) -> ScrollAnchor {
+        self.online.clone()
     }
 
     /// How far a page is scrolled.

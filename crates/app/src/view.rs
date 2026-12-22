@@ -34,11 +34,12 @@ use crate::panel::{self, Content, SettingsTab, Tab, TracksTab};
 use crate::playback::{Playback, Sleep, SleepTimer, parse_speed, speed_at, speed_name};
 use crate::preferences::Page;
 use crate::settings::{PlaybackSettings, Settings, Visualizer, Wheel};
+use crate::shell::Command;
 use crate::store::{self, Store};
 use crate::subtitle_options::{Edit, SubtitleOptions};
 use crate::text_field::{FieldEvent, TextField};
 use crate::track_choice::{self, DefaultSubtitles};
-use crate::tracks::{Selection, Tracks};
+use crate::tracks::{Removal, Selection, Tracks};
 use crate::video_options::{ColorField, VideoOptions};
 use crate::visualizer::Drawing;
 use crate::{layout, statistics, subtitles, theme};
@@ -123,6 +124,8 @@ pub enum PlayerEvent {
     Typed,
     /// The user wants the settings that are not in the panel.
     MoreSettings(Page),
+    /// The user wants to sign in to OpenSubtitles, or out.
+    SignIn,
 }
 
 /// How far a media was played, in seconds.
@@ -757,15 +760,22 @@ impl PlayerView {
         };
         let request = online.request.clone();
         let languages = (self.settings.read(cx).data().subtitles.search_languages).clone();
-        let found =
-            cx.background_spawn(
-                async move { online_subtitles::search(&media, &request, &languages) },
-            );
+        let found = cx.background_spawn(async move {
+            let found = online_subtitles::search(&media, &request, &languages);
+            // Free, unlike a download: shown below the results.
+            let left = online_subtitles::account::remaining()
+                .inspect_err(|e| log::warn!("{e}"))
+                .ok()
+                .flatten();
+            (found, left)
+        });
         online.answer = Some(Answer::Pending);
         online.failure = None;
         online.searching = Some(cx.spawn_in(window, async move |view, cx| {
-            let result = found.await;
-            let _ = view.update(cx, |view, cx| {
+            let (result, left) = found.await;
+            let _ = view.update_in(cx, |view, window, cx| {
+                view.panel_memory.online_anchor().scroll_to(window, cx);
+                view.downloads_left = left.or(view.downloads_left);
                 if let Some(online) = &mut view.online {
                     online.answer = Some(match result {
                         Ok(found) => Answer::Found(found.into()),
@@ -779,8 +789,89 @@ impl PlayerView {
     }
 
     /// Shows the request below the title, to be changed, or hides it.
-    pub fn toggle_request_editing(&mut self, cx: &mut Context<Self>) {
+    /// What can be done with a track read from a file, in a menu at `at`.
+    pub fn show_track_menu(&mut self, track: TrackId, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let item = |name, removal| Item::new(name, Command::RemoveSubtitles(track, removal));
+        let items = vec![
+            item("Remove from List", Removal::FromList),
+            item("Move to Trash", Removal::ToTrash),
+        ];
+        cx.emit(PlayerEvent::Choose { items, at });
+    }
+
+    /// Takes a track read from a file away, and with [`Removal::ToTrash`] its
+    /// file too, once it is in the trash.
+    pub fn remove_subtitles(
+        &mut self,
+        track: TrackId,
+        removal: Removal,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(player) = &self.player else {
+            return;
+        };
+        let path = player
+            .subtitle_tracks()
+            .find_map(|known| match &known.origin {
+                engine_subtitles::Origin::File(path) if known.id == track => Some(path.clone()),
+                _ => None,
+            });
+        let Some(path) = path else {
+            return;
+        };
+        match removal {
+            Removal::FromList => self.forget_track(track, None, window, cx),
+            Removal::ToTrash => {
+                let trashed = cx.background_spawn({
+                    let path = path.clone();
+                    async move { trash::delete(&path) }
+                });
+                self.reading
+                    .push(cx.spawn_in(window, async move |view, cx| {
+                        let trashed = trashed.await;
+                        let _ = view.update_in(cx, |view, window, cx| match trashed {
+                            Ok(()) => view.forget_track(track, Some(&path), window, cx),
+                            Err(e) => warn!("cannot move {} to the trash: {e}", path.display()),
+                        });
+                    }));
+            }
+        }
+    }
+
+    /// Stops showing a track and takes it out of the list. `trashed` is its
+    /// file, which is gone.
+    fn forget_track(
+        &mut self,
+        track: TrackId,
+        trashed: Option<&Path>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let shown =
+            (self.player.as_ref()).is_some_and(|player| player.subtitle_track() == Some(track));
+        if shown {
+            self.select_subtitles(None, window, cx);
+        }
+        if let Some(player) = &mut self.player {
+            player.remove_subtitles(track);
+        }
+        if let Some(path) = trashed {
+            self.choose(cx, |chosen| chosen.forget_download(path));
+        }
+        cx.notify();
+    }
+
+    pub fn sign_in(&mut self, cx: &mut Context<Self>) {
+        cx.emit(PlayerEvent::SignIn);
+    }
+
+    /// Shows the request to be changed, and scrolls to it, or hides it.
+    pub fn toggle_request_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.change_request(cx, |online| online.edits = !online.edits);
+        if self.online.as_ref().is_some_and(|online| online.edits) {
+            self.panel_memory.online_anchor().scroll_to(window, cx);
+        }
     }
 
     /// Asks for subtitles made for this very file too, or not.
@@ -903,6 +994,7 @@ impl PlayerView {
                         downloaded,
                         self.downloads_left,
                         typing,
+                        self.panel_memory.online_anchor(),
                     ))
                 });
                 Content::Tracks(Tracks::subtitles(player, self.subtitle_refreshes, online))

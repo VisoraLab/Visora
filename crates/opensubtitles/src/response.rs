@@ -61,6 +61,28 @@ struct User {
     vip: Option<bool>,
 }
 
+/// The answer to `GET /infos/user`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct InfoAnswer {
+    data: Info,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct Info {
+    remaining_downloads: Option<i64>,
+}
+
+impl InfoAnswer {
+    pub fn remaining(&self) -> Option<u32> {
+        let Info {
+            remaining_downloads,
+        } = self.data;
+        remaining_downloads.and_then(|left| u32::try_from(left.max(0)).ok())
+    }
+}
+
 /// The answer to a request that failed.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
