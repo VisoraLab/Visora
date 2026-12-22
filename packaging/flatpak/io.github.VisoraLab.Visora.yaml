@@ -26,6 +26,9 @@ finish-args:
   - --talk-name=org.freedesktop.secrets
   # Keeps the screen on while a video plays.
   - --talk-name=org.freedesktop.ScreenSaver
+  # GPUI lowers its frame rate in power saver mode, and follows the system going to sleep.
+  - --system-talk-name=org.freedesktop.UPower.PowerProfiles
+  - --system-talk-name=org.freedesktop.login1
 
 # What only the build needs: headers, pkg-config files, static libraries.
 cleanup:
