@@ -132,12 +132,15 @@ modules:
           - packaging/flatpak/Cargo.lock
           - packaging/flatpak/cargo-sources.json
           - packaging/flatpak/opensubtitles-key
-      # The next three are written by generate-sources.sh. This Cargo.lock, resolved without the
+          - packaging/flatpak/commit
+      # The next four are written by generate-sources.sh. This Cargo.lock, resolved without the
       # local [patch], replaces the one at the root.
       - type: file
         path: Cargo.lock
       - type: file
         path: opensubtitles-key
+      - type: file
+        path: commit
       # Every crate of that lock: the build has no network.
       - cargo-sources.json
     build-commands:
@@ -159,7 +162,8 @@ modules:
         fi
         # The OpenSubtitles API key is compiled in. flatpak-builder passes no variable from the host.
         if [ -s opensubtitles-key ]; then export VISORA_OPENSUBTITLES_KEY="$(cat opensubtitles-key)"; fi
-        just debug=0 build --offline --locked --package app
+        # The justfile reads the commit from git, which the sandbox does not have.
+        just debug=0 commit="$(cat commit)" build --offline --locked --package app
         ldd "${CARGO_TARGET_DIR:-target}/release/visora" | grep libavcodec | grep -q ' /app/lib/' \
           || { echo 'error: visora is not linked to the FFmpeg of /app' >&2; exit 1; }
         just debug=0 prefix=/app install

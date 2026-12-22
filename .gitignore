@@ -8,6 +8,7 @@
 /packaging/flatpak/Cargo.lock
 /packaging/flatpak/cargo-sources.json
 /packaging/flatpak/opensubtitles-key
+/packaging/flatpak/commit
 /packaging/flatpak/.flatpak-builder/
 /packaging/flatpak/build/
 /packaging/flatpak/repo/

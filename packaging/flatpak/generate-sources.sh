@@ -4,6 +4,7 @@
 #   local clone of GPUI (the [patch] of .cargo/config.toml), which the sandbox cannot reach.
 # - cargo-sources.json, every crate of that lock, for a build without network.
 # - opensubtitles-key, from $VISORA_OPENSUBTITLES_KEY, empty without it.
+# - commit, the commit built, for `visora --version`: the sandbox has no .git.
 set -euo pipefail
 
 HERE="$(dirname "$(readlink -f "$0")")"
@@ -32,3 +33,4 @@ read -r -a python <<< "$(sed -n '1s/^#!//p' "$(command -v flatpak-cargo-generato
 "${python[@]}" "$HERE/cargo-generator.py" -o "$HERE/cargo-sources.json" "$HERE/Cargo.lock"
 
 printf '%s' "${VISORA_OPENSUBTITLES_KEY:-}" > "$HERE/opensubtitles-key"
+git -C "$ROOT" rev-parse --short=7 HEAD > "$HERE/commit"
