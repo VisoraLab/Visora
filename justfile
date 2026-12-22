@@ -14,6 +14,7 @@ bin-dst := base-dir / 'bin' / name
 desktop-dst := share-dst / 'applications' / appid + '.desktop'
 metainfo-dst := share-dst / 'metainfo' / appid + '.metainfo.xml'
 icon-dst := share-dst / 'icons/hicolor/scalable/apps' / appid + '.svg'
+license-dst := share-dst / 'licenses' / appid / 'LICENSE'
 
 default: build
 
@@ -30,12 +31,14 @@ install:
     install -Dm0644 assets/linux/{{ appid }}.desktop {{ desktop-dst }}
     install -Dm0644 assets/linux/{{ appid }}.metainfo.xml {{ metainfo-dst }}
     install -Dm0644 assets/linux/{{ appid }}.svg {{ icon-dst }}
+    install -Dm0644 LICENSE {{ license-dst }}
 
 uninstall:
     rm -f {{ bin-dst }}
     rm -f {{ desktop-dst }}
     rm -f {{ metainfo-dst }}
     rm -f {{ icon-dst }}
+    rm -f {{ license-dst }}
 
 test:
     cargo test --workspace --all-features
@@ -48,6 +51,10 @@ fmt:
 
 fmt-just:
     just --fmt --unstable
+
+# Build the Flatpak and install it for the current user.
+flatpak:
+    packaging/flatpak/build.sh
 
 metainfo-check:
     appstreamcli validate --pedantic --explain --strict assets/linux/{{ appid }}.metainfo.xml

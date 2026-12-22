@@ -43,6 +43,7 @@ mod title_bar;
 mod tooltip;
 mod track_choice;
 mod tracks;
+mod trash;
 mod video_options;
 mod view;
 mod visualizer;

@@ -811,7 +811,7 @@ impl PlayerView {
         };
         let trashed = cx.background_spawn({
             let path = path.clone();
-            async move { trash::delete(&path) }
+            async move { crate::trash::move_to_trash(&path).await }
         });
         self.reading
             .push(cx.spawn_in(window, async move |view, cx| {
