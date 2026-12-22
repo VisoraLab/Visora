@@ -3,7 +3,7 @@
 # the engine. Same versions and options as the Flatpak (packaging/flatpak), only to decode, plus
 # MediaCodec, the decoders of the phone, and without devices (the camera of the phone, which
 # would need libcamera2ndk). Does nothing if they are already built.
-# Needs ANDROID_NDK_HOME, meson, ninja, pkg-config, curl and make. Usage: build.sh <abi> <api>
+# Needs ANDROID_NDK_HOME, meson, ninja, pkg-config, curl and make, and nasm for x86_64. Usage: build.sh <abi> <api>
 set -euo pipefail
 
 ABI="$1"
@@ -20,13 +20,24 @@ FFMPEG_VERSION=9.1
 FFMPEG_SHA256=1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433
 
 case "$ABI" in
-  arm64-v8a) TRIPLE=aarch64-linux-android ARCH=aarch64 ;;
+  # TRIPLE: the target of the NDK's clang. ARCH: FFmpeg's architecture and meson's `cpu_family`.
+  # CPU: meson's `cpu`. CPU_FLAGS: more options of FFmpeg's configure.
+  arm64-v8a) TRIPLE=aarch64-linux-android ARCH=aarch64 CPU=aarch64 CPU_FLAGS=() ;;
+  # 32-bit ARM. Android requires NEON there, which FFmpeg enables for armv7-a.
+  armeabi-v7a) TRIPLE=armv7a-linux-androideabi ARCH=arm CPU=armv7 CPU_FLAGS=(--cpu=armv7-a) ;;
+  # The emulator. The assembly of FFmpeg and dav1d is written for nasm on x86.
+  x86_64) TRIPLE=x86_64-linux-android ARCH=x86_64 CPU=x86_64 CPU_FLAGS=() ;;
   *) echo "unsupported abi: $ABI" >&2; exit 1 ;;
 esac
 
 if [[ -f "$PREFIX/lib/libavcodec.a" ]]; then
   echo "==> FFmpeg is already built in $PREFIX"
   exit 0
+fi
+
+if [[ "$ARCH" == x86_64 ]] && ! command -v nasm >/dev/null; then
+  echo "cannot build for $ABI without nasm" >&2
+  exit 1
 fi
 
 TOOLCHAIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
@@ -72,7 +83,7 @@ strip = '$TOOLCHAIN/llvm-strip'
 [host_machine]
 system = 'android'
 cpu_family = '$ARCH'
-cpu = '$ARCH'
+cpu = '$CPU'
 endian = 'little'
 EOF
 meson setup "$WORK/dav1d" "$WORK/dav1d-$DAV1D_VERSION" --cross-file "$WORK/cross.ini" \
@@ -88,6 +99,7 @@ cd "$WORK/ffmpeg"
   --prefix="$PREFIX" \
   --target-os=android \
   --arch="$ARCH" \
+  "${CPU_FLAGS[@]}" \
   --enable-cross-compile \
   --cc="$CC" \
   --cxx="$CXX" \
