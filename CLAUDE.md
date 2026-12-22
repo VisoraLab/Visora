@@ -127,7 +127,9 @@ La CI (`.github/workflows/ci.yml`) compile et teste, seulement sur les pull requ
 
 Le workflow `flatpak.yml` le compile pour x86_64 et aarch64 sur les pull requests qui touchent au packaging. Un tag `v*`, ou un lancement à la main, le publie aussi : un dépôt OSTree signé (secret `FLATPAK_GPG_KEY`), poussé sur la branche `flatpak-repo` de `VisoraLab/Visora-Flatpak` (clé de déploiement `FLATPAK_DEPLOY_KEY`) et servi par GitHub Pages. On l'installe avec `flatpak install --user https://visoralab.github.io/Visora-Flatpak/visora.flatpakref`.
 
-Les versions suivent l'année et le mois : `26.12`. Elle est dans le justfile (`version`), pas dans les `Cargo.toml`, qui restent en `0.1.0`. `visora --version` affiche `26.12-1a2b3c4-release` : la version, le commit et le profil, assemblés par `crates/app/build.rs` à partir de `VISORA_VERSION` et `VISORA_COMMIT`, que donne le justfile (`unknown` sans lui). Pour une release : changer `version` dans le justfile, ajouter une entrée en tête des `<releases>` du metainfo, puis pousser le tag `vAA.MM` sur `main`.
+Les versions suivent l'année et le mois : `26.12`. Elle est dans le justfile (`version`), pas dans les `Cargo.toml`, qui restent en `0.1.0`. `visora --version` affiche `26.12-1a2b3c4-release` : la version, le commit et le profil, assemblés par `crates/app/build.rs` à partir de `VISORA_VERSION` et `VISORA_COMMIT`, que donne le justfile (`unknown` sans lui). Pour une release : changer `version` dans le justfile, ajouter une entrée en tête des `<releases>` du metainfo, renommer `[Unreleased]` du `CHANGELOG.md` en la version, puis pousser le tag `vAA.MM` sur `main`.
+
+Le `CHANGELOG.md` suit [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) : une ligne par changement visible, en anglais, qui dit ce que l'utilisateur peut faire, sous `[Unreleased]`.
 
 Prérequis sous Fedora :
 

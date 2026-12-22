@@ -1,0 +1,36 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow
+the year and month of the release: `26.12` is December 2026.
+
+## [Unreleased]
+
+## [26.12] - 2026-12-22
+
+First release, as a Flatpak for x86_64 and aarch64 Linux.
+
+### Added
+
+- Play videos with hardware decoding through VAAPI, falling back to the CPU.
+- Change the speed without changing the pitch, and play in reverse.
+- Show subtitles from the media or from separate files, in any text encoding.
+- Search and download subtitles on OpenSubtitles, with an optional account.
+- Set the delay, size and style of subtitles.
+- Choose the audio track, its delay and stereo mode.
+- Shape the sound with a 10-band equalizer and its presets, night mode and a volume up to 200 %.
+- Rotate, zoom, crop and change the aspect ratio of the picture.
+- Adjust the brightness, contrast, saturation and hue of the picture.
+- Browse video folders in a library with thumbnails, as a grid or a list.
+- Resume a media where it was stopped, from the videos played lately.
+- Queue the next episodes of a series on their own, and add bookmarks.
+- Jump between the chapters of a media.
+- Play the video in a small window above the others.
+- Stop playback with a sleep timer.
+- Show an audio visualizer and playback statistics over the video.
+- Play the original audio by default, with subtitles in the system language when it differs.
+- Keep a single window open: media opened from elsewhere play in it.
+
+[Unreleased]: https://github.com/VisoraLab/Visora/compare/v26.12...HEAD
+[26.12]: https://github.com/VisoraLab/Visora/releases/tag/v26.12
