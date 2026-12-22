@@ -77,6 +77,11 @@ impl Language {
         KNOWN[self.0].name
     }
 
+    /// Its ISO 639 code of two letters.
+    pub fn code(self) -> &'static str {
+        KNOWN[self.0].codes[0]
+    }
+
     /// From an ISO 639 code.
     pub fn from_code(code: &str) -> Option<Self> {
         let has = |known: &Known| known.codes.iter().any(|c| c.eq_ignore_ascii_case(code));
@@ -119,7 +124,7 @@ impl TryFrom<String> for Language {
 
 impl From<Language> for String {
     fn from(language: Language) -> Self {
-        KNOWN[language.0].codes[0].to_owned()
+        language.code().to_owned()
     }
 }
 

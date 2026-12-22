@@ -55,6 +55,9 @@ impl Shortcut {
 #[derive(Debug, Clone)]
 enum Action {
     Run(Command),
+    /// Runs the command, checks or unchecks the item and keeps the menu open:
+    /// one of several choices that can all be made.
+    Toggle(Command),
     Open(Vec<Item>),
     /// Nothing for now.
     Unavailable,
@@ -73,6 +76,11 @@ pub struct Item {
 impl Item {
     pub fn new(name: impl Into<SharedString>, command: Command) -> Self {
         Self::with_action(name, Action::Run(command))
+    }
+
+    /// One of several choices that can all be made: the menu stays open.
+    pub fn toggle(name: impl Into<SharedString>, command: Command) -> Self {
+        Self::with_action(name, Action::Toggle(command))
     }
 
     /// Opens other items beside this one.
@@ -150,7 +158,7 @@ impl Menu {
     fn submenu(&self, index: usize) -> Option<&[Item]> {
         match &self.items.get(index)?.action {
             Action::Open(items) => Some(items),
-            Action::Run(_) | Action::Unavailable => None,
+            Action::Run(_) | Action::Toggle(_) | Action::Unavailable => None,
         }
     }
 
@@ -160,6 +168,24 @@ impl Menu {
         self.switching = None;
         self.open = self.submenu(index).is_some().then_some(index);
         cx.notify();
+    }
+
+    /// Checks an item that was not, or unchecks it.
+    fn flip(&mut self, level: Level, index: usize, cx: &mut Context<Shell>) {
+        let items = match level {
+            Level::Menu => Some(&mut self.items),
+            Level::Submenu => match self.open.and_then(|open| self.items.get_mut(open)) {
+                Some(Item {
+                    action: Action::Open(items),
+                    ..
+                }) => Some(items),
+                _ => None,
+            },
+        };
+        if let Some(item) = items.and_then(|items| items.get_mut(index)) {
+            item.checked = !item.checked;
+            cx.notify();
+        }
     }
 
     /// The mouse is over an item of the menu, not of its submenu.
@@ -234,6 +260,17 @@ fn row(
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         shell.close_popup(cx);
                         shell.run(command.clone(), window, cx);
+                    }))
+            }
+            Action::Toggle(command) => {
+                let command = command.clone();
+                row.cursor_pointer()
+                    .hover(|style| style.bg(rgb(theme::SURFACE_300)))
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        shell.run(command.clone(), window, cx);
+                        if let Some(menu) = shell.menu() {
+                            menu.flip(level, index, cx);
+                        }
                     }))
             }
             Action::Open(_) => row

@@ -17,6 +17,7 @@ use gpui::{
     Task, Window, canvas, div, prelude::FluentBuilder as _, px, rgb, rgba, size,
 };
 use log::{error, info, warn};
+use opensubtitles::FileId;
 
 use crate::audio_options::AudioOptions;
 use crate::awake::Awake;
@@ -25,8 +26,10 @@ use crate::controls::{self, Drags, Slider, Status, glyph};
 use crate::dialog::{self, Wanted};
 use crate::framing::{Framing, FramingChange, Placed, Zoom};
 use crate::icons::icon;
+use crate::language::Language;
 use crate::menu::Item;
 use crate::motion::{self, Glide, Presence};
+use crate::online_subtitles::{self, Answer, Online, Request, Rows};
 use crate::options::{self, Form, Typed, Typing};
 use crate::panel::{self, Content, SettingsTab, Tab, TracksTab};
 use crate::playback::{Playback, Sleep, SleepTimer, parse_speed, speed_at, speed_name};
@@ -168,6 +171,10 @@ pub struct PlayerView {
     reading: Vec<Task<()>>,
     /// How many times the subtitle files were looked for again, to show it.
     subtitle_refreshes: usize,
+    /// Subtitles looked for on the internet, while the panel shows them.
+    online: Option<Online>,
+    /// How many more subtitles can be downloaded today, once it is known.
+    downloads_left: Option<u32>,
     /// What the panel over the video shows, if it is open.
     panel_open: Option<Tab>,
     panel_memory: panel::Memory,
@@ -253,6 +260,8 @@ impl PlayerView {
             opening: None,
             reading: Vec::new(),
             subtitle_refreshes: 0,
+            online: None,
+            downloads_left: None,
             panel_open: None,
             panel_memory: panel::Memory::default(),
             message: None,
@@ -559,6 +568,7 @@ impl PlayerView {
         self.audio_delay = None;
         self.reading.clear(); // meant for the previous media
         let media = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+        self.online = Some(Online::new(self.online_request(&media, cx)));
         self.choose_subtitles(&media, window, cx);
         self.set_names(&media);
         self.media = Some(media);
@@ -724,12 +734,111 @@ impl PlayerView {
             }));
     }
 
+    /// Looks for subtitles of the media on the internet, as the request says.
+    /// The answer is shown below the tracks.
+    pub fn search_subtitles(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(online), Some(media)) = (&mut self.online, self.media.clone()) else {
+            return;
+        };
+        let request = online.request.clone();
+        let found = cx.background_spawn(async move { online_subtitles::search(&media, &request) });
+        online.answer = Some(Answer::Pending);
+        online.failure = None;
+        online.searching = Some(cx.spawn_in(window, async move |view, cx| {
+            let result = found.await;
+            let _ = view.update(cx, |view, cx| {
+                if let Some(online) = &mut view.online {
+                    online.answer = Some(match result {
+                        Ok(found) => Answer::Found(found.into()),
+                        Err(message) => Answer::Failed(message),
+                    });
+                    cx.notify();
+                }
+            });
+        }));
+        cx.notify();
+    }
+
+    /// What to ask for `media` until the user changes it, in the languages
+    /// they read.
+    fn online_request(&self, media: &Path, cx: &App) -> Request {
+        let wanted = self.settings.read(cx).data().subtitles.language;
+        let languages = match wanted {
+            Some(language) => vec![language],
+            None => Language::preferred(),
+        };
+        Request::guess(media, languages)
+    }
+
+    /// Shows the request below the title, to be changed, or hides it.
+    pub fn toggle_request_editing(&mut self, cx: &mut Context<Self>) {
+        self.change_request(cx, |online| online.edits = !online.edits);
+    }
+
+    /// Searches in this language too, or not anymore.
+    pub fn toggle_search_language(&mut self, language: Language, cx: &mut Context<Self>) {
+        self.change_request(cx, |online| online.request.toggle(language));
+    }
+
+    /// Asks for subtitles made for this very file too, or not.
+    pub fn toggle_search_by_hash(&mut self, cx: &mut Context<Self>) {
+        self.change_request(cx, |online| {
+            online.request.by_hash = !online.request.by_hash
+        });
+    }
+
+    fn change_request(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Online)) {
+        if let Some(online) = &mut self.online {
+            change(online);
+            cx.notify();
+        }
+    }
+
+    /// Downloads subtitles found on the internet, then shows them.
+    pub fn download_subtitles(
+        &mut self,
+        file: FileId,
+        language: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(online), Some(media)) = (&mut self.online, self.media.clone()) else {
+            return;
+        };
+        let downloaded = cx.background_spawn(async move {
+            online_subtitles::download(file, language.as_deref(), &media)
+        });
+        online.downloading = Some(file);
+        online.failure = None;
+        online.download = Some(cx.spawn_in(window, async move |view, cx| {
+            let result = downloaded.await;
+            let _ = view.update_in(cx, |view, window, cx| match result {
+                Ok((path, left)) => {
+                    view.downloads_left = left.or(view.downloads_left);
+                    if let Some(online) = &mut view.online {
+                        online.downloading = None;
+                    }
+                    view.open_subtitles(path, window, cx);
+                    cx.notify();
+                }
+                Err(message) => {
+                    if let Some(online) = &mut view.online {
+                        online.downloading = None;
+                        online.failure = Some(message);
+                    }
+                    cx.notify();
+                }
+            });
+        }));
+        cx.notify();
+    }
+
     pub fn audio(&self) -> Tracks {
         Tracks::audio(self.player.as_ref())
     }
 
     pub fn subtitles(&self) -> Tracks {
-        Tracks::subtitles(self.player.as_ref(), self.subtitle_refreshes)
+        Tracks::subtitles(self.player.as_ref(), self.subtitle_refreshes, None)
     }
 
     /// What the panel shows, if it is open.
@@ -765,7 +874,12 @@ impl PlayerView {
                 Content::Video(player.and_then(|p| p.info().video.clone()))
             }
             Tab::Tracks(TracksTab::Audio) => Content::Tracks(self.audio()),
-            Tab::Tracks(TracksTab::Subtitles) => Content::Tracks(self.subtitles()),
+            Tab::Tracks(TracksTab::Subtitles) => {
+                let typing = self.typing(window, cx);
+                let online = (self.online.as_ref())
+                    .map(|online| Rows::new(online, self.downloads_left, typing));
+                Content::Tracks(Tracks::subtitles(player, self.subtitle_refreshes, online))
+            }
         };
         Some((tab, content))
     }
@@ -1282,6 +1396,10 @@ impl PlayerView {
                             self.edit_subtitles(edit, window, cx);
                         }
                     }
+                    Typed::Online(field) => {
+                        let text = text.to_owned();
+                        self.change_request(cx, |online| online.request.set(field, &text));
+                    }
                 }
             }
             FieldEvent::Cancelled => {}
@@ -1536,6 +1654,9 @@ impl Form for PlayerView {
                 let settings = &self.settings.read(cx).data().subtitles;
                 value.text(settings, timing.unwrap_or_default())
             }
+            Typed::Online(field) => (self.online.as_ref())
+                .map(|online| online.request.text(field))
+                .unwrap_or_default(),
         };
         self.typed = typed;
         self.field.update(cx, |field, cx| {

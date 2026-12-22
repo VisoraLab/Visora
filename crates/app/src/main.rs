@@ -21,6 +21,7 @@ mod library;
 mod lists;
 mod menu;
 mod motion;
+mod online_subtitles;
 mod options;
 mod panel;
 mod paths;

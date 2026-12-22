@@ -12,6 +12,7 @@ use crate::controls::{button, glyph, turning_button, unavailable};
 use crate::icons::icon;
 use crate::language::Language;
 use crate::menu::Item;
+use crate::online_subtitles::Rows;
 use crate::shell::Command;
 use crate::theme;
 use crate::tooltip::tooltip;
@@ -34,6 +35,8 @@ pub enum Tracks {
         can_add: bool,
         /// How many times the files were looked for again.
         refreshes: usize,
+        /// What was found on the internet. Only in the panel.
+        online: Option<Rows>,
     },
 }
 
@@ -49,7 +52,7 @@ impl Tracks {
         }
     }
 
-    pub fn subtitles(player: Option<&Player>, refreshes: usize) -> Self {
+    pub fn subtitles(player: Option<&Player>, refreshes: usize, online: Option<Rows>) -> Self {
         Self::Subtitles {
             list: (player.into_iter())
                 .flat_map(|player| player.subtitle_tracks().cloned())
@@ -57,6 +60,7 @@ impl Tracks {
             selected: player.and_then(Player::subtitle_track),
             can_add: player.is_some(),
             refreshes,
+            online,
         }
     }
 
@@ -106,7 +110,8 @@ impl Tracks {
                 selected,
                 can_add,
                 refreshes,
-            } => subtitles(list, *selected, *can_add, *refreshes, cx),
+                online,
+            } => subtitles(list, *selected, *can_add, *refreshes, online.as_ref(), cx),
         }
     }
 }
@@ -169,6 +174,7 @@ fn subtitles(
     selected: Option<TrackId>,
     can_add: bool,
     refreshes: usize,
+    online: Option<&Rows>,
     cx: &mut Context<PlayerView>,
 ) -> Vec<AnyElement> {
     let none = choice(
@@ -225,10 +231,13 @@ fn subtitles(
     content.append(&mut embedded);
     content.push(external.into_any_element());
     content.append(&mut files);
+    if let Some(online) = online {
+        content.extend(online.rows(cx));
+    }
     content
 }
 
-fn heading(text: &'static str) -> Div {
+pub fn heading(text: &'static str) -> Div {
     div()
         .h(px(32.0))
         .flex()

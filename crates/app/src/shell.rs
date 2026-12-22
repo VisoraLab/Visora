@@ -16,6 +16,7 @@ use crate::dialog::{self, Wanted};
 use crate::framing::FramingChange;
 use crate::icons::icon;
 use crate::instance::{Received, Requests};
+use crate::language::Language;
 use crate::library::{self, Display, Library, LibraryEvent, Place};
 use crate::lists::{self, Lists, ListsEvent, Opened};
 use crate::menu::{self, Item, Menu, Shortcut};
@@ -101,6 +102,9 @@ pub enum Command {
     Select(Selection),
     /// Asks for the file.
     AddSubtitles,
+    /// Looks for subtitles in this language on the internet too, or not
+    /// anymore.
+    ToggleSearchLanguage(Language),
     /// `None` to cancel it.
     SleepTimer(Option<SleepTimer>),
     Framing(FramingChange),
@@ -802,6 +806,9 @@ impl Shell {
             }),
             Command::AddSubtitles => self.player.update(cx, |player, cx| {
                 player.ask_subtitles(window, cx);
+            }),
+            Command::ToggleSearchLanguage(language) => self.player.update(cx, |player, cx| {
+                player.toggle_search_language(language, cx);
             }),
             Command::SleepTimer(timer) => self.player.update(cx, |player, cx| {
                 player.set_sleep_timer(timer, window, cx);

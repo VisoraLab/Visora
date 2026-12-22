@@ -13,6 +13,7 @@ use crate::controls::{self, Drags, Slider, glyph};
 use crate::icons::icon;
 use crate::language::Language;
 use crate::menu::Item;
+use crate::online_subtitles::RequestField;
 use crate::shell::Command;
 use crate::subtitle_options::SubtitleField;
 use crate::text_field::TextField;
@@ -43,6 +44,8 @@ pub enum Typed {
     AudioDelay,
     Color(ColorField),
     Subtitles(SubtitleField),
+    /// What to search subtitles for on the internet.
+    Online(RequestField),
 }
 
 /// The value being typed.
