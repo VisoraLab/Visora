@@ -1,24 +1,32 @@
 //! Hardware decoding through VAAPI, the Linux API to the GPU's video decoder.
 //!
 //! `ffmpeg-next` has no wrapper for FFmpeg's hardware contexts, so this module
-//! calls the C API directly. All of that is behind safe functions.
+//! calls the C API directly. All of that is behind safe functions. Android
+//! decodes on the GPU otherwise (`mediacodec.rs`), but plays backward with
+//! what reads surfaces.
 #![allow(unsafe_code)]
 
+#[cfg(not(target_os = "android"))]
 use std::ptr;
 
-use ffmpeg_next::{self as ffmpeg, Codec, codec, ffi, format::Pixel, util::frame};
+use ffmpeg_next::{self as ffmpeg, ffi, format::Pixel, util::frame};
+#[cfg(not(target_os = "android"))]
+use ffmpeg_next::{Codec, codec};
 use log::debug;
 
+#[cfg(not(target_os = "android"))]
 const DEVICE_TYPE: ffi::AVHWDeviceType = ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_VAAPI;
 
 /// Pictures a front-end drawing with the GPU keeps from the decoder: waiting
 /// to be shown (about 7, see `FRAME_QUEUE`), on screen, and still being drawn.
+#[cfg(not(target_os = "android"))]
 const HELD_SURFACES: i32 = 12;
 
 /// Whether FFmpeg can run `codec` on a VAAPI device.
 ///
 /// Says nothing about the actual GPU: that is only known once decoding starts,
 /// and FFmpeg then falls back to the CPU by itself.
+#[cfg(not(target_os = "android"))]
 pub(crate) fn supports(codec: &Codec) -> bool {
     let method = ffi::AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX as i32;
     (0..)
@@ -31,12 +39,15 @@ pub(crate) fn supports(codec: &Codec) -> bool {
 }
 
 /// An open VAAPI device (a reference-counted `AVHWDeviceContext`).
+#[cfg(not(target_os = "android"))]
 pub(crate) struct HwDevice(*mut ffi::AVBufferRef);
 
+#[cfg(not(target_os = "android"))]
 // SAFETY: this is the only pointer to this `AVBufferRef`, whose reference
 // count is atomic, and it may be released from any thread.
 unsafe impl Send for HwDevice {}
 
+#[cfg(not(target_os = "android"))]
 impl HwDevice {
     /// Opens the default GPU.
     pub(crate) fn open() -> Result<Self, ffmpeg::Error> {
@@ -82,6 +93,7 @@ impl HwDevice {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 impl Drop for HwDevice {
     fn drop(&mut self) {
         // SAFETY: we own this reference. Decoders using the device have theirs.

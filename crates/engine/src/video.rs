@@ -6,7 +6,7 @@
 
 use crossbeam_channel::Sender;
 use ffmpeg_next::{
-    self as ffmpeg, Packet, Rational,
+    self as ffmpeg, Codec, Packet, Rational,
     codec::{self, decoder},
     format::Pixel,
     software::scaling::{self, Flags},
@@ -20,8 +20,12 @@ use std::sync::atomic::Ordering;
 use crate::backward::BackwardReader;
 use crate::color::Colors;
 use crate::control::Control;
-use crate::hw::{self, HwDevice, SurfaceReader};
+#[cfg(not(target_os = "android"))]
+use crate::hw::HwDevice;
+use crate::hw::{self, SurfaceReader};
 use crate::look::Look;
+#[cfg(target_os = "android")]
+use crate::mediacodec;
 use crate::pace::Direction;
 use crate::packets::{Message, PacketRx};
 use crate::present::{TOLERANCE, Timed};
@@ -135,36 +139,121 @@ pub(crate) struct Source {
 }
 
 impl Source {
-    fn open(
-        &self,
-        device: Option<&HwDevice>,
-        keep_surfaces: bool,
-    ) -> Result<decoder::Video, ffmpeg::Error> {
-        let mut ctx = codec::Context::from_parameters(self.parameters.clone())?;
-        // Let FFmpeg decode several frames in parallel (count 0 = one thread per core).
-        ctx.set_threading(codec::threading::Config::kind(
-            codec::threading::Type::Frame,
-        ));
-        if let Some(device) = device {
-            device.attach(&mut ctx, keep_surfaces)?;
-        }
-        let mut decoder = ctx.decoder();
-        // Tells the decoder the unit of packet timestamps, so the timestamps it
-        // puts on frames are in the same unit.
-        decoder.set_packet_time_base(self.time_base);
-        decoder.video()
+    /// Opens FFmpeg's usual decoder, on the CPU.
+    fn open_on_cpu(&self) -> Result<decoder::Video, ffmpeg::Error> {
+        self.open(threaded(self.context()?), None)
     }
 
-    /// The GPU, if it may be able to decode this stream.
-    fn device(&self) -> Option<HwDevice> {
+    /// Opens a decoder that uses the GPU, if it may decode this stream.
+    /// `keep_surfaces`: its pictures will stay in GPU memory until displayed.
+    #[cfg(not(target_os = "android"))]
+    fn open_on_gpu(&self, keep_surfaces: bool) -> Option<(decoder::Video, Accel)> {
         let codec = decoder::find(self.parameters.id())?;
         if !hw::supports(&codec) {
             debug!("video: no VAAPI support in decoder {}", codec.name());
             return None;
         }
-        HwDevice::open()
+        let device = HwDevice::open()
             .inspect_err(|e| info!("video: no usable GPU decoder: {e}"))
-            .ok()
+            .ok()?;
+        let decoder = self
+            .open_with_device(&device, keep_surfaces)
+            .inspect_err(|e| warn!("video: cannot decode on the GPU: {e}"))
+            .ok()?;
+        Some((decoder, Accel::Vaapi))
+    }
+
+    /// Opens the MediaCodec decoder of this stream, if there is one.
+    #[cfg(target_os = "android")]
+    fn open_on_gpu(&self, _keep_surfaces: bool) -> Option<(decoder::Video, Accel)> {
+        let id = self.parameters.id();
+        let Some(codec) = mediacodec::decoder(id) else {
+            debug!("video: no MediaCodec decoder for {id:?}");
+            return None;
+        };
+        // MediaCodec does not use FFmpeg's threads.
+        let decoder = (self.context())
+            .and_then(|context| self.open(context, Some(codec)))
+            .inspect_err(|e| warn!("video: cannot decode with {}: {e}", codec.name()))
+            .ok()?;
+        Some((decoder, Accel::MediaCodec))
+    }
+
+    #[cfg(not(target_os = "android"))]
+    fn open_with_device(
+        &self,
+        device: &HwDevice,
+        keep_surfaces: bool,
+    ) -> Result<decoder::Video, ffmpeg::Error> {
+        let mut context = threaded(self.context()?);
+        device.attach(&mut context, keep_surfaces)?;
+        self.open(context, None)
+    }
+
+    fn context(&self) -> Result<codec::Context, ffmpeg::Error> {
+        codec::Context::from_parameters(self.parameters.clone())
+    }
+
+    /// Opens `context` with `codec`, or else FFmpeg's usual decoder.
+    fn open(
+        &self,
+        context: codec::Context,
+        codec: Option<Codec>,
+    ) -> Result<decoder::Video, ffmpeg::Error> {
+        let mut decoder = context.decoder();
+        // Tells the decoder the unit of packet timestamps, so the timestamps it
+        // puts on frames are in the same unit.
+        decoder.set_packet_time_base(self.time_base);
+        match codec {
+            Some(codec) => decoder.open_as(codec)?.video(),
+            None => decoder.video(),
+        }
+    }
+}
+
+/// How a decoder uses the GPU.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Accel {
+    /// It does not: it decodes on the CPU.
+    None,
+    /// FFmpeg's usual decoder, given a VAAPI device. Its frames are GPU
+    /// surfaces, unless FFmpeg decodes this stream on the CPU after all.
+    #[cfg(not(target_os = "android"))]
+    Vaapi,
+    /// A decoder of its own, run by the phone, that gives its frames in main
+    /// memory: see [`mediacodec`].
+    #[cfg(target_os = "android")]
+    MediaCodec,
+}
+
+impl Accel {
+    /// Whether `frame`, from a decoder of this kind, was decoded by the GPU.
+    pub(crate) fn decoded_on_gpu(
+        self,
+        #[cfg_attr(target_os = "android", allow(unused_variables))] frame: &frame::Video,
+    ) -> bool {
+        match self {
+            Self::None => false,
+            #[cfg(not(target_os = "android"))]
+            Self::Vaapi => hw::is_surface(frame),
+            #[cfg(target_os = "android")]
+            Self::MediaCodec => true,
+        }
+    }
+
+    /// What decodes a frame for which [`Self::decoded_on_gpu`] says `on_gpu`,
+    /// for the logs.
+    fn place(self, on_gpu: bool) -> &'static str {
+        if !on_gpu {
+            return "CPU";
+        }
+        match self {
+            Self::None => "CPU",
+            #[cfg(not(target_os = "android"))]
+            Self::Vaapi => "GPU (VAAPI)",
+            #[cfg(target_os = "android")]
+            Self::MediaCodec => "GPU (MediaCodec)",
+        }
     }
 }
 
@@ -172,8 +261,8 @@ pub(crate) struct VideoDecoder {
     decoder: decoder::Video,
     source: Source,
     timeline: Timeline,
-    /// The decoder was given a GPU. It may still decode on the CPU.
-    hardware: bool,
+    /// How the decoder uses the GPU, if at all.
+    accel: Accel,
     /// GPU failures since the last good frame.
     failures: u32,
     control: Arc<Control>,
@@ -192,24 +281,17 @@ impl VideoDecoder {
         control: Arc<Control>,
     ) -> Result<Self, ffmpeg::Error> {
         let on_gpu = hardware
-            .then(|| source.device())
-            .flatten()
-            .and_then(|device| {
-                source
-                    .open(Some(&device), control.gpu_pictures.load(Ordering::Relaxed))
-                    .inspect_err(|e| warn!("video: cannot decode on the GPU: {e}"))
-                    .ok()
-            });
-        let hardware = on_gpu.is_some();
-        let decoder = match on_gpu {
-            Some(decoder) => decoder,
-            None => source.open(None, false)?,
+            .then(|| source.open_on_gpu(control.gpu_pictures.load(Ordering::Relaxed)))
+            .flatten();
+        let (decoder, accel) = match on_gpu {
+            Some(on_gpu) => on_gpu,
+            None => (source.open_on_cpu()?, Accel::None),
         };
         Ok(Self {
             decoder,
             source,
             timeline,
-            hardware,
+            accel,
             failures: 0,
             control,
             wait_for_key: false,
@@ -242,7 +324,7 @@ impl VideoDecoder {
             if !connected {
                 return;
             }
-            if self.hardware && self.failures >= MAX_HW_FAILURES {
+            if self.accel != Accel::None && self.failures >= MAX_HW_FAILURES {
                 self.fall_back_to_cpu();
             }
         }
@@ -262,7 +344,7 @@ impl VideoDecoder {
                 let location = self.source.location.clone();
                 let error = Error::Open { location, source };
                 self.control.fail(state.generation, error);
-                return state.finish();
+                return state.finish(self.accel);
             }
         };
         let mut connected = true;
@@ -277,20 +359,22 @@ impl VideoDecoder {
             self.control.fail(state.generation, Error::Thread(e));
         }
         self.backward = Some(reader);
-        connected && (self.control.is_stale(state.generation) || state.finish())
+        connected && (self.control.is_stale(state.generation) || state.finish(self.accel))
     }
 
     fn open_backward(&self) -> Result<BackwardReader, ffmpeg::Error> {
-        let device = self.hardware.then(|| self.source.device()).flatten();
-        let decoder = match device {
-            Some(device) => (self.source.open(Some(&device), false))
-                .or_else(|_| self.source.open(None, false))?,
-            None => self.source.open(None, false)?,
+        let on_gpu = (self.accel != Accel::None)
+            .then(|| self.source.open_on_gpu(false))
+            .flatten();
+        let (decoder, accel) = match on_gpu {
+            Some(on_gpu) => on_gpu,
+            None => (self.source.open_on_cpu()?, Accel::None),
         };
         BackwardReader::open(
             &self.source.location,
             self.source.stream,
             decoder,
+            accel,
             self.timeline,
             self.source.pixel_aspect,
         )
@@ -304,7 +388,7 @@ impl VideoDecoder {
         if let Err(e) = self.decoder.send_eof() {
             warn!("video: cannot flush decoder: {e}");
         }
-        self.receive(state) && state.finish()
+        self.receive(state) && state.finish(self.accel)
     }
 
     /// Decodes one packet. Returns `false` when the thread must stop.
@@ -326,7 +410,7 @@ impl VideoDecoder {
         let mut decoded = frame::Video::empty();
         while !self.control.is_stale(state.generation) {
             match self.decoder.receive_frame(&mut decoded) {
-                Ok(()) => match state.emit(&mut decoded, &self.timeline) {
+                Ok(()) => match state.emit(&mut decoded, &self.timeline, self.accel) {
                     Emit::Sent => self.failures = 0,
                     Emit::Failed => self.failures += 1,
                     Emit::Closed => return false,
@@ -351,9 +435,9 @@ impl VideoDecoder {
     /// Replaces the decoder by one that does not use the GPU.
     fn fall_back_to_cpu(&mut self) {
         warn!("video: the GPU keeps failing, decoding on the CPU from the next key frame");
-        self.hardware = false; // try only once, even if this fails
+        self.accel = Accel::None; // try only once, even if this fails
         self.failures = 0;
-        match self.source.open(None, false) {
+        match self.source.open_on_cpu() {
             Ok(decoder) => {
                 self.decoder = decoder;
                 self.wait_for_key = true;
@@ -437,18 +521,19 @@ impl State {
     }
 
     /// All the frames have been decoded. Returns `false` if the player is gone.
-    fn finish(&mut self) -> bool {
+    fn finish(&mut self, accel: Accel) -> bool {
         // The target is at or after the last frame: show that one.
         self.target = None;
         if let Some((frame, pts)) = self.held.take()
-            && matches!(self.show(&frame, pts), Emit::Closed)
+            && matches!(self.show(&frame, pts, accel), Emit::Closed)
         {
             return false;
         }
         self.frames.send((self.generation, None)).is_ok()
     }
 
-    fn emit(&mut self, decoded: &mut frame::Video, timeline: &Timeline) -> Emit {
+    /// `accel`: that of the decoder of `decoded`.
+    fn emit(&mut self, decoded: &mut frame::Video, timeline: &Timeline, accel: Accel) -> Emit {
         // `timestamp()` is FFmpeg's best-effort timestamp: the PTS when it is
         // sane, otherwise a guess from the DTS. Without any, extrapolate.
         let pts = match decoded.timestamp() {
@@ -467,27 +552,26 @@ impl State {
             }
             self.target = None;
             if let Some((frame, pts)) = self.held.take()
-                && matches!(self.show(&frame, pts), Emit::Closed)
+                && matches!(self.show(&frame, pts, accel), Emit::Closed)
             {
                 return Emit::Closed;
             }
         }
-        self.show(decoded, pts)
+        self.show(decoded, pts, accel)
     }
 
     /// Sends a frame to the player.
-    fn show(&mut self, decoded: &frame::Video, pts: f64) -> Emit {
-        let hardware = hw::is_surface(decoded);
+    fn show(&mut self, decoded: &frame::Video, pts: f64, accel: Accel) -> Emit {
+        let hardware = accel.decoded_on_gpu(decoded);
         if self.last_hardware != Some(hardware) {
-            let place = if hardware { "GPU (VAAPI)" } else { "CPU" };
-            info!("video: decoding on the {place}");
+            info!("video: decoding on the {}", accel.place(hardware));
             self.last_hardware = Some(hardware);
         }
         let look = self.control.look();
         let (width, height) = look.size(decoded.width(), decoded.height());
-        let picture = match self.export(decoded, hardware, look) {
+        let picture = match self.export(decoded, look) {
             Some(picture) => picture,
-            None => match self.convert(decoded, hardware) {
+            None => match self.convert(decoded) {
                 Some(pixels) => {
                     Picture::Pixels(look.apply(pixels, decoded.width(), decoded.height()))
                 }
@@ -543,9 +627,9 @@ impl State {
 
     /// Shares a surface as is, if the front-end wants that and the GPU can.
     #[cfg(target_os = "linux")]
-    fn export(&mut self, decoded: &frame::Video, hardware: bool, look: Look) -> Option<Picture> {
+    fn export(&mut self, decoded: &frame::Video, look: Look) -> Option<Picture> {
         let wanted = self.control.gpu_pictures.load(Ordering::Relaxed);
-        if !hardware || !wanted || self.cannot_export {
+        if !hw::is_surface(decoded) || !wanted || self.cannot_export {
             return None;
         }
         match GpuSurface::export(decoded, look) {
@@ -559,14 +643,14 @@ impl State {
     }
 
     #[cfg(not(target_os = "linux"))]
-    fn export(&mut self, _: &frame::Video, _: bool, _: Look) -> Option<Picture> {
+    fn export(&mut self, _: &frame::Video, _: Look) -> Option<Picture> {
         None
     }
 
     /// Converts a frame to BGRA pixels in main memory.
-    fn convert(&mut self, decoded: &frame::Video, hardware: bool) -> Option<Vec<u8>> {
+    fn convert(&mut self, decoded: &frame::Video) -> Option<Vec<u8>> {
         let mapped;
-        let pixels = if hardware {
+        let pixels = if hw::is_surface(decoded) {
             match self.surfaces.read(decoded) {
                 Ok(pixels) => {
                     mapped = pixels;
@@ -585,6 +669,15 @@ impl State {
             .inspect_err(|e| warn!("video: pixel conversion failed, dropping frame: {e}"))
             .ok()
     }
+}
+
+/// Lets FFmpeg decode several frames in parallel (count 0 = one thread per
+/// core).
+fn threaded(mut context: codec::Context) -> codec::Context {
+    context.set_threading(codec::threading::Config::kind(
+        codec::threading::Type::Frame,
+    ));
+    context
 }
 
 #[cfg(test)]
