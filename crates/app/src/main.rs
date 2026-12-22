@@ -63,13 +63,15 @@ use shell::{Shell, Target};
 use store::Access;
 
 const NAME: &str = "Visora";
+/// `26.12-1a2b3c4-release`: the release, the commit and the profile (`build.rs`).
+const VERSION: &str = env!("VISORA_FULL_VERSION");
 /// Also names the launcher and the icon, in `assets/linux`.
 const APP_ID: &str = "io.github.VisoraLab.Visora";
 const ICON: &[u8] = include_bytes!("../../../assets/linux/io.github.VisoraLab.Visora.svg");
 
 /// A media player.
 #[derive(Debug, Parser)]
-#[command(name = "visora", version)]
+#[command(name = "visora", version = VERSION)]
 struct Cli {
     /// The file or the folder to open
     path: Option<PathBuf>,

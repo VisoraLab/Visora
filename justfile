@@ -5,6 +5,10 @@ prefix := home_directory() / '.local'
 debug := '1'
 name := 'visora'
 appid := 'io.github.VisoraLab.Visora'
+# The release, year and month, shown by `visora --version` with the commit and the profile.
+version := '26.12'
+# The commit, 7 characters. Read from git unless given: the Flatpak has no `.git`.
+commit := ''
 cargo-target-dir := env('CARGO_TARGET_DIR', 'target')
 profile-flag := if debug == '1' { '' } else { '--release' }
 bin-src := cargo-target-dir / if debug == '1' { 'debug' / name } else { 'release' / name }
@@ -20,6 +24,8 @@ default: build
 
 pull: fix test
 
+[env('VISORA_COMMIT', if commit == '' { `git rev-parse --short=7 HEAD` } else { commit })]
+[env('VISORA_VERSION', version)]
 build *args:
     cargo build {{ profile-flag }} {{ args }}
 

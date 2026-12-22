@@ -28,6 +28,7 @@ use crate::preferences::{self, Page, Preferences, PreferencesEvent, Step};
 use crate::settings::{Change, Repeat, Settings, SortBy, SubtitleChange};
 use crate::state::State;
 use crate::store::{self, Store};
+use crate::text_field::TextField;
 use crate::title_bar::{self, PanelButton};
 use crate::tracks::Selection;
 use crate::view::{Placement, PlayerEvent, PlayerView};
@@ -168,6 +169,8 @@ pub struct Shell {
     preferences: Entity<Preferences>,
     /// Kept while hidden, not to stop a sign in.
     sign_in: Entity<SignIn>,
+    /// The version in the About popup, to select and copy.
+    version: Entity<TextField>,
     /// The preferences are over the rest.
     shows_preferences: bool,
     /// How much is shown of the library and the lists beside the video, and of
@@ -218,6 +221,11 @@ impl Shell {
         let preferences =
             cx.new(|cx| Preferences::new(state.clone(), settings.clone(), window, cx));
         let sign_in = cx.new(|cx| SignIn::new(state.clone(), cx));
+        let version = cx.new(|cx| {
+            let mut field = TextField::new("", cx).read_only();
+            field.set_text(crate::VERSION.into(), cx);
+            field
+        });
         let volume = (state.read(cx).data().volume)
             .filter(|_| settings.read(cx).data().audio.remember_volume);
         if let Some(volume) = volume {
@@ -244,6 +252,7 @@ impl Shell {
             lists,
             preferences,
             sign_in,
+            version,
             shows_preferences: false,
             // Not there at all if there is something to play.
             library_shown: Presence::new(!matches!(target, Some(Target::Media(_)))),
@@ -1131,7 +1140,7 @@ impl Shell {
         }
         if self.popup.is_some() {
             if key == "escape" {
-                self.close_popup(cx);
+                self.dismiss_popup(window, cx);
             }
             return;
         }
@@ -1461,7 +1470,7 @@ impl Render for Shell {
             })
             .when_some(self.popup.as_ref(), |root, popup| match popup {
                 Popup::Menu(menu) => root.child(menu::overlay(menu, window, cx)),
-                Popup::About => root.child(about::overlay(cx)),
+                Popup::About => root.child(about::overlay(&self.version, cx)),
                 Popup::SignIn => root.child(
                     menu::backdrop(cx)
                         .flex()

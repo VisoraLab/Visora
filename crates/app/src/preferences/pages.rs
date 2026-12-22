@@ -107,7 +107,7 @@ impl Builder<'_, '_> {
                         format!("About {}", crate::NAME),
                         self.runs("About", Command::About),
                     )
-                    .note(concat!("Version ", env!("CARGO_PKG_VERSION"))),
+                    .note(concat!("Version ", env!("VISORA_FULL_VERSION"))),
                 ],
             ),
             (

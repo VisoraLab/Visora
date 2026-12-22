@@ -53,6 +53,7 @@ jobs:
           path: |
             packaging/flatpak/Cargo.lock
             packaging/flatpak/cargo-sources.json
+            packaging/flatpak/commit
           if-no-files-found: error
 
   build:

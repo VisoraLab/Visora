@@ -269,7 +269,7 @@ fn client() -> Result<&'static Client, SharedString> {
     let client = CLIENT.get_or_init(|| {
         let started = std::env::var(KEY_VARIABLE).ok();
         let key = pick_key(started.as_deref(), BUILT_KEY)?;
-        let application = format!("{} v{}", crate::NAME, env!("CARGO_PKG_VERSION"));
+        let application = format!("{} v{}", crate::NAME, crate::VERSION);
         Some(Client::new(key, &application))
     });
     let missing = || format!("This build has no OpenSubtitles API key: set {KEY_VARIABLE}").into();
