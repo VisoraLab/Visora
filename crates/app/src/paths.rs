@@ -1,5 +1,5 @@
-//! Where the application keeps its files. Debug builds use the root of the
-//! repository, not to touch those of the installed player.
+//! Where the application keeps its files. Debug builds use `debug/` at the
+//! root of the repository, not to touch those of the installed player.
 
 use std::env;
 use std::path::PathBuf;
@@ -22,7 +22,7 @@ pub fn cache() -> PathBuf {
 
 fn place(name: &str, system: impl FnOnce() -> Option<PathBuf>) -> PathBuf {
     if cfg!(debug_assertions) {
-        return [env!("CARGO_MANIFEST_DIR"), "..", "..", name]
+        return [env!("CARGO_MANIFEST_DIR"), "..", "..", "debug", name]
             .iter()
             .collect();
     }

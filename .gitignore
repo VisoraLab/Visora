@@ -1,9 +1,7 @@
 /target
 /.cargo/config.toml
 # Files of debug builds.
-/state/
-/cache/
-/settings/
+/debug/
 # Written by packaging/flatpak/generate-sources.sh and flatpak-builder.
 /packaging/flatpak/Cargo.lock
 /packaging/flatpak/cargo-sources.json
