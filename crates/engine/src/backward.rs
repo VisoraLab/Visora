@@ -16,6 +16,7 @@ use crate::color::Colors;
 use crate::control::Control;
 use crate::present::TOLERANCE;
 use crate::timeline::Timeline;
+use crate::video::Accel;
 use crate::{Location, aspect, hw, streams};
 
 /// Memory for the pictures of a segment, in bytes: 60 pictures in full HD, 15
@@ -80,6 +81,7 @@ pub(crate) struct BackwardReader {
     input: Input,
     stream: usize,
     decoder: decoder::Video,
+    accel: Accel,
     timeline: Timeline,
     pixel_aspect: Option<f64>,
 }
@@ -89,6 +91,7 @@ impl BackwardReader {
         location: &Location,
         stream: usize,
         decoder: decoder::Video,
+        accel: Accel,
         timeline: Timeline,
         pixel_aspect: Option<f64>,
     ) -> Result<Self, ffmpeg::Error> {
@@ -98,6 +101,7 @@ impl BackwardReader {
             input,
             stream,
             decoder,
+            accel,
             timeline,
             pixel_aspect,
         })
@@ -246,9 +250,9 @@ impl BackwardReader {
             }
             let colors = Colors::of(&picture);
             let pixel_aspect = aspect::of_frame(&picture, self.pixel_aspect);
-            let hardware = hw::is_surface(&picture);
+            let hardware = self.accel.decoded_on_gpu(&picture);
             let taken = std::mem::replace(&mut picture, frame::Video::empty());
-            let pixels = if hardware {
+            let pixels = if hw::is_surface(&taken) {
                 // The decoder needs its surfaces back.
                 match hw::download(&taken) {
                     Ok(pixels) => pixels,

@@ -30,6 +30,8 @@ mod label;
 mod location;
 mod look;
 mod media;
+#[cfg(target_os = "android")]
+mod mediacodec;
 mod pace;
 mod packets;
 mod player;
