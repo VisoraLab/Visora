@@ -80,7 +80,7 @@ fmt-just:
 
 # `am start -S` stops the running one first, which would keep the previous library. The logs start from
 # the launch, on the clock of the phone: Ctrl+C stops them, not the player.
-# Build the dev player for Android, install it on the phone connected to adb, start it and follow its logs. It plays the newest file sent by `android-push`.
+# Build the dev player for Android, install it on the phone connected to adb, start it and follow its logs. It plays the media opened last.
 android-play: android-install
     since="$(adb shell "date '+%m-%d %H:%M:%S.000'")" && adb shell am start -S -n {{ android-play-id }}/android.app.NativeActivity && adb logcat -T "$since" {{ android-log-tags }}
 
@@ -116,10 +116,6 @@ android-sample: _android-sample (android-open android-sample)
 _android-sample:
     mkdir -p {{ parent_directory(android-sample) }}
     test -f {{ android-sample }} || ffmpeg -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=30:duration=20 -f lavfi -i sine=frequency=440:duration=20 -c:v libx264 -pix_fmt yuv420p -c:a aac {{ android-sample }}
-
-# Send a media file to the folder of the dev player on the phone, which it plays when started from its icon, and reads without any permission.
-android-push file:
-    adb push {{ quote(file) }} /sdcard/Android/data/{{ android-play-id }}/files/
 
 # Build the dev player for Android and install it on the phone connected to adb.
 [env('BINDGEN_EXTRA_CLANG_ARGS_' + android-triple, android-bindgen-args)]
