@@ -11,7 +11,7 @@
 /packaging/flatpak/build/
 /packaging/flatpak/repo/
 /packaging/flatpak/*.flatpak
-# Written by Gradle and `just android-play`.
+# Written by Gradle and cargo-ndk.
 /packaging/android/.gradle/
 /packaging/android/.kotlin/
 /packaging/android/build/

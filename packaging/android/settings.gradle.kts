@@ -18,5 +18,5 @@ rootProject.name = "Visora"
 
 // The application. Its native library is built by `just android-app`.
 include(":app")
-// The dev player. Its native library is built by `just android-play`.
+// The dev player. No recipe of the justfile builds its native library for now.
 include(":play")
