@@ -40,7 +40,7 @@ impl Thumbnail {
         let path = path.as_ref();
         ffmpeg::init().map_err(Error::Init)?;
         let mut input = ffmpeg::format::input(path).map_err(|source| Error::Open {
-            path: path.to_owned(),
+            location: path.into(),
             source,
         })?;
         let no_picture = || Error::NoPicture(path.to_owned());

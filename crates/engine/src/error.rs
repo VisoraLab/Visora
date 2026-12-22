@@ -1,5 +1,7 @@
 use std::path::PathBuf;
 
+use crate::Location;
+
 /// Errors reported by the engine, when opening a media or from
 /// [`Player::error`](crate::Player::error) when playback had to stop.
 ///
@@ -12,15 +14,15 @@ pub enum Error {
     #[error("failed to initialize FFmpeg: {0}")]
     Init(#[source] ffmpeg_next::Error),
 
-    #[error("cannot open {path}: {source}")]
+    #[error("cannot open {location}: {source}")]
     Open {
-        path: PathBuf,
+        location: Location,
         #[source]
         source: ffmpeg_next::Error,
     },
 
     #[error("{0} has no video or audio stream")]
-    NoPlayableStream(PathBuf),
+    NoPlayableStream(Location),
 
     #[error("{0} has no picture that can be decoded")]
     NoPicture(PathBuf),
@@ -53,6 +55,10 @@ pub enum Error {
 
     #[error("{0} is not a subtitle file")]
     NotSubtitles(PathBuf),
+
+    #[cfg(target_os = "android")]
+    #[error("cannot let FFmpeg call Java: {0}")]
+    Java(#[source] ffmpeg_next::Error),
 
     #[error("cannot spawn a thread: {0}")]
     Thread(#[source] std::io::Error),

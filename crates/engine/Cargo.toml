@@ -19,6 +19,7 @@ encoding_rs.workspace = true
 # libraries (libavcodec.so.63).
 [target.'cfg(target_os = "android")'.dependencies]
 ffmpeg-next = { workspace = true, features = ["static"] }
+jni.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -14,6 +14,8 @@
 //! # Ok::<(), engine::Error>(())
 //! ```
 
+#[cfg(target_os = "android")]
+pub mod android;
 mod aspect;
 mod audio;
 mod backward;
@@ -25,6 +27,7 @@ mod demux;
 mod error;
 mod hw;
 mod label;
+mod location;
 mod look;
 mod media;
 mod pace;
@@ -48,6 +51,7 @@ pub use audio::track::{AudioTrack, AudioTrackId};
 pub use chapters::Chapter;
 pub use error::{Error, Result};
 pub use label::Label;
+pub use location::Location;
 pub use look::{ColorChange, Flip, Look, Orientation, Rotation};
 pub use media::{MediaKind, duration};
 pub use pace::{MAX_SPEED, MIN_SPEED};

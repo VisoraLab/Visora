@@ -14,7 +14,6 @@ use ffmpeg_next::{
 };
 use log::{debug, info, warn};
 
-use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -29,7 +28,7 @@ use crate::present::{TOLERANCE, Timed};
 #[cfg(target_os = "linux")]
 use crate::surface::GpuSurface;
 use crate::timeline::Timeline;
-use crate::{Error, Picture, VideoFrame, aspect, backward};
+use crate::{Error, Location, Picture, VideoFrame, aspect, backward};
 
 /// Lazily (re)built converter from the decoder's pixel format to BGRA.
 ///
@@ -126,7 +125,7 @@ const MAX_HW_FAILURES: u32 = 5;
 /// What is needed to open a decoder, again if necessary.
 pub(crate) struct Source {
     /// To read the file again: see [`BackwardReader`].
-    pub path: PathBuf,
+    pub location: Location,
     /// The index of the stream in it.
     pub stream: usize,
     pub parameters: codec::Parameters,
@@ -260,8 +259,8 @@ impl VideoDecoder {
         {
             Ok(reader) => reader,
             Err(source) => {
-                let path = self.source.path.clone();
-                let error = Error::Open { path, source };
+                let location = self.source.location.clone();
+                let error = Error::Open { location, source };
                 self.control.fail(state.generation, error);
                 return state.finish();
             }
@@ -289,7 +288,7 @@ impl VideoDecoder {
             None => self.source.open(None, false)?,
         };
         BackwardReader::open(
-            &self.source.path,
+            &self.source.location,
             self.source.stream,
             decoder,
             self.timeline,
@@ -619,7 +618,7 @@ mod tests {
         let mut input = ffmpeg::format::input(&path).unwrap();
         let stream = input.streams().best(media::Type::Video).unwrap();
         let source = Source {
-            path: path.clone(),
+            location: path.clone().into(),
             stream: stream.index(),
             parameters: stream.parameters().clone(),
             time_base: stream.time_base(),

@@ -2,7 +2,6 @@
 
 use std::collections::VecDeque;
 use std::ops::Range;
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
@@ -30,8 +29,8 @@ use crate::subtitles::{Cue, SubtitleFile, Subtitles, Timing, Track, TrackId, dec
 use crate::timeline::{self, Timeline};
 use crate::video::Queued;
 use crate::{
-    AudioInfo, AudioMode, ClockKind, Error, HwMode, MediaInfo, Options, Poll, Result, State,
-    VideoFrame, VideoInfo, aspect, chapters, present, streams, video,
+    AudioInfo, AudioMode, ClockKind, Error, HwMode, Location, MediaInfo, Options, Poll, Result,
+    State, VideoFrame, VideoInfo, aspect, chapters, present, streams, video,
 };
 
 /// Decoded frames buffered ahead of presentation. Small on purpose: a 4K
@@ -139,7 +138,7 @@ pub struct Stats {
 /// Dropping it stops the sound and joins the background threads.
 pub struct Player {
     info: MediaInfo,
-    path: PathBuf,
+    location: Location,
     /// See [`Timeline`].
     origin: f64,
     pace: Pace,
@@ -174,41 +173,41 @@ pub struct Player {
 }
 
 impl Player {
-    /// Opens `path` and starts playing it, with sound if possible.
-    pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        Self::open_with(path, Options::default())
+    /// Opens the media and starts playing it, with sound if possible.
+    pub fn open(location: impl Into<Location>) -> Result<Self> {
+        Self::open_with(location, Options::default())
     }
 
     /// Like [`open`](Self::open), with options.
-    pub fn open_with(path: impl AsRef<Path>, options: Options) -> Result<Self> {
+    pub fn open_with(location: impl Into<Location>, options: Options) -> Result<Self> {
         let open_card: Option<OpenCard> = match options.audio {
             AudioMode::Device => Some(Box::new(audio::output::open_default)),
             AudioMode::Disabled => None,
         };
-        Self::open_on(path.as_ref(), &options, open_card)
+        Self::open_on(location.into(), &options, open_card)
     }
 
-    fn open_on(path: &Path, options: &Options, open_card: Option<OpenCard>) -> Result<Self> {
+    fn open_on(location: Location, options: &Options, open_card: Option<OpenCard>) -> Result<Self> {
         ffmpeg::init().map_err(Error::Init)?;
-        let input = ffmpeg::format::input(path).map_err(|source| Error::Open {
-            path: path.to_owned(),
+        let input = location.open().map_err(|source| Error::Open {
+            location: location.clone(),
             source,
         })?;
-        let player = Self::start(input, path, options, open_card)?;
-        info!("opened {}: {:?}", path.display(), player.info);
+        let player = Self::start(input, location, options, open_card)?;
+        info!("opened {}: {:?}", player.location, player.info);
         Ok(player)
     }
 
     fn start(
         input: ffmpeg::format::context::Input,
-        path: &Path,
+        location: Location,
         options: &Options,
         open_card: Option<OpenCard>,
     ) -> Result<Self> {
         let video_stream = input.streams().best(media::Type::Video);
         let audio_stream = input.streams().best(media::Type::Audio);
         if video_stream.is_none() && audio_stream.is_none() {
-            return Err(Error::NoPlayableStream(path.to_owned()));
+            return Err(Error::NoPlayableStream(location));
         }
         // Media time 0 is where the earliest stream starts.
         let origin = [&video_stream, &audio_stream]
@@ -225,9 +224,9 @@ impl Player {
         let has_motion = (video_stream.as_ref())
             .is_some_and(|s| !s.disposition().contains(Disposition::ATTACHED_PIC));
         let video = video_stream
-            .map(|s| open_video(path, &s, origin, options, &control))
+            .map(|s| open_video(&location, &s, origin, options, &control))
             .transpose()?;
-        let audio_tracks = AudioTracks::list(path, &input, origin);
+        let audio_tracks = AudioTracks::list(&location, &input, origin);
         let audio = match (&audio_stream, open_card) {
             (Some(stream), Some(open)) => {
                 match open_audio(&audio_tracks, stream.index(), open, &control) {
@@ -266,7 +265,7 @@ impl Player {
         let queued = QueuedBytes::default();
         let mut player = Self {
             info,
-            path: path.to_owned(),
+            location,
             origin,
             pace: Pace::default(),
             queued: queued.clone(),
@@ -545,11 +544,11 @@ impl Player {
         };
         let (seek_tx, seeks) = unbounded();
         audio.apart = Some(seek_tx);
-        let (path, origin) = (self.path.clone(), self.origin);
+        let (location, origin) = (self.location.clone(), self.origin);
         let (queued, control) = (self.queued.clone(), self.control.clone());
         let sounds = self.audio_tracks.streams();
         let started = self.spawn("demux-audio", move || {
-            let mut input = match ffmpeg::format::input(&path) {
+            let mut input = match location.open() {
                 Ok(input) => input,
                 Err(e) => {
                     warn!("no sound while it is delayed: {e}");
@@ -779,10 +778,10 @@ impl Player {
         }
         let done = Arc::new(AtomicBool::new(false));
         self.scan = Some(done.clone());
-        let (path, origin) = (self.path.clone(), self.origin);
+        let (location, origin) = (self.location.clone(), self.origin);
         let (cues, control) = (self.subtitles.sender(), self.control.clone());
         if let Err(e) = self.spawn("cues", move || {
-            scan::run(&path, origin, cues, &control);
+            scan::run(&location, origin, cues, &control);
             done.store(true, Ordering::Release);
         }) {
             warn!("some subtitles will be missing: {e}");
@@ -1089,14 +1088,14 @@ fn say_nothing(seeks: &Receiver<Seek>, queue: &PacketTx) {
 type VideoSetup = (usize, video::VideoDecoder, VideoInfo);
 
 fn open_video(
-    path: &Path,
+    location: &Location,
     stream: &ffmpeg::Stream,
     origin: f64,
     options: &Options,
     control: &Arc<Control>,
 ) -> Result<VideoSetup> {
     let source = video::Source {
-        path: path.to_owned(),
+        location: location.clone(),
         stream: stream.index(),
         // A deep copy: the original belongs to the file, which the demuxer
         // will be reading from another thread.
@@ -1176,7 +1175,7 @@ mod tests {
     use crate::audio::output::fake::{self, Room};
     use crate::look::Rotation;
     use std::io::{self, Read, SeekFrom};
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::process::Command;
     use std::sync::atomic::AtomicU64;
 
@@ -1239,7 +1238,7 @@ mod tests {
         let card = room.cloned().map(|room| -> OpenCard {
             Box::new(move |control: &Arc<Control>| fake::open(&room, control))
         });
-        Player::open_on(path, &ON_CPU, card).unwrap()
+        Player::open_on(path.into(), &ON_CPU, card).unwrap()
     }
 
     /// Plays in real time until `done`, like a front-end. Returns the PTS of
@@ -1831,7 +1830,7 @@ mod tests {
         let io = ffmpeg::format::context::StreamIo::from_read_seek(disk).unwrap();
         let input = ffmpeg::format::input_from_stream(io, None, None).unwrap();
         limit.store(size / 2, Ordering::Relaxed);
-        let mut player = Player::start(input, &path, &ON_CPU, None).unwrap();
+        let mut player = Player::start(input, path.clone().into(), &ON_CPU, None).unwrap();
 
         // What was read before the error is still played.
         let shown = run(&mut player, |p| p.state() == State::Failed);
