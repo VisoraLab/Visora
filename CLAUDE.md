@@ -23,8 +23,8 @@ Le sens des dépendances est strict, ne jamais créer d'arête inverse :
 ```
 app  → engine, gpui, opensubtitles, keyring
 opensubtitles → ureq
-play → engine, winit, softbuffer. Binaire de test pour le dev
-engine → ffmpeg, cpal
+play → engine, winit, softbuffer, jni (Android). Binaire de test pour le dev
+engine → ffmpeg, cpal, jni (Android)
 ```
 
 - `engine` ne dépend d'aucune bibliothèque d'UI ni de fenêtrage. Il expose des frames décodées horodatées et accepte des commandes. Les front-ends ne font qu'afficher et envoyer des commandes.
@@ -35,6 +35,7 @@ engine → ffmpeg, cpal
 - **Décodage, démuxage** : FFmpeg via `ffmpeg-next` (version alignée sur FFmpeg 9.x). C'est l'essentiel de ce que VLC utilise lui-même pour décoder.
 - **Conversion** : `swscale` (vidéo, vers RGBA/BGRA) et `swresample` (audio, vers le format de la carte son), fournis par FFmpeg.
 - **Sortie audio** : `cpal`.
+- **Java, sous Android** : `jni`, pour lire l'intent qui a lancé l'app et donner la JVM à FFmpeg.
 - **Sous-titres en ligne** : API REST d'OpenSubtitles.com via `ureq` (HTTP bloquant, `rustls`). L'API ne répond à rien sans clé : `VISORA_OPENSUBTITLES_KEY` est lue à la compilation (la CI la donne depuis un secret du dépôt), et au lancement, qui passe avant. Sans elle, la recherche affiche ce qui manque.
 - **Corbeille** (sous-titres jetés depuis le panneau) : `trash`, ou le portail de corbeille via `ashpd` dans un sandbox (Flatpak), où `trash` remplirait une corbeille invisible (`trash.rs`).
 - **Compte OpenSubtitles** : `keyring` garde le mot de passe dans le trousseau du système (Secret Service, Gestionnaire d'identification, Trousseau) ; jamais dans un fichier.
@@ -90,7 +91,7 @@ engine → ffmpeg, cpal
 - **Pas d'async dans le moteur.** Threads OS et canaux (`crossbeam-channel` ou `std::sync::mpsc`).
 - **Ne jamais bloquer le thread de l'interface.** L'ouverture d'un fichier et tout appel système lent passent par `cx.background_spawn` ou un thread, et le résultat est appliqué dans `update`, terminé par `cx.notify()`. Garder la `Task` dans un champ si une nouvelle demande doit annuler l'ancienne.
 - **Pas d'`unwrap()` sur une erreur d'exécution** (fichier illisible, flux corrompu…).
-- **`unsafe` est interdit** (`unsafe_code = "deny"`). Si un appel FFI direct devient inévitable : `#[allow(unsafe_code)]` local, avec un commentaire `// SAFETY:` qui justifie l'appel. Aujourd'hui, seuls `hw.rs` (VAAPI), `surface.rs` (dma-buf), `color.rs` (norme de couleur), `aspect.rs` (forme des pixels) et `demux.rs` (effacement d'une erreur de lecture), `streams.rs` (flux à ignorer), `subtitles/decode.rs` (libération des sous-titres décodés) et `play/src/android.rs` (`#[unsafe(no_mangle)]` du point d'entrée) en contiennent.
+- **`unsafe` est interdit** (`unsafe_code = "deny"`). Si un appel FFI direct devient inévitable : `#[allow(unsafe_code)]` local, avec un commentaire `// SAFETY:` qui justifie l'appel. Aujourd'hui, seuls `hw.rs` (VAAPI), `surface.rs` (dma-buf), `color.rs` (norme de couleur), `aspect.rs` (forme des pixels) et `demux.rs` (effacement d'une erreur de lecture), `streams.rs` (flux à ignorer), `subtitles/decode.rs` (libération des sous-titres décodés), `android.rs` (JVM donnée à FFmpeg) et `play/src/android.rs` (`#[unsafe(no_mangle)]` du point d'entrée, l'activité vue par `jni`) en contiennent.
 - **Les fichiers générés sont régénérés, jamais modifiés.** L'icône de Windows vient de celle de Linux :
   ```sh
   magick -background none -density 384 assets/linux/io.github.VisoraLab.Visora.svg -define icon:auto-resize=256,128,64,48,32,24,16 assets/windows/icon.ico
@@ -117,6 +118,9 @@ just install                             # installer ce qui est compilé (Linux)
 just metainfo-check                      # valider le metainfo
 just flatpak                             # compiler le Flatpak et l'installer (packaging/flatpak/build.sh)
 just android-play                        # compiler play pour Android, l'installer sur le téléphone branché (adb), le lancer et suivre ses logs
+just android-open <fichier>              # ouvrir un média du PC avec play, comme « Ouvrir avec » sur le téléphone, et suivre ses logs
+just android-sample                      # pareil avec une vidéo de test générée (mire et bip, 20 s)
+just android-push <fichier>              # envoyer un média dans le dossier de play, qu'il lit lancé depuis son icône
 just android-test                        # lancer les tests unitaires du moteur sur le téléphone
 ```
 
@@ -147,7 +151,7 @@ sudo dnf install ffmpeg-free-devel clang pkg-config fontconfig-devel libxkbcommo
 
 Le portage commence par `play`. Android ne lance pas un exécutable : sa `NativeActivity` charge `libplay.so` et appelle `android_main` (`crates/play/src/android.rs`), sans une ligne de Java. `cargo-ndk` compile la bibliothèque dans `jniLibs/` du module (ignoré par git), puis le `gradlew` de `packaging/android/` assemble et installe l'APK. Les versions sont fixées en double : le NDK dans le justfile (`android-ndk`) et `ndkVersion`, l'API minimale dans le justfile (`android-api`) et `minSdk`. Prérequis : le SDK dans `~/Android/Sdk` (ou `ANDROID_HOME`), le NDK 30, la cible `aarch64-linux-android`, `cargo install cargo-ndk`, et `meson` pour dav1d. Ne jamais lancer `cargo clean --target …` sans `-p` : il vide tout `target/`.
 
-FFmpeg et dav1d sont compilés par `packaging/android/ffmpeg/build.sh` (`just android-ffmpeg`), dans `packaging/android/ffmpeg/<abi>/`, ignoré par git : mêmes versions et options que le Flatpak, plus MediaCodec (`--enable-jni --enable-mediacodec`, les décodeurs du téléphone, pas encore utilisés), sans devices ni symboles de débogage. Ils sont statiques, car un APK ne peut pas contenir les noms versionnés (`libavcodec.so.63`) : `engine` active la feature `static` de `ffmpeg-next` sous Android, et son `build.rs` lie ce que `ffmpeg-sys-next` ignore (dav1d, zlib, MediaCodec). `ffmpeg-sys-next` copie FFmpeg dans sa `.rlib` et ne le relit que si `FFMPEG_DIR` change : après avoir recompilé FFmpeg, lancer `cargo clean -p ffmpeg-sys-next --target aarch64-linux-android`. Le NDK 30 refuse une cible sans API, celle que `cargo-ndk` donne à `bindgen` : le justfile la donne par `BINDGEN_EXTRA_CLANG_ARGS_aarch64-linux-android`, avec des tirets, que `bindgen` lit avant celle de `cargo-ndk`. `just android-test` lance les tests unitaires du moteur sur le téléphone ; ses tests d'intégration fabriquent leurs médias avec le programme `ffmpeg`, absent du téléphone. `play` n'utilise pas encore le moteur sous Android et n'y affiche qu'une couleur.
+FFmpeg et dav1d sont compilés par `packaging/android/ffmpeg/build.sh` (`just android-ffmpeg`), dans `packaging/android/ffmpeg/<abi>/`, ignoré par git : mêmes versions et options que le Flatpak, plus MediaCodec (`--enable-jni --enable-mediacodec`, les décodeurs du téléphone, pas encore utilisés), sans devices ni symboles de débogage. Ils sont statiques, car un APK ne peut pas contenir les noms versionnés (`libavcodec.so.63`) : `engine` active la feature `static` de `ffmpeg-next` sous Android, et son `build.rs` lie ce que `ffmpeg-sys-next` ignore (dav1d, zlib, MediaCodec). `ffmpeg-sys-next` copie FFmpeg dans sa `.rlib` et ne le relit que si `FFMPEG_DIR` change : après avoir recompilé FFmpeg, lancer `cargo clean -p ffmpeg-sys-next --target aarch64-linux-android`. Le NDK 30 refuse une cible sans API, celle que `cargo-ndk` donne à `bindgen` : le justfile la donne par `BINDGEN_EXTRA_CLANG_ARGS_aarch64-linux-android`, avec des tirets, que `bindgen` lit avant celle de `cargo-ndk`. `just android-test` lance les tests unitaires du moteur sur le téléphone ; ses tests d'intégration fabriquent leurs médias avec le programme `ffmpeg`, absent du téléphone. Sous Android, `play` apparaît dans « Ouvrir avec » des autres apps (intent `VIEW`, `video/*` et `audio/*`). Elles donnent une URI `content://`, pas un chemin : le média est une `Location::Url`, que le protocole `android_content` de FFmpeg ouvre par le `ContentResolver`, en Java (`engine::android::use_java` lui donne la JVM et le contexte). `just android-open` fait de même avec un fichier du PC : il le copie dans `Movies/Visora` du téléphone et le donne à `play` par son URI dans la médiathèque. Android garde le processus pour le lancement suivant, mais winit ne peut pas y créer une seconde boucle d'événements : `android_main` termine le processus en sortant. Lancé depuis son icône, `play` lit le dernier fichier envoyé par `just android-push <fichier>` dans son dossier (`/sdcard/Android/data/<id>/files`, lisible sans permission) ; des taps remplacent les touches (tiers gauche : −10 s, milieu : lecture et pause, tiers droit : +10 s), et le bouton retour le ferme. La fenêtre et sa boucle (`crates/play/src/app.rs`) sont communes au bureau et à Android.
 
 ## Modifier GPUI
 
