@@ -4,6 +4,7 @@
          receives as `back`. -->
     <application
         android:enableOnBackInvokedCallback="false"
+        android:icon="@mipmap/ic_launcher"
         android:label="${appName}"
         android:theme="@style/Theme.AppCompat.NoActionBar">
         <!-- configChanges: rotating keeps the activity, and only resizes the window. -->

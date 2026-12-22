@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The ring and the triangle of assets/linux/io.github.VisoraLab.Visora.svg, in its 64 units. The
+     launcher shows the middle 72dp of these 108, its mask in place of the orange disc: scaled by 1.2,
+     the disc (60 units) fills them, and the ring stays inside the 66dp that no mask cuts. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="1.2"
+        android:scaleY="1.2"
+        android:translateX="15.6"
+        android:translateY="15.6">
+        <path
+            android:pathData="M32,11 A21,21 0 1,1 32,53 A21,21 0 1,1 32,11 Z"
+            android:strokeWidth="4"
+            android:strokeColor="@color/on_brand" />
+        <path
+            android:pathData="M27,22.5 L43,32 L27,41.5 Z"
+            android:fillColor="@color/on_brand"
+            android:strokeWidth="2"
+            android:strokeColor="@color/on_brand"
+            android:strokeLineJoin="round" />
+    </group>
+</vector>
