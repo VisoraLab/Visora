@@ -26,6 +26,13 @@ android-ndk := env('ANDROID_NDK_HOME', android-sdk / 'ndk' / '30.0.16248370')
 android-abi := 'arm64-v8a'
 # The `minSdk` of packaging/android/*/build.gradle.kts.
 android-api := '29'
+# Only this one is built for now: packaging/android/ffmpeg/build.sh.
+android-triple := if android-abi == 'arm64-v8a' { 'aarch64-linux-android' } else { error('unsupported android-abi: ' + android-abi) }
+# FFmpeg and dav1d for Android, static: the FFMPEG_DIR of the engine.
+android-ffmpeg-dir := justfile_directory() / 'packaging' / 'android' / 'ffmpeg' / android-abi
+# The NDK 30 refuses a target without an API level, which cargo-ndk gives to bindgen (through
+# FFmpeg's headers). bindgen reads this name, with dashes, before the one cargo-ndk sets.
+android-bindgen-args := '--target=' + android-triple + android-api + ' --sysroot=' + android-ndk / 'toolchains' / 'llvm' / 'prebuilt' / 'linux-x86_64' / 'sysroot'
 # The `applicationId` of packaging/android/play/build.gradle.kts.
 android-play-id := appid + '.Play'
 # The logs of the dev player, and what Rust writes to stdout and stderr (panics).
@@ -78,6 +85,19 @@ android-play:
     cargo ndk -t {{ android-abi }} -P {{ android-api }} -o packaging/android/play/src/main/jniLibs rustc -p play --lib --crate-type cdylib {{ profile-flag }}
     cd packaging/android && ./gradlew :play:installDebug
     since="$(adb shell "date '+%m-%d %H:%M:%S.000'")" && adb shell am start -S -n {{ android-play-id }}/android.app.NativeActivity && adb logcat -T "$since" {{ android-log-tags }}
+
+# Build FFmpeg and dav1d for Android, once: packaging/android/ffmpeg/build.sh.
+[env('ANDROID_NDK_HOME', android-ndk)]
+android-ffmpeg:
+    packaging/android/ffmpeg/build.sh {{ android-abi }} {{ android-api }}
+
+# Run the unit tests of the engine on the phone connected to adb. Not its integration tests: they make their media with the ffmpeg program.
+[env('BINDGEN_EXTRA_CLANG_ARGS_' + android-triple, android-bindgen-args)]
+[env('ANDROID_HOME', android-sdk)]
+[env('ANDROID_NDK_HOME', android-ndk)]
+[env('FFMPEG_DIR', android-ffmpeg-dir)]
+android-test: android-ffmpeg
+    cargo ndk -t {{ android-abi }} -P {{ android-api }} test -p engine --lib {{ profile-flag }}
 
 # Follow the logs of the dev player on the phone, earlier ones included.
 android-logs:

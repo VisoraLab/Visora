@@ -116,7 +116,8 @@ just                                     # compiler en debug (`just debug=0` : e
 just install                             # installer ce qui est compilé (Linux), dans ~/.local par défaut
 just metainfo-check                      # valider le metainfo
 just flatpak                             # compiler le Flatpak et l'installer (packaging/flatpak/build.sh)
-just android-play                        # compiler play pour Android et l'installer sur le téléphone branché (adb)
+just android-play                        # compiler play pour Android, l'installer sur le téléphone branché (adb), le lancer et suivre ses logs
+just android-test                        # lancer les tests unitaires du moteur sur le téléphone
 ```
 
 Avant de considérer une tâche finie : `cargo build`, `cargo clippy --all-targets -- -D warnings` et `cargo test` passent.
@@ -144,7 +145,9 @@ sudo dnf install ffmpeg-free-devel clang pkg-config fontconfig-devel libxkbcommo
 
 ## Android
 
-Le portage commence par `play`. Android ne lance pas un exécutable : sa `NativeActivity` charge `libplay.so` et appelle `android_main` (`crates/play/src/android.rs`), sans une ligne de Java. `cargo-ndk` compile la bibliothèque dans `jniLibs/` du module (ignoré par git), puis le `gradlew` de `packaging/android/` assemble et installe l'APK. Les versions sont fixées en double : le NDK dans le justfile (`android-ndk`) et `ndkVersion`, l'API minimale dans le justfile (`android-api`) et `minSdk`. Prérequis : le SDK dans `~/Android/Sdk` (ou `ANDROID_HOME`), le NDK 30, la cible `aarch64-linux-android` et `cargo install cargo-ndk`. Le moteur n'est pas encore compilé pour Android (il faut FFmpeg) : `play` n'y affiche qu'une couleur. Ne jamais lancer `cargo clean --target …` sans `-p` : il vide tout `target/`.
+Le portage commence par `play`. Android ne lance pas un exécutable : sa `NativeActivity` charge `libplay.so` et appelle `android_main` (`crates/play/src/android.rs`), sans une ligne de Java. `cargo-ndk` compile la bibliothèque dans `jniLibs/` du module (ignoré par git), puis le `gradlew` de `packaging/android/` assemble et installe l'APK. Les versions sont fixées en double : le NDK dans le justfile (`android-ndk`) et `ndkVersion`, l'API minimale dans le justfile (`android-api`) et `minSdk`. Prérequis : le SDK dans `~/Android/Sdk` (ou `ANDROID_HOME`), le NDK 30, la cible `aarch64-linux-android`, `cargo install cargo-ndk`, et `meson` pour dav1d. Ne jamais lancer `cargo clean --target …` sans `-p` : il vide tout `target/`.
+
+FFmpeg et dav1d sont compilés par `packaging/android/ffmpeg/build.sh` (`just android-ffmpeg`), dans `packaging/android/ffmpeg/<abi>/`, ignoré par git : mêmes versions et options que le Flatpak, plus MediaCodec (`--enable-jni --enable-mediacodec`, les décodeurs du téléphone, pas encore utilisés), sans devices ni symboles de débogage. Ils sont statiques, car un APK ne peut pas contenir les noms versionnés (`libavcodec.so.63`) : `engine` active la feature `static` de `ffmpeg-next` sous Android, et son `build.rs` lie ce que `ffmpeg-sys-next` ignore (dav1d, zlib, MediaCodec). `ffmpeg-sys-next` copie FFmpeg dans sa `.rlib` et ne le relit que si `FFMPEG_DIR` change : après avoir recompilé FFmpeg, lancer `cargo clean -p ffmpeg-sys-next --target aarch64-linux-android`. Le NDK 30 refuse une cible sans API, celle que `cargo-ndk` donne à `bindgen` : le justfile la donne par `BINDGEN_EXTRA_CLANG_ARGS_aarch64-linux-android`, avec des tirets, que `bindgen` lit avant celle de `cargo-ndk`. `just android-test` lance les tests unitaires du moteur sur le téléphone ; ses tests d'intégration fabriquent leurs médias avec le programme `ffmpeg`, absent du téléphone. `play` n'utilise pas encore le moteur sous Android et n'y affiche qu'une couleur.
 
 ## Modifier GPUI
 
