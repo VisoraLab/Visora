@@ -42,7 +42,7 @@ use crate::track_choice::{self, DefaultSubtitles};
 use crate::tracks::{Selection, Tracks};
 use crate::video_options::{ColorField, VideoOptions};
 use crate::visualizer::Drawing;
-use crate::{layout, statistics, subtitles, theme};
+use crate::{layout, statistics, subtitles};
 
 /// How far playback goes, in seconds, before its position is sent again.
 const REPORT_EVERY: f64 = 5.0;

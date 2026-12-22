@@ -17,7 +17,6 @@ use crate::online_subtitles::RequestField;
 use crate::shell::Command;
 use crate::subtitle_options::SubtitleField;
 use crate::text_field::TextField;
-use crate::theme;
 use crate::video_options::ColorField;
 use crate::view::PlayerView;
 

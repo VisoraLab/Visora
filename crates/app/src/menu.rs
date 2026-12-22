@@ -14,7 +14,6 @@ use crate::controls::glyph;
 use crate::icons::{icon, two_tone};
 use crate::motion;
 use crate::shell::{Command, Shell};
-use crate::theme;
 
 /// Height of an item.
 const ROW: Pixels = px(28.0);

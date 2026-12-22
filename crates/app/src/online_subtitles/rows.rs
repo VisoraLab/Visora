@@ -14,7 +14,6 @@ use crate::language::Language;
 use crate::motion;
 use crate::options::{self, Typed, Typing, row};
 use crate::settings::SubtitleSettings;
-use crate::theme;
 use crate::tooltip::tooltip;
 use crate::tracks::heading;
 use crate::view::PlayerView;

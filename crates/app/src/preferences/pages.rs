@@ -25,7 +25,7 @@ use crate::subtitle_options::{
     DEFAULT_FONT, SubtitleField, SubtitleSlider, colors, fonts, place_of,
 };
 use crate::video_options::ColorField;
-use crate::{online_subtitles, paths, theme};
+use crate::{online_subtitles, paths};
 
 pub struct Group {
     pub name: SharedString,

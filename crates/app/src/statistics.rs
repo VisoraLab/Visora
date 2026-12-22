@@ -7,8 +7,8 @@ use gpui::{
     Div, FontFeatureTag, FontFeatures, ParentElement as _, Pixels, Styled as _, div, px, rgb, rgba,
 };
 
+use crate::layout;
 use crate::playback::speed_name;
-use crate::{layout, theme};
 
 /// Fixed: it would follow the numbers.
 const WIDTH: Pixels = px(280.0);

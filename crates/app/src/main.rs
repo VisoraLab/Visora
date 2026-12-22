@@ -38,7 +38,6 @@ mod subtitles;
 #[cfg(target_os = "linux")]
 mod surface;
 mod text_field;
-mod theme;
 mod title_bar;
 mod tooltip;
 mod track_choice;

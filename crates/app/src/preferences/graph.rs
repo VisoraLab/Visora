@@ -10,9 +10,9 @@ use log::warn;
 
 use super::quantity::Quantity;
 use super::{Preferences, Slider, Typed};
+use crate::controls;
 use crate::options::{self, Typing};
 use crate::settings::Settings;
-use crate::{controls, theme};
 
 /// Height of the sliders.
 const HEIGHT: Pixels = px(200.0);

@@ -5,8 +5,6 @@ use gpui::{
     Styled as _, Window, div, px, rgb,
 };
 
-use crate::theme;
-
 /// The text of a tooltip.
 struct Tooltip(SharedString);
 

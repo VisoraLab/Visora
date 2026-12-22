@@ -5,8 +5,6 @@ use std::sync::Arc;
 
 use gpui::{Image, ImageFormat};
 
-use crate::theme;
-
 /// The SVG named `$name`, without extension. A wrong name does not compile.
 macro_rules! icon {
     ($name:literal) => {
