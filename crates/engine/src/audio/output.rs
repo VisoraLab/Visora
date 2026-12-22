@@ -137,6 +137,9 @@ fn run(
         buffer_size: cpal::BufferSize::Default,
     };
     let failure = setup.shared.clone();
+    // A failing stream reports at every turn of cpal's loop, hundreds of times
+    // a second: only a new kind of error is worth a warning.
+    let mut last_error: Option<ErrorKind> = None;
     let mut callback = Callback::new(setup.samples, setup.shared);
     let built = device
         .build_output_stream::<f32, _, _>(
@@ -153,7 +156,12 @@ fn run(
                     debug!("audio device, while paused: {e}");
                     return;
                 }
-                warn!("audio device: {e}");
+                if last_error == Some(e.kind()) {
+                    debug!("audio device, again: {e}");
+                } else {
+                    warn!("audio device: {e}");
+                    last_error = Some(e.kind());
+                }
                 // The others are transient, or handled by cpal itself.
                 if matches!(
                     e.kind(),
