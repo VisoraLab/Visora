@@ -14,6 +14,20 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "dev"
+        manifestPlaceholders["appName"] = "Visora"
+    }
+
+    buildTypes {
+        // A second app beside the release, so that both can stay on the phone.
+        debug {
+            applicationIdSuffix = ".Debug"
+            manifestPlaceholders["appName"] = "Visora Debug"
+        }
+        // Signed with the debug key until releases are published, so that `just debug=0 android-app`
+        // can install it.
+        release {
+            signingConfig = signingConfigs.getByName("debug")
+        }
     }
 }
 

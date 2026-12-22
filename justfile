@@ -1,4 +1,6 @@
 set windows-shell := ["powershell.exe", "-NoLogo", "-Command"]
+# For the functions of Android below.
+set unstable
 
 rootdir := ''
 prefix := home_directory() / '.local'
@@ -22,26 +24,31 @@ license-dst := share-dst / 'licenses' / appid / 'LICENSE'
 android-sdk := env('ANDROID_HOME', home_directory() / 'Android' / 'Sdk')
 # Also in `ndkVersion` of packaging/android/*/build.gradle.kts.
 android-ndk := env('ANDROID_NDK_HOME', android-sdk / 'ndk' / '30.0.16248370')
-# The processor of the phone: `adb shell getprop ro.product.cpu.abi`.
+# The processors to build the application for, separated by spaces: `arm64-v8a` (phones),
+# `armeabi-v7a` (older phones, 32-bit) or `x86_64` (the emulator). `adb shell getprop ro.product.cpu.abi` gives the phone's.
 android-abi := 'arm64-v8a'
 # The `minSdk` of packaging/android/*/build.gradle.kts.
 android-api := '29'
-# Only this one is built for now: packaging/android/ffmpeg/build.sh.
-android-triple := if android-abi == 'arm64-v8a' { 'aarch64-linux-android' } else { error('unsupported android-abi: ' + android-abi) }
-# FFmpeg and dav1d for Android, static: the FFMPEG_DIR of the engine.
-android-ffmpeg-dir := justfile_directory() / 'packaging' / 'android' / 'ffmpeg' / android-abi
-# The NDK 30 refuses a target without an API level, which cargo-ndk gives to bindgen (through
-# FFmpeg's headers). bindgen reads this name, with dashes, before the one cargo-ndk sets.
-android-bindgen-args := '--target=' + android-triple + android-api + ' --sysroot=' + android-ndk / 'toolchains' / 'llvm' / 'prebuilt' / 'linux-x86_64' / 'sysroot'
-# The `applicationId` of packaging/android/play/build.gradle.kts.
-android-play-id := appid + '.Play'
-# The logs of the dev player, and what Rust writes to stdout and stderr (panics).
-android-log-tags := '-s play RustStdoutStderr'
+# The `-t` of cargo-ndk for every processor.
+android-targets := '-t ' + replace_regex(trim(android-abi), '\s+', ' -t ')
+# The build type of packaging/android/app/build.gradle.kts. A debug build is a second app, "Visora
+# Debug", beside the release.
+android-build-type := if debug == '1' { 'Debug' } else { 'Release' }
+android-app-id := appid + if debug == '1' { '.Debug' } else { '' }
 # The logs of the application: its own, GPUI's backend and wgpu (all under `visora`), the GameActivity
 # glue, and panics.
 android-app-log-tags := '-s visora android-activity RustStdoutStderr'
-# The test video of `android-sample`, in the folder of debug builds.
-android-sample := 'debug/android/sample.mp4'
+
+# The target of Rust for a processor.
+android-triple(abi) := if abi == 'arm64-v8a' { 'aarch64-linux-android' } else if abi == 'armeabi-v7a' { 'armv7-linux-androideabi' } else if abi == 'x86_64' { 'x86_64-linux-android' } else { error('unsupported android abi: ' + abi) }
+# The target of the NDK's clang, which differs from Rust's for 32-bit ARM.
+android-clang-triple(abi) := if abi == 'armeabi-v7a' { 'armv7a-linux-androideabi' } else { android-triple(abi) }
+# FFmpeg and dav1d for Android, static: the FFMPEG_DIR of the engine.
+android-ffmpeg-dir(abi) := justfile_directory() / 'packaging' / 'android' / 'ffmpeg' / abi
+# The NDK 30 refuses a target without an API level, which cargo-ndk gives to bindgen (through
+# FFmpeg's headers). bindgen reads BINDGEN_EXTRA_CLANG_ARGS_<triple>, with dashes, before the one
+# cargo-ndk sets.
+android-bindgen-args(abi) := '--target=' + android-clang-triple(abi) + android-api + ' --sysroot=' + android-ndk / 'toolchains' / 'llvm' / 'prebuilt' / 'linux-x86_64' / 'sysroot'
 
 default: build
 
@@ -81,81 +88,34 @@ fmt:
 fmt-just:
     just --fmt --unstable
 
-# `am start -S` stops the running one first, which would keep the previous library. The logs start from
-# the launch, on the clock of the phone: Ctrl+C stops them, not the player.
-# Build the dev player for Android, install it on the phone connected to adb, start it and follow its logs. It plays the media opened last.
-android-play: android-install
-    since="$(adb shell "date '+%m-%d %H:%M:%S.000'")" && adb shell am start -S -n {{ android-play-id }}/android.app.NativeActivity && adb logcat -T "$since" {{ android-log-tags }}
-
-# Open a media file of this computer with the dev player, as another app of the phone would ("Open with"), and follow its logs: the file is copied to Movies/Visora on the phone, and given by a content:// URI of the media store.
-android-open file: android-install
-    #!/usr/bin/env bash
-    set -euo pipefail
-    name="$(basename {{ quote(file) }})"
-    adb push {{ quote(file) }} "/sdcard/Movies/Visora/$name"
-    adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "'file:///sdcard/Movies/Visora/$name'" >/dev/null
-    # The media store reads the file in the background: wait for its row, such as
-    # `Row: 0 _id=1000068061, mime_type=video/mp4, _display_name=sample.mp4`.
-    row=''
-    for _ in $(seq 20); do
-        row="$(adb shell content query --uri content://media/external/file --projection _id:mime_type:_display_name --where "\"relative_path='Movies/Visora/'\"" \
-            | tr -d '\r' | awk -v end=", _display_name=$name" 'substr($0, length($0) - length(end) + 1) == end' | head -n 1)"
-        [ -n "$row" ] && break
-        sleep 0.5
-    done
-    if [ -z "$row" ]; then
-        echo "the phone did not add $name to its media store" >&2
-        exit 1
-    fi
-    id="$(sed -E 's/.* _id=([0-9]+),.*/\1/' <<< "$row")"
-    mime="$(sed -E 's/.* mime_type=([^,]*),.*/\1/' <<< "$row")"
-    since="$(adb shell "date '+%m-%d %H:%M:%S.000'")"
-    adb shell am start -S -a android.intent.action.VIEW --grant-read-uri-permission -t "$mime" -d "content://media/external/file/$id" -n {{ android-play-id }}/android.app.NativeActivity
-    adb logcat -T "$since" {{ android-log-tags }}
-
-# Make a video of 20 s with a test pattern and a beep (720p, H.264 and AAC), once, and open it on the phone as `android-open` does.
-android-sample: _android-sample (android-open android-sample)
-
-_android-sample:
-    mkdir -p {{ parent_directory(android-sample) }}
-    test -f {{ android-sample }} || ffmpeg -loglevel error -f lavfi -i testsrc2=size=1280x720:rate=30:duration=20 -f lavfi -i sine=frequency=440:duration=20 -c:v libx264 -pix_fmt yuv420p -c:a aac {{ android-sample }}
-
-# Build the dev player for Android and install it on the phone connected to adb.
-[env('BINDGEN_EXTRA_CLANG_ARGS_' + android-triple, android-bindgen-args)]
-[env('ANDROID_HOME', android-sdk)]
-[env('ANDROID_NDK_HOME', android-ndk)]
-[env('FFMPEG_DIR', android-ffmpeg-dir)]
-android-install: android-ffmpeg
-    cargo ndk -t {{ android-abi }} -P {{ android-api }} -o packaging/android/play/src/main/jniLibs rustc -p play --lib --crate-type cdylib {{ profile-flag }}
-    cd packaging/android && ./gradlew :play:installDebug
-
 # Build the application for Android, install it on the phone connected to adb, start it and follow its logs.
 android-app: android-app-install
-    since="$(adb shell "date '+%m-%d %H:%M:%S.000'")" && adb shell am start -S -n {{ appid }}/.MainActivity && adb logcat -T "$since" {{ android-app-log-tags }}
+    since="$(adb shell "date '+%m-%d %H:%M:%S.000'")" && adb shell am start -S -n {{ android-app-id }}/{{ appid }}.MainActivity && adb logcat -T "$since" {{ android-app-log-tags }}
 
-# Build the application for Android and install it on the phone connected to adb.
+# Build the application for Android: one APK, with a library for every processor of `android-abi`. The libraries of processors no longer built are removed first: Gradle would package them.
 [env('ANDROID_HOME', android-sdk)]
 [env('ANDROID_NDK_HOME', android-ndk)]
-android-app-install:
-    cargo ndk -t {{ android-abi }} -P {{ android-api }} -o packaging/android/app/src/main/jniLibs rustc -p app_mobile --lib --crate-type cdylib {{ profile-flag }}
-    cd packaging/android && ./gradlew :app:installDebug
+android-app-build:
+    rm -rf packaging/android/app/src/main/jniLibs
+    cargo ndk {{ android-targets }} -P {{ android-api }} -o packaging/android/app/src/main/jniLibs rustc -p app_mobile --lib --crate-type cdylib {{ profile-flag }}
+    cd packaging/android && ./gradlew :app:assemble{{ android-build-type }}
 
-# Build FFmpeg and dav1d for Android, once: packaging/android/ffmpeg/build.sh.
+# Install the application built by `android-app-build` on the phone connected to adb.
+[env('ANDROID_HOME', android-sdk)]
+android-app-install: android-app-build
+    cd packaging/android && ./gradlew :app:install{{ android-build-type }}
+
+# Build FFmpeg and dav1d for Android, once for each processor: packaging/android/ffmpeg/build.sh.
 [env('ANDROID_NDK_HOME', android-ndk)]
 android-ffmpeg:
-    packaging/android/ffmpeg/build.sh {{ android-abi }} {{ android-api }}
+    for abi in {{ android-abi }}; do packaging/android/ffmpeg/build.sh "$abi" {{ android-api }}; done
 
-# Run the unit tests of the engine on the phone connected to adb. Not its integration tests: they make their media with the ffmpeg program.
-[env('BINDGEN_EXTRA_CLANG_ARGS_' + android-triple, android-bindgen-args)]
+# Run the unit tests of the engine on the phone connected to adb, built for its processor unless `abi` is given. Not its integration tests: they make their media with the ffmpeg program.
 [env('ANDROID_HOME', android-sdk)]
 [env('ANDROID_NDK_HOME', android-ndk)]
-[env('FFMPEG_DIR', android-ffmpeg-dir)]
-android-test: android-ffmpeg
-    cargo ndk -t {{ android-abi }} -P {{ android-api }} test -p engine --lib {{ profile-flag }}
-
-# Follow the logs of the dev player on the phone, earlier ones included.
-android-logs:
-    adb logcat {{ android-log-tags }}
+android-test abi=`adb shell getprop ro.product.cpu.abi | tr -d '\r'`:
+    packaging/android/ffmpeg/build.sh {{ abi }} {{ android-api }}
+    env 'BINDGEN_EXTRA_CLANG_ARGS_{{ android-triple(abi) }}={{ android-bindgen-args(abi) }}' FFMPEG_DIR={{ quote(android-ffmpeg-dir(abi)) }} cargo ndk -t {{ abi }} -P {{ android-api }} test -p engine --lib {{ profile-flag }}
 
 # Build the Flatpak and install it for the current user.
 flatpak:

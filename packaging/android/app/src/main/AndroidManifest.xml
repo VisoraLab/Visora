@@ -4,7 +4,7 @@
          receives as `back`. -->
     <application
         android:enableOnBackInvokedCallback="false"
-        android:label="Visora"
+        android:label="${appName}"
         android:theme="@style/Theme.AppCompat.NoActionBar">
         <!-- configChanges: rotating keeps the activity, and only resizes the window. -->
         <activity
