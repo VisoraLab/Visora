@@ -1,4 +1,4 @@
-# Builds and tests on every desktop system we support. No machine here has a
+# Builds and tests on Linux, the only system checked for now (see CLAUDE.md). No machine here has a
 # screen or a GPU: this catches what does not compile, not what looks wrong.
 name: CI
 
@@ -31,10 +31,12 @@ jobs:
           - name: Linux
             os: ubuntu-latest
             container: fedora:45
-          - name: macOS
-            os: macos-latest
-          - name: Windows
-            os: windows-latest
+          # Off for now: the Flatpak comes first (see CLAUDE.md). Their steps
+          # below are kept, to turn them back on by uncommenting these lines.
+          # - name: macOS
+          #   os: macos-latest
+          # - name: Windows
+          #   os: windows-latest
     defaults:
       run:
         shell: bash
