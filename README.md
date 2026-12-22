@@ -16,6 +16,8 @@ flatpak install --user https://visoralab.github.io/Visora-Flatpak/visora.flatpak
 
 Updates then come through `flatpak update`. Each [release](https://github.com/VisoraLab/Visora/releases) also has a `.flatpak` bundle per architecture, which adds the same repository once installed.
 
+To build it yourself, see [BUILD.md](BUILD.md).
+
 ## Features
 
 - **Playback**: hardware decoding with VAAPI, falling back to the CPU; frames stay on the GPU until they are drawn. Speed changes without pitch shift, and playback in reverse.
@@ -27,26 +29,6 @@ Updates then come through `flatpak update`. Each [release](https://github.com/Vi
 - **Picture-in-picture**, sleep timer, audio visualizer, playback statistics.
 
 Default tracks follow your system languages: the original audio, with subtitles in your language when you don't speak it.
-
-## Build from source
-
-You need Rust, [just](https://github.com/casey/just), clang and the FFmpeg development files (9.x). On Fedora:
-
-```sh
-sudo dnf install ffmpeg-free-devel clang pkg-config fontconfig-devel libxkbcommon-x11-devel
-```
-
-`ffmpeg-free` cannot decode H.264 or HEVC: install `ffmpeg-devel` from RPM Fusion to play everything.
-
-```sh
-just run path/to/video.mkv       # debug build
-just debug=0 build               # release build
-just debug=0 install             # into ~/.local
-```
-
-Searching subtitles online needs an [OpenSubtitles API key](https://www.opensubtitles.com/consumers), read from `VISORA_OPENSUBTITLES_KEY` at build time or at launch.
-
-To build the Flatpak locally: `just flatpak`.
 
 ## Reporting a problem
 
