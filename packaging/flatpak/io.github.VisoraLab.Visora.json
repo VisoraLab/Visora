@@ -22,27 +22,84 @@
   ],
   "modules": [
     {
+      "name": "dav1d",
+      "buildsystem": "meson",
+      "config-opts": [
+        "-Denable_tools=false",
+        "-Denable_tests=false"
+      ],
+      "sources": [
+        {
+          "type": "archive",
+          "url": "https://download.videolan.org/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz",
+          "sha256": "ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e",
+          "x-checker-data": {
+            "type": "anitya",
+            "project-id": 18920,
+            "url-template": "https://download.videolan.org/videolan/dav1d/$version/dav1d-$version.tar.xz"
+          }
+        }
+      ]
+    },
+    {
       "name": "ffmpeg",
       "config-opts": [
+        "--enable-pic",
         "--enable-shared",
         "--disable-static",
-        "--disable-programs",
         "--disable-doc",
+        "--disable-programs",
         "--disable-encoders",
+        "--disable-muxers",
+        "--enable-libdav1d",
         "--enable-vaapi",
         "--enable-libdrm",
         "--enable-vulkan"
-      ],
-      "cleanup": [
-        "/include",
-        "/lib/pkgconfig",
-        "/share"
       ],
       "sources": [
         {
           "type": "archive",
           "url": "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz",
-          "sha256": "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
+          "sha256": "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433",
+          "x-checker-data": {
+            "type": "anitya",
+            "project-id": 5405,
+            "versions": {
+              ">=": "9",
+              "<": "10"
+            },
+            "url-template": "https://ffmpeg.org/releases/ffmpeg-$version.tar.xz"
+          }
+        }
+      ]
+    },
+    {
+      "name": "just",
+      "buildsystem": "simple",
+      "build-commands": [
+        "install -Dm755 just /app/bin/just"
+      ],
+      "cleanup": [
+        "*"
+      ],
+      "sources": [
+        {
+          "type": "archive",
+          "only-arches": [
+            "x86_64"
+          ],
+          "strip-components": 0,
+          "url": "https://github.com/casey/just/releases/download/1.60.0/just-1.60.0-x86_64-unknown-linux-musl.tar.gz",
+          "sha256": "c8f0c3c43a4ad4061857a491dce23427f2828f24cff2ebb6dd8d8024ba79a131"
+        },
+        {
+          "type": "archive",
+          "only-arches": [
+            "aarch64"
+          ],
+          "strip-components": 0,
+          "url": "https://github.com/casey/just/releases/download/1.60.0/just-1.60.0-aarch64-unknown-linux-musl.tar.gz",
+          "sha256": "0f87f3faa0b6de4316e75e599543d9011476299702015191ad085870466125ca"
         }
       ]
     },
@@ -87,13 +144,17 @@
         "cargo-sources.json"
       ],
       "build-commands": [
-        "if [ -s opensubtitles-key ]; then export VISORA_OPENSUBTITLES_KEY=\"$(cat opensubtitles-key)\"; fi; cargo build --offline --locked --release --package app",
-        "install -Dm755 target/release/visora /app/bin/visora",
-        "install -Dm644 assets/linux/io.github.VisoraLab.Visora.desktop /app/share/applications/io.github.VisoraLab.Visora.desktop",
-        "install -Dm644 assets/linux/io.github.VisoraLab.Visora.metainfo.xml /app/share/metainfo/io.github.VisoraLab.Visora.metainfo.xml",
-        "install -Dm644 assets/linux/io.github.VisoraLab.Visora.svg /app/share/icons/hicolor/scalable/apps/io.github.VisoraLab.Visora.svg",
-        "install -Dm644 LICENSE /app/share/licenses/io.github.VisoraLab.Visora/LICENSE"
+        "if [ -s opensubtitles-key ]; then export VISORA_OPENSUBTITLES_KEY=\"$(cat opensubtitles-key)\"; fi; just debug=0 build --offline --locked --package app",
+        "just debug=0 prefix=/app install"
       ]
     }
+  ],
+  "cleanup": [
+    "/include",
+    "/lib/pkgconfig",
+    "/share/doc",
+    "/share/man",
+    "*.la",
+    "*.a"
   ]
 }

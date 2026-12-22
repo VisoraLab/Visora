@@ -4,7 +4,7 @@
 /state/
 /cache/
 /settings/
-# Written by packaging/flatpak/generate-sources.sh and flatpak-builder.
+# Written by `just flatpak-sources` and flatpak-builder.
 /packaging/flatpak/Cargo.lock
 /packaging/flatpak/cargo-sources.json
 /packaging/flatpak/opensubtitles-key

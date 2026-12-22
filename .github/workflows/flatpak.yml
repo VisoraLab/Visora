@@ -31,10 +31,14 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+
       - name: Generate the sources
         run: |
           pipx install flatpak-cargo-generator
-          ./packaging/flatpak/generate-sources.sh
+          just flatpak-sources
 
       - uses: actions/upload-artifact@v7
         with:
@@ -110,6 +114,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends flatpak ostree
 
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+
       - name: Import the signing key
         id: key
         env:
@@ -164,7 +172,7 @@ jobs:
 
       # Standalone bundles that add the repository as a remote once installed.
       - name: Export the bundles
-        run: ./packaging/flatpak/export-bundles.sh site/repo "${{ steps.version.outputs.version }}" dist
+        run: just flatpak-bundles site/repo "${{ steps.version.outputs.version }}" dist
 
       - uses: actions/upload-artifact@v7
         with:
