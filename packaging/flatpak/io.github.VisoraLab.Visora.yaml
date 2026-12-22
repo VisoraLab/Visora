@@ -138,11 +138,25 @@ modules:
       # Every crate of that lock: the build has no network.
       - cargo-sources.json
     build-commands:
-      # The OpenSubtitles API key is compiled in. flatpak-builder passes no variable from the host.
+      # One command: each runs in its own shell, and the next two need CARGO_TARGET_DIR.
       - |
+        set -eu
+        # With --ccache (the CI), flatpak-builder mounts its ccache folder, kept between runs, on
+        # /run/ccache. Cargo keeps its compiled crates there too, and only recompiles Visora. A
+        # new Rust compiler cannot reuse them, so they are deleted when it changes.
+        if [ "${CCACHE_DIR:-}" = /run/ccache ]; then
+          export CARGO_TARGET_DIR=/run/ccache/cargo-target
+          mkdir -p "$CARGO_TARGET_DIR"
+          rustc -vV > rustc-version
+          if ! cmp -s rustc-version "$CARGO_TARGET_DIR/rustc-version"; then
+            rm -rf "$CARGO_TARGET_DIR"
+            mkdir -p "$CARGO_TARGET_DIR"
+            mv rustc-version "$CARGO_TARGET_DIR/rustc-version"
+          fi
+        fi
+        # The OpenSubtitles API key is compiled in. flatpak-builder passes no variable from the host.
         if [ -s opensubtitles-key ]; then export VISORA_OPENSUBTITLES_KEY="$(cat opensubtitles-key)"; fi
         just debug=0 build --offline --locked --package app
-      - |
-        ldd target/release/visora | grep libavcodec | grep -q ' /app/lib/' \
+        ldd "${CARGO_TARGET_DIR:-target}/release/visora" | grep libavcodec | grep -q ' /app/lib/' \
           || { echo 'error: visora is not linked to the FFmpeg of /app' >&2; exit 1; }
-      - just debug=0 prefix=/app install
+        just debug=0 prefix=/app install

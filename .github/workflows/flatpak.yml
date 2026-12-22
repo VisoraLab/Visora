@@ -31,6 +31,17 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # Cargo's index and git checkouts (GPUI), and the generator's clones of the git crates.
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            ~/.cache/flatpak-cargo
+          key: flatpak-sources-${{ hashFiles('Cargo.lock') }}
+          restore-keys: flatpak-sources-
+
       - name: Generate the sources
         run: |
           pipx install flatpak-cargo-generator
@@ -74,6 +85,12 @@ jobs:
           KEY: ${{ secrets.VISORA_OPENSUBTITLES_KEY }}
         run: printf '%s' "$KEY" > packaging/flatpak/opensubtitles-key
 
+      # A new cache each week, so that a new Rust compiler does not rebuild every crate until
+      # the lock changes. A run restores the latest one of its architecture.
+      - name: Name the week
+        id: week
+        run: echo "week=$(date -u +%G-%V)" >> "$GITHUB_OUTPUT"
+
       - uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6.8
         with:
           manifest-path: packaging/flatpak/io.github.VisoraLab.Visora.yaml
@@ -81,9 +98,11 @@ jobs:
           arch: ${{ matrix.arch }}
           upload-artifact: true
           artifact-name: flatpak-${{ matrix.arch }}
-          # Keeps FFmpeg between runs: the cache key follows the manifest.
+          # Keeps between runs what flatpak-builder has built (FFmpeg, unless the manifest changes
+          # it), the downloaded sources and, in its ccache folder, the compiled crates (see the
+          # manifest). The key changes with the crates, so that the new ones are saved.
           cache: true
-          cache-key: flatpak-builder-${{ matrix.arch }}-${{ hashFiles('packaging/flatpak/io.github.VisoraLab.Visora.yaml') }}
+          cache-key: flatpak-builder-${{ matrix.arch }}-${{ steps.week.outputs.week }}-${{ hashFiles('packaging/flatpak/io.github.VisoraLab.Visora.yaml', 'packaging/flatpak/Cargo.lock') }}
 
   publish:
     needs: build
