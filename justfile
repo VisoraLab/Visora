@@ -37,6 +37,9 @@ android-bindgen-args := '--target=' + android-triple + android-api + ' --sysroot
 android-play-id := appid + '.Play'
 # The logs of the dev player, and what Rust writes to stdout and stderr (panics).
 android-log-tags := '-s play RustStdoutStderr'
+# The logs of the application: its own, GPUI's backend and wgpu (all under `visora`), the GameActivity
+# glue, and panics.
+android-app-log-tags := '-s visora android-activity RustStdoutStderr'
 # The test video of `android-sample`, in the folder of debug builds.
 android-sample := 'debug/android/sample.mp4'
 
@@ -125,6 +128,17 @@ _android-sample:
 android-install: android-ffmpeg
     cargo ndk -t {{ android-abi }} -P {{ android-api }} -o packaging/android/play/src/main/jniLibs rustc -p play --lib --crate-type cdylib {{ profile-flag }}
     cd packaging/android && ./gradlew :play:installDebug
+
+# Build the application for Android, install it on the phone connected to adb, start it and follow its logs.
+android-app: android-app-install
+    since="$(adb shell "date '+%m-%d %H:%M:%S.000'")" && adb shell am start -S -n {{ appid }}/.MainActivity && adb logcat -T "$since" {{ android-app-log-tags }}
+
+# Build the application for Android and install it on the phone connected to adb.
+[env('ANDROID_HOME', android-sdk)]
+[env('ANDROID_NDK_HOME', android-ndk)]
+android-app-install:
+    cargo ndk -t {{ android-abi }} -P {{ android-api }} -o packaging/android/app/src/main/jniLibs rustc -p app_mobile --lib --crate-type cdylib {{ profile-flag }}
+    cd packaging/android && ./gradlew :app:installDebug
 
 # Build FFmpeg and dav1d for Android, once: packaging/android/ffmpeg/build.sh.
 [env('ANDROID_NDK_HOME', android-ndk)]

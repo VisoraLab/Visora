@@ -16,5 +16,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "Visora"
 
+// The application. Its native library is built by `just android-app`.
+include(":app")
 // The dev player. Its native library is built by `just android-play`.
 include(":play")
