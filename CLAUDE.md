@@ -11,24 +11,28 @@ Workspace Cargo, edition 2024, resolver 3.
 crates/
   engine/   bibliothèque : démuxage, décodage, horloge, sortie audio (aucune UI)
   play/     binaire de dev : ouvre un fichier et l'affiche dans une fenêtre nue
-  app/      l'application GPUI : fenêtre, contrôles, thème
+  app/      l'application GPUI du bureau : fenêtre, contrôles
+  app_mobile/  l'application GPUI sous Android, pensée pour le toucher (point d'entrée `android_main`)
+  theme/    couleurs et tailles du système de design, communes à `app` et `app_mobile`
   opensubtitles/  bibliothèque : recherche et téléchargement de sous-titres sur OpenSubtitles.com
 packaging/
   flatpak/  manifeste et scripts du Flatpak
-  android/  projet Gradle, un module par APK (`play` pour l'instant)
+  android/  projet Gradle, un module par APK : `app` (l'application) et `play`
 ```
 
 Le sens des dépendances est strict, ne jamais créer d'arête inverse :
 
 ```
-app  → engine, gpui, opensubtitles, keyring
+app  → engine, gpui, theme, opensubtitles, keyring
+app_mobile → gpui, theme, android_logger (Android seulement)
+theme → gpui
 opensubtitles → ureq
 play → engine, winit, softbuffer, jni (Android). Binaire de test pour le dev
 engine → ffmpeg, cpal, jni (Android)
 ```
 
 - `engine` ne dépend d'aucune bibliothèque d'UI ni de fenêtrage. Il expose des frames décodées horodatées et accepte des commandes. Les front-ends ne font qu'afficher et envoyer des commandes.
-- `app` et `play` ne dépendent jamais l'un de l'autre. Ce qu'ils partagent va dans `engine`.
+- `app`, `app_mobile` et `play` ne dépendent jamais l'un de l'autre. Ce qu'ils partagent va dans `engine`, ou dans un crate commun s'il touche à l'interface (`theme`).
 
 ## Stack
 
@@ -86,12 +90,12 @@ engine → ffmpeg, cpal, jni (Android)
 
 - **Réutiliser avant de construire.** Regarder d'abord `controls.rs` et `layout.rs` dans `crates/app/src`, et `assets/icons`, et étendre l'existant plutôt que d'écrire un jumeau.
 - **Rester portable.** Cibles : Linux, Windows, macOS et Android. Tout choix (dépendance, API système, rendu) doit rester compatible avec elles. Le code propre à une plateforme est isolé derrière `#[cfg(...)]`, avec un repli portable (par exemple le décodage sur CPU).
-- **Aucune couleur en dur.** Passer par `crates/app/src/theme.rs`. Couleurs et logo viennent du système de design de l'application (artifact claude.ai), thème sombre.
+- **Aucune couleur en dur.** Passer par le crate `theme` (`crates/theme/src/lib.rs`). Couleurs et logo viennent du système de design de l'application (artifact claude.ai), thème sombre.
 - **Les icônes passent par la macro `icon!`.** `icon!("volume-high")` embarque `assets/icons/volume-high.svg` à la compilation : un nom faux ne compile pas. Jamais de chemin d'icône lu à l'exécution.
 - **Pas d'async dans le moteur.** Threads OS et canaux (`crossbeam-channel` ou `std::sync::mpsc`).
 - **Ne jamais bloquer le thread de l'interface.** L'ouverture d'un fichier et tout appel système lent passent par `cx.background_spawn` ou un thread, et le résultat est appliqué dans `update`, terminé par `cx.notify()`. Garder la `Task` dans un champ si une nouvelle demande doit annuler l'ancienne.
 - **Pas d'`unwrap()` sur une erreur d'exécution** (fichier illisible, flux corrompu…).
-- **`unsafe` est interdit** (`unsafe_code = "deny"`). Si un appel FFI direct devient inévitable : `#[allow(unsafe_code)]` local, avec un commentaire `// SAFETY:` qui justifie l'appel. Aujourd'hui, seuls `hw.rs` (VAAPI), `surface.rs` (dma-buf), `color.rs` (norme de couleur), `aspect.rs` (forme des pixels) et `demux.rs` (effacement d'une erreur de lecture), `streams.rs` (flux à ignorer), `subtitles/decode.rs` (libération des sous-titres décodés), `android.rs` (JVM donnée à FFmpeg) et `play/src/android.rs` (`#[unsafe(no_mangle)]` du point d'entrée, l'activité vue par `jni`) en contiennent.
+- **`unsafe` est interdit** (`unsafe_code = "deny"`). Si un appel FFI direct devient inévitable : `#[allow(unsafe_code)]` local, avec un commentaire `// SAFETY:` qui justifie l'appel. Aujourd'hui, seuls `hw.rs` (VAAPI), `surface.rs` (dma-buf), `color.rs` (norme de couleur), `aspect.rs` (forme des pixels) et `demux.rs` (effacement d'une erreur de lecture), `streams.rs` (flux à ignorer), `subtitles/decode.rs` (libération des sous-titres décodés), `android.rs` (JVM donnée à FFmpeg), `play/src/android.rs` (`#[unsafe(no_mangle)]` du point d'entrée, l'activité vue par `jni`) et `app_mobile/src/lib.rs` (`#[unsafe(no_mangle)]` du point d'entrée) en contiennent.
 - **Les fichiers générés sont régénérés, jamais modifiés.** L'icône de Windows vient de celle de Linux :
   ```sh
   magick -background none -density 384 assets/linux/io.github.VisoraLab.Visora.svg -define icon:auto-resize=256,128,64,48,32,24,16 assets/windows/icon.ico
@@ -117,6 +121,7 @@ just                                     # compiler en debug (`just debug=0` : e
 just install                             # installer ce qui est compilé (Linux), dans ~/.local par défaut
 just metainfo-check                      # valider le metainfo
 just flatpak                             # compiler le Flatpak et l'installer (packaging/flatpak/build.sh)
+just android-app                         # compiler l'application pour Android, l'installer sur le téléphone branché (adb), la lancer et suivre ses logs
 just android-play                        # compiler play pour Android, l'installer sur le téléphone branché (adb), le lancer et suivre ses logs
 just android-open <fichier>              # ouvrir un média du PC avec play, comme « Ouvrir avec » sur le téléphone, et suivre ses logs
 just android-sample                      # pareil avec une vidéo de test générée (mire et bip, 20 s)
@@ -151,6 +156,8 @@ sudo dnf install ffmpeg-free-devel clang pkg-config fontconfig-devel libxkbcommo
 Le portage commence par `play`. Android ne lance pas un exécutable : sa `NativeActivity` charge `libplay.so` et appelle `android_main` (`crates/play/src/android.rs`), sans une ligne de Java. `cargo-ndk` compile la bibliothèque dans `jniLibs/` du module (ignoré par git), puis le `gradlew` de `packaging/android/` assemble et installe l'APK. Les versions sont fixées en double : le NDK dans le justfile (`android-ndk`) et `ndkVersion`, l'API minimale dans le justfile (`android-api`) et `minSdk`. Prérequis : le SDK dans `~/Android/Sdk` (ou `ANDROID_HOME`), le NDK 30, la cible `aarch64-linux-android`, `cargo install cargo-ndk`, et `meson` pour dav1d. Ne jamais lancer `cargo clean --target …` sans `-p` : il vide tout `target/`.
 
 FFmpeg et dav1d sont compilés par `packaging/android/ffmpeg/build.sh` (`just android-ffmpeg`), dans `packaging/android/ffmpeg/<abi>/`, ignoré par git : mêmes versions et options que le Flatpak, plus MediaCodec (`--enable-jni --enable-mediacodec`, les décodeurs du téléphone), sans devices ni symboles de débogage. Ils sont statiques, car un APK ne peut pas contenir les noms versionnés (`libavcodec.so.63`) : `engine` active la feature `static` de `ffmpeg-next` sous Android, et son `build.rs` lie ce que `ffmpeg-sys-next` ignore (dav1d, zlib, MediaCodec). `ffmpeg-sys-next` copie FFmpeg dans sa `.rlib` et ne le relit que si `FFMPEG_DIR` change : après avoir recompilé FFmpeg, lancer `cargo clean -p ffmpeg-sys-next --target aarch64-linux-android`. Le NDK 30 refuse une cible sans API, celle que `cargo-ndk` donne à `bindgen` : le justfile la donne par `BINDGEN_EXTRA_CLANG_ARGS_aarch64-linux-android`, avec des tirets, que `bindgen` lit avant celle de `cargo-ndk`. `just android-test` lance les tests unitaires du moteur sur le téléphone ; ses tests d'intégration fabriquent leurs médias avec le programme `ffmpeg`, absent du téléphone. Sous Android, `play` apparaît dans « Ouvrir avec » des autres apps (intent `VIEW`, `video/*` et `audio/*`). Elles donnent une URI `content://`, pas un chemin : le média est une `Location::Url`, que le protocole `android_content` de FFmpeg ouvre par le `ContentResolver`, en Java (`engine::android::use_java` lui donne la JVM et le contexte). `just android-open` fait de même avec un fichier du PC : il le copie dans `Movies/Visora` du téléphone et le donne à `play` par son URI dans la médiathèque. Android garde le processus pour le lancement suivant, mais winit ne peut pas y créer une seconde boucle d'événements : `android_main` termine le processus en sortant. Lancé depuis son icône, `play` rouvre le dernier média lu (`android/last.rs`, dans son dossier privé), ou n'affiche rien. Une URI prêtée par une autre app ne se relit plus au lancement suivant : `play` retient celle du même média dans la médiathèque (`MediaStore.getMediaUri` pour un fichier choisi dans « Fichiers ») et demande la permission de lire les médias (`android/java.rs`), sans attendre la réponse. Des taps remplacent les touches (tiers gauche : −10 s, milieu : lecture et pause, tiers droit : +10 s), et le bouton retour le ferme. La fenêtre et sa boucle (`crates/play/src/app.rs`) sont communes au bureau et à Android.
+
+L'application Android est `app_mobile`, à part de `app` car son interface sera différente. Elle est en GPUI, dont notre fork a un backend Android, `gpui_platform_android` : la boucle d'événements de `android-activity`, la surface wgpu (Vulkan) recréée quand l'app revient à l'écran, les images calées sur la synchro verticale (`AChoreographer`), les insets des barres système, et les touches données telles quelles à GPUI, qui en tire les taps et les défilements. Le bouton retour arrive comme la touche `back` (`gpui_platform::BACK_KEY`) : une action liée à cette touche garde l'app à l'écran, sinon Android revient en arrière. Pas encore : saisie de texte, presse-papiers, sélecteur de fichiers. L'activité est une `GameActivity` (`packaging/android/app`, une seule classe Java, `MainActivity`) et non une `NativeActivity`, pour le clavier virtuel à venir : `android-activity` y est compilé avec la feature `game-activity`, et `play` avec `native-activity`, qui s'excluent. Ne jamais compiler les deux dans une même commande `cargo ndk`. Comme `play`, elle quitte le processus quand GPUI s'arrête : GPUI ne peut pas tourner deux fois dans un processus.
 
 ## Modifier GPUI
 
