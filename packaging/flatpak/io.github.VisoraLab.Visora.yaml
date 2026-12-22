@@ -156,6 +156,13 @@ modules:
             mkdir -p "$CARGO_TARGET_DIR"
             mv rustc-version "$CARGO_TARGET_DIR/rustc-version"
           fi
+          # The crates' sources are written again for each build, with a new date. Build scripts
+          # that watch their files (rerun-if-changed) would then run again, and every crate that
+          # depends on theirs would be recompiled. The lock already fixes their content.
+          find cargo/vendor flatpak-cargo -exec touch -h -d @0 {} +
+          # flatpak-builder sets it to the time of the build. The cc crate makes Cargo rerun the
+          # build scripts that use it when it changes, and recompile what depends on them.
+          unset SOURCE_DATE_EPOCH
         fi
         # The OpenSubtitles API key is compiled in. flatpak-builder passes no variable from the host.
         if [ -s opensubtitles-key ]; then export VISORA_OPENSUBTITLES_KEY="$(cat opensubtitles-key)"; fi
