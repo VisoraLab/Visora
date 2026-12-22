@@ -90,7 +90,7 @@ engine → ffmpeg, cpal
 - **`unsafe` est interdit** (`unsafe_code = "deny"`). Si un appel FFI direct devient inévitable : `#[allow(unsafe_code)]` local, avec un commentaire `// SAFETY:` qui justifie l'appel. Aujourd'hui, seuls `hw.rs` (VAAPI), `surface.rs` (dma-buf), `color.rs` (norme de couleur), `aspect.rs` (forme des pixels) et `demux.rs` (effacement d'une erreur de lecture), `streams.rs` (flux à ignorer) et `subtitles/decode.rs` (libération des sous-titres décodés) en contiennent.
 - **Les fichiers générés sont régénérés, jamais modifiés.** L'icône de Windows vient de celle de Linux :
   ```sh
-  magick -background none -density 384 assets/linux/io.github.wiiznokes.visora.svg -define icon:auto-resize=256,128,64,48,32,24,16 assets/windows/icon.ico
+  magick -background none -density 384 assets/linux/io.github.VisoraLab.Visora.svg -define icon:auto-resize=256,128,64,48,32,24,16 assets/windows/icon.ico
   ```
 - **N'ajouter que des tests utiles.** Un test se justifie s'il fixe une règle, un cas limite délicat ou un bug qui pourrait revenir, pas s'il répète le code. Générer de petits fichiers avec `ffmpeg -f lavfi -i testsrc=...` plutôt que d'ajouter de gros médias au dépôt. Aucun test n'utilise la vraie carte son : `audio/output.rs` en fournit une simulée (`fake`).
 
@@ -129,10 +129,10 @@ sudo dnf install ffmpeg-free-devel clang pkg-config fontconfig-devel libxkbcommo
 
 ## Modifier GPUI
 
-`gpui` vient de la branche `visora` du fork `wiiznokes/gpui`. Le modifier est accepté si c'est nécessaire, avec des patchs petits et isolés pour pouvoir suivre les nouvelles versions. Cloner le fork à côté de ce dépôt (`git clone -b visora https://github.com/wiiznokes/gpui ../gpui`), puis créer `.cargo/config.toml`, ignoré par git :
+`gpui` vient de la branche `visora` du fork `VisoraLab/gpui`. Le modifier est accepté si c'est nécessaire, avec des patchs petits et isolés pour pouvoir suivre les nouvelles versions. Cloner le fork à côté de ce dépôt (`git clone -b visora https://github.com/VisoraLab/gpui ../gpui`), puis créer `.cargo/config.toml`, ignoré par git :
 
 ```toml
-[patch."https://github.com/wiiznokes/gpui"]
+[patch."https://github.com/VisoraLab/gpui"]
 gpui = { path = "../gpui/crates/gpui" }
 gpui_platform = { path = "../gpui/crates/gpui_platform" }
 ```

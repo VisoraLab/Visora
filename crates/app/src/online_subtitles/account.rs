@@ -16,7 +16,7 @@ use super::client;
 pub const LIMITS: &str = "5 downloads a day without an account, 20 with a free one";
 
 /// Names the passwords of Visora in the keychain.
-const SERVICE: &str = "io.github.wiiznokes.visora.opensubtitles";
+const SERVICE: &str = "io.github.VisoraLab.Visora.opensubtitles";
 
 /// Who is signed in, and their session once it is open.
 struct Account {

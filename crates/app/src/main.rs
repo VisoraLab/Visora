@@ -63,8 +63,8 @@ use store::Access;
 
 const NAME: &str = "Visora";
 /// Also names the launcher and the icon, in `assets/linux`.
-const APP_ID: &str = "io.github.wiiznokes.visora";
-const ICON: &[u8] = include_bytes!("../../../assets/linux/io.github.wiiznokes.visora.svg");
+const APP_ID: &str = "io.github.VisoraLab.Visora";
+const ICON: &[u8] = include_bytes!("../../../assets/linux/io.github.VisoraLab.Visora.svg");
 
 /// A media player.
 #[derive(Debug, Parser)]

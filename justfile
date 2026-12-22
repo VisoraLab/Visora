@@ -4,7 +4,7 @@ rootdir := ''
 prefix := home_directory() / '.local'
 debug := '1'
 name := 'visora'
-appid := 'io.github.wiiznokes.visora'
+appid := 'io.github.VisoraLab.Visora'
 cargo-target-dir := env('CARGO_TARGET_DIR', 'target')
 profile-flag := if debug == '1' { '' } else { '--release' }
 bin-src := cargo-target-dir / if debug == '1' { 'debug' / name } else { 'release' / name }
