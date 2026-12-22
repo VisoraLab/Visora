@@ -19,6 +19,17 @@ desktop-dst := share-dst / 'applications' / appid + '.desktop'
 metainfo-dst := share-dst / 'metainfo' / appid + '.metainfo.xml'
 icon-dst := share-dst / 'icons/hicolor/scalable/apps' / appid + '.svg'
 license-dst := share-dst / 'licenses' / appid / 'LICENSE'
+android-sdk := env('ANDROID_HOME', home_directory() / 'Android' / 'Sdk')
+# Also in `ndkVersion` of packaging/android/*/build.gradle.kts.
+android-ndk := env('ANDROID_NDK_HOME', android-sdk / 'ndk' / '30.0.16248370')
+# The processor of the phone: `adb shell getprop ro.product.cpu.abi`.
+android-abi := 'arm64-v8a'
+# The `minSdk` of packaging/android/*/build.gradle.kts.
+android-api := '29'
+# The `applicationId` of packaging/android/play/build.gradle.kts.
+android-play-id := appid + '.Play'
+# The logs of the dev player, and what Rust writes to stdout and stderr (panics).
+android-log-tags := '-s play RustStdoutStderr'
 
 default: build
 
@@ -57,6 +68,20 @@ fmt:
 
 fmt-just:
     just --fmt --unstable
+
+# `am start -S` stops the running one first, which would keep the previous library. The logs start from
+# the launch, on the clock of the phone: Ctrl+C stops them, not the player.
+# Build the dev player for Android, install it on the phone connected to adb, start it and follow its logs.
+[env('ANDROID_HOME', android-sdk)]
+[env('ANDROID_NDK_HOME', android-ndk)]
+android-play:
+    cargo ndk -t {{ android-abi }} -P {{ android-api }} -o packaging/android/play/src/main/jniLibs rustc -p play --lib --crate-type cdylib {{ profile-flag }}
+    cd packaging/android && ./gradlew :play:installDebug
+    since="$(adb shell "date '+%m-%d %H:%M:%S.000'")" && adb shell am start -S -n {{ android-play-id }}/android.app.NativeActivity && adb logcat -T "$since" {{ android-log-tags }}
+
+# Follow the logs of the dev player on the phone, earlier ones included.
+android-logs:
+    adb logcat {{ android-log-tags }}
 
 # Build the Flatpak and install it for the current user.
 flatpak:

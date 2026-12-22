@@ -11,3 +11,10 @@
 /packaging/flatpak/build/
 /packaging/flatpak/repo/
 /packaging/flatpak/*.flatpak
+# Written by Gradle and `just android-play`.
+/packaging/android/.gradle/
+/packaging/android/.kotlin/
+/packaging/android/build/
+/packaging/android/*/build/
+/packaging/android/*/src/main/jniLibs/
+/packaging/android/local.properties
