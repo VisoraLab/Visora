@@ -161,7 +161,7 @@ L'application Android est `app_mobile`, à part de `app` car son interface sera 
 
 ## Modifier GPUI
 
-`gpui` vient de la branche `visora` du fork `VisoraLab/gpui`. Le modifier est accepté si c'est nécessaire, avec des patchs petits et isolés pour pouvoir suivre les nouvelles versions. Cloner le fork à côté de ce dépôt (`git clone -b visora https://github.com/VisoraLab/gpui ../gpui`), puis créer `.cargo/config.toml`, ignoré par git :
+`gpui` vient de la branche `android` du fork `VisoraLab/gpui`, pour l'instant : `visora` et le backend Android, qui n'y est pas encore mergé. Le modifier est accepté si c'est nécessaire, avec des patchs petits et isolés pour pouvoir suivre les nouvelles versions. Cloner le fork à côté de ce dépôt (`git clone -b android https://github.com/VisoraLab/gpui ../gpui`), puis créer `.cargo/config.toml`, ignoré par git :
 
 ```toml
 [patch."https://github.com/VisoraLab/gpui"]
