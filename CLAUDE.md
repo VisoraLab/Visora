@@ -1,6 +1,6 @@
 # Visora
 
-Un lecteur multimédia de bureau, alternative à VLC.
+Un lecteur multimédia de bureau, alternative à VLC. Le but est de le proposer sous Linux, Windows, macOS et Android ; seul Linux est distribué aujourd'hui (Flatpak).
 
 Écrit en Rust, avec un moteur de lecture construit sur FFmpeg et une interface en [GPUI](https://github.com/zed-industries/zed), le framework de Zed.
 Workspace Cargo, edition 2024, resolver 3.
@@ -83,7 +83,7 @@ engine → ffmpeg, cpal
 ## Règles
 
 - **Réutiliser avant de construire.** Regarder d'abord `controls.rs` et `layout.rs` dans `crates/app/src`, et `assets/icons`, et étendre l'existant plutôt que d'écrire un jumeau.
-- **Rester portable.** Cibles : Linux, Windows et macOS, plus tard Android. Tout choix (dépendance, API système, rendu) doit rester compatible avec elles. Le code propre à une plateforme est isolé derrière `#[cfg(...)]`, avec un repli portable (par exemple le décodage sur CPU).
+- **Rester portable.** Cibles : Linux, Windows, macOS et Android. Tout choix (dépendance, API système, rendu) doit rester compatible avec elles. Le code propre à une plateforme est isolé derrière `#[cfg(...)]`, avec un repli portable (par exemple le décodage sur CPU).
 - **Aucune couleur en dur.** Passer par `crates/app/src/theme.rs`. Couleurs et logo viennent du système de design de l'application (artifact claude.ai), thème sombre.
 - **Les icônes passent par la macro `icon!`.** `icon!("volume-high")` embarque `assets/icons/volume-high.svg` à la compilation : un nom faux ne compile pas. Jamais de chemin d'icône lu à l'exécution.
 - **Pas d'async dans le moteur.** Threads OS et canaux (`crossbeam-channel` ou `std::sync::mpsc`).
@@ -182,35 +182,10 @@ Un titre, une liste et, pour un changement visible, des captures d'écran. Rien 
 
 Une ligne par puce, en anglais, en minuscules, à l'impératif, qui décrit le comportement et non les fichiers. Si le changement modifie un élément existant, montrer avant et après. Un changement invisible n'a pas besoin de capture.
 
-## Feuille de route
-
-- [x] **Phase 1, première vidéo** : décoder la piste vidéo d'un fichier et l'afficher dans `play` au bon rythme (horloge murale), sans audio.
-- [x] **Phase 2, audio + synchro** : sortie `cpal`, horloge audio maîtresse, synchro A/V.
-- [x] **Phase 3, contrôle** : pause, seek à l'image près, fin de fichier, reprise après erreur de lecture ou perte de la carte son.
-- [x] **Phase 4, UI GPUI** : crate `app`, surface vidéo, barre de contrôle, volume, ouverture de fichiers. Validée sous Linux ; Windows et macOS à vérifier.
-- [x] **Phase 5a, décodage matériel** : décodage VAAPI sur le GPU, retour automatique au CPU (`play --no-hw` pour forcer le CPU).
-- [x] **Phase 5b, rendu GPU (Linux)** : l'image reste en mémoire GPU, partagée en dma-buf entre VAAPI et Vulkan ; un shader de GPUI fait la conversion YUV→RGB. Retour automatique aux pixels en mémoire centrale si le GPU ou le format ne conviennent pas.
-- [ ] **Phase 5c, GPU sous Windows et macOS** : décodage D3D11VA et VideoToolbox, et affichage sans copie (`draw_surfaces` de GPUI est vide sous Windows, déjà fait sous macOS).
-- [x] **Phase 6a, sous-titres texte** : pistes intégrées et fichiers externes, panneau de choix.
-- [x] **Phase 6b, réglages des sous-titres** : langue, synchronisation, apparence.
-- [ ] **Phase 6f, suite des sous-titres** : sous-titres en images (Blu-ray, DVD), rendu ASS complet avec `libass`.
-- [x] **Phase 6c, piste audio** : choix de la piste ou d'aucune, dans le même panneau que les sous-titres.
-- [x] **Phase 6h, réglages de l'image** : orientation, zoom, format, recadrage (`framing.rs`), couleurs.
-- [x] **Phase 6g, réglages du son** : langue, mode stéréo, délai.
-- [ ] **Phase 6d, autres fonctionnalités** : choix de la sortie audio et de la piste vidéo, playlists, flux réseau.
-- [x] **Phase 6e, queue, bookmarks et chapitres** : panneau à droite de la vidéo, enchaînement des épisodes, queue retrouvée au redémarrage.
-- [x] **Phase 6f, options de lecture** : vitesse, lecture à rebours, minuterie, visualiseur, statistiques, sous-titres sur la timeline.
-- [x] **Phase 6i, page des réglages** : pages, recherche, égaliseur, mode nuit, volume au-delà de 100 %, historique, souris, raccourcis affichés.
-- [ ] **Phase 6j, suite des réglages** : raccourcis clavier modifiables, thème et langue de l'interface, gamma, désentrelacement, normalisation du volume, captures d'écran.
-- [x] **Phase 7a, library** : dossiers ajoutés, navigation en plein espace ou en panneau, vidéo en miniature, vignettes.
-- [x] **Phase 7b, suite de la library** : tri, grille ou liste, recherche, reprise de lecture, vidéos récentes.
-
-Coche les cases au fur et à mesure.
-
 ## Notes pour Claude
 
 - Le développeur est expérimenté en Rust mais découvre la programmation multimédia : explique les concepts propres au domaine (PTS, time_base, pixel formats, horloge maîtresse…) quand ils apparaissent.
 - Compiler avec tous les threads, mais jamais deux compilations en parallèle.
 - Après un essai dans `/tmp`, supprimer ses fichiers, surtout les dossiers `target` : `/tmp` est en mémoire vive (tmpfs) sur cette machine.
 - Interface : ne pas simuler un bureau pour la tester. Donner au développeur une commande et la liste des points à essayer.
-- Avancer phase par phase. Pour une phase ou un changement d'architecture, proposer un plan avant de coder.
+- Pour une nouvelle fonctionnalité ou un changement d'architecture, proposer un plan avant de coder.

@@ -1,14 +1,14 @@
 <div align="center">
   <img src="assets/linux/io.github.VisoraLab.Visora.svg" width="96" alt="">
   <h1>Visora</h1>
-  <p>A desktop media player, written in Rust on top of FFmpeg.</p>
+  <p>A media player, written in Rust on top of FFmpeg.</p>
 </div>
 
 ![Visora playing a video](docs/screenshots/player.png)
 
 ## Install
 
-Visora is only packaged as a Flatpak for now, for x86_64 and aarch64 Linux:
+Visora aims to run on Linux, Windows, macOS and Android. For now, it is only packaged as a Flatpak, for x86_64 and aarch64 Linux:
 
 ```sh
 flatpak install --user https://visoralab.github.io/Visora-Flatpak/visora.flatpakref
@@ -47,8 +47,6 @@ just debug=0 install             # into ~/.local
 Searching subtitles online needs an [OpenSubtitles API key](https://www.opensubtitles.com/consumers), read from `VISORA_OPENSUBTITLES_KEY` at build time or at launch.
 
 To build the Flatpak locally: `just flatpak`.
-
-Windows and macOS are planned, but not supported yet.
 
 ## Reporting a problem
 
