@@ -160,7 +160,7 @@ modules:
         fi
         # The OpenSubtitles API key is compiled in. flatpak-builder passes no variable from the host.
         if [ -s opensubtitles-key ]; then export VISORA_OPENSUBTITLES_KEY="$(cat opensubtitles-key)"; fi
-        just debug=0 build --offline --locked --package app
+        CARGO_LOG=cargo::core::compiler::fingerprint=info just debug=0 build --offline --locked --package app
         ldd "${CARGO_TARGET_DIR:-target}/release/visora" | grep libavcodec | grep -q ' /app/lib/' \
           || { echo 'error: visora is not linked to the FFmpeg of /app' >&2; exit 1; }
         just debug=0 prefix=/app install
