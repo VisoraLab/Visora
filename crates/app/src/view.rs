@@ -39,7 +39,7 @@ use crate::store::{self, Store};
 use crate::subtitle_options::{Edit, SubtitleOptions};
 use crate::text_field::{FieldEvent, TextField};
 use crate::track_choice::{self, DefaultSubtitles};
-use crate::tracks::{Removal, Selection, Tracks};
+use crate::tracks::{Selection, Tracks};
 use crate::video_options::{ColorField, VideoOptions};
 use crate::visualizer::Drawing;
 use crate::{layout, statistics, subtitles, theme};
@@ -788,26 +788,15 @@ impl PlayerView {
         cx.notify();
     }
 
-    /// Shows the request below the title, to be changed, or hides it.
     /// What can be done with a track read from a file, in a menu at `at`.
     pub fn show_track_menu(&mut self, track: TrackId, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let item = |name, removal| Item::new(name, Command::RemoveSubtitles(track, removal));
-        let items = vec![
-            item("Remove from List", Removal::FromList),
-            item("Move to Trash", Removal::ToTrash),
-        ];
+        let items = vec![Item::new("Move to Trash", Command::TrashSubtitles(track))];
         cx.emit(PlayerEvent::Choose { items, at });
     }
 
-    /// Takes a track read from a file away, and with [`Removal::ToTrash`] its
-    /// file too, once it is in the trash.
-    pub fn remove_subtitles(
-        &mut self,
-        track: TrackId,
-        removal: Removal,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Moves the file of a track to the trash of the system, then takes the
+    /// track away.
+    pub fn trash_subtitles(&mut self, track: TrackId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(player) = &self.player else {
             return;
         };
@@ -820,31 +809,26 @@ impl PlayerView {
         let Some(path) = path else {
             return;
         };
-        match removal {
-            Removal::FromList => self.forget_track(track, None, window, cx),
-            Removal::ToTrash => {
-                let trashed = cx.background_spawn({
-                    let path = path.clone();
-                    async move { trash::delete(&path) }
+        let trashed = cx.background_spawn({
+            let path = path.clone();
+            async move { trash::delete(&path) }
+        });
+        self.reading
+            .push(cx.spawn_in(window, async move |view, cx| {
+                let trashed = trashed.await;
+                let _ = view.update_in(cx, |view, window, cx| match trashed {
+                    Ok(()) => view.forget_track(track, &path, window, cx),
+                    Err(e) => warn!("cannot move {} to the trash: {e}", path.display()),
                 });
-                self.reading
-                    .push(cx.spawn_in(window, async move |view, cx| {
-                        let trashed = trashed.await;
-                        let _ = view.update_in(cx, |view, window, cx| match trashed {
-                            Ok(()) => view.forget_track(track, Some(&path), window, cx),
-                            Err(e) => warn!("cannot move {} to the trash: {e}", path.display()),
-                        });
-                    }));
-            }
-        }
+            }));
     }
 
-    /// Stops showing a track and takes it out of the list. `trashed` is its
-    /// file, which is gone.
+    /// Stops showing a track whose file, `path`, is gone, and takes it out of
+    /// the list.
     fn forget_track(
         &mut self,
         track: TrackId,
-        trashed: Option<&Path>,
+        path: &Path,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -856,9 +840,7 @@ impl PlayerView {
         if let Some(player) = &mut self.player {
             player.remove_subtitles(track);
         }
-        if let Some(path) = trashed {
-            self.choose(cx, |chosen| chosen.forget_download(path));
-        }
+        self.choose(cx, |chosen| chosen.forget_download(path));
         cx.notify();
     }
 

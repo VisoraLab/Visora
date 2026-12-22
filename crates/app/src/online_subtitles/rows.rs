@@ -194,12 +194,14 @@ impl Rows {
             .text_xs()
             .cursor_pointer()
             .on_click(cx.listener(|view, _, window, cx| view.toggle_request_editing(window, cx)))
-            .child(title.flex_1().min_w_0().truncate())
+            .child(title.pl_1().flex_1().min_w_0().truncate())
             .children(episode.map(|episode| tag(episode.into()).text_color(rgb(theme::ACCENT))))
             .child(
                 tag(languages_name(&self.languages))
                     .max_w(px(96.0))
-                    .truncate(),
+                    .truncate()
+                    .bg(rgba(theme::GREEN_DIM))
+                    .text_color(rgb(theme::GREEN)),
             )
             .when(*by_hash, |row| row.child(tag("Hash".into())))
     }
@@ -292,8 +294,8 @@ fn result(
                     tag(language_name(language.as_deref()))
                         .max_w(px(112.0))
                         .truncate()
-                        .bg(rgba(theme::BRAND_DIM))
-                        .text_color(rgb(theme::BRAND_STRONG))
+                        .bg(rgba(theme::GREEN_DIM))
+                        .text_color(rgb(theme::GREEN))
                         .text_xs()
                         .font_weight(FontWeight::SEMIBOLD),
                 )

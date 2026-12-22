@@ -20,6 +20,8 @@ use crate::theme;
 const CARET: Pixels = px(1.5);
 /// Drawn in place of each character of a hidden text.
 const DOT: char = '•';
+/// Changes that can be undone, at most.
+const UNDOS: usize = 100;
 
 pub enum FieldEvent {
     /// The user changed the text.
@@ -28,6 +30,61 @@ pub enum FieldEvent {
     Confirmed,
     /// The user pressed Escape.
     Cancelled,
+}
+
+/// The text and the selection, as they were before a change.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Snapshot {
+    text: SharedString,
+    selected: Range<usize>,
+    reversed: bool,
+}
+
+/// What a change of the text was: letters typed one after the other are
+/// undone together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Edit {
+    Typing,
+    Other,
+}
+
+/// What Ctrl+Z and Ctrl+Shift+Z go back to.
+#[derive(Debug, Default)]
+struct History {
+    undos: Vec<Snapshot>,
+    redos: Vec<Snapshot>,
+    /// The last change, until the caret moves.
+    last: Option<Edit>,
+}
+
+impl History {
+    /// To be called before a change, with the state it changes.
+    fn record(&mut self, before: Snapshot, edit: Edit) {
+        self.redos.clear();
+        if edit == Edit::Typing && self.last == Some(Edit::Typing) {
+            return;
+        }
+        self.last = Some(edit);
+        if self.undos.len() == UNDOS {
+            self.undos.remove(0);
+        }
+        self.undos.push(before);
+    }
+
+    /// The state to go back to, from `current`.
+    fn undo(&mut self, current: Snapshot) -> Option<Snapshot> {
+        let before = self.undos.pop()?;
+        self.redos.push(current);
+        self.last = None;
+        Some(before)
+    }
+
+    fn redo(&mut self, current: Snapshot) -> Option<Snapshot> {
+        let after = self.redos.pop()?;
+        self.undos.push(current);
+        self.last = None;
+        Some(after)
+    }
 }
 
 /// Whether the text can be read on screen.
@@ -55,6 +112,7 @@ pub struct TextField {
     /// is too long to fit.
     drawn: Option<(ShapedLine, Bounds<Pixels>)>,
     shown: Shown,
+    history: History,
 }
 
 impl EventEmitter<FieldEvent> for TextField {}
@@ -71,6 +129,7 @@ impl TextField {
             selecting: false,
             drawn: None,
             shown: Shown::Plain,
+            history: History::default(),
         }
     }
 
@@ -101,8 +160,9 @@ impl TextField {
         self.set_text(SharedString::default(), cx);
     }
 
-    /// Changes the text, without an event.
+    /// Changes the text, without an event, and forgets what can be undone.
     pub fn set_text(&mut self, text: SharedString, cx: &mut Context<Self>) {
+        self.history = History::default();
         self.text = text;
         self.selected = 0..0;
         self.reversed = false;
@@ -127,6 +187,7 @@ impl TextField {
         };
         self.reversed = to < anchor;
         self.selected = to.min(anchor)..to.max(anchor);
+        self.history.last = None;
         window.notify_text_selection_changed(&self.focus);
         cx.notify();
     }
@@ -164,8 +225,47 @@ impl TextField {
     }
 
     fn insert(&mut self, new: &str, window: &Window, cx: &mut Context<Self>) {
+        self.remember(Edit::Other);
         self.replace(None, new);
         self.changed(window, cx);
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        Snapshot {
+            text: self.text.clone(),
+            selected: self.selected.clone(),
+            reversed: self.reversed,
+        }
+    }
+
+    /// Keeps the text as it is before a change, to undo it.
+    fn remember(&mut self, edit: Edit) {
+        self.history.record(self.snapshot(), edit);
+    }
+
+    fn restore(&mut self, snapshot: Snapshot, window: &Window, cx: &mut Context<Self>) {
+        let Snapshot {
+            text,
+            selected,
+            reversed,
+        } = snapshot;
+        self.text = text;
+        self.selected = selected;
+        self.reversed = reversed;
+        self.marked = None;
+        self.changed(window, cx);
+    }
+
+    fn undo(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if let Some(before) = self.history.undo(self.snapshot()) {
+            self.restore(before, window, cx);
+        }
+    }
+
+    fn redo(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if let Some(after) = self.history.redo(self.snapshot()) {
+            self.restore(after, window, cx);
+        }
     }
 
     /// Letters are not handled here: the system gives them to
@@ -181,6 +281,8 @@ impl TextField {
                 self.move_to(self.text.len(), true, window, cx);
             }
             "c" if secondary => self.copy(cx),
+            "z" if secondary && !shift => self.undo(window, cx),
+            "z" | "y" if secondary => self.redo(window, cx),
             "x" if secondary => {
                 self.copy(cx);
                 self.insert("", window, cx);
@@ -372,6 +474,7 @@ impl EntityInputHandler for TextField {
         cx: &mut Context<Self>,
     ) {
         let range = range.map(|range| self.range_in_bytes(&range));
+        self.remember(Edit::Typing);
         self.replace(range, new);
         self.changed(window, cx);
     }
@@ -385,6 +488,7 @@ impl EntityInputHandler for TextField {
         cx: &mut Context<Self>,
     ) {
         let range = range.map(|range| self.range_in_bytes(&range));
+        self.remember(Edit::Typing);
         let start = self.replace(range, new);
         self.marked = (!new.is_empty()).then(|| start..start + new.len());
         if let Some(selected) = selected {
@@ -585,6 +689,42 @@ mod tests {
             assert_eq!(from_utf16(text, units), bytes);
         }
         assert_eq!(from_utf16(text, 99), text.len());
+    }
+
+    #[test]
+    fn letters_typed_in_a_row_are_undone_together() {
+        let state = |text: &'static str| Snapshot {
+            text: text.into(),
+            selected: text.len()..text.len(),
+            reversed: false,
+        };
+        let mut history = History::default();
+        history.record(state(""), Edit::Typing);
+        history.record(state("a"), Edit::Typing);
+        history.record(state("ab"), Edit::Other); // " cd" pasted
+        history.record(state("ab cd"), Edit::Typing);
+        history.last = None; // the caret moved
+        history.record(state("ab cde"), Edit::Typing);
+
+        let current = state("ab cdef");
+        let back = history.undo(current.clone()).unwrap();
+        assert_eq!(back, state("ab cde"));
+        let back = history.undo(back).unwrap();
+        assert_eq!(back, state("ab cd"), "typed after a paste");
+        let back = history.undo(back).unwrap();
+        assert_eq!(back, state("ab"));
+        let back = history.undo(back).unwrap();
+        assert_eq!(back, state(""), "a and b together");
+        assert_eq!(history.undo(back.clone()), None);
+
+        let ahead = history.redo(back).unwrap();
+        assert_eq!(ahead, state("ab"));
+        history.record(ahead, Edit::Other);
+        assert_eq!(
+            history.redo(state("x")),
+            None,
+            "a change forgets what was undone"
+        );
     }
 
     #[test]

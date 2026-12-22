@@ -29,7 +29,7 @@ use crate::settings::{Change, Repeat, Settings, SortBy, SubtitleChange};
 use crate::state::State;
 use crate::store::{self, Store};
 use crate::title_bar::{self, PanelButton};
-use crate::tracks::{Removal, Selection};
+use crate::tracks::Selection;
 use crate::view::{Placement, PlayerEvent, PlayerView};
 use crate::window_bounds::{self, SavedBounds};
 use crate::{about, controls, layout, theme};
@@ -107,8 +107,8 @@ pub enum Command {
     /// Looks for subtitles in this language on the internet too, or not
     /// anymore.
     ToggleSearchLanguage(Language),
-    /// Takes away a track read from a file.
-    RemoveSubtitles(TrackId, Removal),
+    /// Moves the file of a track to the trash, and takes the track away.
+    TrashSubtitles(TrackId),
     /// Shows the popup to sign in to OpenSubtitles, or out.
     SignIn,
     /// `None` to cancel it.
@@ -845,8 +845,8 @@ impl Shell {
                 player.ask_subtitles(window, cx);
             }),
             Command::SignIn => self.show_sign_in(window, cx),
-            Command::RemoveSubtitles(track, removal) => self.player.update(cx, |player, cx| {
-                player.remove_subtitles(track, removal, window, cx);
+            Command::TrashSubtitles(track) => self.player.update(cx, |player, cx| {
+                player.trash_subtitles(track, window, cx);
             }),
             Command::ToggleSearchLanguage(language) => {
                 store::update(&self.settings, cx, |settings| {

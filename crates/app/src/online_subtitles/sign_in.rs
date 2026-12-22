@@ -16,6 +16,9 @@ use crate::store::{self, Store};
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme;
 
+/// Where the user finds their username, which the API asks for rather than
+/// the email that the site also takes.
+const PROFILE: &str = "https://www.opensubtitles.com/users/profile";
 /// Where a new account is made.
 const SIGN_UP: &str = "https://www.opensubtitles.com/users/sign_up";
 
@@ -52,7 +55,7 @@ impl EventEmitter<SignInEvent> for SignIn {}
 
 impl SignIn {
     pub fn new(state: Entity<Store<State>>, cx: &mut Context<Self>) -> Self {
-        let username = cx.new(|cx| TextField::new("Username", cx));
+        let username = cx.new(|cx| TextField::new("Username, not the email", cx));
         let password = cx.new(|cx| TextField::new("Password", cx).hidden());
         let events = [
             cx.subscribe(&username, Self::typed),
@@ -99,6 +102,13 @@ impl SignIn {
         let password = self.password.read(cx).text().to_owned();
         if username.is_empty() || password.is_empty() {
             self.news = News::Failed("Type your username and your password".into());
+            cx.notify();
+            return;
+        }
+        if username.contains('@') {
+            self.news = News::Failed(
+                "Type your username: OpenSubtitles does not take the email here".into(),
+            );
             cx.notify();
             return;
         }
@@ -164,6 +174,13 @@ impl SignIn {
             _ => wide_button("Sign In", true)
                 .on_click(cx.listener(|view, _, _, cx| view.sign_in(cx))),
         };
+        let profile = div()
+            .id("opensubtitles-profile")
+            .text_color(rgb(theme::MUTED))
+            .cursor_pointer()
+            .hover(|style| style.text_color(rgb(theme::INK)))
+            .on_click(|_, _, cx| cx.open_url(PROFILE))
+            .child("Find Your Username on OpenSubtitles.com");
         let sign_up = div()
             .id("opensubtitles-sign-up")
             .text_color(rgb(theme::MUTED))
@@ -184,7 +201,11 @@ impl SignIn {
         ]
         .into_iter()
         .chain(note.map(IntoElement::into_any_element))
-        .chain([sign_in.into_any_element(), sign_up.into_any_element()])
+        .chain([
+            sign_in.into_any_element(),
+            profile.into_any_element(),
+            sign_up.into_any_element(),
+        ])
         .collect()
     }
 

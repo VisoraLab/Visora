@@ -123,15 +123,6 @@ pub enum Selection {
     Subtitles(Option<TrackId>),
 }
 
-/// How a track read from a file is taken away.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Removal {
-    /// The file stays: it comes back with a refresh if it is beside the media.
-    FromList,
-    /// The file goes to the trash of the system.
-    ToTrash,
-}
-
 /// The video being played: there is no choice yet.
 pub fn video(info: Option<&VideoInfo>) -> Vec<AnyElement> {
     let name = match info {

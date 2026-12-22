@@ -25,6 +25,10 @@ pub const INK: u32 = 0xF5EFE9;
 pub const MUTED: u32 = 0xA39A92;
 /// Separators.
 pub const BORDER: u32 = 0x3A332E;
+/// The language of a subtitle found online.
+pub const GREEN: u32 = 0x7BE07B;
+/// Behind `GREEN`.
+pub const GREEN_DIM: u32 = 0x7BE07B26;
 pub const SUBTITLE: u32 = 0xFFFFFF;
 pub const SUBTITLE_OUTLINE: u32 = 0x000000;
 /// Those offered for the subtitles.
@@ -33,7 +37,7 @@ pub const SUBTITLE_CHOICES: [(&str, u32); 8] = [
     ("Light Gray", 0xB8B8B8),
     ("Yellow", 0xFFE14D),
     ("Orange", ACCENT),
-    ("Green", 0x7BE07B),
+    ("Green", GREEN),
     ("Cyan", 0x6FE3F0),
     ("Dark Gray", 0x303030),
     ("Black", SUBTITLE_OUTLINE),
