@@ -18,3 +18,5 @@
 /packaging/android/*/build/
 /packaging/android/*/src/main/jniLibs/
 /packaging/android/local.properties
+# Written by packaging/android/ffmpeg/build.sh.
+/packaging/android/ffmpeg/*/
