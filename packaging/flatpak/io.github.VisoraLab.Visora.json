@@ -111,7 +111,8 @@
         "env": {
           "CARGO_HOME": "/run/build/visora/cargo",
           "CARGO_NET_OFFLINE": "true",
-          "LIBCLANG_PATH": "/usr/lib/sdk/llvm22/lib"
+          "LIBCLANG_PATH": "/usr/lib/sdk/llvm22/lib",
+          "FFMPEG_DIR": "/app"
         }
       },
       "sources": [
@@ -145,6 +146,7 @@
       ],
       "build-commands": [
         "if [ -s opensubtitles-key ]; then export VISORA_OPENSUBTITLES_KEY=\"$(cat opensubtitles-key)\"; fi; just debug=0 build --offline --locked --package app",
+        "ldd target/release/visora | grep libavcodec | grep -q ' /app/lib/' || { echo 'error: visora is not linked to the FFmpeg of /app' >&2; exit 1; }",
         "just debug=0 prefix=/app install"
       ]
     }
