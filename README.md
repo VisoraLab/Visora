@@ -4,7 +4,7 @@
   <p>A media player written in Rust. Like VLC, it decodes with FFmpeg; its interface is built with <a href="https://github.com/zed-industries/zed">GPUI</a>, the framework of Zed.</p>
 </div>
 
-![Visora playing a video](docs/screenshots/player.png)
+![Visora playing a video](assets/screenshots/player.png)
 
 ## Install
 
