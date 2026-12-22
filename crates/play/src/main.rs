@@ -39,5 +39,5 @@ fn main() -> Result<()> {
     );
 
     let event_loop = EventLoop::new().context("cannot create the event loop")?;
-    play::run(event_loop, player, title).inspect_err(|e| error!("{e:#}"))
+    play::run(event_loop, Some(player), title).inspect_err(|e| error!("{e:#}"))
 }

@@ -16,7 +16,7 @@ use winit::window::{Window, WindowId};
 
 use crate::draw;
 
-/// Window size when there is no video.
+/// Window size when there is no video, or no media at all.
 const AUDIO_ONLY_SIZE: PhysicalSize<u32> = PhysicalSize::new(640, 360);
 /// How often the A/V offset is logged (at debug level).
 const STATS_PERIOD: Duration = Duration::from_secs(1);
@@ -26,7 +26,8 @@ const TAP_SLOP: f64 = 40.0;
 type Surface = softbuffer::Surface<Rc<Window>, Rc<Window>>;
 
 struct App {
-    player: Player,
+    /// `None` when there is nothing to play: the window stays black.
+    player: Option<Player>,
     title: String,
     /// Only between `resumed` and `suspended`: Android destroys the surface of
     /// the window when the application goes to the background.
@@ -41,7 +42,8 @@ struct App {
 
 impl App {
     fn create_window(&mut self, event_loop: &ActiveEventLoop) -> Result<()> {
-        let size = match &self.player.info().video {
+        let video = self.player.as_ref().and_then(|p| p.info().video.as_ref());
+        let size = match video {
             Some(v) => PhysicalSize::new(v.width.max(1), v.height.max(1)),
             None => AUDIO_ONLY_SIZE,
         };
@@ -79,7 +81,7 @@ impl App {
             &mut buffer,
             size.width,
             size.height,
-            self.player.current_frame(),
+            self.player.as_ref().and_then(Player::current_frame),
         );
         buffer
             .present()
@@ -87,31 +89,18 @@ impl App {
         Ok(())
     }
 
-    fn toggle_pause(&mut self) {
-        // `play` starts again from the beginning after the end.
-        let stopped = matches!(self.player.state(), State::Ended | State::Failed);
-        if self.player.is_paused() || stopped {
-            self.player.play();
-        } else {
-            self.player.pause();
-        }
-    }
-
-    /// Moves by `delta` seconds from the current position.
-    fn seek_by(&mut self, delta: f64) {
-        let target = self.player.position(Instant::now()) + delta;
-        self.player.seek(target);
-    }
-
     fn key_pressed(&mut self, key: NamedKey, repeat: bool) {
+        let Some(player) = &mut self.player else {
+            return;
+        };
         match key {
             NamedKey::Space if repeat => {}
-            NamedKey::Space => self.toggle_pause(),
-            NamedKey::ArrowLeft => self.seek_by(-10.0),
-            NamedKey::ArrowRight => self.seek_by(10.0),
-            NamedKey::ArrowDown => self.seek_by(-60.0),
-            NamedKey::ArrowUp => self.seek_by(60.0),
-            NamedKey::Home => self.player.seek(0.0),
+            NamedKey::Space => toggle_pause(player),
+            NamedKey::ArrowLeft => seek_by(player, -10.0),
+            NamedKey::ArrowRight => seek_by(player, 10.0),
+            NamedKey::ArrowDown => seek_by(player, -60.0),
+            NamedKey::ArrowUp => seek_by(player, 60.0),
+            NamedKey::Home => player.seek(0.0),
             _ => {}
         }
     }
@@ -133,7 +122,7 @@ impl App {
                 let Some((start_id, start)) = self.touch.take() else {
                     return;
                 };
-                let Some((window, _)) = &self.window else {
+                let (Some((window, _)), Some(player)) = (&self.window, &mut self.player) else {
                     return;
                 };
                 let moved = (location.x - start.x).hypot(location.y - start.y);
@@ -142,11 +131,11 @@ impl App {
                 }
                 let third = f64::from(window.inner_size().width) / 3.0;
                 if location.x < third {
-                    self.seek_by(-10.0);
+                    seek_by(player, -10.0);
                 } else if location.x > 2.0 * third {
-                    self.seek_by(10.0);
+                    seek_by(player, 10.0);
                 } else {
-                    self.toggle_pause();
+                    toggle_pause(player);
                 }
             }
         }
@@ -213,8 +202,12 @@ impl ApplicationHandler for App {
     /// Called when the event loop is about to sleep: advance playback and
     /// decide when to wake up next.
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(player) = &mut self.player else {
+            event_loop.set_control_flow(ControlFlow::Wait);
+            return;
+        };
         let now = Instant::now();
-        let poll = self.player.poll(now);
+        let poll = player.poll(now);
         if poll.changed
             && now.duration_since(self.last_stats) >= STATS_PERIOD
             && let Some(frame) = poll.frame
@@ -239,8 +232,8 @@ impl ApplicationHandler for App {
             None => event_loop.set_control_flow(ControlFlow::Wait),
         }
         if ended && !self.ended_reported {
-            let dropped = self.player.dropped_frames();
-            match self.player.error() {
+            let dropped = player.dropped_frames();
+            match player.error() {
                 Some(e) => error!("playback stopped: {e}"),
                 None => info!("end of stream ({dropped} late frames dropped)"),
             }
@@ -249,8 +242,9 @@ impl ApplicationHandler for App {
     }
 }
 
-/// Shows `player` in a window titled `title` until it is closed.
-pub fn run(event_loop: EventLoop<()>, player: Player, title: String) -> Result<()> {
+/// Shows `player` in a window titled `title` until it is closed. Without a
+/// player, the window stays black.
+pub fn run(event_loop: EventLoop<()>, player: Option<Player>, title: String) -> Result<()> {
     let mut app = App {
         player,
         title,
@@ -265,4 +259,20 @@ pub fn run(event_loop: EventLoop<()>, player: Player, title: String) -> Result<(
         Some(e) => Err(e),
         None => Ok(()),
     }
+}
+
+fn toggle_pause(player: &mut Player) {
+    // `play` starts again from the beginning after the end.
+    let stopped = matches!(player.state(), State::Ended | State::Failed);
+    if player.is_paused() || stopped {
+        player.play();
+    } else {
+        player.pause();
+    }
+}
+
+/// Moves by `delta` seconds from the current position.
+fn seek_by(player: &mut Player, delta: f64) {
+    let target = player.position(Instant::now()) + delta;
+    player.seek(target);
 }

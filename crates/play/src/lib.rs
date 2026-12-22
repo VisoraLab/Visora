@@ -7,7 +7,7 @@
 //!
 //! On the desktop, the `play` binary opens the file it is given. On Android,
 //! which loads `libplay.so` and calls its `android_main` instead of running a
-//! program, it opens the newest file in the folder of the application.
+//! program, it opens the media it was chosen to open, or the one played last.
 
 #[cfg(target_os = "android")]
 mod android;
