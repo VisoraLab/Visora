@@ -1057,7 +1057,12 @@ impl PlayerView {
     }
 
     /// Makes a frame ready to be drawn. `None` if that is not possible.
-    fn picture(&mut self, frame: VideoFrame, window: &Window) -> Option<Picture> {
+    fn picture(
+        &mut self,
+        frame: VideoFrame,
+        // Only GPU surfaces, which exist on Linux, are drawn through it.
+        #[cfg_attr(not(target_os = "linux"), expect(unused_variables))] window: &Window,
+    ) -> Option<Picture> {
         let (width, height) = (frame.width, frame.height);
         // Typed here: off Linux, no arm gives the error type.
         let pixels: engine::Result<Vec<u8>> = match frame.picture {
