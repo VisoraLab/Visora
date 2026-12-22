@@ -1,0 +1,34 @@
+#!/bin/bash
+# Writes what the manifest needs besides the repository:
+# - Cargo.lock, resolved against the GPUI fork on GitHub. The one at the root may point to a
+#   local clone of GPUI (the [patch] of .cargo/config.toml), which the sandbox cannot reach.
+# - cargo-sources.json, every crate of that lock, for a build without network.
+# - opensubtitles-key, from $VISORA_OPENSUBTITLES_KEY, empty without it.
+set -euo pipefail
+
+HERE="$(dirname "$(readlink -f "$0")")"
+ROOT="$(readlink -f "$HERE/../..")"
+
+if ! command -v flatpak-cargo-generator > /dev/null; then
+  echo "error: flatpak-cargo-generator is missing: pipx install flatpak-cargo-generator" >&2
+  exit 1
+fi
+
+# A copy of the sources without .cargo/, so that Cargo resolves GPUI from git.
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+git -C "$ROOT" ls-files -z --cached --others --exclude-standard \
+  | tar -C "$ROOT" --null --ignore-failed-read -T - -c 2> /dev/null \
+  | tar -C "$WORK" -x
+echo "==> resolving Cargo.lock"
+# Cargo reads .cargo/ from the working directory, not from the manifest's.
+(cd "$WORK" && cargo metadata --format-version 1 > /dev/null)
+cp "$WORK/Cargo.lock" "$HERE/Cargo.lock"
+
+echo "==> generating cargo-sources.json"
+# cargo-generator.py patches the generator, so it runs on the interpreter the generator runs on.
+# Its shebang can carry arguments, such as `python -E` from pipx.
+read -r -a python <<< "$(sed -n '1s/^#!//p' "$(command -v flatpak-cargo-generator)")"
+"${python[@]}" "$HERE/cargo-generator.py" -o "$HERE/cargo-sources.json" "$HERE/Cargo.lock"
+
+printf '%s' "${VISORA_OPENSUBTITLES_KEY:-}" > "$HERE/opensubtitles-key"

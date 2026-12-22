@@ -31,14 +31,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: just
-
       - name: Generate the sources
         run: |
           pipx install flatpak-cargo-generator
-          just flatpak-sources
+          ./packaging/flatpak/generate-sources.sh
 
       - uses: actions/upload-artifact@v7
         with:
@@ -80,14 +76,14 @@ jobs:
 
       - uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6.8
         with:
-          manifest-path: packaging/flatpak/io.github.VisoraLab.Visora.json
+          manifest-path: packaging/flatpak/io.github.VisoraLab.Visora.yaml
           bundle: visora-${{ matrix.arch }}.flatpak
           arch: ${{ matrix.arch }}
           upload-artifact: true
           artifact-name: flatpak-${{ matrix.arch }}
           # Keeps FFmpeg between runs: the cache key follows the manifest.
           cache: true
-          cache-key: flatpak-builder-${{ matrix.arch }}-${{ hashFiles('packaging/flatpak/io.github.VisoraLab.Visora.json') }}
+          cache-key: flatpak-builder-${{ matrix.arch }}-${{ hashFiles('packaging/flatpak/io.github.VisoraLab.Visora.yaml') }}
 
   publish:
     needs: build
@@ -113,10 +109,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends flatpak ostree
-
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: just
 
       - name: Import the signing key
         id: key
@@ -172,7 +164,7 @@ jobs:
 
       # Standalone bundles that add the repository as a remote once installed.
       - name: Export the bundles
-        run: just flatpak-bundles site/repo "${{ steps.version.outputs.version }}" dist
+        run: ./packaging/flatpak/export-bundles.sh site/repo "${{ steps.version.outputs.version }}" dist
 
       - uses: actions/upload-artifact@v7
         with:
