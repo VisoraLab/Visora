@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>io.github.wiiznokes.visora</id>
+  <id>io.github.VisoraLab.Visora</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
 
   <name>Visora</name>
   <summary>Play video and audio files</summary>
   <summary xml:lang="fr">Lire des fichiers vidéo et audio</summary>
-  <developer id="io.github.wiiznokes">
-    <name>wiiznokes</name>
+  <developer id="io.github.visoralab">
+    <name>VisoraLab</name>
   </developer>
 
   <description>
@@ -16,14 +16,14 @@
     <p xml:lang="fr">Visora est un lecteur multimédia simple, construit sur FFmpeg. Il décode les vidéos sur la carte graphique quand c'est possible, sinon sur le processeur.</p>
   </description>
 
-  <launchable type="desktop-id">io.github.wiiznokes.visora.desktop</launchable>
+  <launchable type="desktop-id">io.github.VisoraLab.Visora.desktop</launchable>
   <provides>
     <binary>visora</binary>
   </provides>
 
-  <url type="homepage">https://github.com/wiiznokes/VLC2</url>
-  <url type="bugtracker">https://github.com/wiiznokes/VLC2/issues</url>
-  <url type="vcs-browser">https://github.com/wiiznokes/VLC2</url>
+  <url type="homepage">https://github.com/VisoraLab/Visora</url>
+  <url type="bugtracker">https://github.com/VisoraLab/Visora/issues</url>
+  <url type="vcs-browser">https://github.com/VisoraLab/Visora</url>
 
   <branding>
     <color type="primary" scheme_preference="light">#F26B1D</color>
