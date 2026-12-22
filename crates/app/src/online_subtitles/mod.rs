@@ -3,6 +3,7 @@
 //! Nothing is sent before the user asks: the search tells OpenSubtitles the
 //! name of the file and its hash.
 
+pub mod account;
 mod guess;
 mod rows;
 
@@ -18,13 +19,18 @@ use log::warn;
 use opensubtitles::{Client, Downloaded, FileId, Found, MovieHash, Query};
 
 use crate::language::Language;
+use crate::menu::Item;
+use crate::shell::Command;
 
 pub use guess::Guess;
 pub use rows::Rows;
 
-/// Where to find the key of the API, until it is a setting. OpenSubtitles
-/// answers nothing without one.
+/// Holds the key of the API, which OpenSubtitles requires for everything.
+/// Read when the application is compiled (the CI gives it from a secret), and
+/// again when it starts, to use another one.
 const KEY_VARIABLE: &str = "VISORA_OPENSUBTITLES_KEY";
+/// The key given when the application was compiled, if any.
+const BUILT_KEY: Option<&str> = option_env!("VISORA_OPENSUBTITLES_KEY");
 /// How many files of the same name can be beside the media.
 const MAX_NAMES: usize = 10;
 
@@ -43,17 +49,16 @@ pub struct Online {
     pub download: Option<Task<()>>,
 }
 
-/// What to ask OpenSubtitles. Guessed from the name of the file, then changed
-/// by the user.
+/// What to ask OpenSubtitles about the media. Guessed from the name of the
+/// file, then changed by the user. The languages are a setting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Request {
     /// Not asked if empty.
     pub title: String,
     pub season: Option<u32>,
     pub episode: Option<u32>,
-    /// Any language if empty.
-    pub languages: Vec<Language>,
-    /// Asks for subtitles made for this very file too: see [`MovieHash`].
+    /// Asks for subtitles made for this very file too, by the hash of the
+    /// file: see [`MovieHash`].
     pub by_hash: bool,
 }
 
@@ -89,8 +94,8 @@ impl Online {
 }
 
 impl Request {
-    /// From the name of `media`, in `languages`.
-    pub fn guess(media: &Path, languages: Vec<Language>) -> Self {
+    /// From the name of `media`.
+    pub fn guess(media: &Path) -> Self {
         let Guess {
             title,
             season,
@@ -100,18 +105,7 @@ impl Request {
             title,
             season,
             episode,
-            languages,
             by_hash: true,
-        }
-    }
-
-    /// Adds the language, or removes it.
-    pub fn toggle(&mut self, language: Language) {
-        match self.languages.iter().position(|known| *known == language) {
-            Some(index) => {
-                self.languages.remove(index);
-            }
-            None => self.languages.push(language),
         }
     }
 
@@ -141,13 +135,17 @@ impl Request {
     }
 }
 
-/// The subtitles that fit `request`, for `media`. Blocks.
-pub fn search(media: &Path, request: &Request) -> Result<Vec<Found>, SharedString> {
+/// The subtitles that fit `request`, for `media`, in `languages` (any if
+/// empty). Blocks.
+pub fn search(
+    media: &Path,
+    request: &Request,
+    languages: &[Language],
+) -> Result<Vec<Found>, SharedString> {
     let Request {
         title,
         season,
         episode,
-        languages,
         by_hash,
     } = request;
     let hash = match by_hash {
@@ -170,21 +168,61 @@ pub fn search(media: &Path, request: &Request) -> Result<Vec<Found>, SharedStrin
     client()?.search(&query).map_err(|e| e.to_string().into())
 }
 
-/// Downloads `file` and writes it where it will be found with `media`.
-/// Returns where it is, and how many more can be downloaded today. Blocks.
+/// Downloads `file` and writes it where it will be found with `media`, unless
+/// it is still where it was written before: `known`. Returns where it is, and
+/// how many more can be downloaded today. Blocks.
 pub fn download(
     file: FileId,
     language: Option<&str>,
     media: &Path,
+    known: Option<PathBuf>,
 ) -> Result<(PathBuf, Option<u32>), SharedString> {
+    if let Some(known) = known.filter(|known| known.is_file()) {
+        return Ok((known, None));
+    }
     let client = client()?;
-    let downloaded = client.download(file).map_err(|e| e.to_string())?;
+    let session = account::session(false)?;
+    let downloaded = match client.download(file, session.as_ref()) {
+        Err(opensubtitles::Error::SessionExpired) => {
+            client.download(file, account::session(true)?.as_ref())
+        }
+        downloaded => downloaded,
+    };
+    let downloaded = downloaded.map_err(|e| match (e, &session) {
+        (
+            e @ (opensubtitles::Error::Quota { .. } | opensubtitles::Error::AccountRequired),
+            None,
+        ) => format!("{e}: sign in to OpenSubtitles in the settings for more").into(),
+        (e, _) => SharedString::from(e.to_string()),
+    })?;
     let cache = crate::paths::cache()
         .join("subtitles")
         .join(file.to_string());
     let path = save(&downloaded, language, media, &cache)
         .map_err(|e| format!("cannot write the subtitles: {e}"))?;
-    Ok((path, downloaded.remaining))
+    // As the tracks are known, to tell whether it is one of them.
+    Ok((crate::library::absolute(&path), downloaded.remaining))
+}
+
+/// The languages to search in, for a menu where several can be chosen.
+pub fn language_items(chosen: &[Language]) -> Vec<Item> {
+    (Language::all())
+        .map(|language| {
+            Item::toggle(language.name(), Command::ToggleSearchLanguage(language))
+                .checked(chosen.contains(&language))
+        })
+        .collect()
+}
+
+/// The languages to search in, as a menu shows them.
+pub fn languages_name(chosen: &[Language]) -> SharedString {
+    match chosen.is_empty() {
+        true => "Any".into(),
+        false => {
+            let names: Vec<_> = chosen.iter().map(|language| language.name()).collect();
+            names.join(", ").into()
+        }
+    }
 }
 
 /// The name of the language of a result, from its code.
@@ -202,14 +240,19 @@ pub fn language_name(code: Option<&str>) -> SharedString {
 fn client() -> Result<&'static Client, SharedString> {
     static CLIENT: OnceLock<Option<Client>> = OnceLock::new();
     let client = CLIENT.get_or_init(|| {
-        let key = std::env::var(KEY_VARIABLE)
-            .ok()
-            .filter(|key| !key.trim().is_empty())?;
+        let started = std::env::var(KEY_VARIABLE).ok();
+        let key = pick_key(started.as_deref(), BUILT_KEY)?;
         let application = format!("{} v{}", crate::NAME, env!("CARGO_PKG_VERSION"));
-        Some(Client::new(key.trim(), &application))
+        Some(Client::new(key, &application))
     });
-    let missing = || format!("OpenSubtitles needs an API key: set {KEY_VARIABLE}").into();
+    let missing = || format!("This build has no OpenSubtitles API key: set {KEY_VARIABLE}").into();
     client.as_ref().ok_or_else(missing)
+}
+
+/// That given when the application starts, else that it was compiled with.
+fn pick_key<'a>(started: Option<&'a str>, built: Option<&'a str>) -> Option<&'a str> {
+    let given = |key: Option<&'a str>| key.map(str::trim).filter(|key| !key.is_empty());
+    given(started).or(given(built))
 }
 
 /// The codes of OpenSubtitles for a language, which tells some countries apart.
@@ -317,8 +360,15 @@ mod tests {
     }
 
     #[test]
+    fn the_key_given_at_start_comes_first() {
+        assert_eq!(pick_key(Some(" mine "), Some("built")), Some("mine"));
+        assert_eq!(pick_key(Some(""), Some("built")), Some("built"), "empty");
+        assert_eq!(pick_key(None, Some(" ")), None);
+    }
+
+    #[test]
     fn typed_values_of_the_request() {
-        let mut request = Request::guess(Path::new("Show.S01E04.mkv"), Vec::new());
+        let mut request = Request::guess(Path::new("Show.S01E04.mkv"));
         request.set(RequestField::Season, " 2 ");
         request.set(RequestField::Episode, "four");
         assert_eq!(

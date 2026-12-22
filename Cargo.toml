@@ -42,6 +42,8 @@ serde_json = "1"
 # Blocking HTTP, with rustls: no TLS library of the system to depend on. Its
 # cryptography is `ring`, which builds anywhere without CMake (not aws-lc).
 ureq = { version = "3", default-features = false, features = ["gzip", "rustls-no-provider", "rustls-webpki-roots"] }
+# The passwords of the user, in the keychain of the system.
+keyring = "4"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 # The language of the user, on every system.
 sys-locale = "0.3"

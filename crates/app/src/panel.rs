@@ -87,6 +87,7 @@ impl SettingsTab {
                 settings.subtitles = SubtitleSettings {
                     enabled: current.enabled,
                     load_files: current.load_files,
+                    search_languages: current.search_languages.clone(),
                     ..SubtitleSettings::default()
                 };
             }

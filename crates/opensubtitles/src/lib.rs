@@ -10,13 +10,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use log::debug;
+use serde::{Deserialize, Serialize};
 use ureq::Agent;
 use ureq::tls::TlsConfig;
 
 pub use hash::MovieHash;
 
-use response::{DownloadAnswer, ErrorAnswer, SearchAnswer};
+use response::{DownloadAnswer, ErrorAnswer, LoginAnswer, SearchAnswer};
 
+/// The server of everyone. VIP accounts are given another one at sign in.
+const HOST: &str = "api.opensubtitles.com";
 const API: &str = "https://api.opensubtitles.com/api/v1";
 /// Long enough for a slow network, short enough not to wait forever.
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -27,6 +30,34 @@ const MAX_BYTES: u64 = 32 * 1024 * 1024;
 pub struct Client {
     agent: Agent,
     key: String,
+}
+
+/// A signed in user, whose downloads count on their account. Lasts for some
+/// time only: [`Error::SessionExpired`] says when to sign in again.
+#[derive(Clone)]
+pub struct Session {
+    token: String,
+    /// The server to talk to for this account.
+    host: String,
+    pub rights: Rights,
+}
+
+/// What an account may do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Rights {
+    /// How many files it may download a day, if it is told.
+    pub downloads: Option<u32>,
+    pub vip: bool,
+}
+
+/// Never shows the token.
+impl fmt::Debug for Session {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Session")
+            .field("host", &self.host)
+            .field("rights", &self.rights)
+            .finish_non_exhaustive()
+    }
 }
 
 /// What to look for. At least the hash or the title should be there.
@@ -59,7 +90,8 @@ pub struct Found {
 }
 
 /// Names a file of subtitles on OpenSubtitles.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct FileId(u64);
 
 /// Its number.
@@ -91,6 +123,11 @@ pub enum Error {
     },
     #[error("cannot download subtitles without an opensubtitles account")]
     AccountRequired,
+    #[error("cannot sign in to opensubtitles: wrong username or password")]
+    WrongCredentials,
+    /// The session must be opened again.
+    #[error("cannot use the opensubtitles session anymore")]
+    SessionExpired,
     #[error("cannot ask opensubtitles that often")]
     TooFast,
     #[error("cannot use opensubtitles: {message} ({status})")]
@@ -141,15 +178,55 @@ impl Client {
         Ok(found)
     }
 
-    /// Downloads a file, which counts toward the files of the day. Blocks.
-    pub fn download(&self, file: FileId) -> Result<Downloaded, Error> {
-        let mut response = (self.agent.post(format!("{API}/download")))
+    /// Opens a session for this user. Blocks.
+    pub fn sign_in(&self, username: &str, password: &str) -> Result<Session, Error> {
+        let body = serde_json::json!({ "username": username, "password": password });
+        let mut response = (self.agent.post(format!("{API}/login")))
             .header("Api-Key", &self.key)
             .header("Content-Type", "application/json")
             .header("Accept", "application/json")
-            .send(format!("{{\"file_id\":{}}}", file.0))?;
+            .send(body.to_string())?;
         let status = response.status().as_u16();
         let body = response.body_mut().read_to_vec()?;
+        match status {
+            200 => Ok(serde_json::from_slice::<LoginAnswer>(&body)?.session()),
+            401 => Err(Error::WrongCredentials),
+            _ => Err(refusal(status, &body)),
+        }
+    }
+
+    /// Closes the session. Blocks.
+    pub fn sign_out(&self, session: &Session) -> Result<(), Error> {
+        let url = format!("https://{}/api/v1/logout", session.host);
+        let mut response = (self.agent.delete(&url))
+            .header("Api-Key", &self.key)
+            .header("Authorization", format!("Bearer {}", session.token))
+            .call()?;
+        let status = response.status().as_u16();
+        let body = response.body_mut().read_to_vec()?;
+        match status {
+            200 | 401 => Ok(()), // closed already
+            _ => Err(refusal(status, &body)),
+        }
+    }
+
+    /// Downloads a file, which counts toward the files of the day: those of
+    /// the account if there is a session, else those of the address. Blocks.
+    pub fn download(&self, file: FileId, session: Option<&Session>) -> Result<Downloaded, Error> {
+        let host = session.map_or(HOST, |session| &session.host);
+        let mut request = (self.agent.post(format!("https://{host}/api/v1/download")))
+            .header("Api-Key", &self.key)
+            .header("Content-Type", "application/json")
+            .header("Accept", "application/json");
+        if let Some(session) = session {
+            request = request.header("Authorization", format!("Bearer {}", session.token));
+        }
+        let mut response = request.send(format!("{{\"file_id\":{}}}", file.0))?;
+        let status = response.status().as_u16();
+        let body = response.body_mut().read_to_vec()?;
+        if status == 401 && session.is_some() {
+            return Err(Error::SessionExpired);
+        }
         if status != 200 {
             return Err(refusal(status, &body));
         }

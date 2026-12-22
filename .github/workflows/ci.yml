@@ -14,6 +14,9 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Compiled into the application, to search subtitles on OpenSubtitles.com.
+  # Empty in pull requests from forks, which do not get the secrets.
+  VISORA_OPENSUBTITLES_KEY: ${{ secrets.VISORA_OPENSUBTITLES_KEY }}
 
 jobs:
   check:

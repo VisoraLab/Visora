@@ -211,6 +211,7 @@ impl SubtitleOptions {
             size,
             outline,
             background,
+            search_languages: _,
         } = &self.settings;
         div()
             .child(row("Subtitle Font").child(options::dropdown(

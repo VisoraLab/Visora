@@ -18,7 +18,7 @@ crates/
 Le sens des dépendances est strict, ne jamais créer d'arête inverse :
 
 ```
-app  → engine, gpui, opensubtitles
+app  → engine, gpui, opensubtitles, keyring
 opensubtitles → ureq
 play → engine, winit, softbuffer. Binaire de test pour le dev
 engine → ffmpeg, cpal
@@ -32,7 +32,8 @@ engine → ffmpeg, cpal
 - **Décodage, démuxage** : FFmpeg via `ffmpeg-next` (version alignée sur FFmpeg 9.x). C'est l'essentiel de ce que VLC utilise lui-même pour décoder.
 - **Conversion** : `swscale` (vidéo, vers RGBA/BGRA) et `swresample` (audio, vers le format de la carte son), fournis par FFmpeg.
 - **Sortie audio** : `cpal`.
-- **Sous-titres en ligne** : API REST d'OpenSubtitles.com via `ureq` (HTTP bloquant, `rustls`). L'API ne répond à rien sans clé : elle est lue au lancement dans `VISORA_OPENSUBTITLES_KEY`, en attendant d'être un réglage. Sans elle, la recherche affiche ce qui manque.
+- **Sous-titres en ligne** : API REST d'OpenSubtitles.com via `ureq` (HTTP bloquant, `rustls`). L'API ne répond à rien sans clé : `VISORA_OPENSUBTITLES_KEY` est lue à la compilation (la CI la donne depuis un secret du dépôt), et au lancement, qui passe avant. Sans elle, la recherche affiche ce qui manque.
+- **Compte OpenSubtitles** : `keyring` garde le mot de passe dans le trousseau du système (Secret Service, Gestionnaire d'identification, Trousseau) ; jamais dans un fichier.
 - **Encodage des vieux sous-titres** : `chardetng` (le deviner) et `encoding_rs` (le convertir).
 - **Interface** : GPUI, depuis notre fork (voir « Modifier GPUI »).
 - **Vignettes en cache** : `image` (JPEG seulement).
@@ -60,7 +61,7 @@ engine → ffmpeg, cpal
 - `panel.rs` : le panneau au-dessus de la vidéo et ses onglets : options de lecture (`playback.rs`), pistes (`tracks.rs`).
 - `preferences/` : la page des réglages, une carte au-dessus de la fenêtre : `pages.rs` (ce que contient chaque page), `quantity.rs` (les réglages qui sont des nombres), `graph.rs` (l'égaliseur et sa courbe, calculée par le moteur), `undo.rs` (annuler dans l'égaliseur). Elle ne fait que modifier `Settings` : le lecteur l'observe et applique ce qui change. Le panneau rapide y mène, sur la page de l'onglet ouvert.
 - `track_choice/` : les pistes jouées quand rien n'a été choisi pour un média (VO, sous-titres dans les langues du système sauf si le son est déjà dans la première, pistes intégrées avant les fichiers). `variant.rs` : les variantes régionales (`fr-CA`, `pt-BR`…) ; `title.rs` : ce que dit le titre d'une piste. `view.rs` ne fait qu'appliquer le résultat.
-- `online_subtitles/` : les sous-titres cherchés sur OpenSubtitles, à la demande seulement (le nom et le hash du fichier sont envoyés). `guess.rs` : le titre, la saison et l'épisode d'après le nom du fichier ; `rows.rs` : la section « Online Tracks » sous les pistes externes : un bouton pour modifier la requête (`Request` : titre, saison, épisode, langues, hash), la loupe, puis les résultats. Le fichier téléchargé est écrit à côté de la vidéo (`film.fr.srt`), ou dans le cache si le dossier est en lecture seule.
+- `online_subtitles/` : les sous-titres cherchés sur OpenSubtitles, à la demande seulement (le nom et le hash du fichier sont envoyés). `guess.rs` : le titre, la saison et l'épisode d'après le nom du fichier ; `rows.rs` : la section « Online Tracks » sous les pistes externes : un bouton pour modifier la requête (`Request` : titre, saison, épisode, hash ; les langues sont un réglage, `search_languages`), la loupe, puis les résultats. `account.rs` : le compte de l'utilisateur, facultatif (nom dans `state.json`, mot de passe dans le trousseau, session ouverte au premier téléchargement et rouverte quand elle expire). Le fichier téléchargé est écrit à côté de la vidéo (`film.fr.srt`), ou dans le cache si le dossier est en lecture seule.
 - `options.rs` : les lignes communes au panneau et à la page des réglages, pour toute vue qui implémente `Form` (valeurs à taper, menus) et `Drags` (curseurs, `controls.rs`).
 - `motion.rs` : les animations, toutes coupées par un seul réglage. `appear` et `rise` pour ce qui apparaît, `Presence` pour ce qui doit rester dessiné pendant qu'il disparaît, `Glide` pour la vidéo qui passe d'une place à une autre.
 - `equalizer.rs` : les préréglages de l'égaliseur.
@@ -69,7 +70,7 @@ engine → ffmpeg, cpal
 - `visualizer.rs`, `statistics.rs` : ce qui se dessine sur la vidéo à la demande. Le son vient de `Player::sound`, aligné sur ce qui est entendu.
 - `store.rs` : des données et leur fichier JSON (`Store`, sur `zconf`). `update` est le seul moyen de les modifier, et écrit toujours le fichier, depuis un thread : l'interface n'attend jamais le disque. Les vues les partagent par `Entity` et les modifient avec `store::update`, qui prévient celles qui observent.
 - `instance.rs` : une seule application à la fois, car chacune réécrit ses fichiers en entier. La première tient un verrou dans le dossier d'état ; les suivantes lui envoient leur fichier par un socket et se ferment. Si elle ne répond pas, la nouvelle s'ouvre sans rien enregistrer (`Access::ReadOnly`).
-- `state.rs` : ce que l'application retient sur cette machine (dossiers de la library, positions de lecture de `history.rs`, pistes et options choisies pour chaque vidéo de `choices.rs`, queue, bookmarks, place de la fenêtre, volume), dans un seul `state.json`. `~/.local/state/visora` sous Linux, le dossier local de l'application ailleurs.
+- `state.rs` : ce que l'application retient sur cette machine (dossiers de la library, positions de lecture de `history.rs`, pistes et options choisies pour chaque vidéo de `choices.rs`, queue, bookmarks, place de la fenêtre, volume, compte OpenSubtitles), dans un seul `state.json`. `~/.local/state/visora` sous Linux, le dossier local de l'application ailleurs.
 - `settings.rs` : ce que l'utilisateur choisit et voudrait retrouver sur une autre machine (tout ce que montre `preferences/`), dans `settings.json`, dans le dossier de configuration.
 - `paths.rs` : ces dossiers. En debug, ce sont `state/`, `settings/` et `cache/` à la racine du dépôt, ignorés par git.
 - `lists/` : le panneau à droite de la vidéo (`view.rs`), avec la queue (`queue.rs`), les bookmarks de chaque média et ses chapitres. Lire un média depuis l'extérieur amène ses voisins dans la queue (`series.rs` les reconnaît à leur nom) et remplace la série précédente, mais garde ce que l'utilisateur a ajouté (`Origin`). Le `Shell` choisit le prochain média, en sautant les fichiers disparus.

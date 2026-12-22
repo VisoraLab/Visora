@@ -36,7 +36,7 @@ pub enum Tracks {
         /// How many times the files were looked for again.
         refreshes: usize,
         /// What was found on the internet. Only in the panel.
-        online: Option<Rows>,
+        online: Option<Box<Rows>>,
     },
 }
 
@@ -52,7 +52,7 @@ impl Tracks {
         }
     }
 
-    pub fn subtitles(player: Option<&Player>, refreshes: usize, online: Option<Rows>) -> Self {
+    pub fn subtitles(player: Option<&Player>, refreshes: usize, online: Option<Box<Rows>>) -> Self {
         Self::Subtitles {
             list: (player.into_iter())
                 .flat_map(|player| player.subtitle_tracks().cloned())
@@ -111,7 +111,7 @@ impl Tracks {
                 can_add,
                 refreshes,
                 online,
-            } => subtitles(list, *selected, *can_add, *refreshes, online.as_ref(), cx),
+            } => subtitles(list, *selected, *can_add, *refreshes, online.as_deref(), cx),
         }
     }
 }

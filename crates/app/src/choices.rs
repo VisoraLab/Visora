@@ -7,6 +7,8 @@ use engine::subtitles::{Origin, Timing, TrackId};
 use engine::{AudioTrackId, Flip, Orientation, Rotation};
 use serde::{Deserialize, Serialize};
 
+use opensubtitles::FileId;
+
 use crate::framing::Framing;
 
 /// The media changed the longest ago are forgotten.
@@ -25,6 +27,16 @@ pub struct Chosen {
     #[serde(with = "TimingFields")]
     pub subtitle_timing: Timing,
     pub framing: Framing,
+    /// The subtitles downloaded from OpenSubtitles for it, not to download
+    /// them twice.
+    pub downloaded: Vec<DownloadedFile>,
+}
+
+/// A file of subtitles downloaded from OpenSubtitles, and where it was written.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DownloadedFile {
+    pub file: FileId,
+    pub path: PathBuf,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -62,6 +74,23 @@ impl AudioChoice {
                 }
             }
         }
+    }
+}
+
+impl Chosen {
+    /// Where `file` was written when it was downloaded, if it was.
+    pub fn downloaded(&self, file: FileId) -> Option<&Path> {
+        let downloaded = self
+            .downloaded
+            .iter()
+            .find(|downloaded| downloaded.file == file);
+        downloaded.map(|downloaded| downloaded.path.as_path())
+    }
+
+    /// Remembers where `file` was written, in place of where it was before.
+    pub fn remember_download(&mut self, file: FileId, path: PathBuf) {
+        self.downloaded.retain(|downloaded| downloaded.file != file);
+        self.downloaded.push(DownloadedFile { file, path });
     }
 }
 
@@ -179,6 +208,10 @@ mod tests {
                 aspect: Some(Ratio::ALL[2]),
                 crop: None,
             },
+            downloaded: vec![DownloadedFile {
+                file: serde_json::from_str("7").unwrap(),
+                path: "film.fr.srt".into(),
+            }],
         };
         let mut choices = Choices::default();
         choices.set(film, chosen.clone());

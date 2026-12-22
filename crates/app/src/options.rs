@@ -182,7 +182,8 @@ pub fn segments<V: 'static, T: Copy + 'static, const N: usize>(
 }
 
 /// A box with a value that the user can change.
-fn field(id: &'static str) -> Stateful<Div> {
+/// The box of a value to type or choose.
+pub fn field(id: &'static str) -> Stateful<Div> {
     div()
         .id(id)
         .flex_none()

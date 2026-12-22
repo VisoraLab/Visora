@@ -3,7 +3,7 @@
 
 use serde::Deserialize;
 
-use crate::{FileId, Found};
+use crate::{FileId, Found, HOST, Rights, Session};
 
 /// The answer to `GET /subtitles`.
 #[derive(Debug, Deserialize)]
@@ -45,6 +45,22 @@ pub struct DownloadAnswer {
     pub remaining: Option<i64>,
 }
 
+/// The answer to `POST /login`.
+#[derive(Debug, Deserialize)]
+pub struct LoginAnswer {
+    token: String,
+    /// The server of the account, without `https://`.
+    base_url: Option<String>,
+    user: Option<User>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct User {
+    allowed_downloads: Option<i64>,
+    vip: Option<bool>,
+}
+
 /// The answer to a request that failed.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
@@ -53,6 +69,42 @@ pub struct ErrorAnswer {
     pub errors: Vec<String>,
     pub remaining: Option<i64>,
     pub reset_time: Option<String>,
+}
+
+impl LoginAnswer {
+    pub fn session(self) -> Session {
+        let Self {
+            token,
+            base_url,
+            user,
+        } = self;
+        let User {
+            allowed_downloads,
+            vip,
+        } = user.unwrap_or_default();
+        Session {
+            token,
+            host: server(base_url.as_deref()),
+            rights: Rights {
+                downloads: allowed_downloads.and_then(|n| u32::try_from(n).ok()),
+                vip: vip.unwrap_or(false),
+            },
+        }
+    }
+}
+
+/// The server to send the token to: only one of OpenSubtitles.
+fn server(base_url: Option<&str>) -> String {
+    let host = base_url.map(|url| {
+        let url = url.trim().trim_start_matches("https://");
+        url.split('/')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+    });
+    let is_theirs =
+        |host: &String| host == "opensubtitles.com" || host.ends_with(".opensubtitles.com");
+    host.filter(is_theirs).unwrap_or_else(|| HOST.to_owned())
 }
 
 impl SearchAnswer {
@@ -94,6 +146,26 @@ impl SearchAnswer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_token_only_goes_to_opensubtitles() {
+        let json = r#"{"user": {"allowed_downloads": 1000, "vip": true, "level": "VIP"},
+            "base_url": "vip-api.opensubtitles.com", "token": "abc", "status": 200}"#;
+        let session = serde_json::from_str::<LoginAnswer>(json).unwrap().session();
+        assert_eq!(session.host, "vip-api.opensubtitles.com");
+        let rights = Rights {
+            downloads: Some(1000),
+            vip: true,
+        };
+        assert_eq!(session.rights, rights);
+        assert_eq!(
+            server(Some("https://API.opensubtitles.com/")),
+            "api.opensubtitles.com"
+        );
+        assert_eq!(server(Some("evil.com/opensubtitles.com")), HOST);
+        assert_eq!(server(Some("notopensubtitles.com")), HOST);
+        assert_eq!(server(None), HOST);
+    }
 
     #[test]
     fn reads_what_is_there_and_ignores_the_rest() {

@@ -7,13 +7,13 @@ use gpui::{
 };
 use opensubtitles::{FileId, Found};
 
-use super::{Answer, Online, Request, RequestField, language_name};
-use crate::controls::{button, colored_button};
+use super::{Answer, Online, Request, RequestField, language_items, language_name, languages_name};
+use crate::controls::{button, colored_button, glyph};
 use crate::icons::icon;
 use crate::language::Language;
-use crate::menu::Item;
+use crate::motion;
 use crate::options::{self, Typed, Typing, row};
-use crate::shell::Command;
+use crate::settings::SubtitleSettings;
 use crate::theme;
 use crate::tooltip::tooltip;
 use crate::tracks::heading;
@@ -29,13 +29,23 @@ pub struct Rows {
     answer: Option<Answer>,
     downloading: Option<FileId>,
     failure: Option<SharedString>,
+    /// Those to search in, a setting.
+    languages: Vec<Language>,
+    /// Those downloaded for this media before: a click shows them.
+    downloaded: Vec<FileId>,
     /// How many more files can be downloaded today, once it is known.
     left: Option<u32>,
     typing: Option<Typing>,
 }
 
 impl Rows {
-    pub fn new(online: &Online, left: Option<u32>, typing: Option<Typing>) -> Self {
+    pub fn new(
+        online: &Online,
+        settings: &SubtitleSettings,
+        downloaded: Vec<FileId>,
+        left: Option<u32>,
+        typing: Option<Typing>,
+    ) -> Self {
         let Online {
             request,
             edits,
@@ -51,6 +61,8 @@ impl Rows {
             answer: answer.clone(),
             downloading: *downloading,
             failure: failure.clone(),
+            languages: settings.search_languages.clone(),
+            downloaded,
             left,
             typing,
         }
@@ -58,15 +70,17 @@ impl Rows {
 
     pub fn rows(&self, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
         let mut content = vec![self.header(cx).into_any_element()];
-        if self.edits {
-            content.extend(self.form(cx));
-        }
+        let request = match self.edits {
+            true => card().children(self.form(cx)),
+            false => card().child(self.summary(cx)),
+        };
+        content.push(request.into_any_element());
         let Some(answer) = &self.answer else {
             return content;
         };
         let note = |text: SharedString| remark(text).into_any_element();
         match answer {
-            Answer::Pending => content.push(note("Searching…".into())),
+            Answer::Pending => content.push(searching().into_any_element()),
             Answer::Failed(message) => content.push(note(message.clone())),
             Answer::Found(found) if found.is_empty() => {
                 content.push(note("No subtitles found".into()));
@@ -76,7 +90,8 @@ impl Rows {
                     content.push(note(failure.clone()));
                 }
                 for (index, found) in found.iter().enumerate() {
-                    content.push(result(index, found, self.downloading, cx));
+                    let downloaded = self.downloaded.contains(&found.file);
+                    content.push(result(index, found, downloaded, self.downloading, cx));
                 }
                 let mut source = String::from("From OpenSubtitles.com");
                 if let Some(left) = self.left {
@@ -112,15 +127,49 @@ impl Rows {
             .child(search)
     }
 
-    /// What is asked, to be changed.
-    fn form(&self, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
+    /// What is asked, on one line: the title as it is typed, then a tag
+    /// for each of the rest, `S01E04`, the languages, `Hash`. A click shows
+    /// it to be changed.
+    fn summary(&self, cx: &mut Context<PlayerView>) -> impl IntoElement {
         let Request {
-            title: _,
-            season: _,
-            episode: _,
-            languages,
+            title,
+            season,
+            episode,
             by_hash,
         } = &self.request;
+        let title = match title.is_empty() {
+            true => div()
+                .italic()
+                .text_color(rgb(theme::MUTED))
+                .child("No title"),
+            false => div().child(title.clone()),
+        };
+        let episode = match (season, episode) {
+            (Some(s), Some(e)) => Some(format!("S{s:02}E{e:02}")),
+            (Some(s), None) => Some(format!("S{s:02}")),
+            (None, Some(e)) => Some(format!("E{e:02}")),
+            (None, None) => None,
+        };
+        div()
+            .id("online-summary")
+            .flex()
+            .items_center()
+            .gap_1()
+            .text_xs()
+            .cursor_pointer()
+            .on_click(cx.listener(|view, _, _, cx| view.toggle_request_editing(cx)))
+            .child(title.flex_1().min_w_0().truncate())
+            .children(episode.map(|episode| tag(episode.into()).text_color(rgb(theme::ACCENT))))
+            .child(
+                tag(languages_name(&self.languages))
+                    .max_w(px(96.0))
+                    .truncate(),
+            )
+            .when(*by_hash, |row| row.child(tag("Hash".into())))
+    }
+
+    /// What is asked, to be changed.
+    fn form(&self, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
         let typing = self.typing.as_ref();
         let mut field = |name, id, field: RequestField| {
             let value = self.request.text(field);
@@ -134,39 +183,35 @@ impl Rows {
             field("Season", "online-season", RequestField::Season),
             field("Episode", "online-episode", RequestField::Episode),
         ];
-        let chosen = languages.clone();
-        let items = move |_: &App| {
-            (Language::all())
-                .map(|language| {
-                    Item::toggle(language.name(), Command::ToggleSearchLanguage(language))
-                        .checked(chosen.contains(&language))
-                })
-                .collect()
-        };
-        let names: Vec<_> = languages.iter().map(|language| language.name()).collect();
-        let names = match names.is_empty() {
-            true => "Any".to_owned(),
-            false => names.join(", "),
-        };
-        let languages = options::dropdown("online-languages", names.into(), items, cx);
+        let chosen = self.languages.clone();
+        let items = move |_: &App| language_items(&chosen);
+        let name = languages_name(&self.languages);
+        let languages = options::dropdown("online-languages", name, items, cx);
         content.push(
             row("Languages")
                 .child(languages.w(WIDTH))
                 .into_any_element(),
         );
-        let by_hash =
-            options::switch_row("Search by File Hash", *by_hash, true, cx, |view, _, cx| {
+        let by_hash = options::switch_row(
+            "Search by File Hash",
+            self.request.by_hash,
+            true,
+            cx,
+            |view, _, cx| {
                 view.toggle_search_by_hash(cx);
-            });
+            },
+        );
         content.push(by_hash.into_any_element());
         content
     }
 }
 
-/// A file that is downloaded and shown once clicked.
+/// A file that is downloaded and shown once clicked, or only shown if it
+/// was downloaded before.
 fn result(
     index: usize,
     found: &Found,
+    downloaded: bool,
     downloading: Option<FileId>,
     cx: &mut Context<PlayerView>,
 ) -> AnyElement {
@@ -183,6 +228,8 @@ fn result(
     let mut about = vec![language_name(language.as_deref())];
     if is_downloading {
         about.push("Downloading…".into());
+    } else if downloaded {
+        about.push("Downloaded".into());
     } else {
         about.push(format!("{downloads} downloads").into());
         if *hearing_impaired {
@@ -234,6 +281,44 @@ fn result(
                 })),
         })
         .into_any_element()
+}
+
+/// Turns while OpenSubtitles is asked.
+fn searching() -> Div {
+    div()
+        .py_2()
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap_2()
+        .text_xs()
+        .text_color(rgb(theme::MUTED))
+        .child(motion::spin(glyph(icon!("loading"), theme::MUTED)))
+        .child("Searching OpenSubtitles.com…")
+}
+
+/// Holds the request, apart from what it found.
+fn card() -> Div {
+    div()
+        .mt_1()
+        .mb_2()
+        .px_2()
+        .py_1()
+        .rounded(theme::CORNER)
+        .border_1()
+        .border_color(rgb(theme::BORDER))
+        .bg(rgb(theme::SURFACE_100))
+}
+
+/// A value of the request other than the title, in a small box of its own.
+fn tag(text: SharedString) -> Div {
+    div()
+        .flex_none()
+        .px_1p5()
+        .rounded(px(4.0))
+        .bg(rgb(theme::SURFACE_300))
+        .text_color(rgb(theme::MUTED))
+        .child(text)
 }
 
 /// A line of text that tells how things are.

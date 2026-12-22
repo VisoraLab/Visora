@@ -26,7 +26,6 @@ use crate::controls::{self, Drags, Slider, Status, glyph};
 use crate::dialog::{self, Wanted};
 use crate::framing::{Framing, FramingChange, Placed, Zoom};
 use crate::icons::icon;
-use crate::language::Language;
 use crate::menu::Item;
 use crate::motion::{self, Glide, Presence};
 use crate::online_subtitles::{self, Answer, Online, Request, Rows};
@@ -568,7 +567,7 @@ impl PlayerView {
         self.audio_delay = None;
         self.reading.clear(); // meant for the previous media
         let media = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
-        self.online = Some(Online::new(self.online_request(&media, cx)));
+        self.online = Some(Online::new(Request::guess(&media)));
         self.choose_subtitles(&media, window, cx);
         self.set_names(&media);
         self.media = Some(media);
@@ -675,16 +674,21 @@ impl PlayerView {
     /// Reads a subtitle file and shows it.
     pub fn open_subtitles(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let path = crate::library::absolute(&path); // to find it again next time
+        if let Some(track) = self.file_track(&path) {
+            self.select_subtitles(Some(track), window, cx);
+            return;
+        }
         let file = cx.background_spawn(async move { SubtitleFile::open(path) });
         self.reading
             .push(cx.spawn_in(window, async move |view, cx| {
                 let result = file.await;
                 let _ = view.update_in(cx, |view, window, cx| match result {
                     Ok(file) => {
-                        let track = view
-                            .player
-                            .as_mut()
-                            .map(|player| player.add_subtitles(file));
+                        // It may have been opened twice meanwhile.
+                        let track = match view.file_track(file.path()) {
+                            Some(track) => Some(track),
+                            None => (view.player.as_mut()).map(|player| player.add_subtitles(file)),
+                        };
                         view.select_subtitles(track, window, cx);
                     }
                     Err(e) => {
@@ -694,6 +698,17 @@ impl PlayerView {
                     }
                 });
             }));
+    }
+
+    /// The track of the subtitles of this file, if it is one.
+    fn file_track(&self, path: &Path) -> Option<TrackId> {
+        let player = self.player.as_ref()?;
+        let mut tracks = player.subtitle_tracks();
+        let track = tracks.find(|track| match &track.origin {
+            engine_subtitles::Origin::File(file) => file == path,
+            engine_subtitles::Origin::Embedded(_) => false,
+        });
+        track.map(|track| track.id)
     }
 
     /// Looks again for the subtitle files that go with the media, and lists
@@ -741,7 +756,11 @@ impl PlayerView {
             return;
         };
         let request = online.request.clone();
-        let found = cx.background_spawn(async move { online_subtitles::search(&media, &request) });
+        let languages = (self.settings.read(cx).data().subtitles.search_languages).clone();
+        let found =
+            cx.background_spawn(
+                async move { online_subtitles::search(&media, &request, &languages) },
+            );
         online.answer = Some(Answer::Pending);
         online.failure = None;
         online.searching = Some(cx.spawn_in(window, async move |view, cx| {
@@ -759,25 +778,9 @@ impl PlayerView {
         cx.notify();
     }
 
-    /// What to ask for `media` until the user changes it, in the languages
-    /// they read.
-    fn online_request(&self, media: &Path, cx: &App) -> Request {
-        let wanted = self.settings.read(cx).data().subtitles.language;
-        let languages = match wanted {
-            Some(language) => vec![language],
-            None => Language::preferred(),
-        };
-        Request::guess(media, languages)
-    }
-
     /// Shows the request below the title, to be changed, or hides it.
     pub fn toggle_request_editing(&mut self, cx: &mut Context<Self>) {
         self.change_request(cx, |online| online.edits = !online.edits);
-    }
-
-    /// Searches in this language too, or not anymore.
-    pub fn toggle_search_language(&mut self, language: Language, cx: &mut Context<Self>) {
-        self.change_request(cx, |online| online.request.toggle(language));
     }
 
     /// Asks for subtitles made for this very file too, or not.
@@ -802,11 +805,20 @@ impl PlayerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let known = self.chosen.downloaded(file).map(Path::to_owned);
+        // Already a track: nothing to download, nor to read.
+        if let Some(track) = known.as_deref().and_then(|path| self.file_track(path)) {
+            self.select_subtitles(Some(track), window, cx);
+            return;
+        }
         let (Some(online), Some(media)) = (&mut self.online, self.media.clone()) else {
             return;
         };
+        if online.downloading.is_some() {
+            return;
+        }
         let downloaded = cx.background_spawn(async move {
-            online_subtitles::download(file, language.as_deref(), &media)
+            online_subtitles::download(file, language.as_deref(), &media, known)
         });
         online.downloading = Some(file);
         online.failure = None;
@@ -818,6 +830,7 @@ impl PlayerView {
                     if let Some(online) = &mut view.online {
                         online.downloading = None;
                     }
+                    view.choose(cx, |chosen| chosen.remember_download(file, path.clone()));
                     view.open_subtitles(path, window, cx);
                     cx.notify();
                 }
@@ -876,8 +889,22 @@ impl PlayerView {
             Tab::Tracks(TracksTab::Audio) => Content::Tracks(self.audio()),
             Tab::Tracks(TracksTab::Subtitles) => {
                 let typing = self.typing(window, cx);
-                let online = (self.online.as_ref())
-                    .map(|online| Rows::new(online, self.downloads_left, typing));
+                let downloaded = self
+                    .chosen
+                    .downloaded
+                    .iter()
+                    .map(|known| known.file)
+                    .collect();
+                let settings = &self.settings.read(cx).data().subtitles;
+                let online = (self.online.as_ref()).map(|online| {
+                    Box::new(Rows::new(
+                        online,
+                        settings,
+                        downloaded,
+                        self.downloads_left,
+                        typing,
+                    ))
+                });
                 Content::Tracks(Tracks::subtitles(player, self.subtitle_refreshes, online))
             }
         };

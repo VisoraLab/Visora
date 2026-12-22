@@ -807,9 +807,11 @@ impl Shell {
             Command::AddSubtitles => self.player.update(cx, |player, cx| {
                 player.ask_subtitles(window, cx);
             }),
-            Command::ToggleSearchLanguage(language) => self.player.update(cx, |player, cx| {
-                player.toggle_search_language(language, cx);
-            }),
+            Command::ToggleSearchLanguage(language) => {
+                store::update(&self.settings, cx, |settings| {
+                    settings.subtitles.toggle_search_language(language);
+                });
+            }
             Command::SleepTimer(timer) => self.player.update(cx, |player, cx| {
                 player.set_sleep_timer(timer, window, cx);
             }),

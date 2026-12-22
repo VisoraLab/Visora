@@ -28,6 +28,9 @@ pub struct State {
     pub pip: Option<SavedBounds>,
     /// Of the sound, from 0 to 1 or more.
     pub volume: Option<f32>,
+    /// The OpenSubtitles account the user signed in to. Its password is in the
+    /// keychain of the system.
+    pub opensubtitles_user: Option<String>,
 }
 
 /// Reads the state, or starts with the default one. Blocks.

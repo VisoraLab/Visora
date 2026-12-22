@@ -129,6 +129,7 @@ fn main() {
         Role::Forwarded => return,
     };
     let state = state::open(access);
+    online_subtitles::account::remember(state.data().opensubtitles_user.clone());
     let settings = settings::open(access);
 
     gpui_platform::application().run(move |cx: &mut App| {

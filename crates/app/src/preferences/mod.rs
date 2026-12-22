@@ -18,6 +18,7 @@ use crate::controls::{Drags, button, glyph};
 use crate::icons::icon;
 use crate::menu::Item;
 use crate::motion;
+use crate::online_subtitles::account::{self, SignedIn};
 use crate::options::{Form, Typing};
 use crate::settings::{EqualizerSettings, PlaybackSettings, Settings};
 use crate::shell::Command;
@@ -26,7 +27,7 @@ use crate::store::{self, Store};
 use crate::subtitle_options::{Edit, SubtitleField, SubtitleSlider};
 use crate::text_field::{FieldEvent, TextField};
 use crate::theme;
-use pages::{Builder, Control, Group, Line, erase_button};
+use pages::{AccountView, Builder, Control, Group, Line, erase_button};
 use quantity::Quantity;
 use undo::Undo;
 
@@ -154,6 +155,16 @@ pub enum Step {
     Redo,
 }
 
+/// What the account section tells, besides who is signed in.
+#[derive(Debug, Clone, Default)]
+pub enum AccountNews {
+    #[default]
+    Nothing,
+    SigningIn,
+    Failed(SharedString),
+    SignedIn(SignedIn),
+}
+
 /// What cannot be undone: asks for a second click.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Erase {
@@ -191,7 +202,12 @@ pub struct Preferences {
     equalizer: Undo<EqualizerSettings>,
     /// What a second click erases, and the end of the time to do so.
     confirming: Option<(Erase, Task<()>)>,
-    _events: [Subscription; 4],
+    /// To sign in to OpenSubtitles.
+    username: Entity<TextField>,
+    password: Entity<TextField>,
+    account: AccountNews,
+    signing_in: Option<Task<()>>,
+    _events: [Subscription; 6],
 }
 
 impl EventEmitter<PreferencesEvent> for Preferences {}
@@ -205,9 +221,13 @@ impl Preferences {
     ) -> Self {
         let search = cx.new(|cx| TextField::new("Search", cx));
         let field = cx.new(|cx| TextField::new("", cx));
+        let username = cx.new(|cx| TextField::new("Username", cx));
+        let password = cx.new(|cx| TextField::new("Password", cx).hidden());
         let events = [
             cx.subscribe(&search, Self::search_event),
             cx.subscribe_in(&field, window, Self::value_typed),
+            cx.subscribe(&username, Self::account_typed),
+            cx.subscribe(&password, Self::account_typed),
             cx.observe(&settings, |view, _, cx| {
                 view.follow_equalizer(cx);
                 cx.notify();
@@ -226,6 +246,10 @@ impl Preferences {
             dragged: None,
             equalizer,
             confirming: None,
+            username,
+            password,
+            account: AccountNews::Nothing,
+            signing_in: None,
             _events: events,
         }
     }
@@ -247,7 +271,57 @@ impl Preferences {
 
     /// Letters are not shortcuts.
     pub fn is_typing(&self, window: &Window, cx: &gpui::App) -> bool {
-        self.search.read(cx).is_focused(window) || self.field.read(cx).is_focused(window)
+        [&self.search, &self.field, &self.username, &self.password]
+            .iter()
+            .any(|field| field.read(cx).is_focused(window))
+    }
+
+    fn account_typed(&mut self, _: Entity<TextField>, event: &FieldEvent, cx: &mut Context<Self>) {
+        if let FieldEvent::Confirmed = event {
+            self.sign_in(cx);
+        }
+    }
+
+    /// Opens a session on OpenSubtitles with what the user typed.
+    fn sign_in(&mut self, cx: &mut Context<Self>) {
+        let username = self.username.read(cx).text().trim().to_owned();
+        let password = self.password.read(cx).text().to_owned();
+        if username.is_empty() || password.is_empty() {
+            self.account = AccountNews::Failed("Type your username and your password".into());
+            cx.notify();
+            return;
+        }
+        self.account = AccountNews::SigningIn;
+        let signed = cx.background_spawn(async move {
+            let signed = account::sign_in(&username, &password);
+            (username, signed)
+        });
+        self.signing_in = Some(cx.spawn(async move |view, cx| {
+            let (username, signed) = signed.await;
+            let _ = view.update(cx, |view, cx| {
+                view.account = match signed {
+                    Ok(signed) => {
+                        store::update(&view.state, cx, |state| {
+                            state.opensubtitles_user = Some(username);
+                        });
+                        view.password.update(cx, TextField::clear);
+                        AccountNews::SignedIn(signed)
+                    }
+                    Err(e) => AccountNews::Failed(e),
+                };
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Forgets the account, and its password in the keychain.
+    fn sign_out(&mut self, cx: &mut Context<Self>) {
+        self.signing_in = None;
+        self.account = AccountNews::Nothing;
+        store::update(&self.state, cx, |state| state.opensubtitles_user = None);
+        cx.background_spawn(async { account::sign_out() }).detach();
+        cx.notify();
     }
 
     pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -388,6 +462,12 @@ impl Preferences {
         let mut builder = Builder {
             settings: self.settings.read(cx).data().clone(),
             folders: self.state.read(cx).data().folders.clone(),
+            account: AccountView {
+                user: self.state.read(cx).data().opensubtitles_user.clone(),
+                news: self.account.clone(),
+                username: self.username.clone(),
+                password: self.password.clone(),
+            },
             confirming: self.confirming.as_ref().map(|(what, _)| *what),
             typing,
             cx,

@@ -18,6 +18,8 @@ use crate::theme;
 
 /// Width of the caret.
 const CARET: Pixels = px(1.5);
+/// Drawn in place of each character of a hidden text.
+const DOT: char = '•';
 
 pub enum FieldEvent {
     /// The user changed the text.
@@ -26,6 +28,14 @@ pub enum FieldEvent {
     Confirmed,
     /// The user pressed Escape.
     Cancelled,
+}
+
+/// Whether the text can be read on screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shown {
+    Plain,
+    /// A dot for each character, and nothing can be copied: a password.
+    Hidden,
 }
 
 /// Positions in the text are in bytes, except for the system, which counts in
@@ -44,6 +54,7 @@ pub struct TextField {
     /// The text as last drawn, and where: starts on the left of the field if it
     /// is too long to fit.
     drawn: Option<(ShapedLine, Bounds<Pixels>)>,
+    shown: Shown,
 }
 
 impl EventEmitter<FieldEvent> for TextField {}
@@ -59,7 +70,14 @@ impl TextField {
             marked: None,
             selecting: false,
             drawn: None,
+            shown: Shown::Plain,
         }
+    }
+
+    /// For a password.
+    pub fn hidden(mut self) -> Self {
+        self.shown = Shown::Hidden;
+        self
     }
 
     pub fn text(&self) -> &str {
@@ -203,16 +221,28 @@ impl TextField {
     }
 
     fn copy(&self, cx: &mut Context<Self>) {
-        if !self.selected.is_empty() {
+        if !self.selected.is_empty() && self.shown == Shown::Plain {
             let text = self.text[self.selected.clone()].to_owned();
             cx.write_to_clipboard(ClipboardItem::new_string(text));
         }
     }
 
+    fn on_screen(&self) -> SharedString {
+        on_screen(&self.text, self.shown)
+    }
+
+    fn to_screen(&self, offset: usize) -> usize {
+        to_screen(&self.text, self.shown, offset)
+    }
+
+    fn in_text(&self, offset: usize) -> usize {
+        from_screen(&self.text, self.shown, offset)
+    }
+
     fn index_at(&self, position: Point<Pixels>) -> usize {
         match &self.drawn {
-            Some((line, bounds)) if line.text == self.text => {
-                line.closest_index_for_x(position.x - bounds.left())
+            Some((line, bounds)) if line.text == self.on_screen() => {
+                self.in_text(line.closest_index_for_x(position.x - bounds.left()))
             }
             _ => self.text.len(),
         }
@@ -238,6 +268,32 @@ impl TextField {
 
     fn range_in_utf16(&self, range: &Range<usize>) -> Range<usize> {
         to_utf16(&self.text, range.start)..to_utf16(&self.text, range.end)
+    }
+}
+
+/// What is drawn: the text, or as many dots as it has characters.
+fn on_screen(text: &SharedString, shown: Shown) -> SharedString {
+    match shown {
+        Shown::Plain => text.clone(),
+        Shown::Hidden => text.chars().map(|_| DOT).collect::<String>().into(),
+    }
+}
+
+/// Where `offset` in the text is in what is drawn.
+fn to_screen(text: &str, shown: Shown, offset: usize) -> usize {
+    match shown {
+        Shown::Plain => offset,
+        Shown::Hidden => text[..offset].chars().count() * DOT.len_utf8(),
+    }
+}
+
+/// Where `offset` in what is drawn is in the text.
+fn from_screen(text: &str, shown: Shown, offset: usize) -> usize {
+    match shown {
+        Shown::Plain => offset,
+        Shown::Hidden => (text.char_indices())
+            .nth(offset / DOT.len_utf8())
+            .map_or(text.len(), |(at, _)| at),
     }
 }
 
@@ -347,11 +403,11 @@ impl EntityInputHandler for TextField {
         _: &mut Context<Self>,
     ) -> Option<Bounds<Pixels>> {
         let (line, _) = self.drawn.as_ref()?;
-        if line.text != self.text {
+        if line.text != self.on_screen() {
             return None;
         }
         let range = self.range_in_bytes(&range);
-        let x = |at| bounds.left() + line.x_for_index(at);
+        let x = |at| bounds.left() + line.x_for_index(self.to_screen(at));
         Some(Bounds::from_corners(
             point(x(range.start), bounds.top()),
             point(x(range.end), bounds.bottom()),
@@ -420,7 +476,7 @@ impl Element for Line {
         let (text, color) = if field.text.is_empty() {
             (field.placeholder.clone(), rgb(theme::MUTED).into())
         } else {
-            (field.text.clone(), style.color)
+            (field.on_screen(), style.color)
         };
         let run = |len, underline| TextRun {
             len,
@@ -430,7 +486,9 @@ impl Element for Line {
             underline,
             strikethrough: None,
         };
-        let marked = field.marked.clone().unwrap_or(0..0);
+        let marked = (field.marked.clone()).map_or(0..0, |marked| {
+            field.to_screen(marked.start)..field.to_screen(marked.end)
+        });
         let underline = UnderlineStyle {
             color: Some(color),
             thickness: px(1.0),
@@ -448,7 +506,7 @@ impl Element for Line {
         let line = (window.text_system()).shape_line(text, font_size, &runs, None);
 
         // Keeps the caret inside.
-        let caret = line.x_for_index(field.caret());
+        let caret = line.x_for_index(field.to_screen(field.caret()));
         let hidden = (caret + CARET - bounds.size.width).max(Pixels::ZERO);
         let bounds = Bounds::new(bounds.origin - point(hidden, Pixels::ZERO), bounds.size);
         let part = |from: Pixels, width: Pixels, color| {
@@ -456,8 +514,8 @@ impl Element for Line {
             fill(Bounds::new(origin, size(width, bounds.size.height)), color)
         };
         let (start, end) = (
-            line.x_for_index(field.selected.start),
-            line.x_for_index(field.selected.end),
+            line.x_for_index(field.to_screen(field.selected.start)),
+            line.x_for_index(field.to_screen(field.selected.end)),
         );
         let focused = field.focus.is_focused(window);
         Prepared {
@@ -527,5 +585,15 @@ mod tests {
             assert_eq!(from_utf16(text, units), bytes);
         }
         assert_eq!(from_utf16(text, 99), text.len());
+    }
+
+    #[test]
+    fn a_hidden_text_has_one_dot_per_character() {
+        let text = SharedString::from("é😀a");
+        assert_eq!(on_screen(&text, Shown::Hidden), "•••");
+        for (bytes, drawn) in [(0, 0), (2, 3), (6, 6), (7, 9)] {
+            assert_eq!(to_screen(&text, Shown::Hidden, bytes), drawn);
+            assert_eq!(from_screen(&text, Shown::Hidden, drawn), bytes);
+        }
     }
 }

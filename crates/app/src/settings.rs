@@ -367,6 +367,8 @@ pub struct SubtitleSettings {
     pub outline: Outline,
     /// Opacity of what is behind the text, in percent.
     pub background: u8,
+    /// Those to search on the internet in, the preferred first. Any if empty.
+    pub search_languages: Vec<Language>,
 }
 
 impl Default for SubtitleSettings {
@@ -382,6 +384,7 @@ impl Default for SubtitleSettings {
             size: FontSize::Auto,
             outline: Outline::Normal,
             background: 0,
+            search_languages: Language::preferred(),
         }
     }
 }
@@ -397,6 +400,22 @@ pub enum SubtitleChange {
     Size(FontSize),
     Outline(Outline),
     Background(u8),
+}
+
+impl SubtitleSettings {
+    /// Searches subtitles in this language too, or not anymore.
+    pub fn toggle_search_language(&mut self, language: Language) {
+        match self
+            .search_languages
+            .iter()
+            .position(|known| *known == language)
+        {
+            Some(index) => {
+                self.search_languages.remove(index);
+            }
+            None => self.search_languages.push(language),
+        }
+    }
 }
 
 impl SubtitleChange {
