@@ -15,6 +15,7 @@ crates/
   opensubtitles/  bibliothèque : recherche et téléchargement de sous-titres sur OpenSubtitles.com
 packaging/
   flatpak/  manifeste et scripts du Flatpak
+  android/  projet Gradle, un module par APK (`play` pour l'instant)
 ```
 
 Le sens des dépendances est strict, ne jamais créer d'arête inverse :
@@ -89,7 +90,7 @@ engine → ffmpeg, cpal
 - **Pas d'async dans le moteur.** Threads OS et canaux (`crossbeam-channel` ou `std::sync::mpsc`).
 - **Ne jamais bloquer le thread de l'interface.** L'ouverture d'un fichier et tout appel système lent passent par `cx.background_spawn` ou un thread, et le résultat est appliqué dans `update`, terminé par `cx.notify()`. Garder la `Task` dans un champ si une nouvelle demande doit annuler l'ancienne.
 - **Pas d'`unwrap()` sur une erreur d'exécution** (fichier illisible, flux corrompu…).
-- **`unsafe` est interdit** (`unsafe_code = "deny"`). Si un appel FFI direct devient inévitable : `#[allow(unsafe_code)]` local, avec un commentaire `// SAFETY:` qui justifie l'appel. Aujourd'hui, seuls `hw.rs` (VAAPI), `surface.rs` (dma-buf), `color.rs` (norme de couleur), `aspect.rs` (forme des pixels) et `demux.rs` (effacement d'une erreur de lecture), `streams.rs` (flux à ignorer) et `subtitles/decode.rs` (libération des sous-titres décodés) en contiennent.
+- **`unsafe` est interdit** (`unsafe_code = "deny"`). Si un appel FFI direct devient inévitable : `#[allow(unsafe_code)]` local, avec un commentaire `// SAFETY:` qui justifie l'appel. Aujourd'hui, seuls `hw.rs` (VAAPI), `surface.rs` (dma-buf), `color.rs` (norme de couleur), `aspect.rs` (forme des pixels) et `demux.rs` (effacement d'une erreur de lecture), `streams.rs` (flux à ignorer), `subtitles/decode.rs` (libération des sous-titres décodés) et `play/src/android.rs` (`#[unsafe(no_mangle)]` du point d'entrée) en contiennent.
 - **Les fichiers générés sont régénérés, jamais modifiés.** L'icône de Windows vient de celle de Linux :
   ```sh
   magick -background none -density 384 assets/linux/io.github.VisoraLab.Visora.svg -define icon:auto-resize=256,128,64,48,32,24,16 assets/windows/icon.ico
@@ -115,6 +116,7 @@ just                                     # compiler en debug (`just debug=0` : e
 just install                             # installer ce qui est compilé (Linux), dans ~/.local par défaut
 just metainfo-check                      # valider le metainfo
 just flatpak                             # compiler le Flatpak et l'installer (packaging/flatpak/build.sh)
+just android-play                        # compiler play pour Android et l'installer sur le téléphone branché (adb)
 ```
 
 Avant de considérer une tâche finie : `cargo build`, `cargo clippy --all-targets -- -D warnings` et `cargo test` passent.
@@ -139,6 +141,10 @@ sudo dnf install ffmpeg-free-devel clang pkg-config fontconfig-devel libxkbcommo
 
 `ffmpeg-free` ne contient pas les codecs brevetés (H.264, HEVC…). Pour tout lire, il faut installer `ffmpeg` et `ffmpeg-devel` depuis RPM Fusion. Pour décoder le H.264 et le HEVC sur un GPU Intel, il faut aussi `intel-media-driver` (RPM Fusion nonfree).
 `clang` est nécessaire à `bindgen` (via `ffmpeg-sys-next`).
+
+## Android
+
+Le portage commence par `play`. Android ne lance pas un exécutable : sa `NativeActivity` charge `libplay.so` et appelle `android_main` (`crates/play/src/android.rs`), sans une ligne de Java. `cargo-ndk` compile la bibliothèque dans `jniLibs/` du module (ignoré par git), puis le `gradlew` de `packaging/android/` assemble et installe l'APK. Les versions sont fixées en double : le NDK dans le justfile (`android-ndk`) et `ndkVersion`, l'API minimale dans le justfile (`android-api`) et `minSdk`. Prérequis : le SDK dans `~/Android/Sdk` (ou `ANDROID_HOME`), le NDK 30, la cible `aarch64-linux-android` et `cargo install cargo-ndk`. Le moteur n'est pas encore compilé pour Android (il faut FFmpeg) : `play` n'y affiche qu'une couleur. Ne jamais lancer `cargo clean --target …` sans `-p` : il vide tout `target/`.
 
 ## Modifier GPUI
 

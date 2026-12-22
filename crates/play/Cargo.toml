@@ -5,14 +5,26 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+# Android loads a library, `libplay.so`, instead of running a program: built
+# as a `cdylib` by `just android-play`.
+[lib]
+path = "src/lib.rs"
+
 [dependencies]
-engine.workspace = true
 winit.workspace = true
 softbuffer.workspace = true
 anyhow.workspace = true
+log.workspace = true
+
+# Until FFmpeg is built for Android, the engine is only on the desktop.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+engine.workspace = true
 clap.workspace = true
 env_logger.workspace = true
-log.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+winit = { workspace = true, features = ["android-native-activity"] }
+android_logger.workspace = true
 
 [lints]
 workspace = true
