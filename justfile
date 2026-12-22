@@ -62,5 +62,10 @@ fmt-just:
 flatpak:
     packaging/flatpak/build.sh
 
+# Shrink a screenshot to 1920x1080 at most and compress it without loss, as a PNG, into `output`, or in place without it.
+compress_screenshot input output='':
+    magick {{ quote(input) }} -resize '1920x1080>' {{ quote(if output == '' { input } else { output }) }}
+    oxipng -o max --strip safe --alpha {{ quote(if output == '' { input } else { output }) }}
+
 metainfo-check:
     appstreamcli validate --pedantic --explain --strict assets/linux/{{ appid }}.metainfo.xml
