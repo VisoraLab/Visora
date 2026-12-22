@@ -1,0 +1,99 @@
+{
+  "id": "io.github.VisoraLab.Visora",
+  "branch": "stable",
+  "runtime": "org.freedesktop.Platform",
+  "runtime-version": "26.08",
+  "sdk": "org.freedesktop.Sdk",
+  "sdk-extensions": [
+    "org.freedesktop.Sdk.Extension.rust-stable",
+    "org.freedesktop.Sdk.Extension.llvm22"
+  ],
+  "command": "visora",
+  "finish-args": [
+    "--socket=wayland",
+    "--socket=fallback-x11",
+    "--share=ipc",
+    "--socket=pulseaudio",
+    "--device=dri",
+    "--share=network",
+    "--filesystem=host",
+    "--talk-name=org.freedesktop.secrets",
+    "--talk-name=org.freedesktop.ScreenSaver"
+  ],
+  "modules": [
+    {
+      "name": "ffmpeg",
+      "config-opts": [
+        "--enable-shared",
+        "--disable-static",
+        "--disable-programs",
+        "--disable-doc",
+        "--disable-encoders",
+        "--enable-vaapi",
+        "--enable-libdrm",
+        "--enable-vulkan"
+      ],
+      "cleanup": [
+        "/include",
+        "/lib/pkgconfig",
+        "/share"
+      ],
+      "sources": [
+        {
+          "type": "archive",
+          "url": "https://ffmpeg.org/releases/ffmpeg-9.1.tar.xz",
+          "sha256": "1a4d394ae63d190a526cd052eb4415c156b5c5e2df37efab41a7de0b8fde2433"
+        }
+      ]
+    },
+    {
+      "name": "visora",
+      "buildsystem": "simple",
+      "build-options": {
+        "append-path": "/usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm22/bin",
+        "env": {
+          "CARGO_HOME": "/run/build/visora/cargo",
+          "CARGO_NET_OFFLINE": "true",
+          "LIBCLANG_PATH": "/usr/lib/sdk/llvm22/lib"
+        }
+      },
+      "sources": [
+        {
+          "type": "dir",
+          "path": "../..",
+          "skip": [
+            ".git",
+            ".cargo",
+            "target",
+            "state",
+            "cache",
+            "settings",
+            "packaging/flatpak/.flatpak-builder",
+            "packaging/flatpak/build",
+            "packaging/flatpak/repo",
+            "packaging/flatpak/Cargo.lock",
+            "packaging/flatpak/cargo-sources.json",
+            "packaging/flatpak/opensubtitles-key"
+          ]
+        },
+        {
+          "type": "file",
+          "path": "Cargo.lock"
+        },
+        {
+          "type": "file",
+          "path": "opensubtitles-key"
+        },
+        "cargo-sources.json"
+      ],
+      "build-commands": [
+        "if [ -s opensubtitles-key ]; then export VISORA_OPENSUBTITLES_KEY=\"$(cat opensubtitles-key)\"; fi; cargo build --offline --locked --release --package app",
+        "install -Dm755 target/release/visora /app/bin/visora",
+        "install -Dm644 assets/linux/io.github.VisoraLab.Visora.desktop /app/share/applications/io.github.VisoraLab.Visora.desktop",
+        "install -Dm644 assets/linux/io.github.VisoraLab.Visora.metainfo.xml /app/share/metainfo/io.github.VisoraLab.Visora.metainfo.xml",
+        "install -Dm644 assets/linux/io.github.VisoraLab.Visora.svg /app/share/icons/hicolor/scalable/apps/io.github.VisoraLab.Visora.svg",
+        "install -Dm644 LICENSE /app/share/licenses/io.github.VisoraLab.Visora/LICENSE"
+      ]
+    }
+  ]
+}

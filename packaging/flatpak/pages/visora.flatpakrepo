@@ -1,0 +1,8 @@
+[Flatpak Repo]
+Title=Visora
+Url=https://visoralab.github.io/Visora-Flatpak/repo
+Homepage=https://github.com/VisoraLab/Visora
+Comment=Play video and audio files
+Description=A media player built on FFmpeg
+Icon=https://raw.githubusercontent.com/VisoraLab/Visora/main/assets/linux/io.github.VisoraLab.Visora.svg
+GPGKey=mDMEaynpBRYJKwYBBAHaRw8BAQdAg1+bo9hNy/6qYYemx0oFU6bC/X2Im53Fo1JWro5ssfW0RFZpc29yYSBGbGF0cGFrIFJlcG9zaXRvcnkgKHNpZ25zIHZpc29yYWxhYi5naXRodWIuaW8vVmlzb3JhLUZsYXRwYWspiJMEExYKADsWIQSDRlN7bvkYa8wge85e3nAvewbfGwUCaynpBQIbAwULCQgHAgIiAgYVCgkICwIEFgIDAQIeBwIXgAAKCRBe3nAvewbfG5HhAPwMfSEh7G6rOBnFvmZCECdo0pa7HKukTgl643KTXZ6B8wEApy4gtayuu91JZqB2RTy8lvzGrMAAfXr+42uyzlZHbgg=

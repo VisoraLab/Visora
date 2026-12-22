@@ -49,5 +49,9 @@ fmt:
 fmt-just:
     just --fmt --unstable
 
+# Build the Flatpak and install it for the current user.
+flatpak:
+    packaging/flatpak/build.sh
+
 metainfo-check:
     appstreamcli validate --pedantic --explain --strict assets/linux/{{ appid }}.metainfo.xml

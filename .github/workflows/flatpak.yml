@@ -1,0 +1,195 @@
+# Builds the Flatpak for x86_64 and aarch64. A pull request that touches the packaging only
+# builds it. A tag, or a run started by hand, also publishes it to the signed repository that
+# GitHub Pages serves from the flatpak-repo branch of VisoraLab/Visora-Flatpak.
+name: Flatpak
+
+on:
+  pull_request:
+    paths:
+      - packaging/flatpak/**
+      - .github/workflows/flatpak.yml
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flatpak-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  APP: io.github.VisoraLab.Visora
+  # The repository that holds the published OSTree repo, written with FLATPAK_DEPLOY_KEY.
+  SITE: VisoraLab/Visora-Flatpak
+
+jobs:
+  # Cargo resolves the lock and the generator lists the crates here, where the network is.
+  sources:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Generate the sources
+        run: |
+          pipx install flatpak-cargo-generator
+          ./packaging/flatpak/generate-sources.sh
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: flatpak-sources
+          path: |
+            packaging/flatpak/Cargo.lock
+            packaging/flatpak/cargo-sources.json
+          if-no-files-found: error
+
+  build:
+    name: Build (${{ matrix.arch }})
+    needs: sources
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    container:
+      # Flathub's image, with the runtime and SDK already installed.
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: flatpak-sources
+          path: packaging/flatpak
+
+      # Compiled into the application. Written in the job, never uploaded as an artifact.
+      - name: Write the OpenSubtitles key
+        env:
+          KEY: ${{ secrets.VISORA_OPENSUBTITLES_KEY }}
+        run: printf '%s' "$KEY" > packaging/flatpak/opensubtitles-key
+
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6.8
+        with:
+          manifest-path: packaging/flatpak/io.github.VisoraLab.Visora.json
+          bundle: visora-${{ matrix.arch }}.flatpak
+          arch: ${{ matrix.arch }}
+          upload-artifact: true
+          artifact-name: flatpak-${{ matrix.arch }}
+          # Keeps FFmpeg between runs: the cache key follows the manifest.
+          cache: true
+          cache-key: flatpak-builder-${{ matrix.arch }}-${{ hashFiles('packaging/flatpak/io.github.VisoraLab.Visora.json') }}
+
+  publish:
+    needs: build
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    # One publication at a time: each one starts from the repository the last one pushed.
+    concurrency:
+      group: flatpak-publish
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          # flatpak-x86_64 and flatpak-aarch64, not flatpak-sources.
+          pattern: flatpak-*64
+          path: bundles
+          merge-multiple: true
+
+      - name: Install flatpak and ostree
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends flatpak ostree
+
+      - name: Import the signing key
+        id: key
+        env:
+          KEY: ${{ secrets.FLATPAK_GPG_KEY }}
+        run: |
+          set -euo pipefail
+          GNUPGHOME="$(mktemp -d)"
+          export GNUPGHOME
+          echo "$KEY" | gpg --batch --import
+          echo "GNUPGHOME=$GNUPGHOME" >> "$GITHUB_ENV"
+          echo "fingerprint=$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr/ { print $10; exit }')" >> "$GITHUB_OUTPUT"
+
+      - name: Load the deploy key
+        env:
+          KEY: ${{ secrets.FLATPAK_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p ~/.ssh
+          printf '%s\n' "$KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan github.com >> ~/.ssh/known_hosts
+
+      - name: Fetch the published repository
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch flatpak-repo "git@github.com:$SITE.git" site || mkdir site
+          rm -rf site/.git
+
+      - name: Add the bundles
+        env:
+          FINGERPRINT: ${{ steps.key.outputs.fingerprint }}
+        run: |
+          set -euo pipefail
+          # Git keeps no empty folder, and OSTree needs these.
+          mkdir -p site/repo/tmp site/repo/refs/remotes site/repo/refs/mirrors
+          test -f site/repo/config || ostree init --repo=site/repo --mode=archive
+          for bundle in bundles/*.flatpak; do
+            flatpak build-import-bundle --gpg-sign="$FINGERPRINT" --gpg-homedir="$GNUPGHOME" site/repo "$bundle"
+          done
+          flatpak build-update-repo --title=Visora --generate-static-deltas --prune --prune-depth=3 \
+            --gpg-sign="$FINGERPRINT" --gpg-homedir="$GNUPGHOME" site/repo
+          rm -rf site/repo/tmp
+          cp -R packaging/flatpak/pages/. site/
+
+      - name: Name the version
+        id: version
+        run: |
+          case "$GITHUB_REF" in
+            refs/tags/*) echo "version=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT" ;;
+            *) echo "version=${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+      # Standalone bundles that add the repository as a remote once installed.
+      - name: Export the bundles
+        run: ./packaging/flatpak/export-bundles.sh site/repo "${{ steps.version.outputs.version }}" dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: visora-${{ steps.version.outputs.version }}-flatpak
+          path: dist/*.flatpak
+          if-no-files-found: error
+
+      - name: Push the repository
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd site
+          git init -q -b flatpak-repo
+          git add -A
+          git -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -q -m "chore(flatpak): publish $VERSION"
+          git push --force "git@github.com:$SITE.git" flatpak-repo
+
+      - name: Attach the bundles to the release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --verify-tag --generate-notes
+          gh release upload "$TAG" dist/*.flatpak --clobber

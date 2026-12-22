@@ -13,6 +13,8 @@ crates/
   play/     binaire de dev : ouvre un fichier et l'affiche dans une fenêtre nue
   app/      l'application GPUI : fenêtre, contrôles, thème
   opensubtitles/  bibliothèque : recherche et téléchargement de sous-titres sur OpenSubtitles.com
+packaging/
+  flatpak/  manifeste et scripts du Flatpak
 ```
 
 Le sens des dépendances est strict, ne jamais créer d'arête inverse :
@@ -112,11 +114,18 @@ cargo test
 just                                     # compiler en debug (`just debug=0` : en release)
 just install                             # installer ce qui est compilé (Linux), dans ~/.local par défaut
 just metainfo-check                      # valider le metainfo
+just flatpak                             # compiler le Flatpak et l'installer (flatpak-builder, flatpak-cargo-generator)
 ```
 
 Avant de considérer une tâche finie : `cargo build`, `cargo clippy --all-targets -- -D warnings` et `cargo test` passent.
 
 La CI (`.github/workflows/ci.yml`) compile et teste sous Linux, Windows et macOS, seulement sur les pull requests.
+
+## Flatpak
+
+`packaging/flatpak/` contient le manifeste (`io.github.VisoraLab.Visora.json`, runtime Freedesktop, FFmpeg compilé dedans car celui du runtime est trop ancien et sans H.264 ni HEVC). `generate-sources.sh` écrit ce qu'il lui faut à côté : un `Cargo.lock` résolu sans le `[patch]` local de GPUI, la liste des crates (`cargo-sources.json`) pour compiler sans réseau, et la clé OpenSubtitles.
+
+Le workflow `flatpak.yml` le compile pour x86_64 et aarch64 sur les pull requests qui touchent au packaging. Un tag `v*`, ou un lancement à la main, le publie aussi : un dépôt OSTree signé (secret `FLATPAK_GPG_KEY`), poussé sur la branche `flatpak-repo` de `VisoraLab/Visora-Flatpak` (clé de déploiement `FLATPAK_DEPLOY_KEY`) et servi par GitHub Pages. On l'installe avec `flatpak install --user https://visoralab.github.io/Visora-Flatpak/visora.flatpakref`.
 
 Prérequis sous Fedora :
 
