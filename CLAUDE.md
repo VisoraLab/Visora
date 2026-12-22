@@ -119,7 +119,7 @@ just flatpak                             # compiler le Flatpak et l'installer (p
 
 Avant de considérer une tâche finie : `cargo build`, `cargo clippy --all-targets -- -D warnings` et `cargo test` passent.
 
-La CI (`.github/workflows/ci.yml`) compile et teste sous Linux, Windows et macOS, seulement sur les pull requests.
+La CI (`.github/workflows/ci.yml`) compile et teste, seulement sur les pull requests. Pour l'instant, la priorité est le Flatpak : elle ne tourne que sous Linux, et ses jobs Windows et macOS sont commentés. Ne pas chercher à corriger ce qui ne casse que sous Windows ou macOS avant de les réactiver.
 
 ## Flatpak
 
