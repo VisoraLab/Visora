@@ -33,7 +33,7 @@ use crate::motion::Presence;
 use crate::settings::{Repeat, Settings};
 use crate::state::State as AppState;
 use crate::store::{self, Store};
-use crate::subtitles;
+use crate::subtitles::Subtitles;
 use crate::track_choice::{self, DefaultSubtitles};
 
 use self::level::{Level, LevelKind};
@@ -1613,12 +1613,7 @@ impl PlayerView {
                 .bg(rgb(theme::VIDEO_BACKDROP))
                 .child(video(self.picture.clone(), framing))
                 .when(!cues.is_empty(), |area| {
-                    area.child(subtitles::overlay(
-                        cues,
-                        subtitle_settings,
-                        viewport.height,
-                        Pixels::ZERO,
-                    ))
+                    area.child(Subtitles::new(cues, subtitle_settings, viewport.height))
                 });
         }
         let landscape = viewport.width > viewport.height;
@@ -1660,19 +1655,22 @@ impl PlayerView {
             .when(!gliding, |area| {
                 area.child(video(self.picture.clone(), framing))
             })
-            .child(div().absolute().inset_0().child(subtitles::overlay(
-                &cues,
-                &subtitle_settings,
-                match landscape {
-                    true => viewport.height,
-                    false => viewport.width * 9.0 / 16.0,
-                },
-                if self.controls.shown {
-                    px(56.0)
-                } else {
-                    px(0.0)
-                },
-            )))
+            .child(
+                div().absolute().inset_0().child(
+                    Subtitles::new(
+                        &cues,
+                        &subtitle_settings,
+                        match landscape {
+                            true => viewport.height,
+                            false => viewport.width * 9.0 / 16.0,
+                        },
+                    )
+                    .raised(match self.controls.shown {
+                        true => px(56.0),
+                        false => Pixels::ZERO,
+                    }),
+                ),
+            )
             .child(
                 touch_area(touches.video, {
                     let view = view.clone();

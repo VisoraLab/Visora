@@ -4,8 +4,9 @@ use std::sync::Arc;
 
 use engine::subtitles::{Cue, Text};
 use gpui::{
-    Div, FontStyle, FontWeight, HighlightStyle, ParentElement as _, Pixels, SharedString,
-    Styled as _, StyledText, div, prelude::FluentBuilder as _, px, relative, rgb, rgba,
+    App, Div, FontStyle, FontWeight, HighlightStyle, IntoElement, ParentElement as _, Pixels,
+    RenderOnce, SharedString, Styled as _, StyledText, Window, div, prelude::FluentBuilder as _,
+    px, relative, rgb, rgba,
 };
 
 use crate::settings::{Color, SubtitleSettings};
@@ -56,36 +57,74 @@ impl Proportion {
 }
 
 /// The texts to read, at the bottom of an area of that height, which must be
-/// positioned (`relative`). `raised` leaves room below them.
-pub fn overlay(
-    cues: &[Arc<Cue>],
-    settings: &SubtitleSettings,
+/// positioned (`relative`).
+#[derive(IntoElement)]
+pub struct Subtitles {
+    cues: Vec<Arc<Cue>>,
+    settings: SubtitleSettings,
     height: Pixels,
     raised: Pixels,
-) -> Div {
-    let size = LETTERS.of(height).min(BIGGEST) * settings.size.scale();
-    // Whatever the offset, they stay in the area.
-    let bottom =
-        (MARGIN.of(height) + px(settings.offset as f32)).clamp(Pixels::ZERO, height * 0.85);
-    div()
-        .absolute()
-        // Over the area, wherever the elements before it end.
-        .inset_0()
-        .flex()
-        .flex_col()
-        .justify_end()
-        .items_center()
-        .px(relative(SIDES))
-        .pb(bottom + raised)
-        .text_size(size)
-        .line_height(relative(1.25))
-        .font_weight(FontWeight::MEDIUM)
-        .text_center()
-        .when_some(settings.font.clone(), |area, font| area.font_family(font))
-        .children(
-            cues.iter()
-                .map(|cue| outlined(&cue.text, size * settings.outline.width(), settings)),
-        )
+    scale: f32,
+}
+
+impl Subtitles {
+    pub fn new(cues: &[Arc<Cue>], settings: &SubtitleSettings, height: Pixels) -> Self {
+        Self {
+            cues: cues.to_vec(),
+            settings: settings.clone(),
+            height,
+            raised: Pixels::ZERO,
+            scale: 1.0,
+        }
+    }
+
+    /// Leaves that room below them, for what covers the bottom of the area.
+    pub fn raised(mut self, raised: Pixels) -> Self {
+        self.raised = raised;
+        self
+    }
+
+    /// Makes the letters bigger, by that factor, where they are read beside
+    /// the text of the interface rather than over a video in its own window.
+    pub fn scaled(mut self, scale: f32) -> Self {
+        self.scale = scale;
+        self
+    }
+}
+
+impl RenderOnce for Subtitles {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        let Self {
+            cues,
+            settings,
+            height,
+            raised,
+            scale,
+        } = self;
+        let size = LETTERS.of(height).min(BIGGEST) * scale * settings.size.scale();
+        // Whatever the offset, they stay in the area.
+        let bottom =
+            (MARGIN.of(height) + px(settings.offset as f32)).clamp(Pixels::ZERO, height * 0.85);
+        div()
+            .absolute()
+            // Over the area, wherever the elements before it end.
+            .inset_0()
+            .flex()
+            .flex_col()
+            .justify_end()
+            .items_center()
+            .px(relative(SIDES))
+            .pb(bottom + raised)
+            .text_size(size)
+            .line_height(relative(1.25))
+            .font_weight(FontWeight::MEDIUM)
+            .text_center()
+            .when_some(settings.font.clone(), |area, font| area.font_family(font))
+            .children(
+                cues.iter()
+                    .map(|cue| outlined(&cue.text, size * settings.outline.width(), &settings)),
+            )
+    }
 }
 
 fn outlined(text: &Text, width: Pixels, settings: &SubtitleSettings) -> Div {

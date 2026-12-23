@@ -38,12 +38,13 @@ use crate::settings::{PlaybackSettings, Settings, Visualizer, Wheel};
 use crate::shell::Command;
 use crate::store::{self, Store};
 use crate::subtitle_options::{Edit, SubtitleOptions};
+use crate::subtitles::Subtitles;
 use crate::text_field::{FieldEvent, TextField};
 use crate::track_choice::{self, DefaultSubtitles};
 use crate::tracks::{Selection, Tracks};
 use crate::video_options::{ColorField, VideoOptions};
 use crate::visualizer::Drawing;
-use crate::{layout, statistics, subtitles};
+use crate::{layout, statistics};
 
 /// How far playback goes, in seconds, before its position is sent again.
 const REPORT_EVERY: f64 = 5.0;
@@ -60,6 +61,9 @@ const FRAME: Pixels = px(6.0);
 /// them.
 const CORNER_COVER: Pixels = px(4.0);
 const MINI_WIDTH: Pixels = px(292.0);
+/// The subtitles of the card are read beside its title: as small as in a
+/// window of that size, they would look tiny.
+const MINI_SUBTITLES: f32 = 1.3;
 /// At least the height of the card of [`Placement::Mini`], with its margins.
 pub const MINI_HEIGHT: Pixels = px(270.0);
 
@@ -1976,7 +1980,7 @@ impl PlayerView {
             // They wait for the picture to be in place.
             .when(!cues.is_empty() && self.glide.is_none(), |area| {
                 let height = window.viewport_size().height;
-                area.child(subtitles::overlay(cues, looks, height, raised))
+                area.child(Subtitles::new(cues, looks, height).raised(raised))
             })
             .when_some(note, |area, (note, color)| {
                 area.child(
@@ -2039,7 +2043,8 @@ impl PlayerView {
             true => controls::BAR_OVER_VIDEO,
             false => Pixels::ZERO,
         };
-        let subtitles = (!cues.is_empty()).then(|| subtitles::overlay(cues, looks, height, raised));
+        let subtitles =
+            (!cues.is_empty()).then(|| Subtitles::new(cues, looks, height).raised(raised));
         div()
             .id("video")
             .relative()
@@ -2154,7 +2159,7 @@ impl PlayerView {
                     })
                     // They wait for the picture to be in place.
                     .when(!cues.is_empty() && self.glide.is_none(), |area| {
-                        area.child(subtitles::overlay(cues, looks, height, Pixels::ZERO))
+                        area.child(Subtitles::new(cues, looks, height).scaled(MINI_SUBTITLES))
                     })
                     .child(
                         div()
