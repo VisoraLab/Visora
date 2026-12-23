@@ -26,6 +26,8 @@ import android.support.v4.media.session.MediaSessionCompat;
 import android.support.v4.media.session.PlaybackStateCompat;
 import android.util.Log;
 import android.util.Rational;
+import android.view.Display;
+import android.view.Surface;
 import android.view.WindowManager;
 import android.widget.Toast;
 import androidx.activity.result.ActivityResultLauncher;
@@ -74,6 +76,9 @@ public class MainActivity extends GameActivity {
 
     /** The widest and the tallest shapes Android accepts for picture in picture. */
     private static final float WIDEST = 2.39f;
+
+    /** The orientation the screen keeps while locked, or unspecified when it is not. */
+    private int lockedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
 
     private MediaSessionCompat session;
     /** Whether leaving the app shrinks it into a window over the others, a video playing. */
@@ -202,21 +207,47 @@ public class MainActivity extends GameActivity {
 
     /**
      * How the screen turns: 0 as the system says, with its rotation lock; 1 with the phone,
-     * whatever the system says; 2 not, in the orientation it has.
+     * whatever the system says; 2 not, in the orientation it had when it was first locked,
+     * kept while the system decides, until 1.
      */
     public void setRotation(int rotation) {
-        int orientation;
-        switch (rotation) {
-            case 1:
-                orientation = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR;
-                break;
-            case 2:
-                orientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED;
-                break;
+        runOnUiThread(
+                () -> {
+                    int orientation;
+                    switch (rotation) {
+                        case 1:
+                            lockedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+                            orientation = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR;
+                            break;
+                        case 2:
+                            if (lockedOrientation == ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
+                                lockedOrientation = currentOrientation();
+                            }
+                            orientation = lockedOrientation;
+                            break;
+                        default:
+                            orientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+                    }
+                    setRequestedOrientation(orientation);
+                });
+    }
+
+    /** The orientation the screen has, for a phone whose natural one is portrait. */
+    private int currentOrientation() {
+        Display display =
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                        ? getDisplay()
+                        : getWindowManager().getDefaultDisplay();
+        switch (display.getRotation()) {
+            case Surface.ROTATION_90:
+                return ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE;
+            case Surface.ROTATION_180:
+                return ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT;
+            case Surface.ROTATION_270:
+                return ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE;
             default:
-                orientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+                return ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
         }
-        runOnUiThread(() -> setRequestedOrientation(orientation));
     }
 
     /**

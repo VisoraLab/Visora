@@ -147,7 +147,8 @@ pub enum Rotation {
     System,
     /// With the phone, even when the system locks the rotation.
     Free,
-    /// Not at all, in the orientation the screen has.
+    /// Not at all, in the orientation the screen had when it was first locked, which
+    /// is kept while the system decides, until it turns freely again.
     Locked,
 }
 
