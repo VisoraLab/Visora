@@ -1557,6 +1557,7 @@ impl PlayerView {
             .h(between(small.size.height, viewport.height))
             .rounded(px(4.0) * (1.0 - full))
             .overflow_hidden()
+            .bg(rgb(theme::VIDEO_BACKDROP))
             .child(video(self.picture.clone(), framing))
     }
 
@@ -1580,7 +1581,7 @@ impl PlayerView {
             return div()
                 .id("player")
                 .size_full()
-                .bg(rgb(theme::SURFACE_100))
+                .bg(rgb(theme::VIDEO_BACKDROP))
                 .child(video(self.picture.clone(), framing));
         }
         let landscape = viewport.width > viewport.height;
@@ -1689,7 +1690,7 @@ impl PlayerView {
             .id("player")
             .size_full()
             .relative()
-            .bg(rgb(theme::SURFACE_100))
+            .bg(rgb(theme::VIDEO_BACKDROP))
             .flex()
             .map(|this| match landscape {
                 true => this.flex_row(),
@@ -1730,7 +1731,7 @@ impl PlayerView {
                 div()
                     .absolute()
                     .inset_0()
-                    .bg(rgb(theme::SURFACE_100))
+                    .bg(rgb(theme::VIDEO_BACKDROP))
                     .opacity(full),
             )
             .child(player.opacity(((full - (1.0 - FULL_FADE)) / FULL_FADE).clamp(0.0, 1.0)))
@@ -1768,7 +1769,7 @@ impl PlayerView {
                             div()
                                 .absolute()
                                 .inset_0()
-                                .bg(rgb(theme::SURFACE_100))
+                                .bg(rgb(theme::VIDEO_BACKDROP))
                                 .opacity(full),
                         )
                         .child(self.gliding_video(full, panel, window)),
@@ -1839,7 +1840,7 @@ impl PlayerView {
                             .h(THUMBNAIL.height)
                             .rounded(px(4.0))
                             .overflow_hidden()
-                            .bg(rgb(theme::SURFACE_100))
+                            .bg(rgb(theme::VIDEO_BACKDROP))
                             // The same picture is drawn once: by the video on its way.
                             .when(full == 0.0, |thumbnail| {
                                 thumbnail.child(video(self.picture.clone(), framing))
