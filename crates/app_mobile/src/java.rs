@@ -9,7 +9,7 @@ use std::sync::{Mutex, MutexGuard};
 use anyhow::{Context as _, Result};
 use engine::Location;
 use gpui_platform::android_activity::AndroidApp;
-use jni::objects::{Global, JObject, JString};
+use jni::objects::{Global, JObject, JString, JValue};
 use jni::{Env, JavaVM, jni_sig, jni_str, native_method};
 
 /// The activity, kept for as long as the process: Android runs a single one.
@@ -56,6 +56,30 @@ pub fn pick() -> Result<async_channel::Receiver<Option<Location>>> {
         Ok(())
     })?;
     Ok(receiver)
+}
+
+/// Ends the process at once, as Android ends apps in the background. Unlike
+/// [`std::process::exit`], runs no destructor of C++ libraries: Android's own threads,
+/// still running, would use what they destroy and crash.
+pub fn kill_process() -> ! {
+    let killed = (|| -> Result<()> {
+        let pid = i32::try_from(std::process::id())?;
+        let vm = JavaVM::singleton().context("cannot find the Java VM")?;
+        vm.attach_current_thread(|env| -> Result<_> {
+            env.call_static_method(
+                jni_str!("android/os/Process"),
+                jni_str!("killProcess"),
+                jni_sig!((int) -> void),
+                &[JValue::Int(pid)],
+            )?;
+            Ok(())
+        })
+    })();
+    if let Err(e) = killed {
+        log::error!("cannot kill the process: {e:#}");
+    }
+    // Only reached if the process could not be killed.
+    std::process::exit(0)
 }
 
 /// The answer of the picker, on the main thread of Java: a URI whose access was kept

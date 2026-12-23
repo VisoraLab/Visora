@@ -54,7 +54,7 @@ pub fn load(folder: &Path) -> Option<Last> {
 }
 
 /// Saves `last` in `folder`, replacing what was there. Writes to the disk: not on the
-/// thread of the interface.
+/// thread of the interface, unless the app is quitting.
 pub fn save(folder: &Path, last: &Last) {
     let Last { location, position } = last;
     let text = match location {

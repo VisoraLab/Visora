@@ -33,6 +33,7 @@ pub struct PlayerView {
     memory: Memory,
     focus: FocusHandle,
     _lifecycle: Subscription,
+    _quit: Subscription,
 }
 
 /// Sent to the view that shows the player.
@@ -85,6 +86,12 @@ impl PlayerView {
                 let _ = view.update(cx, |view, cx| view.save_position(cx));
             }
         });
+        // The process is killed right after: no time for a thread to write.
+        let quit = cx.on_app_quit(|view, _| {
+            view.memory.saved = view.player.position(Instant::now());
+            view.memory.save_now();
+            async {}
+        });
         cx.defer_in(window, |view, window, cx| view.tick(window, cx));
         Self {
             player,
@@ -93,6 +100,7 @@ impl PlayerView {
             memory,
             focus,
             _lifecycle: lifecycle,
+            _quit: quit,
         }
     }
 
@@ -166,15 +174,28 @@ impl PlayerView {
 impl Memory {
     /// Writes the media and [`Self::saved`], from a thread.
     fn save(&self, cx: &mut Context<PlayerView>) {
-        let Some(folder) = self.folder.clone() else {
+        let Some((folder, last)) = self.last() else {
             return;
         };
+        cx.background_spawn(async move { last::save(&folder, &last) })
+            .detach();
+    }
+
+    /// Writes the media and [`Self::saved`] before returning, which blocks the thread.
+    fn save_now(&self) {
+        if let Some((folder, last)) = self.last() {
+            last::save(&folder, &last);
+        }
+    }
+
+    /// What to write, and where.
+    fn last(&self) -> Option<(PathBuf, Last)> {
+        let folder = self.folder.clone()?;
         let last = Last {
             location: self.location.clone(),
             position: self.saved,
         };
-        cx.background_spawn(async move { last::save(&folder, &last) })
-            .detach();
+        Some((folder, last))
     }
 }
 

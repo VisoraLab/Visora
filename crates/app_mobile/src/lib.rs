@@ -43,5 +43,5 @@ fn android_main(app: AndroidApp) {
     });
     // Android keeps the process for the next launch, which calls `android_main` again, but
     // GPUI cannot run twice in a process. Leaving it makes the next launch start from scratch.
-    std::process::exit(0);
+    java::kill_process();
 }
