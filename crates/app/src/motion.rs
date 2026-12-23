@@ -10,6 +10,8 @@ use gpui::{
 
 /// Long enough to be seen, too short to be waited for.
 const DURATION: Duration = Duration::from_millis(150);
+/// For what a tap shows and hides over and over, which must not keep it waiting.
+const QUICK: Duration = Duration::from_millis(100);
 /// The same for what crosses the window, such as the video.
 const GLIDE: Duration = Duration::from_millis(250);
 /// One turn of an icon, to show that something was done.
@@ -79,6 +81,15 @@ pub struct Presence {
 impl Presence {
     pub fn new(shown: bool) -> Self {
         Self::lasting(DURATION, shown)
+    }
+
+    /// For what a tap shows and hides, faster than the rest.
+    #[cfg_attr(
+        not(target_os = "android"),
+        allow(dead_code, reason = "only the android app uses it")
+    )]
+    pub fn quick(shown: bool) -> Self {
+        Self::lasting(QUICK, shown)
     }
 
     /// For what crosses the window, as long as a [`Glide`].

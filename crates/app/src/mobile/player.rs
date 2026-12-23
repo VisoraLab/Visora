@@ -288,7 +288,7 @@ impl PlayerView {
             locked: false,
             panel: None,
             panel_shown: Presence::wide(false),
-            controls_presence: Presence::new(true),
+            controls_presence: Presence::quick(true),
             panel_drag: None,
             panel_tab: Tab::Subtitles,
             full: Presence::wide(false),
