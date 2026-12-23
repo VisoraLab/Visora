@@ -31,6 +31,7 @@ android-min-api := '29'
 android-build-type := if debug == '1' { 'Debug' } else { 'Release' }
 android-app-id := appid + if debug == '1' { '.Debug' } else { '' }
 android-app-log-tags := '-s visora android-activity RustStdoutStderr'
+android-app-apk := 'packaging/android/app/build/outputs/apk' / lowercase(android-build-type) / 'app-' + lowercase(android-build-type) + '.apk'
 
 default: build
 
@@ -99,9 +100,11 @@ _android-app-lib abi: (_android-ffmpeg abi)
     {{ android-engine-env(abi) }} cargo ndk -t {{ abi }} -P {{ android-min-api }} -o packaging/android/app/src/main/jniLibs rustc -p app_mobile --lib --crate-type cdylib {{ profile-flag }}
 
 # Build the Android app and install it on the phone connected to adb.
-[env('ANDROID_HOME', android-sdk)]
+# Pushed compressed, then installed on the phone: `adb install` and Gradle stream the APK as it is,
+# three times slower over Wi-Fi.
 android-app-install: android-app-build
-    cd packaging/android && ./gradlew :app:install{{ android-build-type }}
+    adb push -z zstd {{ android-app-apk }} /data/local/tmp/visora.apk
+    adb shell 'pm install -r -t /data/local/tmp/visora.apk; status=$?; rm -f /data/local/tmp/visora.apk; exit $status'
 
 # Build FFmpeg and dav1d for every processor of `android-abi`, once.
 android-ffmpeg: *(_android-ffmpeg *split(android-abi))
