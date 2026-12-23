@@ -1,0 +1,193 @@
+//! The controls over the video: close and lock at the top, play in the middle, and
+//! at the bottom the time, the tracks, the options and a thin timeline, which only
+//! moves under a finger that slides from where playback is.
+
+use gpui::{
+    Context, Div, ElementId, Pixels, Stateful, Window, div, prelude::*, px, relative, rgb, rgba,
+};
+
+use super::{PlayerView, touch_area};
+use crate::controls::glyph;
+use crate::icons::icon;
+use crate::layout;
+
+/// The height that takes the finger on the timeline, larger than its line.
+const TIMELINE_HEIGHT: Pixels = px(32.0);
+
+/// Over the whole video, under the safe area of the screen.
+pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>) -> Div {
+    let safe = window.insets().safe_area;
+    let lock = round_button(
+        "lock",
+        match view.locked {
+            true => icon!("lock"),
+            false => icon!("lock-open"),
+        },
+        px(44.0),
+        cx,
+        |view, window, cx| view.toggle_lock(window, cx),
+    );
+    let area = div()
+        .absolute()
+        .size_full()
+        .flex()
+        .flex_col()
+        .justify_between()
+        .pt(safe.top)
+        .pb(safe.bottom)
+        .pl(safe.left)
+        .pr(safe.right);
+    if view.locked {
+        return area.child(div().flex().justify_end().p_2().child(lock));
+    }
+    let position = view.scrub.map(|scrub| scrub.to).or_else(|| view.position());
+    let duration = view.duration();
+    let time = match (position, duration) {
+        (Some(position), Some(duration)) => {
+            format!("{} / {}", layout::time(position), layout::time(duration))
+        }
+        (Some(position), None) => layout::time(position),
+        _ => String::new(),
+    };
+    let done = position
+        .zip(duration)
+        .map(|(position, duration)| (position / duration.max(f64::EPSILON)).clamp(0.0, 1.0) as f32);
+    let play = match (view.ended, view.is_playing()) {
+        (true, _) => icon!("replay"),
+        (false, true) => icon!("pause"),
+        (false, false) => icon!("play"),
+    };
+    area.child(
+        div()
+            .flex()
+            .justify_between()
+            .p_2()
+            .bg(rgba(theme::SCRIM))
+            .child(round_button(
+                "close",
+                icon!("close"),
+                px(44.0),
+                cx,
+                |view, window, cx| view.close(window, cx),
+            ))
+            .child(lock),
+    )
+    .child(
+        div().flex().justify_center().child(
+            round_button("play", play, px(72.0), cx, |view, window, cx| {
+                match view.ended {
+                    true => view.replay(window, cx),
+                    false => view.toggle_play(window, cx),
+                }
+            })
+            .bg(rgba(theme::SCRIM)),
+        ),
+    )
+    .child(
+        div()
+            .flex()
+            .flex_col()
+            .px_3()
+            .bg(rgba(theme::SCRIM))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(div().text_sm().text_color(rgb(theme::INK)).child(time))
+                    .child(
+                        div()
+                            .flex()
+                            .child(round_button(
+                                "tracks",
+                                match view.panel {
+                                    Some(_) => icon!("subtitles-active"),
+                                    None => icon!("subtitles"),
+                                },
+                                px(44.0),
+                                cx,
+                                |view, window, cx| view.toggle_panel(window, cx),
+                            ))
+                            .child(round_button(
+                                "options",
+                                icon!("more"),
+                                px(44.0),
+                                cx,
+                                |view, window, cx| view.toggle_menu(window, cx),
+                            )),
+                    ),
+            )
+            .child(timeline(view, done, cx)),
+    )
+}
+
+/// A round button with an icon, which hides what is under it from the gestures of
+/// the video.
+pub fn round_button(
+    id: impl Into<ElementId>,
+    icon: &'static [u8],
+    size: Pixels,
+    cx: &mut Context<PlayerView>,
+    action: impl Fn(&mut PlayerView, &mut Window, &mut Context<PlayerView>) + 'static,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .occlude()
+        .flex_none()
+        .size(size)
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .active(|style| style.bg(rgb(theme::SURFACE_300)))
+        .child(glyph(icon, theme::INK).size(size * 0.5))
+        .on_click(cx.listener(move |view, _, window, cx| {
+            cx.stop_propagation();
+            action(view, window, cx);
+        }))
+}
+
+/// A thin line, filled up to `done`. A finger moves the position by as much as it
+/// slides, from where playback was: touching it does nothing.
+fn timeline(view: &PlayerView, done: Option<f32>, cx: &mut Context<PlayerView>) -> Div {
+    let entity = cx.entity();
+    let scrubbing = view.scrub.is_some();
+    let knob = if scrubbing { px(16.0) } else { px(10.0) };
+    let line = if scrubbing { px(4.0) } else { px(2.0) };
+    let done = done.unwrap_or(0.0);
+    div()
+        .relative()
+        .h(TIMELINE_HEIGHT)
+        .w_full()
+        .flex()
+        .items_center()
+        .child(
+            div()
+                .relative()
+                .w_full()
+                .h(line)
+                .rounded(line)
+                .bg(rgba(theme::INK << 8 | 0x40))
+                .child(div().h_full().w(relative(done)).bg(rgb(theme::BRAND)))
+                .child(
+                    div()
+                        .absolute()
+                        .left(relative(done))
+                        .ml(-knob / 2.0)
+                        .top((line - knob) / 2.0)
+                        .size(knob)
+                        .rounded_full()
+                        .bg(rgb(theme::BRAND)),
+                ),
+        )
+        .child(
+            touch_area(
+                view.touches.timeline.clone(),
+                move |event, bounds, window, cx| {
+                    entity.update(cx, |view, cx| view.scrubbed(event, bounds, window, cx));
+                },
+            )
+            .absolute()
+            .size_full(),
+        )
+}

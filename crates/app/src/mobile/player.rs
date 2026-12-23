@@ -1,48 +1,160 @@
-//! The player: the video over the whole screen. A tap pauses or resumes, and the back
-//! button closes it.
+//! The player: the video over the whole screen with its controls and gestures, or a
+//! bar at the bottom of the library once minimized.
 
-use std::path::PathBuf;
+mod controls;
+mod level;
+mod options;
+mod queue;
+mod tracks;
+
+use std::cell::Cell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use engine::{Location, Player, State, VideoFrame};
+use engine::subtitles::{self as engine_subtitles, SubtitleFile, TrackId};
+use engine::{AudioTrackId, HwMode, Look, Options, Player, State, VideoFrame};
 use gpui::{
-    AppContext as _, AppLifecyclePhase, Bounds, Context, Corners, EventEmitter, FocusHandle,
-    HardwareBufferFrame, ImageFrame, IntoElement, Render, RenderImage, Size, Subscription, Task,
-    Window, actions, canvas, div, point, prelude::*, rgb, size,
+    AppContext as _, AppLifecyclePhase, Bounds, ContentMask, Context, Corners, Entity,
+    EventEmitter, HardwareBufferFrame, ImageFrame, IntoElement, Pixels, Render, RenderImage,
+    SharedString, Size, Subscription, Task, TouchDragEvent, TouchPhase, Window, canvas, div,
+    prelude::*, px, rgb, size,
 };
 use log::{error, info, warn};
 
-use crate::mobile::last::{self, Last};
+use crate::choices::{AudioChoice, Chosen, SubtitleChoice};
+use crate::framing::{Framing, Placed};
+use crate::history::History;
+use crate::mobile::gesture::{self, DragKind, Gesture, Recognizer, Zone};
+use crate::mobile::java::{self, Command};
+use crate::settings::{Repeat, Settings};
+use crate::state::State as AppState;
+use crate::store::{self, Store};
+use crate::subtitles;
+use crate::track_choice::{self, DefaultSubtitles};
+
+use self::level::{Level, LevelKind};
+pub use self::options::Page as OptionsPage;
+pub use self::tracks::Tab;
 
 /// How far playback goes before the position is saved again, in seconds. Android may
 /// end the process at any time once the app is in the background.
 const SAVE_EVERY: f64 = 5.0;
-/// The key context of the player, where the back button closes it.
-pub const KEY_CONTEXT: &str = "Player";
+/// How long the controls stay after the last touch, while playing.
+const CONTROLS_FOR: Duration = Duration::from_secs(4);
+/// How far a double tap seeks, in seconds.
+const TAP_SEEK: f64 = 10.0;
+/// What a drag over the whole height changes of the brightness or of the volume.
+const LEVEL_PER_HEIGHT: f32 = 1.2;
+/// How far down the video must be dragged to be minimized, in fraction of the height.
+const MINIMIZE_AT: f32 = 0.15;
+/// How far up the queue must be dragged to open, in fraction of the height.
+const QUEUE_AT: f32 = 0.08;
+/// The height of the player once minimized, above the bottom inset.
+pub const MINI_HEIGHT: Pixels = px(72.0);
+/// Seeks while scrubbing are at least this far apart in time, not to flood the engine.
+const SCRUB_SEEKS: Duration = Duration::from_millis(120);
 
-actions!(player, [Close]);
-
-/// Plays one media.
+/// Plays one media at a time.
 pub struct PlayerView {
-    player: Player,
+    state: Entity<Store<AppState>>,
+    settings: Entity<Store<Settings>>,
+    /// What plays. `None` once closed.
+    media: Option<Media>,
+    opening: Option<Task<()>>,
+    /// Why the last media could not be opened.
+    message: Option<SharedString>,
+    placement: Placement,
     /// The picture on screen, once decoded.
     picture: Option<Picture>,
     /// The next call to [`Self::tick`].
     timer: Option<Task<()>>,
-    memory: Memory,
-    focus: FocusHandle,
-    _lifecycle: Subscription,
-    _quit: Subscription,
+    /// Subtitle files being read for the media.
+    reading: Option<Task<()>>,
+    /// The end of the media was told, not to tell it twice.
+    ended: bool,
+    /// The position saved last in the history, in seconds.
+    saved: f64,
+    controls: Controls,
+    /// Every gesture but a tap on the lock is ignored.
+    locked: bool,
+    /// The panel of the tracks, beside or below the video.
+    panel: Option<Tab>,
+    /// The menu of the options, and its page.
+    menu: Option<OptionsPage>,
+    queue_shown: bool,
+    gestures: Recognizer,
+    /// Whether the video, the timeline and the handle of the queue follow the finger.
+    touches: Touches,
+    /// The value of what a drag changes, when it started.
+    drag_base: Option<f32>,
+    /// While the video is dragged down, how far, in fraction of the height.
+    minimizing: Option<f32>,
+    /// The single tap waiting to know whether it is a double one.
+    pending_tap: Option<Task<()>>,
+    /// The brightness or the volume being changed, or the seeking of a double tap.
+    level: Option<Level>,
+    hide_level: Option<Task<()>>,
+    scrub: Option<Scrub>,
+    /// That of the window, chosen during this playback. `None` for that of the system.
+    brightness: Option<f32>,
+    /// What the media session shows.
+    session: Option<java::Session>,
+    /// The screen is kept on.
+    awake: bool,
+    _subscriptions: Vec<Subscription>,
+}
+
+/// Where the player is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Placement {
+    /// Over the whole window.
+    Full,
+    /// A bar at the bottom of the library.
+    Mini,
 }
 
 /// Sent to the view that shows the player.
 pub enum PlayerEvent {
-    /// The user is done with the player.
+    /// The user is done with the player: nothing plays any more.
     Closed,
+    /// The player moved to `Placement`.
+    Placed(Placement),
+    /// The media played to its end: the next one may follow.
+    Ended,
+    /// The user picked this media in the queue.
+    Play(PathBuf),
+    /// The user asked for the next or the previous media.
+    Next,
+    Previous,
+    /// The user asked for the settings.
+    OpenSettings,
+}
+
+/// The media being played.
+struct Media {
+    player: Player,
+    path: PathBuf,
+    title: SharedString,
+    /// The name of its folder.
+    folder: SharedString,
+    /// What the user chose for it, remembered for next time.
+    chosen: Chosen,
+}
+
+/// How to play a media once opened.
+struct Wanted {
+    path: PathBuf,
+    /// Where to start, in seconds. `None` for the start.
+    position: Option<f64>,
+    chosen: Chosen,
+    /// Shown without playing.
+    paused: bool,
 }
 
 /// A frame ready to be drawn by the GPU.
+#[derive(Clone)]
 struct Picture {
     source: Source,
     /// In pixels, once square: see [`VideoFrame::pixel_aspect`].
@@ -58,105 +170,613 @@ enum Source {
     Surface(Arc<HardwareBufferFrame>),
 }
 
-/// Keeps the media and the position in the private folder of the app, so that the
-/// next launch plays on from there.
-struct Memory {
-    /// `None` if Android gave the app no folder: nothing is kept.
-    folder: Option<PathBuf>,
-    location: Location,
-    /// The position saved last, in seconds.
-    saved: f64,
+/// Whether the controls are shown.
+#[derive(Default)]
+struct Controls {
+    shown: bool,
+    /// Hides them, once the time is up.
+    hide: Option<Task<()>>,
+}
+
+/// Whether each area that takes drags follows a finger: GPUI gives every drag to all.
+#[derive(Default, Clone)]
+struct Touches {
+    video: Rc<Cell<bool>>,
+    timeline: Rc<Cell<bool>>,
+    queue: Rc<Cell<bool>>,
+}
+
+/// The finger on the timeline, which moves the position from where it was.
+#[derive(Debug, Clone, Copy)]
+struct Scrub {
+    /// The position when the finger came down, in seconds.
+    from: f64,
+    /// Where it came down.
+    x: Pixels,
+    /// The position it shows now.
+    to: f64,
+    /// When the engine was last asked to seek.
+    sought: Option<Instant>,
 }
 
 impl PlayerView {
-    /// Shows `player`, which plays `location`, from `position` in seconds if any.
     pub fn new(
-        mut player: Player,
-        location: Location,
-        position: Option<f64>,
-        folder: Option<PathBuf>,
-        window: &mut Window,
+        state: Entity<Store<AppState>>,
+        settings: Entity<Store<Settings>>,
         cx: &mut Context<Self>,
     ) -> Self {
-        if let Some(position) = position {
-            player.seek(position);
-        }
-        let memory = Memory {
-            folder,
-            location,
-            saved: position.unwrap_or(0.0),
-        };
-        memory.save(cx);
-        let focus = cx.focus_handle();
-        window.focus(&focus, cx);
         let view = cx.weak_entity();
         let lifecycle = cx.on_app_lifecycle(move |phase, cx| {
             if phase == AppLifecyclePhase::Background {
-                let _ = view.update(cx, |view, cx| view.save_position(cx));
+                let _ = view.update(cx, |view, cx| view.went_away(cx));
             }
         });
-        // The process is killed right after: no time for a thread to write.
-        let quit = cx.on_app_quit(|view, _| {
-            view.memory.saved = view.player.position(Instant::now());
-            view.memory.save_now();
-            async {}
-        });
-        cx.defer_in(window, |view, window, cx| view.tick(window, cx));
+        let observed = cx.observe(&settings, |view, _, cx| view.apply_settings(cx));
         Self {
-            player,
+            state,
+            settings,
+            media: None,
+            opening: None,
+            message: None,
+            placement: Placement::Full,
             picture: None,
             timer: None,
-            memory,
-            focus,
-            _lifecycle: lifecycle,
-            _quit: quit,
+            reading: None,
+            ended: false,
+            saved: 0.0,
+            controls: Controls::default(),
+            locked: false,
+            panel: None,
+            menu: None,
+            queue_shown: false,
+            gestures: Recognizer::default(),
+            touches: Touches::default(),
+            drag_base: None,
+            minimizing: None,
+            pending_tap: None,
+            level: None,
+            hide_level: None,
+            scrub: None,
+            brightness: None,
+            session: None,
+            awake: false,
+            _subscriptions: vec![lifecycle, observed],
         }
     }
 
-    /// Saves the position and frees the picture. The view is not to be shown again.
-    pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Saves the position and removes the notification: the app quits.
+    pub fn quit(&mut self, cx: &mut Context<Self>) {
         self.save_position(cx);
-        self.timer = None;
-        self.show_picture(None, window, cx);
+        java::end_session();
     }
 
-    fn toggle_play(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let playing = !self.player.is_paused()
-            && !matches!(self.player.state(), State::Ended | State::Failed);
-        if playing {
-            self.player.pause();
-            self.save_position(cx);
+    /// The media that plays or is opening.
+    pub fn media(&self) -> Option<&Path> {
+        self.media.as_ref().map(|media| media.path.as_path())
+    }
+
+    /// There is something to show: a media, one being opened, or why it failed.
+    pub fn is_active(&self) -> bool {
+        self.media.is_some() || self.opening.is_some() || self.message.is_some()
+    }
+
+    pub fn placement(&self) -> Placement {
+        self.placement
+    }
+
+    /// Plays `path`, from where it was left. `paused` opens it without playing, as
+    /// when the app comes back.
+    pub fn open(
+        &mut self,
+        path: PathBuf,
+        paused: bool,
+        placement: Placement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.stop(cx);
+        self.message = None;
+        let settings = self.settings.read(cx).data();
+        let position = (settings.history.resume)
+            .then(|| self.state.read(cx).data().history.resume_at(&path))
+            .flatten();
+        let hw = match settings.video.hardware {
+            true => HwMode::Auto,
+            false => HwMode::Disabled,
+        };
+        let chosen = self.state.read(cx).data().choices.of(&path);
+        info!("opening {}", path.display());
+        let opening = cx.background_spawn({
+            let path = path.clone();
+            // Pictures decoded by MediaCodec stay in GPU memory: see `surface.rs`.
+            let options = Options {
+                hw,
+                gpu_pictures: true,
+                ..Options::default()
+            };
+            async move { Player::open_with(&path, options) }
+        });
+        self.opening = Some(cx.spawn_in(window, async move |view, cx| {
+            let result = opening.await;
+            let _ = view.update_in(cx, |view, window, cx| {
+                view.opening = None;
+                match result {
+                    Ok(player) => {
+                        let wanted = Wanted {
+                            path,
+                            position,
+                            chosen,
+                            paused,
+                        };
+                        view.start(player, wanted, window, cx);
+                    }
+                    Err(e) => {
+                        error!("cannot open {}: {e}", path.display());
+                        view.message = Some(format!("cannot open this file: {e}").into());
+                    }
+                }
+                cx.notify();
+            });
+        }));
+        self.place(placement, window, cx);
+        cx.notify();
+    }
+
+    /// Stops playback and forgets the media: nothing is shown any more.
+    pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.stop(cx);
+        self.opening = None;
+        self.message = None;
+        self.show_picture(None, window, cx);
+        self.leave_screen();
+        cx.emit(PlayerEvent::Closed);
+        cx.notify();
+    }
+
+    /// Goes to `placement`, and makes the window fit for it.
+    pub fn place(&mut self, placement: Placement, window: &mut Window, cx: &mut Context<Self>) {
+        let changed = self.placement != placement;
+        self.placement = placement;
+        match placement {
+            Placement::Full => {
+                java::set_immersive(true);
+                if let Some(brightness) = self.brightness {
+                    java::set_brightness(Some(brightness));
+                }
+                self.show_controls(window, cx);
+            }
+            Placement::Mini => {
+                self.menu = None;
+                self.queue_shown = false;
+                self.minimizing = None;
+                self.leave_screen();
+            }
+        }
+        if changed {
+            cx.emit(PlayerEvent::Placed(placement));
+        }
+        cx.notify();
+    }
+
+    /// Answers the back button. `false` if there was nothing to close, and the
+    /// player is to be minimized.
+    pub fn back(&mut self, cx: &mut Context<Self>) -> bool {
+        let closed = if self.menu.is_some() {
+            self.menu = None;
+            true
+        } else if self.panel.is_some() {
+            self.panel = None;
+            true
+        } else if self.queue_shown {
+            self.queue_shown = false;
+            true
         } else {
-            self.player.play(); // from the start after the end
+            false
+        };
+        cx.notify();
+        closed
+    }
+
+    /// Answers a button of the notification or of the lock screen.
+    pub fn command(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        match command {
+            Command::Play => self.set_playing(true, window, cx),
+            Command::Pause => self.set_playing(false, window, cx),
+            Command::Seek(position) => self.seek_to(position, window, cx),
+            Command::Stop => self.close(window, cx),
+            Command::Next => cx.emit(PlayerEvent::Next),
+            Command::Previous => cx.emit(PlayerEvent::Previous),
+        }
+    }
+
+    pub fn toggle_play(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let playing = self.is_playing();
+        self.set_playing(!playing, window, cx);
+    }
+
+    /// Starts the media again, from the start.
+    pub fn replay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.seek_to(0.0, window, cx);
+        self.set_playing(true, window, cx);
+    }
+
+    fn set_playing(&mut self, playing: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(media) = &mut self.media else {
+            return;
+        };
+        if playing {
+            media.player.play(); // from the start after the end
+            self.ended = false;
+        } else {
+            media.player.pause();
+            self.save_position(cx);
+        }
+        self.session = None; // shown again at once
+        self.show_controls(window, cx);
+        self.tick(window, cx);
+    }
+
+    fn seek_to(&mut self, position: f64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(media) = &mut self.media else {
+            return;
+        };
+        let duration = media.player.info().duration.unwrap_or(f64::MAX);
+        media.player.seek(position.clamp(0.0, duration));
+        self.ended = false;
+        self.session = None;
+        self.tick(window, cx);
+    }
+
+    fn seek_by(&mut self, delta: f64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(position) = self.position() else {
+            return;
+        };
+        self.seek_to(position + delta, window, cx);
+    }
+
+    fn is_playing(&self) -> bool {
+        self.media.as_ref().is_some_and(|media| {
+            !media.player.is_paused()
+                && !matches!(media.player.state(), State::Ended | State::Failed)
+        })
+    }
+
+    /// Where playback is, in seconds.
+    fn position(&self) -> Option<f64> {
+        let media = self.media.as_ref()?;
+        Some(media.player.position(Instant::now()))
+    }
+
+    fn duration(&self) -> Option<f64> {
+        self.media.as_ref()?.player.info().duration
+    }
+
+    fn start(
+        &mut self,
+        mut player: Player,
+        wanted: Wanted,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Wanted {
+            path,
+            position,
+            chosen,
+            paused,
+        } = wanted;
+        if let Some(position) = position {
+            player.seek(position);
+        }
+        if paused {
+            player.pause();
+        }
+        let settings = self.settings.read(cx).data().clone();
+        if let Some(track) = track_choice::audio(settings.audio.language, &player) {
+            player.select_audio(Some(track));
+        }
+        if let Some(audio) = chosen.audio {
+            audio.apply(&mut player);
+        }
+        player.set_audio_delay(chosen.audio_delay);
+        player.set_subtitle_timing(chosen.subtitle_timing);
+        player.set_speed(settings.playback.speed);
+        player.set_stereo_mode(settings.audio.stereo.mode());
+        player.set_night_mode(settings.audio.night_mode);
+        player.set_equalizer(settings.audio.equalizer.applied());
+        let look = Look {
+            orientation: chosen.framing.orientation,
+            colors: settings.picture.change(),
+        };
+        if look != Look::default() {
+            player.set_look(look);
+            player.refresh();
+        }
+        self.saved = position.unwrap_or(0.0);
+        self.ended = false;
+        self.media = Some(Media {
+            player,
+            title: crate::library::name(&path),
+            folder: (path.parent())
+                .map(crate::library::name)
+                .unwrap_or_default(),
+            path: path.clone(),
+            chosen,
+        });
+        self.choose_subtitles(&path, &settings, window, cx);
+        self.show_picture(None, window, cx);
+        self.show_controls(window, cx);
+        self.tick(window, cx);
+    }
+
+    /// Shows the subtitles chosen for `media`, or those in the language the user
+    /// wants, and adds the files beside it.
+    fn choose_subtitles(
+        &mut self,
+        media: &Path,
+        settings: &Settings,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(Media { player, chosen, .. }) = &mut self.media else {
+            return;
+        };
+        let subtitles = &settings.subtitles;
+        // The languages in which only a file may have subtitles, the preferred first.
+        let mut wanted = Vec::new();
+        if subtitles.enabled {
+            let plan = track_choice::subtitles(subtitles.language, player);
+            match plan.embedded {
+                DefaultSubtitles::Show(track) => player.select_subtitles(Some(track)),
+                DefaultSubtitles::Hide => player.select_subtitles(None),
+                DefaultSubtitles::Unknown => {}
+            }
+            wanted = plan.files;
+        } else {
+            player.select_subtitles(None);
+        }
+        let mut wanted_file = None;
+        match &chosen.subtitles {
+            Some(SubtitleChoice::Off) => {
+                player.select_subtitles(None);
+                wanted.clear();
+            }
+            Some(SubtitleChoice::Embedded(index)) => {
+                let track = (player.subtitle_tracks())
+                    .find(|track| track.id.index() == *index && track.supported)
+                    .map(|track| track.id);
+                if track.is_some() {
+                    player.select_subtitles(track);
+                    wanted.clear();
+                }
+            }
+            Some(SubtitleChoice::File(path)) => wanted_file = Some(path.clone()),
+            None => {}
+        }
+        let load_files = subtitles.load_files;
+        if !load_files && wanted_file.is_none() {
+            return;
+        }
+        let before = player.subtitle_track();
+        let media = media.to_owned();
+        let files = cx.background_spawn({
+            let (media, wanted_file) = (media.clone(), wanted_file.clone());
+            async move {
+                let open = |path: PathBuf| {
+                    SubtitleFile::open(&path)
+                        .inspect_err(|e| warn!("ignoring subtitles: {e}"))
+                        .ok()
+                };
+                let mut found = match load_files {
+                    true => engine_subtitles::beside(&media),
+                    false => Vec::new(),
+                };
+                found.extend(wanted_file.filter(|file| !found.contains(file)));
+                found.into_iter().filter_map(open).collect::<Vec<_>>()
+            }
+        });
+        self.reading = Some(cx.spawn_in(window, async move |view, cx| {
+            let files = files.await;
+            let _ = view.update(cx, |view, cx| {
+                let Some(media) = &mut view.media else {
+                    return;
+                };
+                let player = &mut media.player;
+                let (mut chosen, mut in_language) = (None, Vec::new());
+                for file in files {
+                    let is_chosen = wanted_file.as_deref() == Some(file.path());
+                    let rank = track_choice::file_rank(file.path(), &media.path, &wanted);
+                    let track = player.add_subtitles(file);
+                    if is_chosen {
+                        chosen = Some(track);
+                    }
+                    in_language.extend(rank.map(|rank| (rank, track)));
+                }
+                let best = in_language.into_iter().min_by_key(|(rank, _)| *rank);
+                let track = chosen.or(best.map(|(_, track)| track));
+                // Unless the user chose something in the meantime.
+                if track.is_some() && player.subtitle_track() == before {
+                    player.select_subtitles(track);
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    /// Plays this audio track, and remembers it for the media.
+    fn select_audio(
+        &mut self,
+        track: Option<AudioTrackId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(media) = &mut self.media else {
+            return;
+        };
+        media.player.select_audio(track);
+        // It may not be possible.
+        if media.player.audio_track() == track {
+            self.choose(cx, |chosen| chosen.audio = Some(AudioChoice::of(track)));
         }
         self.tick(window, cx);
     }
 
+    /// Shows these subtitles, and remembers them for the media.
+    fn select_subtitles(
+        &mut self,
+        track: Option<TrackId>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(media) = &mut self.media else {
+            return;
+        };
+        media.player.select_subtitles(track);
+        if media.player.subtitle_track() == track {
+            let choice = SubtitleChoice::of(track, &media.player);
+            self.choose(cx, |chosen| chosen.subtitles = choice);
+        }
+        self.tick(window, cx);
+    }
+
+    /// Changes what is chosen for the media, and remembers it.
+    fn choose(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Chosen)) {
+        let Some(media) = &mut self.media else {
+            return;
+        };
+        let before = media.chosen.clone();
+        change(&mut media.chosen);
+        if media.chosen != before {
+            let (path, chosen) = (media.path.clone(), media.chosen.clone());
+            store::update(&self.state, cx, |state| state.choices.set(&path, chosen));
+        }
+    }
+
+    /// Changes how the picture is placed, for this media.
+    fn change_framing(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Framing)) {
+        self.choose(cx, |chosen| change(&mut chosen.framing));
+        cx.notify();
+    }
+
+    /// Applies the settings that playback follows at once.
+    fn apply_settings(&mut self, cx: &mut Context<Self>) {
+        let settings = self.settings.read(cx).data();
+        if let Some(media) = &mut self.media {
+            media.player.set_stereo_mode(settings.audio.stereo.mode());
+            media.player.set_night_mode(settings.audio.night_mode);
+            media
+                .player
+                .set_equalizer(settings.audio.equalizer.applied());
+        }
+        self.keep_awake(cx);
+        cx.notify();
+    }
+
+    /// The app went to the background: Android may end it at any time.
+    fn went_away(&mut self, cx: &mut Context<Self>) {
+        self.save_position(cx);
+        // A video cannot be watched from there; music can still be heard.
+        if let Some(media) = &mut self.media
+            && media.player.has_motion()
+        {
+            media.player.pause();
+            self.session = None;
+            cx.notify();
+        }
+    }
+
+    /// Writes the position of the media in the history.
     fn save_position(&mut self, cx: &mut Context<Self>) {
-        self.memory.saved = self.player.position(Instant::now());
-        self.memory.save(cx);
+        let Some(media) = &self.media else {
+            return;
+        };
+        let position = media.player.position(Instant::now());
+        self.saved = position;
+        let (Some(duration), true) = (
+            media.player.info().duration,
+            self.settings.read(cx).data().history.remember && History::accepts(&media.path),
+        ) else {
+            return;
+        };
+        let path = media.path.clone();
+        store::update(&self.state, cx, |state| {
+            state.history.record(&path, position, duration)
+        });
+    }
+
+    /// Saves the position, and drops the media.
+    fn stop(&mut self, cx: &mut Context<Self>) {
+        self.save_position(cx);
+        self.media = None;
+        self.timer = None;
+        self.reading = None;
+        self.scrub = None;
+        self.panel = None;
+        self.menu = None;
+        self.queue_shown = false;
+        self.locked = false;
+        self.brightness = None;
+        if self.session.take().is_some() {
+            java::end_session();
+        }
+        if self.awake {
+            self.awake = false;
+            java::set_keep_screen_on(false);
+        }
+    }
+
+    /// Gives the system bars and the brightness back to the system.
+    fn leave_screen(&self) {
+        java::set_immersive(false);
+        java::set_brightness(None);
     }
 
     /// Advances playback, and plans the next call. To be called after every command
     /// given to the player, which is how they take effect.
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let now = Instant::now();
-        let poll = self.player.poll(now);
-        let (changed, deadline, ended, position) =
-            (poll.changed, poll.next_deadline, poll.ended, poll.position);
-        if ended && let Some(e) = self.player.error() {
+        let Some(media) = &mut self.media else {
+            self.timer = None;
+            return;
+        };
+        let poll = media.player.poll(now);
+        let (changed, deadline, ended, position, subtitles_changed) = (
+            poll.changed,
+            poll.next_deadline,
+            poll.ended,
+            poll.position,
+            poll.subtitles_changed,
+        );
+        if ended && let Some(e) = media.player.error() {
             error!("playback stopped: {e}");
         }
-        if changed && let Some(frame) = self.player.take_frame() {
+        if changed && let Some(frame) = media.player.take_frame() {
             let picture = self.picture(frame, window);
             self.show_picture(picture, window, cx);
             cx.notify();
         }
-        if self.player.state() != State::Loading
-            && (position - self.memory.saved).abs() >= SAVE_EVERY
+        if subtitles_changed {
+            cx.notify();
+        }
+        if (position - self.saved).abs() >= SAVE_EVERY
+            && self
+                .media
+                .as_ref()
+                .is_some_and(|media| media.player.state() != State::Loading)
         {
-            self.memory.saved = position;
-            self.memory.save(cx);
+            self.save_position(cx);
+            cx.notify(); // the time shown
+        }
+        self.update_session(position);
+        self.keep_awake(cx);
+        if ended && !self.ended {
+            self.ended = true;
+            self.save_position(cx);
+            self.show_controls(window, cx);
+            if self.settings.read(cx).data().repeat == Repeat::One {
+                self.replay(window, cx);
+                return;
+            }
+            cx.emit(PlayerEvent::Ended);
         }
         self.timer = deadline.map(|deadline| {
             let wait = deadline.saturating_duration_since(now);
@@ -165,6 +785,46 @@ impl PlayerView {
                 let _ = view.update_in(cx, |view, window, cx| view.tick(window, cx));
             })
         });
+    }
+
+    /// Tells the system what plays, when that changed.
+    fn update_session(&mut self, position: f64) {
+        let Some(media) = &self.media else {
+            return;
+        };
+        let session = java::Session {
+            title: media.title.to_string(),
+            subtitle: media.folder.to_string(),
+            duration: media.player.info().duration.unwrap_or(0.0),
+            position,
+            playing: self.is_playing(),
+            speed: media.player.speed(),
+        };
+        // The system moves the position on by itself while playing.
+        let same = self.session.as_ref().is_some_and(|shown| {
+            shown.title == session.title
+                && shown.playing == session.playing
+                && shown.speed == session.speed
+                && shown.duration == session.duration
+        });
+        if !same {
+            java::update_session(&session);
+            self.session = Some(session);
+        }
+    }
+
+    /// Keeps the screen on while a video plays, if the user wants it.
+    fn keep_awake(&mut self, cx: &mut Context<Self>) {
+        let wanted = self.settings.read(cx).data().video.keep_screen_on
+            && self.is_playing()
+            && self
+                .media
+                .as_ref()
+                .is_some_and(|media| media.player.has_motion());
+        if wanted != self.awake {
+            self.awake = wanted;
+            java::set_keep_screen_on(wanted);
+        }
     }
 
     /// Replaces the picture on screen, and frees the memory of the old one.
@@ -208,7 +868,9 @@ impl PlayerView {
                     Err(e) => warn!("cannot share a picture with the GPU, copying them: {e}"),
                 }
                 // From the current position, with a decoder that copies them.
-                self.player.stop_gpu_pictures();
+                if let Some(media) = &mut self.media {
+                    media.player.stop_gpu_pictures();
+                }
                 return None;
             }
         };
@@ -223,91 +885,487 @@ impl PlayerView {
             }
         }
     }
-}
 
-impl Memory {
-    /// Writes the media and [`Self::saved`], from a thread.
-    fn save(&self, cx: &mut Context<PlayerView>) {
-        let Some((folder, last)) = self.last() else {
-            return;
-        };
-        cx.background_spawn(async move { last::save(&folder, &last) })
-            .detach();
+    /// Shows the controls, and plans to hide them while playing.
+    fn show_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.controls.shown = true;
+        self.plan_hiding(window, cx);
+        cx.notify();
     }
 
-    /// Writes the media and [`Self::saved`] before returning, which blocks the thread.
-    fn save_now(&self) {
-        if let Some((folder, last)) = self.last() {
-            last::save(&folder, &last);
+    fn plan_hiding(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.controls.hide = Some(cx.spawn_in(window, async move |view, cx| {
+            cx.background_executor().timer(CONTROLS_FOR).await;
+            let _ = view.update(cx, |view, cx| {
+                let busy = view.menu.is_some() || view.scrub.is_some();
+                if view.is_playing() && !busy {
+                    view.controls.shown = false;
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    fn toggle_controls(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.controls.shown {
+            self.controls.shown = false;
+            self.controls.hide = None;
+            self.menu = None;
+            cx.notify();
+        } else {
+            self.show_controls(window, cx);
         }
     }
 
-    /// What to write, and where.
-    fn last(&self) -> Option<(PathBuf, Last)> {
-        let folder = self.folder.clone()?;
-        let last = Last {
-            location: self.location.clone(),
-            position: self.saved,
+    fn toggle_lock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.locked = !self.locked;
+        if self.locked {
+            self.menu = None;
+            self.panel = None;
+            self.queue_shown = false;
+        }
+        self.show_controls(window, cx);
+    }
+
+    fn toggle_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.panel = match self.panel {
+            Some(_) => None,
+            None => Some(Tab::Subtitles),
         };
-        Some((folder, last))
+        self.menu = None;
+        self.show_controls(window, cx);
+    }
+
+    fn toggle_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = match self.menu {
+            Some(_) => None,
+            None => Some(OptionsPage::Main),
+        };
+        self.show_controls(window, cx);
+    }
+
+    /// A drag of the video, from GPUI. `bounds` are those of the video.
+    fn touched(
+        &mut self,
+        event: &TouchDragEvent,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = event.position - bounds.origin;
+        let gesture = match event.phase {
+            TouchPhase::Started => {
+                self.gestures.start(event.start_position - bounds.origin);
+                None
+            }
+            TouchPhase::Moved => self.gestures.moved(at, bounds.size),
+            TouchPhase::Ended => self.gestures.ended(at, bounds.size, Instant::now()),
+            TouchPhase::Cancelled => self.gestures.cancelled(at, bounds.size),
+        };
+        if let Some(gesture) = gesture {
+            self.gesture(gesture, window, cx);
+        }
+    }
+
+    fn gesture(&mut self, gesture: Gesture, window: &mut Window, cx: &mut Context<Self>) {
+        match gesture {
+            Gesture::Tap { .. } if self.locked => self.toggle_controls(window, cx),
+            Gesture::Tap { .. } if self.menu.is_some() || self.queue_shown => {
+                self.menu = None;
+                self.queue_shown = false;
+                cx.notify();
+            }
+            Gesture::Tap {
+                zone: Zone::Middle, ..
+            } => self.toggle_controls(window, cx),
+            Gesture::Tap { count: 1, .. } => {
+                // Unless a second tap makes it a double one.
+                self.pending_tap = Some(cx.spawn_in(window, async move |view, cx| {
+                    cx.background_executor().timer(gesture::MULTI_TAP).await;
+                    let _ = view.update_in(cx, |view, window, cx| {
+                        view.pending_tap = None;
+                        view.toggle_controls(window, cx);
+                    });
+                }));
+            }
+            Gesture::Tap { zone, count } => {
+                self.pending_tap = None;
+                let sign = if zone == Zone::Left { -1.0 } else { 1.0 };
+                self.seek_by(sign * TAP_SEEK, window, cx);
+                let seconds = (count - 1) as f64 * TAP_SEEK;
+                self.show_level(Level::seek(zone, seconds), window, cx);
+            }
+            Gesture::Drag { .. } if self.locked => {}
+            Gesture::Drag {
+                kind,
+                travel,
+                phase,
+            } => self.dragged(kind, travel, phase, window, cx),
+        }
+    }
+
+    fn dragged(
+        &mut self,
+        kind: DragKind,
+        travel: f32,
+        phase: gesture::Phase,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let done = phase != gesture::Phase::Moved;
+        match kind {
+            DragKind::Brightness | DragKind::Volume => {
+                let base = *self.drag_base.get_or_insert_with(|| match kind {
+                    DragKind::Brightness => {
+                        self.brightness.or_else(java::brightness).unwrap_or(0.5)
+                    }
+                    _ => java::volume().unwrap_or(0.5),
+                });
+                let value = (base + travel * LEVEL_PER_HEIGHT).clamp(0.0, 1.0);
+                let level = match kind {
+                    DragKind::Brightness => {
+                        self.brightness = Some(value);
+                        java::set_brightness(Some(value));
+                        LevelKind::Brightness
+                    }
+                    _ => {
+                        java::set_volume(value);
+                        LevelKind::Volume
+                    }
+                };
+                self.show_level(Level::new(level, value), window, cx);
+            }
+            DragKind::Minimize => {
+                self.minimizing = Some((-travel).max(0.0));
+                if done {
+                    self.minimizing = None;
+                    if phase == gesture::Phase::Ended && -travel > MINIMIZE_AT {
+                        self.place(Placement::Mini, window, cx);
+                    }
+                }
+            }
+            DragKind::Queue => {
+                if phase == gesture::Phase::Ended && travel > QUEUE_AT {
+                    self.queue_shown = true;
+                    self.menu = None;
+                }
+            }
+        }
+        if done {
+            self.drag_base = None;
+        }
+        cx.notify();
+    }
+
+    /// Shows `level` over the video for a moment.
+    fn show_level(&mut self, level: Level, window: &mut Window, cx: &mut Context<Self>) {
+        self.level = Some(level);
+        self.hide_level = Some(cx.spawn_in(window, async move |view, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(800))
+                .await;
+            let _ = view.update(cx, |view, cx| {
+                view.level = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// A drag of the timeline, which moves the position from where it was.
+    fn scrubbed(
+        &mut self,
+        event: &TouchDragEvent,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(position), Some(duration)) = (self.position(), self.duration()) else {
+            return;
+        };
+        let scrub = self.scrub.get_or_insert(Scrub {
+            from: position,
+            x: event.start_position.x,
+            to: position,
+            sought: None,
+        });
+        let moved = f32::from(event.position.x - scrub.x) / f32::from(bounds.size.width).max(1.0);
+        scrub.to = (scrub.from + f64::from(moved) * duration).clamp(0.0, duration);
+        let to = scrub.to;
+        match event.phase {
+            TouchPhase::Started => {}
+            TouchPhase::Moved => {
+                let now = Instant::now();
+                if scrub.sought.is_none_or(|at| now - at >= SCRUB_SEEKS) {
+                    scrub.sought = Some(now);
+                    self.seek_to(to, window, cx);
+                }
+            }
+            TouchPhase::Ended => {
+                self.scrub = None;
+                self.seek_to(to, window, cx);
+                self.plan_hiding(window, cx);
+            }
+            TouchPhase::Cancelled => {
+                let from = scrub.from;
+                self.scrub = None;
+                self.seek_to(from, window, cx);
+            }
+        }
+        cx.notify();
+    }
+
+    /// A drag of the handle of the queue: down closes it.
+    fn queue_dragged(&mut self, event: &TouchDragEvent, cx: &mut Context<Self>) {
+        if event.phase == TouchPhase::Ended {
+            let down = event.position.y - event.start_position.y;
+            // A tap on the handle closes it too.
+            if down > px(24.0) || down.abs() < px(12.0) {
+                self.queue_shown = false;
+                cx.notify();
+            }
+        }
+    }
+
+    fn render_full(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let viewport = window.viewport_size();
+        let landscape = viewport.width > viewport.height;
+        let panel = self.panel;
+        let view = cx.entity();
+        let touches = self.touches.clone();
+        let framing = self
+            .media
+            .as_ref()
+            .map(|media| media.chosen.framing)
+            .unwrap_or_default();
+        let shift = viewport.height * self.minimizing.unwrap_or(0.0);
+        let cues = (self.media.as_ref())
+            .map(|media| media.player.subtitles().to_vec())
+            .unwrap_or_default();
+        let subtitle_settings = self.settings.read(cx).data().subtitles.clone();
+        let video_area = div()
+            .id("video-area")
+            .relative()
+            .flex_1()
+            .overflow_hidden()
+            .child(video(self.picture.clone(), framing))
+            .child(subtitles::overlay(
+                &cues,
+                &subtitle_settings,
+                match landscape {
+                    true => viewport.height,
+                    false => viewport.width * 9.0 / 16.0,
+                },
+                if self.controls.shown {
+                    px(56.0)
+                } else {
+                    px(0.0)
+                },
+            ))
+            .child(
+                touch_area(touches.video, {
+                    let view = view.clone();
+                    move |event, bounds, window, cx| {
+                        view.update(cx, |view, cx| view.touched(event, bounds, window, cx));
+                    }
+                })
+                .absolute()
+                .size_full(),
+            )
+            .when_some(self.message.clone(), |area, message| {
+                area.child(
+                    div()
+                        .absolute()
+                        .size_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .px_8()
+                        .text_center()
+                        .text_color(rgb(theme::DANGER))
+                        .child(message),
+                )
+            })
+            .when(self.controls.shown, |area| {
+                area.child(controls::overlay(self, window, cx))
+            })
+            .when_some(self.level, |area, level| area.child(level.render()))
+            .when(self.queue_shown, |area| {
+                area.child(queue::sheet(self, touches.queue.clone(), window, cx))
+            });
+        div()
+            .id("player")
+            .size_full()
+            .relative()
+            .bg(rgb(theme::SURFACE_100))
+            .pt(shift)
+            .flex()
+            .map(|this| match landscape {
+                true => this.flex_row(),
+                false => this.flex_col(),
+            })
+            .child(video_area)
+            .when_some(panel, |this, tab| {
+                this.child(tracks::panel(self, tab, landscape, window, cx))
+            })
+            .when_some(self.menu, |this, page| {
+                this.child(options::menu(self, page, window, cx))
+            })
+    }
+
+    fn render_mini(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let bottom = window.insets().safe_area.bottom;
+        let (title, folder) = match (&self.media, &self.message) {
+            (Some(media), _) => (media.title.clone(), media.folder.clone()),
+            (None, Some(message)) => ("Cannot play".into(), message.clone()),
+            (None, None) => ("Opening…".into(), SharedString::default()),
+        };
+        let framing = self
+            .media
+            .as_ref()
+            .map(|media| media.chosen.framing)
+            .unwrap_or_default();
+        let done = self
+            .position()
+            .zip(self.duration())
+            .map(|(position, duration)| {
+                (position / duration.max(f64::EPSILON)).clamp(0.0, 1.0) as f32
+            });
+        div()
+            .id("mini-player")
+            .w_full()
+            .h(MINI_HEIGHT + bottom)
+            .pb(bottom)
+            .flex()
+            .flex_col()
+            .bg(rgb(theme::SURFACE_200))
+            .border_t_1()
+            .border_color(rgb(theme::BORDER))
+            .on_click(cx.listener(|view, _, window, cx| view.place(Placement::Full, window, cx)))
+            .child(div().h(px(2.0)).w_full().when_some(done, |line, done| {
+                line.child(div().h_full().w(gpui::relative(done)).bg(rgb(theme::BRAND)))
+            }))
+            .child(
+                div()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .px_3()
+                    .child(
+                        div()
+                            .w(px(96.0))
+                            .h(px(54.0))
+                            .rounded(px(4.0))
+                            .overflow_hidden()
+                            .bg(rgb(theme::SURFACE_100))
+                            .child(video(self.picture.clone(), framing)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(div().truncate().text_color(rgb(theme::INK)).child(title))
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_sm()
+                                    .text_color(rgb(theme::MUTED))
+                                    .child(folder),
+                            ),
+                    )
+                    .child(controls::round_button(
+                        "mini-play",
+                        if self.is_playing() {
+                            crate::icons::icon!("pause")
+                        } else {
+                            crate::icons::icon!("play")
+                        },
+                        px(44.0),
+                        cx,
+                        |view, window, cx| view.toggle_play(window, cx),
+                    ))
+                    .child(controls::round_button(
+                        "mini-close",
+                        crate::icons::icon!("close"),
+                        px(44.0),
+                        cx,
+                        |view, window, cx| view.close(window, cx),
+                    )),
+            )
     }
 }
 
 impl EventEmitter<PlayerEvent> for PlayerView {}
 
 impl Render for PlayerView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let picture = self
-            .picture
-            .as_ref()
-            .map(|picture| (picture.source.clone(), picture.size));
-        div()
-            .id("player")
-            .key_context(KEY_CONTEXT)
-            .track_focus(&self.focus)
-            .size_full()
-            .bg(rgb(theme::SURFACE_100))
-            .on_action(cx.listener(|_, _: &Close, _, cx| cx.emit(PlayerEvent::Closed)))
-            .on_click(cx.listener(|view, _, window, cx| view.toggle_play(window, cx)))
-            .child(
-                canvas(
-                    |_, _, _| {},
-                    move |bounds, (), window, _| {
-                        let Some((source, picture)) = picture else {
-                            return;
-                        };
-                        let area = fit(picture, bounds);
-                        match source {
-                            Source::Image(image) => {
-                                if let Err(e) = window.paint_image(
-                                    area,
-                                    area,
-                                    Corners::default(),
-                                    image,
-                                    0,
-                                    false,
-                                ) {
-                                    warn!("cannot draw the picture: {e:#}");
-                                }
-                            }
-                            Source::Surface(frame) => window.paint_surface(area, frame),
-                        }
-                    },
-                )
-                .size_full(),
-            )
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        match self.placement {
+            Placement::Full => self.render_full(window, cx).into_any_element(),
+            Placement::Mini => self.render_mini(window, cx).into_any_element(),
+        }
     }
 }
 
-/// The largest area of the shape of `picture`, centered in `bounds`.
-fn fit(picture: Size<f32>, bounds: Bounds<gpui::Pixels>) -> Bounds<gpui::Pixels> {
-    let scale = (f32::from(bounds.size.width) / picture.width)
-        .min(f32::from(bounds.size.height) / picture.height);
-    let fitted = size(picture.width * scale, picture.height * scale).map(gpui::px);
-    let origin = bounds.origin
-        + point(
-            (bounds.size.width - fitted.width) / 2.,
-            (bounds.size.height - fitted.height) / 2.,
-        );
-    Bounds::new(origin, fitted)
+/// An area that takes the drags of a finger which comes down on it, before GPUI can
+/// make them a tap or a scroll. `owner` says whether it follows the finger: GPUI
+/// gives every drag to every area.
+pub fn touch_area(
+    owner: Rc<Cell<bool>>,
+    on_touch: impl Fn(&TouchDragEvent, Bounds<Pixels>, &mut Window, &mut gpui::App) + 'static,
+) -> gpui::Canvas<gpui::Hitbox> {
+    canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::BlockMouse),
+        move |bounds, hitbox, window, _| {
+            window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
+                if phase != gpui::DispatchPhase::Bubble {
+                    return;
+                }
+                if event.phase == TouchPhase::Started {
+                    if !hitbox.is_hovered(window) {
+                        return;
+                    }
+                    owner.set(true);
+                    window.prevent_default();
+                } else if !owner.get() {
+                    return;
+                }
+                if matches!(event.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+                    owner.set(false);
+                }
+                cx.stop_propagation();
+                on_touch(event, bounds, window, cx);
+            });
+        },
+    )
+}
+
+/// Draws the picture in the space there is, as `framing` says.
+fn video(picture: Option<Picture>, framing: Framing) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let Some(Picture { source, size }) = picture else {
+                return;
+            };
+            let Placed {
+                picture: area,
+                visible,
+            } = framing.place(size, bounds, window.scale_factor());
+            let mask = ContentMask { bounds: visible };
+            window.with_content_mask(Some(mask), |window| match source {
+                Source::Image(image) => {
+                    if let Err(e) =
+                        window.paint_image(area, area, Corners::default(), image, 0, false)
+                    {
+                        warn!("cannot draw the picture: {e:#}");
+                    }
+                }
+                Source::Surface(frame) => window.paint_surface(area, frame),
+            });
+        },
+    )
+    .size_full()
 }

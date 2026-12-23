@@ -22,6 +22,11 @@ mod lists;
 mod menu;
 #[cfg(target_os = "android")]
 mod mobile;
+// The gestures of the phone are plain rules, tested on the desktop too.
+#[cfg(all(test, not(target_os = "android")))]
+#[path = "mobile/gesture.rs"]
+#[allow(dead_code, reason = "only its tests use it on the desktop")]
+mod mobile_gesture;
 mod motion;
 mod online_subtitles;
 mod options;

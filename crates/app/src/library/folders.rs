@@ -11,7 +11,12 @@ pub struct Folders(Vec<PathBuf>);
 /// The videos of the user.
 impl Default for Folders {
     fn default() -> Self {
-        Self(dirs::video_dir().into_iter().collect())
+        // `dirs` knows no folder on Android: that of the videos of the shared storage.
+        #[cfg(target_os = "android")]
+        let videos = Some(PathBuf::from("/storage/emulated/0/Movies"));
+        #[cfg(not(target_os = "android"))]
+        let videos = dirs::video_dir();
+        Self(videos.into_iter().collect())
     }
 }
 

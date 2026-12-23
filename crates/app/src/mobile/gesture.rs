@@ -1,0 +1,292 @@
+//! What a finger does on the video: taps, counted when they follow each other, and
+//! drags, named after where they start. GPUI gives the raw drag of one finger; the
+//! player decides what each gesture does.
+
+use std::time::{Duration, Instant};
+
+use gpui::{Pixels, Point, Size};
+
+/// Further than that, a touch is a drag and not a tap.
+const SLOP: f32 = 12.0;
+/// Two taps closer in time than that are counted together: a single tap waits that
+/// long to know whether it is a double one.
+pub const MULTI_TAP: Duration = Duration::from_millis(300);
+/// The height, from the top or the bottom, where a drag of the middle opens or closes
+/// something, in fraction of the height.
+const EDGE: f32 = 0.2;
+
+/// A third of the width.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Zone {
+    Left,
+    Middle,
+    Right,
+}
+
+/// What a drag changes, decided once the finger has moved far enough.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DragKind {
+    /// Up or down on the left.
+    Brightness,
+    /// Up or down on the right.
+    Volume,
+    /// Down from the top of the middle.
+    Minimize,
+    /// Up from the bottom of the middle.
+    Queue,
+}
+
+/// Where a drag is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    Moved,
+    /// The finger left the screen.
+    Ended,
+    /// The system took the touch: what it changed is to be undone.
+    Cancelled,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Gesture {
+    /// The finger left without moving. `count` is 2 for a double tap, 3 for the
+    /// next one, and so on.
+    Tap { zone: Zone, count: u32 },
+    /// `travel` is how far up the finger went since the start, in fraction of
+    /// the height: negative when it went down.
+    Drag {
+        kind: DragKind,
+        travel: f32,
+        phase: Phase,
+    },
+}
+
+/// Follows one finger at a time.
+#[derive(Debug, Default)]
+pub struct Recognizer {
+    /// The touch under way.
+    touch: Option<Touch>,
+    last_tap: Option<Tap>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Touch {
+    start: Point<Pixels>,
+    /// `None` while it may still be a tap, or if the drag means nothing.
+    kind: Option<DragKind>,
+    /// It moved too far to be a tap.
+    moved: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Tap {
+    at: Instant,
+    zone: Zone,
+    count: u32,
+}
+
+impl Recognizer {
+    pub fn start(&mut self, at: Point<Pixels>) {
+        self.touch = Some(Touch {
+            start: at,
+            kind: None,
+            moved: false,
+        });
+    }
+
+    /// The finger is now at `at`, in an area of that `size` whose corner is at 0, 0.
+    pub fn moved(&mut self, at: Point<Pixels>, size: Size<Pixels>) -> Option<Gesture> {
+        let touch = self.touch.as_mut()?;
+        let delta = at - touch.start;
+        let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
+        if !touch.moved && dx.hypot(dy) > SLOP {
+            touch.moved = true;
+            touch.kind = kind(touch.start, dx, dy, size);
+        }
+        let kind = touch.kind?;
+        Some(Gesture::Drag {
+            kind,
+            travel: travel(touch.start, at, size),
+            phase: Phase::Moved,
+        })
+    }
+
+    /// The finger left at `at`, at the time `now`.
+    pub fn ended(
+        &mut self,
+        at: Point<Pixels>,
+        size: Size<Pixels>,
+        now: Instant,
+    ) -> Option<Gesture> {
+        let touch = self.touch.take()?;
+        if touch.moved {
+            self.last_tap = None;
+            return touch.kind.map(|kind| Gesture::Drag {
+                kind,
+                travel: travel(touch.start, at, size),
+                phase: Phase::Ended,
+            });
+        }
+        let zone = zone(touch.start.x, size.width);
+        let count = match self.last_tap {
+            Some(tap) if tap.zone == zone && now.duration_since(tap.at) <= MULTI_TAP => {
+                tap.count + 1
+            }
+            _ => 1,
+        };
+        self.last_tap = Some(Tap {
+            at: now,
+            zone,
+            count,
+        });
+        Some(Gesture::Tap { zone, count })
+    }
+
+    pub fn cancelled(&mut self, at: Point<Pixels>, size: Size<Pixels>) -> Option<Gesture> {
+        let touch = self.touch.take()?;
+        touch.kind.map(|kind| Gesture::Drag {
+            kind,
+            travel: travel(touch.start, at, size),
+            phase: Phase::Cancelled,
+        })
+    }
+}
+
+fn zone(x: Pixels, width: Pixels) -> Zone {
+    let third = width / 3.0;
+    if x < third {
+        Zone::Left
+    } else if x > third * 2.0 {
+        Zone::Right
+    } else {
+        Zone::Middle
+    }
+}
+
+/// What a drag from `start` that first moved by `dx`, `dy` changes.
+fn kind(start: Point<Pixels>, dx: f32, dy: f32, size: Size<Pixels>) -> Option<DragKind> {
+    if dy.abs() <= dx.abs() {
+        return None; // sideways: nothing yet
+    }
+    let height = f32::from(size.height);
+    let y = f32::from(start.y);
+    match zone(start.x, size.width) {
+        Zone::Left => Some(DragKind::Brightness),
+        Zone::Right => Some(DragKind::Volume),
+        Zone::Middle if y < height * EDGE && dy > 0.0 => Some(DragKind::Minimize),
+        Zone::Middle if y > height * (1.0 - EDGE) && dy < 0.0 => Some(DragKind::Queue),
+        Zone::Middle => None,
+    }
+}
+
+fn travel(start: Point<Pixels>, at: Point<Pixels>, size: Size<Pixels>) -> f32 {
+    let height = f32::from(size.height).max(1.0);
+    f32::from(start.y - at.y) / height
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{point, px, size};
+
+    const SCREEN: Size<Pixels> = size(px(900.0), px(400.0));
+
+    fn at(x: f32, y: f32) -> Point<Pixels> {
+        point(px(x), px(y))
+    }
+
+    fn drag(from: Point<Pixels>, to: Point<Pixels>) -> Option<Gesture> {
+        let mut recognizer = Recognizer::default();
+        recognizer.start(from);
+        recognizer.moved(to, SCREEN);
+        recognizer.ended(to, SCREEN, Instant::now())
+    }
+
+    #[test]
+    fn taps_close_in_time_and_place_are_counted() {
+        let mut recognizer = Recognizer::default();
+        let now = Instant::now();
+        let mut tap = |x, after| {
+            recognizer.start(at(x, 200.0));
+            recognizer.ended(at(x, 200.0), SCREEN, now + after)
+        };
+        let ms = Duration::from_millis;
+        let count = |gesture| match gesture {
+            Some(Gesture::Tap { count, .. }) => count,
+            other => panic!("not a tap: {other:?}"),
+        };
+        assert_eq!(count(tap(800.0, ms(0))), 1);
+        assert_eq!(count(tap(800.0, ms(200))), 2);
+        assert_eq!(count(tap(800.0, ms(400))), 3, "each tap seeks again");
+        assert_eq!(count(tap(100.0, ms(500))), 1, "another side starts again");
+        assert_eq!(count(tap(100.0, ms(1000))), 1, "too late");
+    }
+
+    #[test]
+    fn a_drag_is_named_after_where_it_starts() {
+        let kind = |gesture| match gesture {
+            Some(Gesture::Drag { kind, .. }) => Some(kind),
+            _ => None,
+        };
+        assert_eq!(
+            kind(drag(at(100.0, 300.0), at(100.0, 200.0))),
+            Some(DragKind::Brightness)
+        );
+        assert_eq!(
+            kind(drag(at(800.0, 100.0), at(800.0, 200.0))),
+            Some(DragKind::Volume)
+        );
+        assert_eq!(
+            kind(drag(at(450.0, 20.0), at(450.0, 150.0))),
+            Some(DragKind::Minimize)
+        );
+        assert_eq!(
+            kind(drag(at(450.0, 390.0), at(450.0, 250.0))),
+            Some(DragKind::Queue)
+        );
+        assert_eq!(
+            kind(drag(at(450.0, 20.0), at(450.0, 0.0))),
+            None,
+            "up from the top"
+        );
+        assert_eq!(
+            kind(drag(at(450.0, 200.0), at(450.0, 300.0))),
+            None,
+            "the middle of the middle"
+        );
+        assert_eq!(
+            kind(drag(at(100.0, 200.0), at(300.0, 210.0))),
+            None,
+            "sideways"
+        );
+    }
+
+    #[test]
+    fn travel_is_upward_and_relative_to_the_height() {
+        let Some(Gesture::Drag { travel, phase, .. }) = drag(at(100.0, 300.0), at(100.0, 100.0))
+        else {
+            panic!("not a drag");
+        };
+        assert_eq!(travel, 0.5);
+        assert_eq!(phase, Phase::Ended);
+    }
+
+    #[test]
+    fn a_drag_is_not_a_tap() {
+        let mut recognizer = Recognizer::default();
+        let now = Instant::now();
+        recognizer.start(at(800.0, 200.0));
+        recognizer.ended(at(800.0, 200.0), SCREEN, now);
+        recognizer.start(at(800.0, 200.0));
+        recognizer.moved(at(800.0, 100.0), SCREEN);
+        recognizer.ended(at(800.0, 100.0), SCREEN, now);
+        recognizer.start(at(800.0, 200.0));
+        assert_eq!(
+            recognizer.ended(at(800.0, 200.0), SCREEN, now),
+            Some(Gesture::Tap {
+                zone: Zone::Right,
+                count: 1
+            }),
+            "the drag between them breaks the count"
+        );
+    }
+}

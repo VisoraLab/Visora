@@ -1,56 +1,395 @@
 package io.github.VisoraLab.Visora;
 
+import android.Manifest;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.PackageManager;
+import android.media.AudioManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
+import android.provider.DocumentsContract;
+import android.provider.Settings;
+import android.support.v4.media.MediaMetadataCompat;
+import android.support.v4.media.session.MediaSessionCompat;
+import android.support.v4.media.session.PlaybackStateCompat;
 import android.util.Log;
+import android.view.WindowManager;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.core.app.NotificationCompat;
+import androidx.core.app.NotificationManagerCompat;
+import androidx.core.content.ContextCompat;
 import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
+import androidx.media.app.NotificationCompat.MediaStyle;
 import com.google.androidgamesdk.GameActivity;
+import java.util.ArrayList;
+import java.util.Map;
 
 /**
  * The activity of the application. GameActivity loads libvisora.so (the android.app.lib_name
  * of the manifest), whose android_main runs GPUI; everything else is in Rust, apart from what
- * only Java can do: picking a file.
+ * only Java can do: the folder picker and the permissions, the window, the volume and the media
+ * session. Every public method is called by Rust (app/src/mobile/java.rs), from any thread.
  */
 public class MainActivity extends GameActivity {
-    /** The kinds of files the picker offers. */
-    private static final String[] MEDIA_TYPES = {"video/*", "audio/*"};
+    private static final String TAG = "visora";
+    /** The notification of the media session. */
+    private static final String CHANNEL = "playback";
+    private static final int NOTIFICATION = 1;
+    /** Sent by the buttons of the notification, before Android 13 draws them from the session. */
+    private static final String ACTION_TOGGLE = "io.github.VisoraLab.Visora.TOGGLE";
+    private static final String ACTION_CLOSE = "io.github.VisoraLab.Visora.CLOSE";
 
-    /** The system file picker. Registered before the activity starts, as Android requires. */
-    private final ActivityResultLauncher<String[]> picker =
-            registerForActivityResult(new ActivityResultContracts.OpenDocument(), this::picked);
+    /** What the media session tells Rust: see `Command` in java.rs. */
+    private static final int COMMAND_PLAY = 0;
+    private static final int COMMAND_PAUSE = 1;
+    private static final int COMMAND_SEEK = 2;
+    private static final int COMMAND_STOP = 3;
+    private static final int COMMAND_NEXT = 4;
+    private static final int COMMAND_PREVIOUS = 5;
+
+    /** The system pickers. Registered before the activity starts, as Android requires. */
+    private final ActivityResultLauncher<Uri> folderPicker =
+            registerForActivityResult(
+                    new ActivityResultContracts.OpenDocumentTree(), this::folderPicked);
+    private final ActivityResultLauncher<String[]> permissions =
+            registerForActivityResult(
+                    new ActivityResultContracts.RequestMultiplePermissions(), this::permitted);
+
+    private MediaSessionCompat session;
+    private boolean receiving;
+    private final BroadcastReceiver buttons =
+            new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    if (ACTION_TOGGLE.equals(intent.getAction())) {
+                        PlaybackStateCompat state = session.getController().getPlaybackState();
+                        boolean playing =
+                                state != null
+                                        && state.getState() == PlaybackStateCompat.STATE_PLAYING;
+                        onSessionCommand(playing ? COMMAND_PAUSE : COMMAND_PLAY, 0);
+                    } else if (ACTION_CLOSE.equals(intent.getAction())) {
+                        onSessionCommand(COMMAND_STOP, 0);
+                    }
+                }
+            };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         // Draw behind the system bars, as Android 15 does by default: GPUI gets their insets.
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         super.onCreate(savedInstanceState);
+        session = new MediaSessionCompat(this, TAG);
+        session.setCallback(
+                new MediaSessionCompat.Callback() {
+                    @Override
+                    public void onPlay() {
+                        onSessionCommand(COMMAND_PLAY, 0);
+                    }
+
+                    @Override
+                    public void onPause() {
+                        onSessionCommand(COMMAND_PAUSE, 0);
+                    }
+
+                    @Override
+                    public void onSeekTo(long position) {
+                        onSessionCommand(COMMAND_SEEK, position);
+                    }
+
+                    @Override
+                    public void onStop() {
+                        onSessionCommand(COMMAND_STOP, 0);
+                    }
+
+                    @Override
+                    public void onSkipToNext() {
+                        onSessionCommand(COMMAND_NEXT, 0);
+                    }
+
+                    @Override
+                    public void onSkipToPrevious() {
+                        onSessionCommand(COMMAND_PREVIOUS, 0);
+                    }
+                });
+        NotificationChannel channel =
+                new NotificationChannel(CHANNEL, "Playback", NotificationManager.IMPORTANCE_LOW);
+        getSystemService(NotificationManager.class).createNotificationChannel(channel);
+        IntentFilter filter = new IntentFilter();
+        filter.addAction(ACTION_TOGGLE);
+        filter.addAction(ACTION_CLOSE);
+        ContextCompat.registerReceiver(this, buttons, filter, ContextCompat.RECEIVER_NOT_EXPORTED);
+        receiving = true;
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (receiving) {
+            unregisterReceiver(buttons);
+            receiving = false;
+        }
+        NotificationManagerCompat.from(this).cancel(NOTIFICATION);
+        session.release();
+        super.onDestroy();
+    }
+
+    /** Opens the folder picker. The answer comes later, through onFolderPicked. */
+    public void pickFolder() {
+        runOnUiThread(() -> folderPicker.launch(null));
+    }
+
+    /** Whether the app may read the videos and the music of the shared storage. */
+    public boolean canReadMedia() {
+        for (String permission : mediaPermissions()) {
+            if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
-     * Opens the file picker, from any thread. The answer comes later, through onMediaPicked.
-     * Called by Rust.
+     * Asks to read the videos and the music of the shared storage, and to show the notification
+     * of the media session. The answer comes later, through onMediaPermission.
      */
-    public void pickMedia() {
-        runOnUiThread(() -> picker.launch(MEDIA_TYPES));
+    public void requestMediaPermission() {
+        ArrayList<String> asked = new ArrayList<>();
+        for (String permission : mediaPermissions()) {
+            asked.add(permission);
+        }
+        if (Build.VERSION.SDK_INT >= 33) {
+            asked.add(Manifest.permission.POST_NOTIFICATIONS);
+        }
+        runOnUiThread(() -> permissions.launch(asked.toArray(new String[0])));
     }
 
-    /** The answer of the picker: a content:// URI, or null if the user went back. */
-    private void picked(Uri uri) {
-        if (uri != null) {
-            try {
-                // Keeps the right to read the file on later launches, which reopen it.
-                getContentResolver()
-                        .takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            } catch (SecurityException e) {
-                Log.w("visora", "cannot keep the access to " + uri, e);
+    /** Hides the system bars until they are swiped in, or shows them again. */
+    public void setImmersive(boolean immersive) {
+        runOnUiThread(
+                () -> {
+                    WindowInsetsControllerCompat controller =
+                            WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+                    controller.setSystemBarsBehavior(
+                            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                    if (immersive) {
+                        controller.hide(WindowInsetsCompat.Type.systemBars());
+                    } else {
+                        controller.show(WindowInsetsCompat.Type.systemBars());
+                    }
+                });
+    }
+
+    /** Keeps the screen on while the window is shown, or lets it turn off. */
+    public void setKeepScreenOn(boolean on) {
+        runOnUiThread(
+                () -> {
+                    if (on) {
+                        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    } else {
+                        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    }
+                });
+    }
+
+    /** The brightness of the window, from 0 to 1: that of the system until the app changes it. */
+    public float brightness() {
+        float own = getWindow().getAttributes().screenBrightness;
+        if (own >= 0) {
+            return own;
+        }
+        try {
+            return Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS)
+                    / 255f;
+        } catch (Settings.SettingNotFoundException e) {
+            return 0.5f;
+        }
+    }
+
+    /** Sets the brightness of the window, from 0 to 1, or gives it back to the system if < 0. */
+    public void setBrightness(float brightness) {
+        runOnUiThread(
+                () -> {
+                    WindowManager.LayoutParams attributes = getWindow().getAttributes();
+                    attributes.screenBrightness =
+                            brightness < 0
+                                    ? WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                                    : Math.max(0.01f, Math.min(1f, brightness));
+                    getWindow().setAttributes(attributes);
+                });
+    }
+
+    /** The volume of the media, from 0 to 1. */
+    public float volume() {
+        AudioManager audio = getSystemService(AudioManager.class);
+        int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        return max == 0 ? 0 : (float) audio.getStreamVolume(AudioManager.STREAM_MUSIC) / max;
+    }
+
+    /** Sets the volume of the media, from 0 to 1, without showing that of the system. */
+    public void setVolume(float volume) {
+        AudioManager audio = getSystemService(AudioManager.class);
+        int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
+        int index = Math.round(Math.max(0f, Math.min(1f, volume)) * max);
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, index, 0);
+    }
+
+    /**
+     * Tells the system what plays: shown in the notification and on the lock screen, whose
+     * buttons come back through onSessionCommand. Positions are in milliseconds.
+     */
+    public void updateSession(
+            String title, String artist, long duration, long position, boolean playing, float speed) {
+        runOnUiThread(
+                () -> {
+                    session.setMetadata(
+                            new MediaMetadataCompat.Builder()
+                                    .putString(MediaMetadataCompat.METADATA_KEY_TITLE, title)
+                                    .putString(MediaMetadataCompat.METADATA_KEY_ARTIST, artist)
+                                    .putLong(MediaMetadataCompat.METADATA_KEY_DURATION, duration)
+                                    .build());
+                    session.setPlaybackState(
+                            new PlaybackStateCompat.Builder()
+                                    .setActions(
+                                            PlaybackStateCompat.ACTION_PLAY
+                                                    | PlaybackStateCompat.ACTION_PAUSE
+                                                    | PlaybackStateCompat.ACTION_PLAY_PAUSE
+                                                    | PlaybackStateCompat.ACTION_SEEK_TO
+                                                    | PlaybackStateCompat.ACTION_STOP
+                                                    | PlaybackStateCompat.ACTION_SKIP_TO_NEXT
+                                                    | PlaybackStateCompat.ACTION_SKIP_TO_PREVIOUS)
+                                    .setState(
+                                            playing
+                                                    ? PlaybackStateCompat.STATE_PLAYING
+                                                    : PlaybackStateCompat.STATE_PAUSED,
+                                            position,
+                                            playing ? speed : 0f)
+                                    .build());
+                    session.setActive(true);
+                    notify(title, artist, playing);
+                });
+    }
+
+    /** Removes what updateSession showed. */
+    public void endSession() {
+        runOnUiThread(
+                () -> {
+                    session.setActive(false);
+                    NotificationManagerCompat.from(this).cancel(NOTIFICATION);
+                });
+    }
+
+    /** The notification of the session, with its buttons. */
+    private void notify(String title, String artist, boolean playing) {
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                        != PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        int flags = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
+        PendingIntent open =
+                PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), flags);
+        PendingIntent toggle =
+                PendingIntent.getBroadcast(
+                        this, 1, new Intent(ACTION_TOGGLE).setPackage(getPackageName()), flags);
+        PendingIntent close =
+                PendingIntent.getBroadcast(
+                        this, 2, new Intent(ACTION_CLOSE).setPackage(getPackageName()), flags);
+        NotificationCompat.Builder builder =
+                new NotificationCompat.Builder(this, CHANNEL)
+                        .setSmallIcon(
+                                playing
+                                        ? android.R.drawable.ic_media_play
+                                        : android.R.drawable.ic_media_pause)
+                        .setContentTitle(title)
+                        .setContentText(artist)
+                        .setContentIntent(open)
+                        .setDeleteIntent(close)
+                        .setOnlyAlertOnce(true)
+                        .setSilent(true)
+                        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                        .addAction(
+                                playing
+                                        ? android.R.drawable.ic_media_pause
+                                        : android.R.drawable.ic_media_play,
+                                playing ? "Pause" : "Play",
+                                toggle)
+                        .setStyle(
+                                new MediaStyle()
+                                        .setMediaSession(session.getSessionToken())
+                                        .setShowActionsInCompactView(0));
+        try {
+            NotificationManagerCompat.from(this).notify(NOTIFICATION, builder.build());
+        } catch (SecurityException e) {
+            Log.w(TAG, "cannot show the notification", e);
+        }
+    }
+
+    /** Those that read the shared videos and music, which depend on the version of Android. */
+    private static String[] mediaPermissions() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            return new String[] {
+                Manifest.permission.READ_MEDIA_VIDEO, Manifest.permission.READ_MEDIA_AUDIO
+            };
+        }
+        return new String[] {Manifest.permission.READ_EXTERNAL_STORAGE};
+    }
+
+    /**
+     * The answer of the folder picker, as a path of the shared storage, which the media
+     * permission lets the app read; null if the user went back or chose another place.
+     */
+    private void folderPicked(Uri tree) {
+        String path = null;
+        if (tree != null) {
+            path = pathOf(tree);
+            if (path == null) {
+                Log.w(TAG, "not a folder of the shared storage: " + tree);
             }
         }
-        onMediaPicked(uri == null ? null : uri.toString());
+        onFolderPicked(path);
     }
 
-    /** Gives the answer of the picker to Rust (app/src/mobile/java.rs). */
-    private native void onMediaPicked(String uri);
+    /**
+     * The path of a folder of the external storage provider: `primary:Movies` is
+     * `/storage/emulated/0/Movies`, `1234-5678:Movies` is on a memory card.
+     */
+    private static String pathOf(Uri tree) {
+        if (!"com.android.externalstorage.documents".equals(tree.getAuthority())) {
+            return null;
+        }
+        String id = DocumentsContract.getTreeDocumentId(tree);
+        int colon = id.indexOf(':');
+        if (colon < 0) {
+            return null;
+        }
+        String volume = id.substring(0, colon);
+        String relative = id.substring(colon + 1);
+        String root =
+                "primary".equalsIgnoreCase(volume)
+                        ? Environment.getExternalStorageDirectory().getPath()
+                        : "/storage/" + volume;
+        return relative.isEmpty() ? root : root + "/" + relative;
+    }
+
+    private void permitted(Map<String, Boolean> answers) {
+        onMediaPermission(canReadMedia());
+    }
+
+    /** Gives the answer of the folder picker to Rust. */
+    private native void onFolderPicked(String path);
+
+    /** Tells Rust whether it may now read the shared media. */
+    private native void onMediaPermission(boolean granted);
+
+    /** Gives a button of the session to Rust, with a position in milliseconds for a seek. */
+    private native void onSessionCommand(int command, long position);
 }

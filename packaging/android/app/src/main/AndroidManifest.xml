@@ -1,5 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- The folders of the library: videos and music of the shared storage, read by path. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+    <!-- The notification of the media session. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- enableOnBackInvokedCallback: the back button still reaches the app as a key, which GPUI
          receives as `back`. -->
     <application

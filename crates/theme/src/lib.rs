@@ -18,6 +18,9 @@ pub const SURFACE_100: u32 = 0x121010;
 pub const SURFACE_200: u32 = 0x1E1A17;
 /// What is over the video: `SURFACE_200`, slightly transparent.
 pub const PANEL: u32 = 0x1E1A17D9;
+/// Over the video, behind the controls of the phone: `SURFACE_100`, half
+/// transparent.
+pub const SCRIM: u32 = 0x12101099;
 /// What is under the mouse.
 pub const SURFACE_300: u32 = 0x2A2420;
 pub const INK: u32 = 0xF5EFE9;

@@ -38,4 +38,6 @@ dependencies {
     // The theme the activity needs, and edge-to-edge drawing before Android 15.
     implementation("androidx.appcompat:appcompat:1.7.1")
     implementation("androidx.core:core:1.16.0")
+    // The media session and its notification, shown by the system like MPRIS on Linux.
+    implementation("androidx.media:media:1.7.0")
 }

@@ -1,27 +1,75 @@
-//! What the application asks of Java: the system file picker, and the access to
-//! `content://` URIs that FFmpeg needs.
+//! What the application asks of Java: the system pickers and permissions, the window
+//! (system bars, brightness), the volume and the media session.
 //!
-//! The picker belongs to `MainActivity` (`packaging/android/app`): Rust calls its
-//! `pickMedia`, and it answers later through its native method `onMediaPicked`.
+//! All of it belongs to `MainActivity` (`packaging/android/app`): Rust calls its
+//! methods, and what comes later (the answer of a picker, a button of the
+//! notification) comes back through its native methods, exported here by
+//! `native_method!`.
 
-use std::sync::{Mutex, MutexGuard};
+use std::path::PathBuf;
+use std::sync::{LazyLock, Mutex, MutexGuard};
 
 use anyhow::{Context as _, Result};
-use engine::Location;
 use gpui_platform::android_activity::AndroidApp;
-use jni::objects::{Global, JObject, JString, JValue};
+use jni::objects::{Global, JObject, JString, JValue, JValueOwned};
+use jni::signature::MethodSignature;
+use jni::strings::JNIStr;
+use jni::sys::{jint, jlong};
 use jni::{Env, JavaVM, jni_sig, jni_str, native_method};
+use log::error;
 
 /// The activity, kept for as long as the process: Android runs a single one.
 static ACTIVITY: Mutex<Option<Global<JObject<'static>>>> = Mutex::new(None);
-/// Where the answer of the picker goes, while one is open.
-static ANSWER: Mutex<Option<async_channel::Sender<Option<Location>>>> = Mutex::new(None);
+/// Where the answer of the folder picker goes, while one is open.
+static FOLDER_ANSWER: Mutex<Option<async_channel::Sender<Option<PathBuf>>>> = Mutex::new(None);
+/// Where the answer to the media permission goes, while it is asked.
+static PERMISSION_ANSWER: Mutex<Option<async_channel::Sender<bool>>> = Mutex::new(None);
+/// The buttons of the media session, for [`session_commands`].
+static COMMANDS: LazyLock<(
+    async_channel::Sender<Command>,
+    async_channel::Receiver<Command>,
+)> = LazyLock::new(async_channel::unbounded);
 
-/// `MainActivity.onMediaPicked`, found by Java through the symbol this exports.
+/// `MainActivity.onFolderPicked`, found by Java through the symbol this exports, like
+/// the next ones.
 const _: jni::NativeMethod = native_method! {
     java_type = "io.github.VisoraLab.Visora.MainActivity",
-    extern fn on_media_picked(uri: JString) -> void,
+    extern fn on_folder_picked(path: JString) -> void,
 };
+const _: jni::NativeMethod = native_method! {
+    java_type = "io.github.VisoraLab.Visora.MainActivity",
+    extern fn on_media_permission(granted: jboolean) -> void,
+};
+const _: jni::NativeMethod = native_method! {
+    java_type = "io.github.VisoraLab.Visora.MainActivity",
+    extern fn on_session_command(command: jint, position: jlong) -> void,
+};
+
+/// A button of the notification, of the lock screen or of a headset.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Command {
+    Play,
+    Pause,
+    /// To this position, in seconds.
+    Seek(f64),
+    /// The notification was swiped away.
+    Stop,
+    Next,
+    Previous,
+}
+
+/// What the media session shows.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Session {
+    pub title: String,
+    /// The folder of the media, under the title.
+    pub subtitle: String,
+    /// In seconds, like `position`.
+    pub duration: f64,
+    pub position: f64,
+    pub playing: bool,
+    pub speed: f64,
+}
 
 /// Keeps the activity of `app`, and lets FFmpeg call Java, which it needs to read a
 /// `content://` URI. To be called once, before anything else of this module.
@@ -43,19 +91,125 @@ pub fn init(app: &AndroidApp) -> Result<()> {
     })
 }
 
-/// Opens the system file picker. The receiver gets the chosen media, or `None` if the
-/// user went back; it is closed if another picker replaces this one.
-pub fn pick() -> Result<async_channel::Receiver<Option<Location>>> {
+/// Opens the system folder picker. The receiver gets the path of the chosen folder, or
+/// `None` if the user went back or chose a place that is not a folder of the storage.
+pub fn pick_folder() -> Result<async_channel::Receiver<Option<PathBuf>>> {
     let (sender, receiver) = async_channel::bounded(1);
-    *lock(&ANSWER) = Some(sender);
-    let vm = JavaVM::singleton().context("cannot find the Java VM")?;
-    vm.attach_current_thread(|env| -> Result<_> {
-        let activity = lock(&ACTIVITY);
-        let activity = activity.as_ref().context("cannot reach the activity")?;
-        env.call_method(activity, jni_str!("pickMedia"), jni_sig!(() -> void), &[])?;
-        Ok(())
-    })?;
+    *lock(&FOLDER_ANSWER) = Some(sender);
+    call(jni_str!("pickFolder"), jni_sig!(() -> void), &[])?;
     Ok(receiver)
+}
+
+/// Whether the app may read the videos and the music of the shared storage, which
+/// the folders of the library hold.
+pub fn can_read_media() -> bool {
+    call(jni_str!("canReadMedia"), jni_sig!(() -> boolean), &[])
+        .and_then(|value| Ok(value.z()?))
+        .inspect_err(|e| error!("cannot know whether media can be read: {e:#}"))
+        .unwrap_or(false)
+}
+
+/// Asks to read the shared media (and to show the notification of the session). The
+/// receiver gets whether media can now be read.
+pub fn request_media_permission() -> Result<async_channel::Receiver<bool>> {
+    let (sender, receiver) = async_channel::bounded(1);
+    *lock(&PERMISSION_ANSWER) = Some(sender);
+    call(
+        jni_str!("requestMediaPermission"),
+        jni_sig!(() -> void),
+        &[],
+    )?;
+    Ok(receiver)
+}
+
+/// Hides the system bars, until the user swipes them in, or shows them again.
+pub fn set_immersive(immersive: bool) {
+    log_error(call(
+        jni_str!("setImmersive"),
+        jni_sig!((boolean) -> void),
+        &[JValue::Bool(immersive)],
+    ));
+}
+
+/// Keeps the screen on while the app is shown, or lets it turn off.
+pub fn set_keep_screen_on(on: bool) {
+    log_error(call(
+        jni_str!("setKeepScreenOn"),
+        jni_sig!((boolean) -> void),
+        &[JValue::Bool(on)],
+    ));
+}
+
+/// The brightness of the window, from 0 to 1: that of the system until
+/// [`set_brightness`].
+pub fn brightness() -> Option<f32> {
+    call(jni_str!("brightness"), jni_sig!(() -> float), &[])
+        .and_then(|value| Ok(value.f()?))
+        .inspect_err(|e| error!("cannot read the brightness: {e:#}"))
+        .ok()
+}
+
+/// Sets the brightness of the window, from 0 to 1, only while the app is shown.
+/// `None` gives it back to the system.
+pub fn set_brightness(brightness: Option<f32>) {
+    log_error(call(
+        jni_str!("setBrightness"),
+        jni_sig!((float) -> void),
+        &[JValue::Float(brightness.unwrap_or(-1.0))],
+    ));
+}
+
+/// The volume of the media, from 0 to 1: that of the system, which the buttons of the
+/// phone change too.
+pub fn volume() -> Option<f32> {
+    call(jni_str!("volume"), jni_sig!(() -> float), &[])
+        .and_then(|value| Ok(value.f()?))
+        .inspect_err(|e| error!("cannot read the volume: {e:#}"))
+        .ok()
+}
+
+/// Sets the volume of the media, from 0 to 1, without showing that of the system.
+pub fn set_volume(volume: f32) {
+    log_error(call(
+        jni_str!("setVolume"),
+        jni_sig!((float) -> void),
+        &[JValue::Float(volume)],
+    ));
+}
+
+/// Tells the system what plays, for the notification and the lock screen.
+pub fn update_session(session: &Session) {
+    let result = with_activity(|env, activity| {
+        let title = env.new_string(&session.title)?;
+        let subtitle = env.new_string(&session.subtitle)?;
+        let millis = |seconds: f64| (seconds.max(0.0) * 1000.0) as jlong;
+        env.call_method(
+            activity,
+            jni_str!("updateSession"),
+            jni_sig!((java.lang.String, java.lang.String, long, long, boolean, float) -> void),
+            &[
+                JValue::Object(&title),
+                JValue::Object(&subtitle),
+                JValue::Long(millis(session.duration)),
+                JValue::Long(millis(session.position)),
+                JValue::Bool(session.playing),
+                JValue::Float(session.speed as f32),
+            ],
+        )?;
+        Ok(())
+    });
+    log_error(result);
+}
+
+/// Removes the notification and the controls of the lock screen.
+pub fn end_session() {
+    log_error(call(jni_str!("endSession"), jni_sig!(() -> void), &[]));
+}
+
+/// The buttons of the media session, as the user presses them. There is a single
+/// stream: only one listener is to take from it.
+pub fn session_commands() -> async_channel::Receiver<Command> {
+    COMMANDS.1.clone()
 }
 
 /// Ends the process at once, as Android ends apps in the background. Unlike
@@ -82,22 +236,91 @@ pub fn kill_process() -> ! {
     std::process::exit(0)
 }
 
-/// The answer of the picker, on the main thread of Java: a URI whose access was kept
-/// for later launches, or null.
-fn on_media_picked<'local>(
+/// Calls a method of the activity that returns nothing but a primitive.
+fn call(
+    name: &JNIStr,
+    signature: MethodSignature<'_, '_>,
+    args: &[JValue<'_>],
+) -> Result<JValueOwned<'static>> {
+    with_activity(|env, activity| {
+        let value = env.call_method(activity, name, signature, args)?;
+        // A primitive owns no reference: it outlives the frame.
+        Ok(match value {
+            JValueOwned::Bool(value) => JValueOwned::Bool(value),
+            JValueOwned::Float(value) => JValueOwned::Float(value),
+            _ => JValueOwned::Void,
+        })
+    })
+}
+
+/// Runs `f` with the activity, on this thread attached to Java.
+fn with_activity<T>(
+    f: impl FnOnce(&mut Env<'_>, &Global<JObject<'static>>) -> Result<T>,
+) -> Result<T> {
+    let vm = JavaVM::singleton().context("cannot find the Java VM")?;
+    vm.attach_current_thread(|env| -> Result<_> {
+        let activity = lock(&ACTIVITY);
+        let activity = activity.as_ref().context("cannot reach the activity")?;
+        f(env, activity)
+    })
+}
+
+fn log_error(result: Result<impl Sized>) {
+    if let Err(e) = result {
+        error!("{e:#}");
+    }
+}
+
+/// The answer of the folder picker: a path, or null.
+fn on_folder_picked<'local>(
     env: &mut Env<'local>,
     _activity: JObject<'local>,
-    uri: JString<'local>,
+    path: JString<'local>,
 ) -> jni::errors::Result<()> {
-    let location = if uri.is_null() {
+    let path = if path.is_null() {
         None
     } else {
-        Some(Location::Url(uri.try_to_string(env)?))
+        Some(PathBuf::from(path.try_to_string(env)?))
     };
-    if let Some(answer) = lock(&ANSWER).take() {
-        // Nobody waits any more if the screen that asked is gone.
-        let _ = answer.try_send(location);
+    if let Some(answer) = lock(&FOLDER_ANSWER).take() {
+        let _ = answer.try_send(path);
     }
+    Ok(())
+}
+
+/// The answer to the media permission.
+fn on_media_permission<'local>(
+    _env: &mut Env<'local>,
+    _activity: JObject<'local>,
+    granted: bool,
+) -> jni::errors::Result<()> {
+    if let Some(answer) = lock(&PERMISSION_ANSWER).take() {
+        let _ = answer.try_send(granted);
+    }
+    Ok(())
+}
+
+/// A button of the media session.
+fn on_session_command<'local>(
+    _env: &mut Env<'local>,
+    _activity: JObject<'local>,
+    command: jint,
+    position: jlong,
+) -> jni::errors::Result<()> {
+    // The numbers of `MainActivity.COMMAND_*`.
+    let command = match command {
+        0 => Command::Play,
+        1 => Command::Pause,
+        2 => Command::Seek(position as f64 / 1000.0),
+        3 => Command::Stop,
+        4 => Command::Next,
+        5 => Command::Previous,
+        _ => {
+            error!("unknown command of the media session: {command}");
+            return Ok(());
+        }
+    };
+    let _ = COMMANDS.0.try_send(command);
     Ok(())
 }
 
