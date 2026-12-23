@@ -12,6 +12,8 @@ use crate::icons::icon;
 use crate::layout;
 
 /// The height that takes the finger on the timeline, larger than its line.
+/// The size of the round buttons over the video.
+const BUTTON: Pixels = px(44.0);
 const TIMELINE_HEIGHT: Pixels = px(32.0);
 /// Between the timeline and the bottom of the screen, away from the gestures of the
 /// system.
@@ -26,7 +28,7 @@ pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>)
             true => icon!("lock"),
             false => icon!("lock-open"),
         },
-        px(44.0),
+        BUTTON,
         cx,
         |view, window, cx| view.toggle_lock(window, cx),
     )
@@ -68,7 +70,7 @@ pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>)
                 round_button(
                     "minimize",
                     icon!("chevron-down"),
-                    px(44.0),
+                    BUTTON,
                     cx,
                     |view, window, cx| view.place(super::Placement::Mini, window, cx),
                 )
@@ -120,7 +122,7 @@ pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>)
                                         true => icon!("rotation-locked"),
                                         false => icon!("rotation"),
                                     },
-                                    px(44.0),
+                                    BUTTON,
                                     cx,
                                     |view, window, cx| view.toggle_rotation(window, cx),
                                 )
@@ -133,7 +135,7 @@ pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>)
                                         Some(_) => icon!("subtitles-active"),
                                         None => icon!("subtitles"),
                                     },
-                                    px(44.0),
+                                    BUTTON,
                                     cx,
                                     |view, window, cx| view.toggle_panel(window, cx),
                                 )
@@ -143,7 +145,7 @@ pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>)
                                 round_button(
                                     "options",
                                     icon!("more"),
-                                    px(44.0),
+                                    BUTTON,
                                     cx,
                                     |view, window, cx| view.toggle_menu(window, cx),
                                 )
@@ -153,6 +155,11 @@ pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>)
             )
             .child(timeline(view, done, cx)),
     )
+}
+
+/// How high the top of the buttons at the bottom is, from the bottom of the safe area.
+pub fn above_buttons() -> Pixels {
+    ABOVE_BOTTOM + TIMELINE_HEIGHT + BUTTON
 }
 
 /// A round button with an icon, which hides what is under it from the gestures of

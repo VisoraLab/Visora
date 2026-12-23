@@ -46,7 +46,8 @@ pub fn menu(
         .occlude()
         .absolute()
         .right(safe.right + px(8.0))
-        .bottom(safe.bottom + px(88.0))
+        // Above the button that opens it, with a gap.
+        .bottom(safe.bottom + super::controls::above_buttons() + px(12.0))
         .w(px(300.0))
         .max_h(window.viewport_size().height * 0.7)
         .overflow_y_scroll()
