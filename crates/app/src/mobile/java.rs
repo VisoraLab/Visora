@@ -140,6 +140,31 @@ pub fn set_immersive(immersive: bool) {
     ));
 }
 
+/// How the screen turns with the phone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Rotation {
+    /// As the system says, rotation lock included.
+    System,
+    /// With the phone, even when the system locks the rotation.
+    Free,
+    /// Not at all, in the orientation the screen has.
+    Locked,
+}
+
+/// Sets how the screen turns with the phone.
+pub fn set_rotation(rotation: Rotation) {
+    let code = match rotation {
+        Rotation::System => 0,
+        Rotation::Free => 1,
+        Rotation::Locked => 2,
+    };
+    log_error(call(
+        jni_str!("setRotation"),
+        jni_sig!((int) -> void),
+        &[JValue::Int(code)],
+    ));
+}
+
 /// Keeps the screen on while the app is shown, or lets it turn off.
 pub fn set_keep_screen_on(on: bool) {
     log_error(call(

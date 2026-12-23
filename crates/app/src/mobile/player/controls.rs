@@ -115,6 +115,19 @@ pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>)
                             .gap_2()
                             .child(
                                 round_button(
+                                    "rotation",
+                                    match view.rotation_locked {
+                                        true => icon!("rotation-locked"),
+                                        false => icon!("rotation"),
+                                    },
+                                    px(44.0),
+                                    cx,
+                                    |view, window, cx| view.toggle_rotation(window, cx),
+                                )
+                                .bg(rgba(theme::SCRIM)),
+                            )
+                            .child(
+                                round_button(
                                     "tracks",
                                     match view.panel {
                                         Some(_) => icon!("subtitles-active"),
