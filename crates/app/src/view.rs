@@ -325,6 +325,11 @@ impl PlayerView {
         (self.player.as_ref()).map(|player| player.position(Instant::now()))
     }
 
+    /// There is no media, but [`Self::offer`] offered one.
+    pub fn can_resume(&self) -> bool {
+        self.can_resume
+    }
+
     pub fn chapters(&self) -> &[Chapter] {
         (self.player.as_ref()).map_or(&[], |player| &player.info().chapters)
     }
@@ -2114,12 +2119,7 @@ impl PlayerView {
             .text_sm()
             .occlude()
             .cursor_pointer()
-            .on_click(cx.listener(|view, _, _, cx| {
-                cx.emit(PlayerEvent::Expand);
-                if view.can_resume {
-                    cx.emit(PlayerEvent::Resume);
-                }
-            }))
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(PlayerEvent::Expand)))
             .child(
                 div()
                     .relative()

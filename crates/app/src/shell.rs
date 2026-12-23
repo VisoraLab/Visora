@@ -487,7 +487,7 @@ impl Shell {
         match self.screen {
             Screen::Player { .. } => self.show(Screen::Library, window, cx),
             Screen::Library if self.player.read(cx).is_active() => {
-                self.show(Screen::Player { panel: true }, window, cx);
+                self.expand(Screen::Player { panel: true }, window, cx);
             }
             Screen::Library => {}
         }
@@ -527,6 +527,21 @@ impl Shell {
         self.player.update(cx, |player, cx| {
             player.open(path, position, chosen, window, cx);
         });
+    }
+
+    /// Takes the small card to `screen`, and plays what it only offered.
+    fn expand(&mut self, screen: Screen, window: &mut Window, cx: &mut Context<Self>) {
+        self.show(screen, window, cx);
+        if self.player.read(cx).can_resume() {
+            self.resume(window, cx);
+        }
+    }
+
+    /// Plays the media of the queue, where it was left.
+    fn resume(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let queue = &self.state.read(cx).data().queue;
+        let paths = queue.resume().map(Path::to_owned).collect();
+        self.step(paths, window, cx);
     }
 
     /// Plays the first of these entries of the queue that is still there.
@@ -1015,7 +1030,7 @@ impl Shell {
                 });
             }
             // The library stays where the user was, beside the video.
-            PlayerEvent::Expand => self.show(Screen::Player { panel: true }, window, cx),
+            PlayerEvent::Expand => self.expand(Screen::Player { panel: true }, window, cx),
             PlayerEvent::Ended => {
                 let repeat = self.repeat(cx);
                 if repeat == Repeat::One || self.settings.read(cx).data().playback.play_next {
@@ -1023,11 +1038,7 @@ impl Shell {
                     self.step(paths, window, cx);
                 }
             }
-            PlayerEvent::Resume => {
-                let queue = &self.state.read(cx).data().queue;
-                let paths = queue.resume().map(Path::to_owned).collect();
-                self.step(paths, window, cx);
-            }
+            PlayerEvent::Resume => self.resume(window, cx),
             PlayerEvent::Previous => self.previous(window, cx),
             PlayerEvent::Next => self.next(window, cx),
             PlayerEvent::ToggleLists => self.toggle_lists(cx),
@@ -1234,7 +1245,7 @@ impl Shell {
             (Screen::Library, _) if event.is_held => {}
             // The small card grows into the full screen video.
             (Screen::Library, "f") if self.player.read(cx).is_active() => {
-                self.show(Screen::Player { panel: false }, window, cx);
+                self.expand(Screen::Player { panel: false }, window, cx);
                 if !window.is_fullscreen() {
                     window.toggle_fullscreen();
                     self.before_fullscreen = Some(Screen::Library);
