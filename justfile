@@ -10,7 +10,7 @@ appid := 'io.github.VisoraLab.Visora'
 # The release, year and month, shown by `visora --version` with the commit and the profile.
 version := '26.12'
 # The commit, 7 characters. Read from git unless given: the Flatpak has no `.git`.
-commit := ''
+commit := `git rev-parse --short=7 HEAD`
 cargo-target-dir := env('CARGO_TARGET_DIR', 'target')
 profile-flag := if debug == '1' { '' } else { '--release' }
 bin-src := cargo-target-dir / if debug == '1' { 'debug' / name } else { 'release' / name }
@@ -37,7 +37,7 @@ default: build
 
 pull: fix test
 
-[env('VISORA_COMMIT', if commit == '' { `git rev-parse --short=7 HEAD` } else { commit })]
+[env('VISORA_COMMIT', commit)]
 [env('VISORA_VERSION', version)]
 build *args:
     cargo build {{ profile-flag }} {{ args }}
@@ -96,6 +96,8 @@ _android-app-clean:
 # One processor at a time: FFmpeg is not the same for each.
 [env('ANDROID_HOME', android-sdk)]
 [env('ANDROID_NDK_HOME', android-ndk)]
+[env('VISORA_COMMIT', commit)]
+[env('VISORA_VERSION', version)]
 _android-app-lib abi: (_android-ffmpeg abi)
     {{ android-engine-env(abi) }} cargo ndk -t {{ abi }} -P {{ android-min-api }} -o packaging/android/app/src/main/jniLibs rustc -p app --lib --crate-type cdylib {{ profile-flag }}
 

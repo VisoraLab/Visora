@@ -39,8 +39,10 @@ pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>)
         .justify_between()
         .pl(safe.left)
         .pr(safe.right);
+    // The same in both states, for the lock to stay under the finger.
+    let top_bar = || div().flex().p_2().pt(safe.top + px(8.0));
     if view.locked {
-        return area.child(div().flex().justify_end().p_2().pt(safe.top).child(lock));
+        return area.child(top_bar().justify_end().child(lock));
     }
     let position = view.scrub.map(|scrub| scrub.to).or_else(|| view.position());
     let duration = view.duration();
@@ -60,11 +62,8 @@ pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>)
         (false, false) => icon!("play"),
     };
     area.child(
-        div()
-            .flex()
+        top_bar()
             .justify_between()
-            .p_2()
-            .pt(safe.top + px(8.0))
             .child(
                 round_button(
                     "minimize",
