@@ -13,10 +13,10 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density"
             android:exported="true"
             android:launchMode="singleTask">
-            <!-- GameActivity loads libapp_mobile.so, whose android_main runs the application. -->
+            <!-- GameActivity loads libvisora.so, whose android_main runs the application. -->
             <meta-data
                 android:name="android.app.lib_name"
-                android:value="app_mobile" />
+                android:value="visora" />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

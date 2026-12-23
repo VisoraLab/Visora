@@ -13,6 +13,12 @@ pub async fn move_to_trash(path: &Path) -> anyhow::Result<()> {
         ashpd::desktop::trash::trash_file(&file).await?;
         return Ok(());
     }
-    ::trash::delete(path)?;
-    Ok(())
+    #[cfg(not(target_os = "android"))]
+    {
+        ::trash::delete(path)?;
+        Ok(())
+    }
+    // The trash of Android belongs to the media store, reached through Java.
+    #[cfg(target_os = "android")]
+    anyhow::bail!("cannot move {} to the trash on android", path.display())
 }

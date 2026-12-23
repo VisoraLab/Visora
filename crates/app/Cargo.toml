@@ -5,6 +5,12 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+# Android loads a library, `libvisora.so`, instead of running a program: built as a
+# `cdylib` by `just android-app`. On the desktop, the program only calls it.
+[lib]
+name = "visora"
+path = "src/lib.rs"
+
 [[bin]]
 name = "visora"
 path = "src/main.rs"
@@ -15,9 +21,7 @@ opensubtitles.workspace = true
 theme.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
-keepawake.workspace = true
 keyring.workspace = true
-trash.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 async-channel.workspace = true
@@ -35,6 +39,15 @@ zconf.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd.workspace = true
+
+# No Android backend for either.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+keepawake.workspace = true
+trash.workspace = true
+
+[target.'cfg(target_os = "android")'.dependencies]
+android_logger.workspace = true
+jni.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

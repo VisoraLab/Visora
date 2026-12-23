@@ -1,33 +1,19 @@
-//! Hands pictures from the engine to GPUI without copying them.
+//! Hands pictures from the engine to GPUI without copying them: as dma-bufs on
+//! Linux, as hardware buffers on Android.
 
-use std::io;
-use std::sync::Arc;
+#[cfg(target_os = "linux")]
+mod dma_buf;
+#[cfg(target_os = "android")]
+mod hardware_buffer;
 
-use engine::{GpuSurface, SurfaceFormat};
-use gpui::{DevicePixels, DmaBufFormat, DmaBufFrame, DmaBufPlane, size};
+#[cfg(target_os = "linux")]
+pub use dma_buf::share;
+/// A picture that GPUI draws from GPU memory.
+#[cfg(target_os = "linux")]
+pub type Frame = gpui::DmaBufFrame;
 
-/// Describes `surface` to GPUI. The result keeps
-/// it alive: GPUI drops it once the GPU has finished drawing it.
-pub fn share(surface: &Arc<GpuSurface>) -> io::Result<Arc<DmaBufFrame>> {
-    let [luma, chroma] = surface.planes().map(|plane| {
-        Ok::<_, io::Error>(DmaBufPlane {
-            fd: plane.fd.try_clone_to_owned()?,
-            modifier: plane.modifier,
-            offset: plane.offset,
-            stride: plane.stride,
-        })
-    });
-    let (width, height) = surface.size();
-    Ok(Arc::new(DmaBufFrame {
-        size: size(DevicePixels(width as i32), DevicePixels(height as i32)),
-        format: match surface.format() {
-            SurfaceFormat::Nv12 => DmaBufFormat::Nv12,
-            SurfaceFormat::P010 => DmaBufFormat::P010,
-        },
-        planes: [luma?, chroma?],
-        color_matrix: surface.yuv_to_rgb(),
-        chroma_offset: surface.chroma_offset(),
-        position_matrix: surface.position_matrix(),
-        owner: Box::new(surface.clone()),
-    }))
-}
+#[cfg(target_os = "android")]
+pub use hardware_buffer::share;
+/// A picture that GPUI draws from GPU memory.
+#[cfg(target_os = "android")]
+pub type Frame = gpui::HardwareBufferFrame;
