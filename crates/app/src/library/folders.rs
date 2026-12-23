@@ -8,15 +8,18 @@ use serde::{Deserialize, Serialize};
 #[serde(transparent)]
 pub struct Folders(Vec<PathBuf>);
 
-/// The videos of the user.
+/// The videos of the user. On Android, also the downloads, which the system's folder
+/// picker refuses to give.
 impl Default for Folders {
     fn default() -> Self {
-        // `dirs` knows no folder on Android: that of the videos of the shared storage.
+        // `dirs` knows no folder on Android: those of the shared storage.
         #[cfg(target_os = "android")]
-        let videos = Some(PathBuf::from("/storage/emulated/0/Movies"));
+        let folders = ["Movies", "Download"]
+            .map(|name| PathBuf::from("/storage/emulated/0").join(name))
+            .to_vec();
         #[cfg(not(target_os = "android"))]
-        let videos = dirs::video_dir();
-        Self(videos.into_iter().collect())
+        let folders = dirs::video_dir().into_iter().collect();
+        Self(folders)
     }
 }
 
