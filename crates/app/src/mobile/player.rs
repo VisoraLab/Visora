@@ -137,6 +137,9 @@ pub struct PlayerView {
     pub(super) touches: Touches,
     /// The value of what a drag changes, when it started.
     drag_base: Option<f32>,
+    /// Whether the screen stays in its orientation while the player is over it, rather
+    /// than turning with the phone.
+    rotation_locked: bool,
     /// While the video is dragged down, how far it is from minimized: 1 over the
     /// whole window, 0 minimized.
     minimizing: Option<f32>,
@@ -306,6 +309,7 @@ impl PlayerView {
             touches: Touches::default(),
             drag_base: None,
             minimizing: None,
+            rotation_locked: false,
             finger: (px(0.0), px(0.0)),
             system_touch: false,
             raising: None,
@@ -434,6 +438,7 @@ impl PlayerView {
             }
         }
         self.allow_picture_in_picture();
+        java::set_rotation(self.rotation());
         if changed {
             cx.emit(PlayerEvent::Placed(placement));
         }
@@ -1066,6 +1071,22 @@ impl PlayerView {
             self.panel = None;
             self.queue_shown = false;
         }
+        self.show_controls(window, cx);
+    }
+
+    /// How the screen turns while the player is over it: with the phone, or not at
+    /// all. Minimized, the system decides.
+    fn rotation(&self) -> java::Rotation {
+        match (self.placement, self.rotation_locked) {
+            (Placement::Mini, _) => java::Rotation::System,
+            (Placement::Full, false) => java::Rotation::Free,
+            (Placement::Full, true) => java::Rotation::Locked,
+        }
+    }
+
+    pub(super) fn toggle_rotation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.rotation_locked = !self.rotation_locked;
+        java::set_rotation(self.rotation());
         self.show_controls(window, cx);
     }
 

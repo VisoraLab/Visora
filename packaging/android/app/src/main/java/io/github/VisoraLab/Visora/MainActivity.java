@@ -11,6 +11,7 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.ActivityInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.media.AudioManager;
@@ -197,6 +198,25 @@ public class MainActivity extends GameActivity {
                         controller.show(WindowInsetsCompat.Type.systemBars());
                     }
                 });
+    }
+
+    /**
+     * How the screen turns: 0 as the system says, with its rotation lock; 1 with the phone,
+     * whatever the system says; 2 not, in the orientation it has.
+     */
+    public void setRotation(int rotation) {
+        int orientation;
+        switch (rotation) {
+            case 1:
+                orientation = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR;
+                break;
+            case 2:
+                orientation = ActivityInfo.SCREEN_ORIENTATION_LOCKED;
+                break;
+            default:
+                orientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+        }
+        runOnUiThread(() -> setRequestedOrientation(orientation));
     }
 
     /**
