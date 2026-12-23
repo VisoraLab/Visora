@@ -137,6 +137,9 @@ pub struct PlayerView {
     pub(super) touches: Touches,
     /// The value of what a drag changes, when it started.
     drag_base: Option<f32>,
+    /// Whether the controls show the time left rather than the position and the
+    /// duration.
+    time_left: bool,
     /// Whether the screen stays in its orientation while the player is over it, rather
     /// than turning with the phone.
     rotation_locked: bool,
@@ -310,6 +313,7 @@ impl PlayerView {
             drag_base: None,
             minimizing: None,
             rotation_locked: false,
+            time_left: false,
             finger: (px(0.0), px(0.0)),
             system_touch: false,
             raising: None,

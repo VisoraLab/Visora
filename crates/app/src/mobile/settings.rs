@@ -13,7 +13,7 @@ use gpui::{
 use crate::controls::{glyph, switch};
 use crate::icons::icon;
 use crate::mobile::java;
-use crate::settings::{FontSize, Settings, Speakers};
+use crate::settings::{Color, FontSize, Settings, Speakers};
 use crate::state::State;
 use crate::store::{self, Store};
 
@@ -77,6 +77,43 @@ impl SettingsPage {
             }))
             .child(div().flex_1().child(name))
             .child(div().text_color(rgb(theme::BRAND)).child(value))
+            .into_any_element()
+    }
+
+    /// A colour among those offered, as on the desktop: a tap chooses the next one.
+    fn color(
+        &self,
+        id: &'static str,
+        name: &'static str,
+        current: Color,
+        change: fn(&mut Settings, Color),
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let choices = theme::SUBTITLE_CHOICES;
+        let index = choices
+            .iter()
+            .position(|&(_, color)| Color(color) == current);
+        let (_, after) = choices[index.map_or(0, |index| (index + 1) % choices.len())];
+        let label: SharedString = match index {
+            Some(index) => choices[index].0.into(),
+            None => current.to_string().into(),
+        };
+        row(id)
+            .on_click(cx.listener(move |page, _, _, cx| {
+                store::update(&page.settings, cx, |settings| {
+                    change(settings, Color(after))
+                });
+            }))
+            .child(div().flex_1().child(name))
+            .child(div().text_color(rgb(theme::BRAND)).child(label))
+            .child(
+                div()
+                    .size(px(20.0))
+                    .rounded_full()
+                    .border_1()
+                    .border_color(rgb(theme::BORDER))
+                    .bg(rgb(current.0)),
+            )
             .into_any_element()
     }
 
@@ -212,6 +249,20 @@ impl Render for SettingsPage {
             "Size",
             settings.subtitles.size.name(),
             |settings| settings.subtitles.size = next(&FontSize::ALL, settings.subtitles.size),
+            cx,
+        ));
+        rows.push(self.color(
+            "subtitle-color",
+            "Color",
+            settings.subtitles.color,
+            |settings, color| settings.subtitles.color = color,
+            cx,
+        ));
+        rows.push(self.color(
+            "subtitle-outline",
+            "Outline color",
+            settings.subtitles.outline_color,
+            |settings, color| settings.subtitles.outline_color = color,
             cx,
         ));
         rows.push(heading("Library"));
