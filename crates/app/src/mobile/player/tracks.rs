@@ -1,5 +1,5 @@
-//! The panel of the tracks: a column on the right of the video when the phone is
-//! held sideways, a sheet over the bottom of the screen otherwise. A tab for the
+//! The panel of the tracks, beside the video, which shrinks to leave it room: a
+//! column on its right when the phone is held sideways, below it otherwise. A tab for the
 //! subtitles, one for the audio, as on the desktop.
 
 use engine::Player;
@@ -36,8 +36,8 @@ enum Choice {
     Audio(Option<engine::AudioTrackId>),
 }
 
-/// The panel, on `tab`. `shown`, from 0 to 1, slides it in: from the right beside
-/// the video, which shrinks as it comes, or from the bottom.
+/// The panel, on `tab`. `shown`, from 0 to 1, slides it in, from the right or from
+/// the bottom, while the video shrinks.
 pub fn panel(
     view: &PlayerView,
     tab: Tab,
@@ -111,7 +111,13 @@ pub fn panel(
                 .pr(safe.right)
                 .border_l_1()
                 .border_color(rgb(theme::BORDER)),
-            false => panel.size_full().pb(safe.bottom),
+            false => panel
+                .flex_none()
+                .w_full()
+                .h(height)
+                .pb(safe.bottom)
+                .border_t_1()
+                .border_color(rgb(theme::BORDER)),
         })
         .child(tabs)
         .child(list);
@@ -119,14 +125,7 @@ pub fn panel(
     match landscape {
         // Its content keeps its width: only what is seen of it grows.
         true => area.flex_none().h_full().w(width * shown).child(content),
-        false => area
-            .absolute()
-            .left_0()
-            .bottom(-height * (1.0 - shown))
-            .w_full()
-            .h(height)
-            .rounded_t(px(16.0))
-            .child(content),
+        false => area.flex_none().w_full().h(height * shown).child(content),
     }
 }
 

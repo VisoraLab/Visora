@@ -138,6 +138,12 @@ impl Render for SettingsPage {
                 change: |settings| settings.playback.play_next ^= true,
             },
             Toggle {
+                id: "statistics",
+                name: "Show the statistics over the video",
+                on: settings.playback.statistics,
+                change: |settings| settings.playback.statistics ^= true,
+            },
+            Toggle {
                 id: "resume",
                 name: "Resume where I left off",
                 on: settings.history.resume,
