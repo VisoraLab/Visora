@@ -10,7 +10,7 @@ use gpui::{Pixels, Point, Size};
 const SLOP: f32 = 12.0;
 /// Two taps closer in time than that are counted together: a single tap waits that
 /// long to know whether it is a double one.
-pub const MULTI_TAP: Duration = Duration::from_millis(300);
+pub const MULTI_TAP: Duration = Duration::from_millis(220);
 /// The width of each side, in fraction of the width: the middle is wider, as the
 /// finger aims for it less precisely.
 const SIDE: f32 = 0.15;

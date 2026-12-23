@@ -1,6 +1,6 @@
 //! The queue, over the bottom of the video: pulled up by a finger sliding up the
-//! middle, pushed back down by its handle. A row of cards with the picture of each
-//! media.
+//! middle, pushed back down by its handle. In landscape, a row of cards with the
+//! picture of each media; in portrait, a list of their names.
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -18,12 +18,19 @@ use crate::icons::icon;
 /// The width of a card, and of its picture.
 const CARD_WIDTH: Pixels = px(200.0);
 /// The height of the handle, at the top of the sheet.
-const HANDLE_HEIGHT: Pixels = px(44.0);
+const HANDLE_HEIGHT: Pixels = px(32.0);
 
-/// The height of the sheet once open, in a window of `viewport`: the handle, a
-/// picture in 16:9, two lines of name and the margins.
+/// The height of a row of the list, in portrait.
+const ROW_HEIGHT: Pixels = px(52.0);
+
+/// The height of the sheet once open, in a window of `viewport`. In landscape: the
+/// handle, a picture in 16:9, two lines of name and the margins. In portrait, a list
+/// over most of the screen.
 pub fn height(viewport: gpui::Size<Pixels>) -> Pixels {
-    (HANDLE_HEIGHT + CARD_WIDTH * 9.0 / 16.0 + px(72.0)).min(viewport.height * 0.8)
+    match viewport.width > viewport.height {
+        true => (HANDLE_HEIGHT + CARD_WIDTH * 9.0 / 16.0 + px(72.0)).min(viewport.height * 0.8),
+        false => viewport.height * 0.6,
+    }
 }
 
 /// Darkens the video under the sheet as much as it is open, `shown` from 0 to 1, and
@@ -55,20 +62,30 @@ pub fn sheet(
         .map(|entry| entry.path.clone())
         .collect();
     let entity = cx.entity();
-    let items: Vec<AnyElement> = entries
-        .into_iter()
-        .enumerate()
-        .map(|(index, path)| card(view, index, path, current == Some(index), cx))
+    let viewport = window.viewport_size();
+    let landscape = viewport.width > viewport.height;
+    let items: Vec<AnyElement> = (entries.into_iter().enumerate())
+        .map(|(index, path)| {
+            let playing = current == Some(index);
+            match landscape {
+                true => card(view, index, path, playing, cx),
+                false => row(index, path, playing, cx),
+            }
+        })
         .collect();
     let list = div()
         .id("queue-list")
         .flex_1()
         .track_scroll(&view.queue_scroll)
-        .overflow_x_scroll()
         .flex()
-        .gap_3()
-        .pl(safe.left + px(16.0))
-        .pr(safe.right + px(16.0))
+        .map(|list| match landscape {
+            true => list
+                .overflow_x_scroll()
+                .gap_3()
+                .pl(safe.left + px(16.0))
+                .pr(safe.right + px(16.0)),
+            false => list.overflow_y_scroll().flex_col(),
+        })
         .children(items);
     div()
         .id("queue")
@@ -93,7 +110,6 @@ pub fn sheet(
                 .flex_col()
                 .items_center()
                 .justify_center()
-                .gap_1()
                 .child(
                     div()
                         .w(px(40.0))
@@ -101,7 +117,6 @@ pub fn sheet(
                         .rounded(px(2.0))
                         .bg(rgb(theme::MUTED)),
                 )
-                .child(div().text_sm().text_color(rgb(theme::MUTED)).child("Queue"))
                 .child(
                     touch_area(handle, move |event, _, window, cx| {
                         entity.update(cx, |view, cx| view.queue_dragged(event, window, cx));
@@ -159,6 +174,41 @@ fn card(
                 .text_sm()
                 .line_clamp(2)
                 .when(playing, |name| name.text_color(rgb(theme::BRAND)))
+                .child(name),
+        )
+        .into_any_element()
+}
+
+/// A media of the queue, in portrait: its name, and a mark on the one that plays.
+fn row(index: usize, path: PathBuf, playing: bool, cx: &mut Context<PlayerView>) -> AnyElement {
+    let name = crate::library::name(&path);
+    let color = match playing {
+        true => theme::BRAND,
+        false => theme::INK,
+    };
+    div()
+        .id(("queue-row", index))
+        .flex_none()
+        .h(ROW_HEIGHT)
+        .px_4()
+        .flex()
+        .items_center()
+        .gap_3()
+        .active(|style| style.bg(rgb(theme::SURFACE_300)))
+        .on_click(play(path, cx))
+        .child(
+            div()
+                .w(px(20.0))
+                .flex()
+                .justify_center()
+                .when(playing, |mark| mark.child(glyph(icon!("play"), color))),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_color(rgb(color))
                 .child(name),
         )
         .into_any_element()
