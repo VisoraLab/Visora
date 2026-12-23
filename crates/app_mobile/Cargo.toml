@@ -11,6 +11,7 @@ license.workspace = true
 path = "src/lib.rs"
 
 [target.'cfg(target_os = "android")'.dependencies]
+engine.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
 theme.workspace = true

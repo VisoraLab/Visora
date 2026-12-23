@@ -1,5 +1,6 @@
 set windows-shell := ["powershell.exe", "-NoLogo", "-Command"]
 set unstable
+set lists
 
 rootdir := ''
 prefix := home_directory() / '.local'
@@ -27,17 +28,9 @@ android-ndk := env('ANDROID_NDK_HOME', android-sdk / 'ndk' / '30.0.16248370')
 android-abi := 'arm64-v8a'
 # The `minSdk` of packaging/android/*/build.gradle.kts.
 android-min-api := '29'
-android-targets := '-t ' + replace_regex(trim(android-abi), '\s+', ' -t ')
 android-build-type := if debug == '1' { 'Debug' } else { 'Release' }
 android-app-id := appid + if debug == '1' { '.Debug' } else { '' }
 android-app-log-tags := '-s visora android-activity RustStdoutStderr'
-
-android-triple(abi) := if abi == 'arm64-v8a' { 'aarch64-linux-android' } else if abi == 'armeabi-v7a' { 'armv7-linux-androideabi' } else if abi == 'x86_64' { 'x86_64-linux-android' } else { error('unsupported android abi: ' + abi) }
-# The NDK's clang names 32-bit ARM differently from Rust.
-android-clang-triple(abi) := if abi == 'armeabi-v7a' { 'armv7a-linux-androideabi' } else { android-triple(abi) }
-android-ffmpeg-dir(abi) := justfile_directory() / 'packaging' / 'android' / 'ffmpeg' / abi
-# The NDK 30 refuses the target without an API level that cargo-ndk gives to bindgen.
-android-bindgen-args(abi) := '--target=' + android-clang-triple(abi) + android-min-api + ' --sysroot=' + android-ndk / 'toolchains' / 'llvm' / 'prebuilt' / 'linux-x86_64' / 'sysroot'
 
 default: build
 
@@ -77,17 +70,33 @@ fmt:
 fmt-just:
     just --fmt --unstable
 
+android-triple(abi) := if abi == 'arm64-v8a' { 'aarch64-linux-android' } else if abi == 'armeabi-v7a' { 'armv7-linux-androideabi' } else if abi == 'x86_64' { 'x86_64-linux-android' } else { error('unsupported android abi: ' + abi) }
+# The NDK's clang names 32-bit ARM differently from Rust.
+android-clang-triple(abi) := if abi == 'armeabi-v7a' { 'armv7a-linux-androideabi' } else { android-triple(abi) }
+android-ffmpeg-dir(abi) := justfile_directory() / 'packaging' / 'android' / 'ffmpeg' / abi
+# The NDK 30 refuses the target without an API level that cargo-ndk gives to bindgen.
+android-bindgen-args(abi) := '--target=' + android-clang-triple(abi) + android-min-api + ' --sysroot=' + android-ndk / 'toolchains' / 'llvm' / 'prebuilt' / 'linux-x86_64' / 'sysroot'
+# What a build of the engine needs: FFmpeg's folder and bindgen's target, for one processor.
+android-engine-env(abi) := 'env ' + quote('BINDGEN_EXTRA_CLANG_ARGS_' + android-triple(abi) + '=' + android-bindgen-args(abi)) + ' FFMPEG_DIR=' + quote(android-ffmpeg-dir(abi))
+
 # Build, install and start the Android app, then follow its logs.
 android-app: android-app-install
     since="$(adb shell "date '+%m-%d %H:%M:%S.000'")" && adb shell am start -S -n {{ android-app-id }}/{{ appid }}.MainActivity && adb logcat -T "$since" {{ android-app-log-tags }}
 
 # Build the Android APK, for every processor of `android-abi`.
 [env('ANDROID_HOME', android-sdk)]
-[env('ANDROID_NDK_HOME', android-ndk)]
-android-app-build:
-    rm -rf packaging/android/app/src/main/jniLibs
-    cargo ndk {{ android-targets }} -P {{ android-min-api }} -o packaging/android/app/src/main/jniLibs rustc -p app_mobile --lib --crate-type cdylib {{ profile-flag }}
+android-app-build: _android-app-clean *(_android-app-lib *split(android-abi))
     cd packaging/android && ./gradlew :app:assemble{{ android-build-type }}
+
+# Gradle would package the libraries of processors no longer built.
+_android-app-clean:
+    rm -rf packaging/android/app/src/main/jniLibs
+
+# One processor at a time: FFmpeg is not the same for each.
+[env('ANDROID_HOME', android-sdk)]
+[env('ANDROID_NDK_HOME', android-ndk)]
+_android-app-lib abi: (_android-ffmpeg abi)
+    {{ android-engine-env(abi) }} cargo ndk -t {{ abi }} -P {{ android-min-api }} -o packaging/android/app/src/main/jniLibs rustc -p app_mobile --lib --crate-type cdylib {{ profile-flag }}
 
 # Build the Android app and install it on the phone connected to adb.
 [env('ANDROID_HOME', android-sdk)]
@@ -95,16 +104,17 @@ android-app-install: android-app-build
     cd packaging/android && ./gradlew :app:install{{ android-build-type }}
 
 # Build FFmpeg and dav1d for every processor of `android-abi`, once.
+android-ffmpeg: *(_android-ffmpeg *split(android-abi))
+
 [env('ANDROID_NDK_HOME', android-ndk)]
-android-ffmpeg:
-    for abi in {{ android-abi }}; do packaging/android/ffmpeg/build.sh "$abi" {{ android-min-api }}; done
+_android-ffmpeg abi:
+    packaging/android/ffmpeg/build.sh {{ abi }} {{ android-min-api }}
 
 # Run the unit tests of the engine on the phone connected to adb.
 [env('ANDROID_HOME', android-sdk)]
 [env('ANDROID_NDK_HOME', android-ndk)]
-android-test abi=`adb shell getprop ro.product.cpu.abi | tr -d '\r'`:
-    packaging/android/ffmpeg/build.sh {{ abi }} {{ android-min-api }}
-    env 'BINDGEN_EXTRA_CLANG_ARGS_{{ android-triple(abi) }}={{ android-bindgen-args(abi) }}' FFMPEG_DIR={{ quote(android-ffmpeg-dir(abi)) }} cargo ndk -t {{ abi }} -P {{ android-min-api }} test -p engine --lib {{ profile-flag }}
+android-test abi=`adb shell getprop ro.product.cpu.abi | tr -d '\r'`: (_android-ffmpeg abi)
+    {{ android-engine-env(abi) }} cargo ndk -t {{ abi }} -P {{ android-min-api }} test -p engine --lib {{ profile-flag }}
 
 # Build the Flatpak and install it for the current user.
 flatpak:
