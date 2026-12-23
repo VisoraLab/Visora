@@ -1,5 +1,6 @@
-# Builds and tests on Linux, the only system checked for now (see CLAUDE.md). No machine here has a
-# screen or a GPU: this catches what does not compile, not what looks wrong.
+# Builds and tests on Linux, the only desktop system checked for now (see CLAUDE.md), and for
+# Android. No machine here has a screen or a GPU: this catches what does not compile, not what
+# looks wrong.
 name: CI
 
 on:
@@ -80,3 +81,73 @@ jobs:
         run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+
+  # The Android app and the engine, for x86_64 only: the processor of the emulator, which runs the
+  # engine's unit tests. ARM is checked on a phone, with `just android-test`.
+  android:
+    name: Android
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+
+      # Rust, FFmpeg and the emulator do not fit in the free space of the runner.
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost
+
+      - name: Install dependencies
+        run: sudo apt-get update && sudo apt-get install -y meson ninja-build nasm pkg-config
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Install Rust
+        run: |
+          rustup toolchain install stable --profile minimal -c clippy -t x86_64-linux-android
+          rustup default stable
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just,cargo-ndk
+
+      # The runner has another NDK in ANDROID_NDK_HOME: install and use the one of the justfile.
+      - name: Install the NDK
+        run: |
+          ndk="$(env -u ANDROID_NDK_HOME just --evaluate android-ndk)"
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$(basename "$ndk")" > /dev/null
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+
+      - name: Cache key of FFmpeg
+        id: ffmpeg
+        env:
+          SCRIPT: ${{ hashFiles('packaging/android/ffmpeg/build.sh') }}
+        run: echo "key=android-ffmpeg-x86_64-$(basename "$ANDROID_NDK_HOME")-api$(just --evaluate android-min-api)-$SCRIPT" >> "$GITHUB_OUTPUT"
+
+      # Building FFmpeg and dav1d is the longest step: only when the script changes.
+      - uses: actions/cache@v6
+        with:
+          path: packaging/android/ffmpeg/x86_64
+          key: ${{ steps.ffmpeg.outputs.key }}
+
+      - uses: Swatinem/rust-cache@v2
+
+      # The Linux job does not see the code under `cfg(target_os = "android")`.
+      - run: just android-abi=x86_64 android-clippy
+      - run: just android-abi=x86_64 android-app-build
+
+      - name: Enable KVM for the emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      # The oldest version of Android the app supports: `android-min-api` of the justfile.
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 29
+          arch: x86_64
+          emulator-options: -no-window -noaudio -no-boot-anim -gpu swiftshader_indirect
+          disable-animations: true
+          script: just android-test x86_64

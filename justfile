@@ -116,6 +116,14 @@ _android-ffmpeg abi:
 android-test abi=`adb shell getprop ro.product.cpu.abi | tr -d '\r'`: (_android-ffmpeg abi)
     {{ android-engine-env(abi) }} cargo ndk -t {{ abi }} -P {{ android-min-api }} test -p engine --lib {{ profile-flag }}
 
+# Lint the code built for Android, for every processor of `android-abi`.
+android-clippy: *(_android-clippy *split(android-abi))
+
+[env('ANDROID_HOME', android-sdk)]
+[env('ANDROID_NDK_HOME', android-ndk)]
+_android-clippy abi: (_android-ffmpeg abi)
+    {{ android-engine-env(abi) }} cargo ndk -t {{ abi }} -P {{ android-min-api }} clippy -p engine -p app_mobile --all-targets -- -D warnings
+
 # Build the Flatpak and install it for the current user.
 flatpak:
     packaging/flatpak/build.sh
