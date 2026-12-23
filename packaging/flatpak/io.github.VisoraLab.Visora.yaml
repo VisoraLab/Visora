@@ -123,9 +123,7 @@ modules:
           # Its [patch] points to a local clone of GPUI, which the sandbox cannot reach.
           - .cargo
           - target
-          - state
-          - cache
-          - settings
+          - debug
           - packaging/flatpak/.flatpak-builder
           - packaging/flatpak/build
           - packaging/flatpak/repo
