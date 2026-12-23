@@ -28,6 +28,7 @@ use crate::framing::{Framing, FramingChange, Placed, Zoom};
 use crate::icons::icon;
 use crate::menu::Item;
 use crate::motion::{self, Glide, Presence};
+use crate::on_screen;
 use crate::online_subtitles::{self, Answer, Online, Request, Rows};
 use crate::options::{self, Form, Typed, Typing};
 use crate::panel::{self, Content, SettingsTab, Tab, TracksTab};
@@ -189,7 +190,7 @@ pub struct PlayerView {
     speed: f64,
     /// Shown while the user types a value.
     field: Entity<TextField>,
-    _events: [Subscription; 2],
+    _events: [Subscription; 3],
     /// The last one typed: see [`Self::typing`].
     typed: Typed,
     sleep: Option<Sleep>,
@@ -212,8 +213,13 @@ pub struct PlayerView {
     bar: Presence,
     /// Where the picture was last drawn, in the window.
     drawn: Rc<Cell<Option<Placed>>>,
-    /// The picture is on its way to its place in another [`Placement`].
+    /// The picture is on its way to its place in another [`Placement`], or in
+    /// the window that enters or leaves the full screen.
     glide: Option<Glide<Placed>>,
+    /// Whether the window was in full screen, and where its inside was on the
+    /// screen, when its bounds last changed.
+    was_fullscreen: bool,
+    content_origin: Point<Pixels>,
     /// The user only wants the video, without anything around it.
     hides_ui: bool,
     /// The mouse is over the video, and not over something that covers it.
@@ -238,6 +244,7 @@ impl PlayerView {
             cx.observe_in(&settings, window, |view, _, window, cx| {
                 view.settings_changed(window, cx);
             }),
+            cx.observe_window_bounds(window, Self::bounds_changed),
         ];
         Self {
             speed: settings.read(cx).data().playback.speed,
@@ -278,6 +285,8 @@ impl PlayerView {
             bar: Presence::new(true),
             drawn: Rc::default(),
             glide: None,
+            was_fullscreen: window.is_fullscreen(),
+            content_origin: on_screen::content_origin(window, cx),
             hides_ui: false,
             over_video: false,
             hide: None,
@@ -412,6 +421,24 @@ impl PlayerView {
         cx.notify();
     }
 
+    /// The picture glides from where it was seen on the screen to its place in
+    /// the window that entered or left the full screen, however it did.
+    fn bounds_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let fullscreen = window.is_fullscreen();
+        let origin = on_screen::content_origin(window, cx);
+        if fullscreen != self.was_fullscreen
+            && self.picture.is_some()
+            && let Some(drawn) = self.drawn.get()
+        {
+            let seen = drawn.shifted(self.content_origin - origin);
+            self.drawn.set(Some(seen)); // where a change of placement starts too
+            self.glide = Some(Glide::new(seen));
+            cx.notify();
+        }
+        self.was_fullscreen = fullscreen;
+        self.content_origin = origin;
+    }
+
     /// The width of the video divided by its height. `None` without a picture.
     pub fn aspect(&self) -> Option<f32> {
         let size = self.picture.as_ref()?.size;
@@ -426,7 +453,10 @@ impl PlayerView {
             cx.observe_in(&self.settings, window, |view, _, window, cx| {
                 view.settings_changed(window, cx);
             }),
+            cx.observe_window_bounds(window, Self::bounds_changed),
         ];
+        self.was_fullscreen = window.is_fullscreen();
+        self.content_origin = on_screen::content_origin(window, cx);
         if let Some(sleep) = &mut self.sleep
             && let Some(duration) = sleep.timer.duration()
         {

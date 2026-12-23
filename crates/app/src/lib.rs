@@ -28,6 +28,7 @@ mod mobile;
 #[allow(dead_code, reason = "only its tests use it on the desktop")]
 mod mobile_gesture;
 mod motion;
+mod on_screen;
 mod online_subtitles;
 mod options;
 mod panel;

@@ -1,7 +1,7 @@
 //! Which part of the picture is shown, and how large.
 
 use engine::Orientation;
-use gpui::{Bounds, Interpolate, Pixels, Size, point, px, size};
+use gpui::{Bounds, Interpolate, Pixels, Point, Size, point, px, size};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 
 use crate::choices::OrientationFields;
@@ -125,6 +125,17 @@ pub struct Placed {
     pub picture: Bounds<Pixels>,
     /// The part of it to show.
     pub visible: Bounds<Pixels>,
+}
+
+impl Placed {
+    /// The same place, moved by `offset`.
+    pub fn shifted(self, offset: Point<Pixels>) -> Self {
+        let shift = |bounds: Bounds<Pixels>| Bounds::new(bounds.origin + offset, bounds.size);
+        Self {
+            picture: shift(self.picture),
+            visible: shift(self.visible),
+        }
+    }
 }
 
 impl Interpolate for Placed {
