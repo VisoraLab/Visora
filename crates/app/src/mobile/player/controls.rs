@@ -49,6 +49,10 @@ pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>)
     let position = view.scrub.map(|scrub| scrub.to).or_else(|| view.position());
     let duration = view.duration();
     let time = match (position, duration) {
+        (Some(position), Some(duration)) if view.time_left => {
+            let left = (duration - position).max(0.0);
+            format!("−{} / {}", layout::time(left), layout::time(duration))
+        }
         (Some(position), Some(duration)) => {
             format!("{} / {}", layout::time(position), layout::time(duration))
         }
@@ -101,7 +105,14 @@ pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>)
                     .items_center()
                     .justify_between()
                     .child(
+                        // A tap shows the time left instead, and back.
                         div()
+                            .id("time")
+                            .occlude()
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.time_left = !view.time_left;
+                                view.show_controls(window, cx);
+                            }))
                             .text_sm()
                             .text_color(rgb(theme::INK))
                             // On a card, to be read over any picture.
