@@ -8,8 +8,8 @@ use std::time::{Duration, Instant};
 use engine::{Location, Player, State, VideoFrame};
 use gpui::{
     AppContext as _, AppLifecyclePhase, Bounds, Context, Corners, EventEmitter, FocusHandle,
-    ImageFrame, IntoElement, Render, RenderImage, Size, Subscription, Task, Window, actions,
-    canvas, div, point, prelude::*, rgb, size,
+    HardwareBufferFrame, ImageFrame, IntoElement, Render, RenderImage, Size, Subscription, Task,
+    Window, actions, canvas, div, point, prelude::*, rgb, size,
 };
 use log::{error, info, warn};
 
@@ -42,11 +42,20 @@ pub enum PlayerEvent {
     Closed,
 }
 
-/// A frame copied to the GPU.
+/// A frame ready to be drawn by the GPU.
 struct Picture {
-    image: Arc<RenderImage>,
+    source: Source,
     /// In pixels, once square: see [`VideoFrame::pixel_aspect`].
     size: Size<f32>,
+}
+
+/// Where the GPU finds a [`Picture`].
+#[derive(Clone)]
+enum Source {
+    /// Copied to the GPU, which keeps it until [`Context::drop_image`].
+    Image(Arc<RenderImage>),
+    /// Left in GPU memory by the decoder. GPUI drops it once drawn.
+    Surface(Arc<HardwareBufferFrame>),
 }
 
 /// Keeps the media and the position in the private folder of the app, so that the
@@ -139,7 +148,7 @@ impl PlayerView {
             error!("playback stopped: {e}");
         }
         if changed && let Some(frame) = self.player.take_frame() {
-            let picture = picture(frame);
+            let picture = self.picture(frame, window);
             self.show_picture(picture, window, cx);
             cx.notify();
         }
@@ -165,8 +174,53 @@ impl PlayerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some(old) = std::mem::replace(&mut self.picture, picture) {
-            cx.drop_image(old.image, Some(window));
+        if let Some(Picture {
+            source: Source::Image(image),
+            size: _,
+        }) = std::mem::replace(&mut self.picture, picture)
+        {
+            cx.drop_image(image, Some(window));
+        }
+    }
+
+    /// Makes `frame` ready to be drawn. `None` if that is not possible.
+    fn picture(&mut self, frame: VideoFrame, window: &Window) -> Option<Picture> {
+        let VideoFrame {
+            width,
+            height,
+            pixel_aspect,
+            picture,
+            pts: _,
+            hardware: _,
+        } = frame;
+        let size = size(width as f32 * pixel_aspect as f32, height as f32);
+        let pixels = match picture {
+            engine::Picture::Pixels(pixels) => pixels,
+            engine::Picture::Surface(surface) => {
+                match crate::surface::share(&surface) {
+                    Ok(shared) if window.prepare_surface(&shared) => {
+                        return Some(Picture {
+                            source: Source::Surface(shared),
+                            size,
+                        });
+                    }
+                    Ok(_) => info!("the GPU cannot draw the decoder's pictures, copying them"),
+                    Err(e) => warn!("cannot share a picture with the GPU, copying them: {e}"),
+                }
+                // From the current position, with a decoder that copies them.
+                self.player.stop_gpu_pictures();
+                return None;
+            }
+        };
+        match ImageFrame::from_bgra(width, height, pixels, Duration::ZERO) {
+            Ok(image) => Some(Picture {
+                source: Source::Image(Arc::new(RenderImage::from_frames([image]))),
+                size,
+            }),
+            Err(e) => {
+                info!("cannot show a picture: {e:#}");
+                None
+            }
         }
     }
 }
@@ -206,7 +260,7 @@ impl Render for PlayerView {
         let picture = self
             .picture
             .as_ref()
-            .map(|picture| (picture.image.clone(), picture.size));
+            .map(|picture| (picture.source.clone(), picture.size));
         div()
             .id("player")
             .key_context(KEY_CONTEXT)
@@ -219,43 +273,29 @@ impl Render for PlayerView {
                 canvas(
                     |_, _, _| {},
                     move |bounds, (), window, _| {
-                        let Some((image, picture)) = picture else {
+                        let Some((source, picture)) = picture else {
                             return;
                         };
                         let area = fit(picture, bounds);
-                        if let Err(e) =
-                            window.paint_image(area, area, Corners::default(), image, 0, false)
-                        {
-                            warn!("cannot draw the picture: {e:#}");
+                        match source {
+                            Source::Image(image) => {
+                                if let Err(e) = window.paint_image(
+                                    area,
+                                    area,
+                                    Corners::default(),
+                                    image,
+                                    0,
+                                    false,
+                                ) {
+                                    warn!("cannot draw the picture: {e:#}");
+                                }
+                            }
+                            Source::Surface(frame) => window.paint_surface(area, frame),
                         }
                     },
                 )
                 .size_full(),
             )
-    }
-}
-
-/// Makes `frame` ready to be drawn. `None` if that is not possible.
-fn picture(frame: VideoFrame) -> Option<Picture> {
-    let VideoFrame {
-        width,
-        height,
-        pixel_aspect,
-        picture,
-        pts: _,
-        hardware: _,
-    } = frame;
-    // Pictures stay in GPU memory only on Linux.
-    let engine::Picture::Pixels(pixels) = picture;
-    match ImageFrame::from_bgra(width, height, pixels, Duration::ZERO) {
-        Ok(image) => Some(Picture {
-            image: Arc::new(RenderImage::from_frames([image])),
-            size: size(width as f32 * pixel_aspect as f32, height as f32),
-        }),
-        Err(e) => {
-            info!("cannot show a picture: {e:#}");
-            None
-        }
     }
 }
 

@@ -57,6 +57,10 @@ pub enum Error {
     NotSubtitles(PathBuf),
 
     #[cfg(target_os = "android")]
+    #[error("cannot share a picture of the GPU: {0}")]
+    HardwareBuffer(#[source] ndk::media_error::MediaError),
+
+    #[cfg(target_os = "android")]
     #[error("cannot let FFmpeg call Java: {0}")]
     Java(#[source] ffmpeg_next::Error),
 
