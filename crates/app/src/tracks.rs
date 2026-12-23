@@ -289,11 +289,11 @@ fn choice(
     })
 }
 
-fn audio_name(track: &AudioTrack) -> SharedString {
+pub fn audio_name(track: &AudioTrack) -> SharedString {
     track_name(&track.label, track.id.index(), track.supported)
 }
 
-fn subtitle_name(track: &Track) -> SharedString {
+pub fn subtitle_name(track: &Track) -> SharedString {
     match &track.origin {
         Origin::Embedded(label) => track_name(label, track.id.index(), track.supported),
         Origin::File(path) => {

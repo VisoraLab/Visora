@@ -1,7 +1,7 @@
 //! The folders of the user, and what they hold.
 
 mod folders;
-mod listing;
+pub mod listing;
 mod selection;
 mod thumbnails;
 mod view;

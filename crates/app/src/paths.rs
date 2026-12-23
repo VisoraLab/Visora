@@ -1,8 +1,22 @@
 //! Where the application keeps its files. Debug builds use `debug/` at the
-//! root of the repository, not to touch those of the installed player.
+//! root of the repository, not to touch those of the installed player. On
+//! Android, all of them are in the private folder of the app.
 
 use std::env;
 use std::path::PathBuf;
+#[cfg(target_os = "android")]
+use std::sync::OnceLock;
+
+/// The private folder of the app, given by Android at launch.
+#[cfg(target_os = "android")]
+static ANDROID_FOLDER: OnceLock<PathBuf> = OnceLock::new();
+
+/// Keeps every file in `folder`, the private folder of the app. To be called once,
+/// before anything opens a file.
+#[cfg(target_os = "android")]
+pub fn use_android_folder(folder: PathBuf) {
+    let _ = ANDROID_FOLDER.set(folder);
+}
 
 /// What to remember on this machine.
 pub fn state() -> PathBuf {
@@ -21,6 +35,10 @@ pub fn cache() -> PathBuf {
 }
 
 fn place(name: &str, system: impl FnOnce() -> Option<PathBuf>) -> PathBuf {
+    #[cfg(target_os = "android")]
+    if let Some(folder) = ANDROID_FOLDER.get() {
+        return folder.join(name);
+    }
     if cfg!(debug_assertions) {
         return [env!("CARGO_MANIFEST_DIR"), "..", "..", "debug", name]
             .iter()

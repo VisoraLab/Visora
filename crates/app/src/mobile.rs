@@ -3,15 +3,18 @@
 //! Android loads the library of this crate and calls `android_main`, through
 //! `android-activity` and the `GameActivity` of `packaging/android/app`.
 
-mod home;
+mod gesture;
 mod java;
-mod last;
+mod library;
 mod player;
+mod settings;
 mod shell;
 
 use gpui::{App, AppContext as _, KeyBinding, TaskExt as _, WindowOptions};
 use gpui_platform::android_activity::AndroidApp;
 use log::{LevelFilter, error};
+
+use crate::store::Access;
 
 /// Called by Android, through `android-activity`, on a thread of its own.
 #[allow(unsafe_code)]
@@ -27,15 +30,20 @@ fn android_main(app: AndroidApp) {
     if let Err(e) = java::init(&app) {
         error!("{e:#}");
     }
-    let folder = app.internal_data_path();
+    if let Some(folder) = app.internal_data_path() {
+        crate::paths::use_android_folder(folder);
+    }
+    // Before the window exists: these read the disk. A single app runs at a time.
+    let state = crate::state::open(Access::ReadWrite);
+    let settings = crate::settings::open(Access::ReadWrite);
     gpui_platform::android(app).run(move |cx: &mut App| {
         cx.bind_keys([KeyBinding::new(
             gpui_platform::BACK_KEY,
-            player::Close,
-            Some(player::KEY_CONTEXT),
+            shell::Back,
+            Some(shell::KEY_CONTEXT),
         )]);
         cx.open_window(WindowOptions::default(), |window, cx| {
-            cx.new(|cx| shell::Shell::new(folder, window, cx))
+            cx.new(|cx| shell::Shell::new(state, settings, window, cx))
         })
         .detach_and_log_err(cx);
     });
