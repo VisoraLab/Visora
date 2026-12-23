@@ -128,7 +128,7 @@ just android-clippy                      # clippy sur le code compilé pour Andr
 
 Avant de considérer une tâche finie : `cargo build`, `cargo clippy --all-targets -- -D warnings` et `cargo test` passent.
 
-La CI (`.github/workflows/ci.yml`) compile et teste, seulement sur les pull requests. Pour l'instant, la priorité est le Flatpak : elle ne tourne que sous Linux, et ses jobs Windows et macOS sont commentés. Son job Android ne compile que pour x86_64, le processeur de l'émulateur : clippy, l'APK, puis les tests unitaires du moteur dans l'émulateur. FFmpeg y est en cache, et n'est recompilé que si `build.sh` change. L'ARM se vérifie sur un téléphone (`just android-test`). Ne pas chercher à corriger ce qui ne casse que sous Windows ou macOS avant de les réactiver.
+La CI (`.github/workflows/ci.yml`) compile et teste sur les pull requests. `cache.yml` la relance à chaque push sur `main`, pour que les pull requests trouvent ses caches : GitHub ne leur donne que ceux de leur branche et de `main`. Pour l'instant, la priorité est le Flatpak : elle ne tourne que sous Linux, et ses jobs Windows et macOS sont commentés. Son job Android ne compile que pour x86_64, le processeur de l'émulateur : clippy, l'APK, puis les tests unitaires du moteur dans l'émulateur. FFmpeg y est en cache, et n'est recompilé que si `build.sh` change. L'ARM se vérifie sur un téléphone (`just android-test`). Ne pas chercher à corriger ce qui ne casse que sous Windows ou macOS avant de les réactiver.
 
 ## Flatpak
 
