@@ -10,7 +10,7 @@ import androidx.core.view.WindowCompat;
 import com.google.androidgamesdk.GameActivity;
 
 /**
- * The activity of the application. GameActivity loads libapp_mobile.so (the android.app.lib_name
+ * The activity of the application. GameActivity loads libvisora.so (the android.app.lib_name
  * of the manifest), whose android_main runs GPUI; everything else is in Rust, apart from what
  * only Java can do: picking a file.
  */
@@ -51,6 +51,6 @@ public class MainActivity extends GameActivity {
         onMediaPicked(uri == null ? null : uri.toString());
     }
 
-    /** Gives the answer of the picker to Rust (app_mobile/src/java.rs). */
+    /** Gives the answer of the picker to Rust (app/src/mobile/java.rs). */
     private native void onMediaPicked(String uri);
 }

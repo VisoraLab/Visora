@@ -1,0 +1,169 @@
+//! The media player. On the desktop, `main.rs` calls [`run`]. On Android, the
+//! system loads this library as `libvisora.so` and calls `android_main` (`mobile`).
+
+// Android does not reach the desktop interface yet, which is built there all the same.
+#![cfg_attr(target_os = "android", allow(dead_code))]
+
+mod about;
+mod audio_options;
+mod awake;
+mod choices;
+mod controls;
+mod dialog;
+mod equalizer;
+mod framing;
+mod history;
+mod icons;
+mod instance;
+mod language;
+mod layout;
+mod library;
+mod lists;
+mod menu;
+#[cfg(target_os = "android")]
+mod mobile;
+mod motion;
+mod online_subtitles;
+mod options;
+mod panel;
+mod paths;
+mod pip;
+mod playback;
+mod preferences;
+mod settings;
+mod shell;
+mod state;
+mod statistics;
+mod store;
+mod subtitle_options;
+mod subtitles;
+#[cfg(any(target_os = "linux", target_os = "android"))]
+mod surface;
+mod text_field;
+mod title_bar;
+mod tooltip;
+mod track_choice;
+mod tracks;
+mod trash;
+mod video_options;
+mod view;
+mod visualizer;
+mod window_bounds;
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use clap::Parser;
+use gpui::TaskExt as _;
+#[cfg(target_os = "linux")]
+use gpui::WindowDecorations;
+use gpui::{App, AppContext as _, BgraImage, TitlebarOptions, WindowBounds, WindowOptions};
+use instance::{Request, Role};
+use shell::{Shell, Target};
+use store::Access;
+
+const NAME: &str = "Visora";
+/// `26.12-1a2b3c4-release`: the release, the commit and the profile (`build.rs`).
+const VERSION: &str = env!("VISORA_FULL_VERSION");
+/// Also names the launcher and the icon, in `assets/linux`.
+const APP_ID: &str = "io.github.VisoraLab.Visora";
+const ICON: &[u8] = include_bytes!("../../../assets/linux/io.github.VisoraLab.Visora.svg");
+
+/// A media player.
+#[derive(Debug, Parser)]
+#[command(name = "visora", version = VERSION)]
+struct Cli {
+    /// The file or the folder to open
+    path: Option<PathBuf>,
+    /// Ignored: systems can give several files at once, and an error would not
+    /// be seen without a terminal.
+    #[arg(hide = true)]
+    _others: Vec<OsString>,
+}
+
+/// The icon of the window, which only X11 takes from us: Windows reads it from
+/// the executable, Wayland from the launcher (`assets/linux`).
+fn window_icon(cx: &App) -> Option<Arc<BgraImage>> {
+    let image = cx
+        .svg_renderer()
+        .render_single_frame(ICON, 2.0)
+        .inspect_err(|e| log::warn!("cannot draw the icon: {e}"))
+        .ok()?;
+    let size = image.size(0);
+    let pixels = image.as_bytes(0)?.to_vec();
+    BgraImage::from_bgra(size.width.0 as u32, size.height.0 as u32, pixels)
+        .ok()
+        .map(Arc::new)
+}
+
+/// Those of the main window.
+fn window_options(bounds: WindowBounds, cx: &App) -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(bounds),
+        window_min_size: Some(window_bounds::SMALLEST),
+        titlebar: Some(TitlebarOptions {
+            title: Some(NAME.into()),
+            ..Default::default()
+        }),
+        app_id: Some(APP_ID.into()),
+        icon: window_icon(cx),
+        // Our title bar also holds buttons: ask not to have a second one.
+        #[cfg(target_os = "linux")]
+        window_decorations: Some(WindowDecorations::Client),
+        ..Default::default()
+    }
+}
+
+/// Opens the desktop application, with the file or the folder given on the
+/// command line, and returns once it is closed.
+pub fn run() {
+    let cli = Cli::parse();
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    // Before the window exists: these read the disk.
+    let target = cli.path.map(|path| Target::at(&path));
+    let request = Request {
+        open: (target.as_ref()).map(|target| target.path().as_os_str().to_owned()),
+        // GPUI removes it from the environment.
+        activation_token: (std::env::var("XDG_ACTIVATION_TOKEN").ok())
+            .filter(|token| !token.is_empty()),
+    };
+    // The lock is held until the very end, once everything is saved.
+    let (_lock, requests, access) = match instance::claim(&paths::state(), &request) {
+        Role::First { lock, requests } => (Some(lock), Some(requests), Access::ReadWrite),
+        Role::Extra => (None, None, Access::ReadOnly),
+        Role::Forwarded => return,
+    };
+    let state = state::open(access);
+    online_subtitles::account::remember(state.data().opensubtitles_user.clone());
+    let settings = settings::open(access);
+
+    gpui_platform::application().run(move |cx: &mut App| {
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
+
+        let saved = (state.data().window).filter(|_| settings.data().window.remember_bounds);
+        let options = window_options(window_bounds::initial(saved, cx), cx);
+        cx.open_window(options, move |window, cx| {
+            cx.new(|cx| Shell::new(target, requests, state, settings, window, cx))
+        })
+        .detach_and_log_err(cx);
+        cx.activate(true);
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn opens_the_first_of_several_files() {
+        let cli = Cli::try_parse_from(["visora", "a.mkv", "b.mkv", "c.mkv"]).unwrap();
+        assert_eq!(cli.path, Some("a.mkv".into()));
+        assert_eq!(Cli::try_parse_from(["visora"]).unwrap().path, None);
+    }
+}

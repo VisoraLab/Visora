@@ -75,8 +75,8 @@ enum Source {
     /// In main memory, copied to the GPU once.
     Image(Arc<RenderImage>),
     /// Decoded by the GPU, and never copied.
-    #[cfg(target_os = "linux")]
-    Surface(Arc<gpui::DmaBufFrame>),
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    Surface(Arc<crate::surface::Frame>),
 }
 
 /// How the player is displayed.
@@ -433,7 +433,7 @@ impl PlayerView {
             let left = duration.saturating_sub(sleep.started.elapsed());
             sleep._task = Some(Self::sleep_after(left, window, cx));
         }
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "android"))]
         if let Some(Picture {
             source: Source::Surface(frame),
             ..
@@ -1050,7 +1050,7 @@ impl PlayerView {
         if let Some(old) = std::mem::replace(&mut self.picture, picture) {
             match old.source {
                 Source::Image(image) => cx.drop_image(image, Some(window)),
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", target_os = "android"))]
                 Source::Surface(_) => {} // GPUI knows when it is done with it
             }
         }
@@ -1060,14 +1060,18 @@ impl PlayerView {
     fn picture(
         &mut self,
         frame: VideoFrame,
-        // Only GPU surfaces, which exist on Linux, are drawn through it.
-        #[cfg_attr(not(target_os = "linux"), expect(unused_variables))] window: &Window,
+        // Only GPU surfaces, which exist on Linux and Android, are drawn through it.
+        #[cfg_attr(
+            not(any(target_os = "linux", target_os = "android")),
+            expect(unused_variables)
+        )]
+        window: &Window,
     ) -> Option<Picture> {
         let (width, height) = (frame.width, frame.height);
-        // Typed here: off Linux, no arm gives the error type.
+        // Typed here: elsewhere, no arm gives the error type.
         let pixels: engine::Result<Vec<u8>> = match frame.picture {
             engine::Picture::Pixels(pixels) => Ok(pixels),
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", target_os = "android"))]
             engine::Picture::Surface(surface) => {
                 match crate::surface::share(&surface) {
                     Ok(shared) if window.prepare_surface(&shared) => {
@@ -1082,6 +1086,10 @@ impl PlayerView {
                 if let Some(player) = &mut self.player {
                     player.stop_gpu_pictures();
                 }
+                // MediaCodec cannot give the pixels of this one: the next ones are.
+                #[cfg(target_os = "android")]
+                return None;
+                #[cfg(target_os = "linux")]
                 surface.read()
             }
         };
@@ -1736,7 +1744,7 @@ fn video(
                         warn!("cannot draw the picture: {e:#}");
                     }
                 }
-                #[cfg(target_os = "linux")]
+                #[cfg(any(target_os = "linux", target_os = "android"))]
                 Source::Surface(frame) => window.paint_surface(area, frame),
             });
         },

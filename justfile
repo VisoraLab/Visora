@@ -97,7 +97,7 @@ _android-app-clean:
 [env('ANDROID_HOME', android-sdk)]
 [env('ANDROID_NDK_HOME', android-ndk)]
 _android-app-lib abi: (_android-ffmpeg abi)
-    {{ android-engine-env(abi) }} cargo ndk -t {{ abi }} -P {{ android-min-api }} -o packaging/android/app/src/main/jniLibs rustc -p app_mobile --lib --crate-type cdylib {{ profile-flag }}
+    {{ android-engine-env(abi) }} cargo ndk -t {{ abi }} -P {{ android-min-api }} -o packaging/android/app/src/main/jniLibs rustc -p app --lib --crate-type cdylib {{ profile-flag }}
 
 # Build the Android app and install it on the phone connected to adb.
 # Pushed compressed, then installed on the phone: `adb install` and Gradle stream the APK as it is,
@@ -125,7 +125,7 @@ android-clippy: *(_android-clippy *split(android-abi))
 [env('ANDROID_HOME', android-sdk)]
 [env('ANDROID_NDK_HOME', android-ndk)]
 _android-clippy abi: (_android-ffmpeg abi)
-    {{ android-engine-env(abi) }} cargo ndk -t {{ abi }} -P {{ android-min-api }} clippy -p engine -p app_mobile --all-targets -- -D warnings
+    {{ android-engine-env(abi) }} cargo ndk -t {{ abi }} -P {{ android-min-api }} clippy -p engine -p app --all-targets -- -D warnings
 
 # Build the Flatpak and install it for the current user.
 flatpak:

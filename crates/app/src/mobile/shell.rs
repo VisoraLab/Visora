@@ -9,10 +9,10 @@ use gpui::{
 };
 use log::{error, info};
 
-use crate::home::{Home, Note};
-use crate::java;
-use crate::last::{self, Last};
-use crate::player::{PlayerEvent, PlayerView};
+use crate::mobile::home::{Home, Note};
+use crate::mobile::java;
+use crate::mobile::last::{self, Last};
+use crate::mobile::player::{PlayerEvent, PlayerView};
 
 /// What fills the window.
 pub struct Shell {

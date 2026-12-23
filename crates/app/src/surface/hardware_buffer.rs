@@ -1,4 +1,4 @@
-//! Hands pictures from the engine to GPUI without copying them.
+//! Hands the pictures of MediaCodec to GPUI as hardware buffers.
 
 use std::sync::Arc;
 

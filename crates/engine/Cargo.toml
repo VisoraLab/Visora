@@ -15,7 +15,7 @@ rtrb.workspace = true
 chardetng.workspace = true
 encoding_rs.workspace = true
 
-# Static on Android: a single library (libapp_mobile.so, libplay.so), since an APK cannot hold the
+# Static on Android: a single library (libvisora.so, libplay.so), since an APK cannot hold the
 # versioned names of shared libraries (libavcodec.so.63).
 [target.'cfg(target_os = "android")'.dependencies]
 ffmpeg-next = { workspace = true, features = ["static"] }

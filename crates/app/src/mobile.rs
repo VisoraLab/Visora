@@ -1,16 +1,13 @@
-//! Visora on Android: a GPUI application whose interface is made for touch.
+//! Visora on Android: the interface, made for touch.
 //!
-//! Android loads this library and calls `android_main`, through `android-activity` and the
-//! `GameActivity` of `packaging/android/app`.
-
-#![cfg(target_os = "android")]
+//! Android loads the library of this crate and calls `android_main`, through
+//! `android-activity` and the `GameActivity` of `packaging/android/app`.
 
 mod home;
 mod java;
 mod last;
 mod player;
 mod shell;
-mod surface;
 
 use gpui::{App, AppContext as _, KeyBinding, TaskExt as _, WindowOptions};
 use gpui_platform::android_activity::AndroidApp;

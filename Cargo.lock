@@ -283,6 +283,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 name = "app"
 version = "0.1.0"
 dependencies = [
+ "android_logger",
  "anyhow",
  "ashpd",
  "async-channel",
@@ -296,6 +297,7 @@ dependencies = [
  "gpui_platform",
  "image",
  "interprocess",
+ "jni",
  "keepawake",
  "keyring",
  "log",
@@ -308,21 +310,6 @@ dependencies = [
  "trash",
  "unicode-segmentation",
  "zconf",
-]
-
-[[package]]
-name = "app_mobile"
-version = "0.1.0"
-dependencies = [
- "android_logger",
- "anyhow",
- "async-channel",
- "engine",
- "gpui",
- "gpui_platform",
- "jni",
- "log",
- "theme",
 ]
 
 [[package]]

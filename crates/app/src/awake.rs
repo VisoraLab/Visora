@@ -1,8 +1,10 @@
 //! Keeps the screen on while a video plays.
 
 use std::sync::mpsc;
+#[cfg(not(target_os = "android"))]
 use std::thread;
 
+#[cfg(not(target_os = "android"))]
 use log::{debug, warn};
 
 /// Keeps the screen on until dropped.
@@ -14,6 +16,7 @@ pub struct Awake {
 impl Awake {
     /// Uses a thread of its own: asking the system can block, and on some
     /// systems the request belongs to the thread that made it.
+    #[cfg(not(target_os = "android"))]
     pub fn new() -> Option<Self> {
         let (release, released) = mpsc::channel::<()>();
         let spawned = thread::Builder::new().name("awake".into()).spawn(move || {
@@ -39,5 +42,12 @@ impl Awake {
                 None
             }
         }
+    }
+
+    /// Does nothing: `keepawake` has no Android backend. There, the window would
+    /// keep the screen on itself (`FLAG_KEEP_SCREEN_ON`).
+    #[cfg(target_os = "android")]
+    pub fn new() -> Option<Self> {
+        None
     }
 }
