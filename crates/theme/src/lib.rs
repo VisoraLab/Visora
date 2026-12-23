@@ -14,6 +14,9 @@ pub const BRAND_DIM: u32 = 0xF26B1D40;
 pub const ON_BRAND: u32 = 0x17120E;
 /// Behind the video, and the empty part of the sliders.
 pub const SURFACE_100: u32 = 0x121010;
+/// Around the video, where the picture does not reach: black, for the edges of the
+/// screen to disappear.
+pub const VIDEO_BACKDROP: u32 = 0x000000;
 /// The window around the video.
 pub const SURFACE_200: u32 = 0x1E1A17;
 /// What is over the video: `SURFACE_200`, slightly transparent.
