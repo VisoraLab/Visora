@@ -1603,11 +1603,23 @@ impl PlayerView {
             let framing = (self.media.as_ref())
                 .map(|media| media.chosen.framing)
                 .unwrap_or_default();
+            let cues = (self.media.as_ref()).map_or(&[][..], |media| media.player.subtitles());
+            let subtitle_settings = &self.settings.read(cx).data().subtitles;
             return div()
                 .id("player")
+                .relative()
                 .size_full()
+                .overflow_hidden()
                 .bg(rgb(theme::VIDEO_BACKDROP))
-                .child(video(self.picture.clone(), framing));
+                .child(video(self.picture.clone(), framing))
+                .when(!cues.is_empty(), |area| {
+                    area.child(subtitles::overlay(
+                        cues,
+                        subtitle_settings,
+                        viewport.height,
+                        Pixels::ZERO,
+                    ))
+                });
         }
         let landscape = viewport.width > viewport.height;
         if let Some(tab) = self.panel {

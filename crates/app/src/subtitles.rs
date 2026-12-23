@@ -10,8 +10,25 @@ use gpui::{
 
 use crate::settings::{Color, SubtitleSettings};
 
-/// Size of the letters for a height of the video of 1.
-const SCALE: f32 = 0.05;
+/// The height of the area for which the sizes below are given.
+const REFERENCE: f32 = 1080.0;
+/// The letters, for an area of [`REFERENCE`] height. Below 1, the growth makes
+/// them a bigger share of a smaller area, still read in the picture in
+/// picture, but not so big as to cover its video.
+const LETTERS: Proportion = Proportion {
+    at_reference: 54.0,
+    growth: 0.88,
+};
+/// Between the texts and the bottom, before the offset chosen by the user.
+const MARGIN: Proportion = Proportion {
+    at_reference: 54.0,
+    growth: 0.6,
+};
+/// The biggest letters, on a large screen.
+const BIGGEST: Pixels = px(80.0);
+/// On each side of the texts, for a width of the area of 1: a fixed margin
+/// would leave little room in a small window.
+const SIDES: f32 = 0.025;
 /// Where to draw the dark copies of a text that make its outline: GPUI cannot
 /// draw one.
 const AROUND: [(f32, f32); 8] = [
@@ -25,25 +42,40 @@ const AROUND: [(f32, f32); 8] = [
     (0.7, 0.7),
 ];
 
-/// The texts to read, at the bottom of an area of that height. `raised` leaves
-/// room below them.
+/// A length that follows the height of the area, less than proportionally.
+struct Proportion {
+    at_reference: f32,
+    /// 1 is proportional to the height, 0 does not change with it.
+    growth: f32,
+}
+
+impl Proportion {
+    fn of(&self, height: Pixels) -> Pixels {
+        px(self.at_reference * (f32::from(height) / REFERENCE).powf(self.growth))
+    }
+}
+
+/// The texts to read, at the bottom of an area of that height, which must be
+/// positioned (`relative`). `raised` leaves room below them.
 pub fn overlay(
     cues: &[Arc<Cue>],
     settings: &SubtitleSettings,
     height: Pixels,
     raised: Pixels,
 ) -> Div {
-    let size = (height * SCALE).clamp(px(14.0), px(80.0)) * settings.size.scale();
+    let size = LETTERS.of(height).min(BIGGEST) * settings.size.scale();
     // Whatever the offset, they stay in the area.
-    let bottom = (height * 0.05 + px(settings.offset as f32)).clamp(Pixels::ZERO, height * 0.85);
+    let bottom =
+        (MARGIN.of(height) + px(settings.offset as f32)).clamp(Pixels::ZERO, height * 0.85);
     div()
         .absolute()
-        .size_full()
+        // Over the area, wherever the elements before it end.
+        .inset_0()
         .flex()
         .flex_col()
         .justify_end()
         .items_center()
-        .px_8()
+        .px(relative(SIDES))
         .pb(bottom + raised)
         .text_size(size)
         .line_height(relative(1.25))
@@ -88,4 +120,22 @@ fn outlined(text: &Text, width: Pixels, settings: &SubtitleSettings) -> Div {
             }))
         })
         .child(copy(settings.color))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Sizes tried by eye: a full HD screen, the picture in picture at 480 by
+    /// 270, and the smallest one, at 200 by 112.
+    #[test]
+    fn smaller_areas_get_relatively_bigger_letters() {
+        let size = |height: f32| f32::from(LETTERS.of(px(height)));
+        let margin = |height: f32| f32::from(MARGIN.of(px(height)));
+        assert_eq!(size(1080.0), 54.0);
+        assert!((15.5..17.0).contains(&size(270.0)), "{}", size(270.0));
+        assert!((7.0..8.5).contains(&size(112.0)), "{}", size(112.0));
+        assert_eq!(margin(1080.0), 54.0);
+        assert!((22.0..25.0).contains(&margin(270.0)), "{}", margin(270.0));
+    }
 }

@@ -2034,8 +2034,12 @@ impl PlayerView {
         let cues = self.player.as_ref().map_or(&[][..], Player::subtitles);
         let looks = &self.settings.read(cx).data().subtitles;
         let height = window.viewport_size().height;
-        let subtitles =
-            (!cues.is_empty()).then(|| subtitles::overlay(cues, looks, height, Pixels::ZERO));
+        // Above the bar that covers the bottom of the video.
+        let raised = match shows_controls {
+            true => controls::BAR_OVER_VIDEO,
+            false => Pixels::ZERO,
+        };
+        let subtitles = (!cues.is_empty()).then(|| subtitles::overlay(cues, looks, height, raised));
         div()
             .id("video")
             .relative()
@@ -2104,6 +2108,9 @@ impl PlayerView {
                         .child(div().min_w_0().truncate().child(folder)),
                 )
             });
+        let height = (MINI_WIDTH - FRAME * 2.0) * (9.0 / 16.0);
+        let cues = self.player.as_ref().map_or(&[][..], Player::subtitles);
+        let looks = &self.settings.read(cx).data().subtitles;
         div()
             .id("mini")
             .group("mini")
@@ -2124,7 +2131,8 @@ impl PlayerView {
                 div()
                     .relative()
                     .w_full()
-                    .h((MINI_WIDTH - FRAME * 2.0) * (9.0 / 16.0))
+                    .h(height)
+                    .overflow_hidden()
                     .flex()
                     .items_center()
                     .justify_center()
@@ -2143,6 +2151,10 @@ impl PlayerView {
                             ))
                         }
                         None => area.child(glyph(icon!("music"), theme::MUTED).size(px(40.0))),
+                    })
+                    // They wait for the picture to be in place.
+                    .when(!cues.is_empty() && self.glide.is_none(), |area| {
+                        area.child(subtitles::overlay(cues, looks, height, Pixels::ZERO))
                     })
                     .child(
                         div()

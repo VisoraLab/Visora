@@ -16,6 +16,7 @@ the year and month of the release: `26.12` is December 2026.
 ### Fixed
 
 - Get the window back as it was, maximized or in full screen, when leaving the picture in picture.
+- Read the subtitles in the picture in picture and on the small player card.
 
 ## [26.12] - 2026-12-22
 
