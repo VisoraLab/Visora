@@ -121,7 +121,7 @@ impl ColorChange {
     }
 
     /// The matrix that does `before`, then this.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     pub(crate) fn after(self, before: [[f64; 4]; 3]) -> [[f64; 4]; 3] {
         self.matrix().map(|row| {
             let mut result = [0.0, 0.0, 0.0, row[3]];
@@ -272,7 +272,7 @@ mod tests {
 
     /// The shader gets one matrix for what is done here in two steps.
     #[test]
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "android"))]
     fn matrices_are_chained_in_order() {
         let apply = |rows: [[f64; 4]; 3], [a, b, c]: [f64; 3]| {
             rows.map(|row| row[0] * a + row[1] * b + row[2] * c + row[3])

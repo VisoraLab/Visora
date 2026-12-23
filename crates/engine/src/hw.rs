@@ -101,9 +101,10 @@ impl Drop for HwDevice {
     }
 }
 
-/// Whether `frame` is a GPU surface, whose pixels the CPU cannot read.
+/// Whether `frame` is a GPU surface, whose pixels the CPU may not be able to
+/// read: those of MediaCodec drawing to a window never are.
 pub(crate) fn is_surface(frame: &frame::Video) -> bool {
-    frame.format() == Pixel::VAAPI
+    matches!(frame.format(), Pixel::VAAPI | Pixel::MEDIACODEC)
 }
 
 /// Makes the pixels of GPU surfaces readable by the CPU.

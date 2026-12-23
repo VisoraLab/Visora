@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use engine::{Location, Player};
+use engine::{Location, Options, Player};
 use gpui::{
     AppContext as _, Context, Entity, IntoElement, Render, SharedString, Subscription, Task,
     Window, div, prelude::*,
@@ -84,7 +84,12 @@ impl Shell {
         ))));
         let opening = cx.background_spawn({
             let location = location.clone();
-            async move { Player::open(location) }
+            // Pictures decoded by MediaCodec stay in GPU memory: see `surface.rs`.
+            let options = Options {
+                gpu_pictures: true,
+                ..Options::default()
+            };
+            async move { Player::open_with(location, options) }
         });
         self.opening = Some(cx.spawn_in(window, async move |shell, cx| {
             let result = opening.await;

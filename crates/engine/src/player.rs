@@ -807,8 +807,15 @@ impl Player {
 
     /// Undoes [`Options::gpu_pictures`], for when they cannot be drawn: the
     /// next pictures are pixels, except a few that are already decoded.
+    ///
+    /// Under Android, the decoder that leaves them in GPU memory cannot give
+    /// pixels: it is replaced, from the current position.
     pub fn stop_gpu_pictures(&mut self) {
-        self.control.gpu_pictures.store(false, Ordering::Relaxed);
+        // Pictures already decoded ask again: replace the decoder only once.
+        let wanted = self.control.gpu_pictures.swap(false, Ordering::Relaxed);
+        if wanted && cfg!(target_os = "android") {
+            self.refresh();
+        }
     }
 
     /// The frame that should currently be on screen, as of the last [`poll`](Self::poll).

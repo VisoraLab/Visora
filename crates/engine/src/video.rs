@@ -31,6 +31,8 @@ use crate::packets::{Message, PacketRx};
 use crate::present::{TOLERANCE, Timed};
 #[cfg(target_os = "linux")]
 use crate::surface::GpuSurface;
+#[cfg(target_os = "android")]
+use crate::surface::Images;
 use crate::timeline::Timeline;
 use crate::{Error, Location, Picture, VideoFrame, aspect, backward};
 
@@ -179,6 +181,18 @@ impl Source {
         Some((decoder, Accel::MediaCodec))
     }
 
+    /// Opens the MediaCodec decoder of this stream so that its pictures stay in
+    /// GPU memory, if there is one and the phone allows it.
+    #[cfg(target_os = "android")]
+    fn open_drawing(&self) -> Option<(decoder::Video, Arc<Images>)> {
+        let id = self.parameters.id();
+        let codec = mediacodec::decoder(id)?;
+        let context = self.context().ok()?;
+        mediacodec::open_drawing(context, codec, self.time_base)
+            .inspect_err(|e| info!("video: pictures cannot stay in GPU memory: {e}"))
+            .ok()
+    }
+
     #[cfg(not(target_os = "android"))]
     fn open_with_device(
         &self,
@@ -271,6 +285,9 @@ pub(crate) struct VideoDecoder {
     wait_for_key: bool,
     /// Opened the first time it is needed.
     backward: Option<BackwardReader>,
+    /// Where the decoder draws its pictures, when they stay in GPU memory.
+    #[cfg(target_os = "android")]
+    images: Option<Arc<Images>>,
 }
 
 impl VideoDecoder {
@@ -280,9 +297,18 @@ impl VideoDecoder {
         hardware: bool,
         control: Arc<Control>,
     ) -> Result<Self, ffmpeg::Error> {
-        let on_gpu = hardware
-            .then(|| source.open_on_gpu(control.gpu_pictures.load(Ordering::Relaxed)))
+        let gpu_pictures = control.gpu_pictures.load(Ordering::Relaxed);
+        #[cfg(target_os = "android")]
+        let drawing = (hardware && gpu_pictures)
+            .then(|| source.open_drawing())
             .flatten();
+        #[cfg(target_os = "android")]
+        let (on_gpu, images) = match drawing {
+            Some((decoder, images)) => (Some((decoder, Accel::MediaCodec)), Some(images)),
+            None => (hardware.then(|| source.open_on_gpu(false)).flatten(), None),
+        };
+        #[cfg(not(target_os = "android"))]
+        let on_gpu = hardware.then(|| source.open_on_gpu(gpu_pictures)).flatten();
         let (decoder, accel) = match on_gpu {
             Some(on_gpu) => on_gpu,
             None => (source.open_on_cpu()?, Accel::None),
@@ -296,6 +322,8 @@ impl VideoDecoder {
             control,
             wait_for_key: false,
             backward: None,
+            #[cfg(target_os = "android")]
+            images,
         })
     }
 
@@ -306,6 +334,10 @@ impl VideoDecoder {
     /// Decodes until the demuxer is gone.
     pub(crate) fn run(mut self, messages: PacketRx, frames: Sender<Output>) {
         let mut state = State::new(frames, self.control.clone(), self.source.pixel_aspect);
+        #[cfg(target_os = "android")]
+        {
+            state.images = self.images.clone();
+        }
         for (generation, message) in messages {
             if self.control.is_stale(generation) {
                 continue; // from before a seek
@@ -314,6 +346,8 @@ impl VideoDecoder {
             let connected = match message {
                 Message::Packet(packet) => self.decode(&packet, &mut state),
                 Message::Seek { position, .. } => {
+                    #[cfg(target_os = "android")]
+                    self.stop_drawing_if_unwanted(&mut state);
                     self.decoder.flush();
                     state.seek(position);
                     true
@@ -432,11 +466,41 @@ impl VideoDecoder {
         true
     }
 
+    /// Replaces a decoder that leaves its pictures in GPU memory by one that
+    /// copies them, once the front-end no longer wants them there. The player
+    /// seeks after saying so: the new decoder starts there.
+    #[cfg(target_os = "android")]
+    fn stop_drawing_if_unwanted(&mut self, state: &mut State) {
+        if self.images.is_none() || self.control.gpu_pictures.load(Ordering::Relaxed) {
+            return;
+        }
+        info!("video: copying the pictures of the GPU to main memory from now on");
+        self.images = None;
+        state.images = None;
+        let (decoder, accel) = match self.source.open_on_gpu(false) {
+            Some(on_gpu) => on_gpu,
+            None => match self.source.open_on_cpu() {
+                Ok(decoder) => (decoder, Accel::None),
+                Err(e) => {
+                    warn!("video: cannot open another decoder: {e}");
+                    return;
+                }
+            },
+        };
+        self.decoder = decoder;
+        self.accel = accel;
+        self.failures = 0;
+    }
+
     /// Replaces the decoder by one that does not use the GPU.
     fn fall_back_to_cpu(&mut self) {
         warn!("video: the GPU keeps failing, decoding on the CPU from the next key frame");
         self.accel = Accel::None; // try only once, even if this fails
         self.failures = 0;
+        #[cfg(target_os = "android")]
+        {
+            self.images = None;
+        }
         match self.source.open_on_cpu() {
             Ok(decoder) => {
                 self.decoder = decoder;
@@ -482,6 +546,9 @@ struct State {
     #[cfg(target_os = "linux")]
     cannot_export: bool,
     surfaces: SurfaceReader,
+    /// Where the decoder draws its pictures, when they stay in GPU memory.
+    #[cfg(target_os = "android")]
+    images: Option<Arc<Images>>,
     converter: Option<Converter>,
     last_pts: Option<f64>,
     /// Where the last frame was decoded, to log changes.
@@ -503,6 +570,8 @@ impl State {
             #[cfg(target_os = "linux")]
             cannot_export: false,
             surfaces: SurfaceReader::default(),
+            #[cfg(target_os = "android")]
+            images: None,
             converter: None,
             last_pts: None,
             last_hardware: None,
@@ -642,7 +711,23 @@ impl State {
         }
     }
 
-    #[cfg(not(target_os = "linux"))]
+    /// Reads back the picture of a decoder that draws them, as it is.
+    ///
+    /// Done even when the front-end no longer wants them: the decoder cannot
+    /// give pixels, and is replaced at the seek that follows.
+    #[cfg(target_os = "android")]
+    fn export(&mut self, decoded: &frame::Video, look: Look) -> Option<Picture> {
+        let images = self.images.as_ref()?;
+        match images.render(decoded, look) {
+            Ok(surface) => Some(Picture::Surface(Arc::new(surface))),
+            Err(e) => {
+                warn!("video: cannot read a picture back from MediaCodec, dropping it: {e}");
+                None
+            }
+        }
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
     fn export(&mut self, _: &frame::Video, _: Look) -> Option<Picture> {
         None
     }

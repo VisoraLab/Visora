@@ -10,6 +10,7 @@ mod java;
 mod last;
 mod player;
 mod shell;
+mod surface;
 
 use gpui::{App, AppContext as _, KeyBinding, TaskExt as _, WindowOptions};
 use gpui_platform::android_activity::AndroidApp;

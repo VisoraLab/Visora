@@ -35,6 +35,8 @@ env_logger = "0.11"
 android_logger = "0.15"
 # Calls into Java on Android (the intent that opened the app, the context FFmpeg needs).
 jni = "0.22"
+# The image reader, where MediaCodec draws, and its hardware buffers. Same version as GPUI's.
+ndk = { version = "0.9", features = ["media", "api-level-26"] }
 embed-resource = "3"
 # Between two processes of the application: Unix sockets, or pipes on Windows.
 interprocess = "2.4"

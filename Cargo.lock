@@ -1602,6 +1602,7 @@ dependencies = [
  "ffmpeg-next",
  "jni",
  "log",
+ "ndk",
  "rtrb",
  "tempfile",
  "thiserror 2.0.21",
@@ -2169,7 +2170,7 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=android#b4e8c6b52af699b885ecd903a1e1889e9c541243"
+source = "git+https://github.com/VisoraLab/gpui?branch=android#e73da520dea37894f89bac5ce6390ed0fe0e8475"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -2198,6 +2199,7 @@ dependencies = [
  "libc",
  "log",
  "lyon_path",
+ "ndk",
  "num_cpus",
  "objc2-core-foundation",
  "objc2-core-video",
@@ -2232,7 +2234,7 @@ dependencies = [
 [[package]]
 name = "gpui-macros"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=android#b4e8c6b52af699b885ecd903a1e1889e9c541243"
+source = "git+https://github.com/VisoraLab/gpui?branch=android#e73da520dea37894f89bac5ce6390ed0fe0e8475"
 dependencies = [
  "heck",
  "proc-macro2",
@@ -2243,7 +2245,7 @@ dependencies = [
 [[package]]
 name = "gpui_derive_refineable"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=android#b4e8c6b52af699b885ecd903a1e1889e9c541243"
+source = "git+https://github.com/VisoraLab/gpui?branch=android#e73da520dea37894f89bac5ce6390ed0fe0e8475"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2253,7 +2255,7 @@ dependencies = [
 [[package]]
 name = "gpui_http_client"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=android#b4e8c6b52af699b885ecd903a1e1889e9c541243"
+source = "git+https://github.com/VisoraLab/gpui?branch=android#e73da520dea37894f89bac5ce6390ed0fe0e8475"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2269,7 +2271,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=android#b4e8c6b52af699b885ecd903a1e1889e9c541243"
+source = "git+https://github.com/VisoraLab/gpui?branch=android#e73da520dea37894f89bac5ce6390ed0fe0e8475"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
@@ -2285,7 +2287,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_android"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=android#b4e8c6b52af699b885ecd903a1e1889e9c541243"
+source = "git+https://github.com/VisoraLab/gpui?branch=android#e73da520dea37894f89bac5ce6390ed0fe0e8475"
 dependencies = [
  "android-activity",
  "anyhow",
@@ -2303,7 +2305,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_apple"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=android#b4e8c6b52af699b885ecd903a1e1889e9c541243"
+source = "git+https://github.com/VisoraLab/gpui?branch=android#e73da520dea37894f89bac5ce6390ed0fe0e8475"
 dependencies = [
  "anyhow",
  "async-task",
@@ -2335,7 +2337,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_ios"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=android#b4e8c6b52af699b885ecd903a1e1889e9c541243"
+source = "git+https://github.com/VisoraLab/gpui?branch=android#e73da520dea37894f89bac5ce6390ed0fe0e8475"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -2357,7 +2359,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_linux"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=android#b4e8c6b52af699b885ecd903a1e1889e9c541243"
+source = "git+https://github.com/VisoraLab/gpui?branch=android#e73da520dea37894f89bac5ce6390ed0fe0e8475"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -2399,7 +2401,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_macos"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=android#b4e8c6b52af699b885ecd903a1e1889e9c541243"
+source = "git+https://github.com/VisoraLab/gpui?branch=android#e73da520dea37894f89bac5ce6390ed0fe0e8475"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -2439,7 +2441,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_web"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=android#b4e8c6b52af699b885ecd903a1e1889e9c541243"
+source = "git+https://github.com/VisoraLab/gpui?branch=android#e73da520dea37894f89bac5ce6390ed0fe0e8475"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -2468,7 +2470,7 @@ dependencies = [
 [[package]]
 name = "gpui_platform_windows"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=android#b4e8c6b52af699b885ecd903a1e1889e9c541243"
+source = "git+https://github.com/VisoraLab/gpui?branch=android#e73da520dea37894f89bac5ce6390ed0fe0e8475"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -2498,7 +2500,7 @@ dependencies = [
 [[package]]
 name = "gpui_refineable"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=android#b4e8c6b52af699b885ecd903a1e1889e9c541243"
+source = "git+https://github.com/VisoraLab/gpui?branch=android#e73da520dea37894f89bac5ce6390ed0fe0e8475"
 dependencies = [
  "gpui_derive_refineable",
 ]
@@ -2506,7 +2508,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_d3d11"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=android#b4e8c6b52af699b885ecd903a1e1889e9c541243"
+source = "git+https://github.com/VisoraLab/gpui?branch=android#e73da520dea37894f89bac5ce6390ed0fe0e8475"
 dependencies = [
  "anyhow",
  "etagere",
@@ -2521,7 +2523,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_metal"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=android#b4e8c6b52af699b885ecd903a1e1889e9c541243"
+source = "git+https://github.com/VisoraLab/gpui?branch=android#e73da520dea37894f89bac5ce6390ed0fe0e8475"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -2543,7 +2545,7 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_wgpu"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=android#b4e8c6b52af699b885ecd903a1e1889e9c541243"
+source = "git+https://github.com/VisoraLab/gpui?branch=android#e73da520dea37894f89bac5ce6390ed0fe0e8475"
 dependencies = [
  "anyhow",
  "ash",
@@ -2571,7 +2573,7 @@ dependencies = [
 [[package]]
 name = "gpui_scheduler"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=android#b4e8c6b52af699b885ecd903a1e1889e9c541243"
+source = "git+https://github.com/VisoraLab/gpui?branch=android#e73da520dea37894f89bac5ce6390ed0fe0e8475"
 dependencies = [
  "async-task",
  "backtrace",
@@ -2586,7 +2588,7 @@ dependencies = [
 [[package]]
 name = "gpui_shared_string"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=android#b4e8c6b52af699b885ecd903a1e1889e9c541243"
+source = "git+https://github.com/VisoraLab/gpui?branch=android#e73da520dea37894f89bac5ce6390ed0fe0e8475"
 dependencies = [
  "schemars",
  "serde",
@@ -2596,7 +2598,7 @@ dependencies = [
 [[package]]
 name = "gpui_sum_tree"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=android#b4e8c6b52af699b885ecd903a1e1889e9c541243"
+source = "git+https://github.com/VisoraLab/gpui?branch=android#e73da520dea37894f89bac5ce6390ed0fe0e8475"
 dependencies = [
  "heapless",
  "rayon",
@@ -2605,7 +2607,7 @@ dependencies = [
 [[package]]
 name = "gpui_util"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=android#b4e8c6b52af699b885ecd903a1e1889e9c541243"
+source = "git+https://github.com/VisoraLab/gpui?branch=android#e73da520dea37894f89bac5ce6390ed0fe0e8475"
 dependencies = [
  "anyhow",
  "log",
