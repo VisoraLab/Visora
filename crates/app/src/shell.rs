@@ -22,7 +22,7 @@ use crate::lists::{self, Lists, ListsEvent, Opened};
 use crate::menu::{self, Item, Menu, Shortcut};
 use crate::motion::{self, Presence};
 use crate::online_subtitles::sign_in::{SignIn, SignInEvent};
-use crate::pip::Pip;
+use crate::pip::{MainWindow, Pip};
 use crate::playback::SleepTimer;
 use crate::preferences::{self, Page, Preferences, PreferencesEvent, Step};
 use crate::settings::{Change, Repeat, Settings, SortBy, SubtitleChange};
@@ -352,7 +352,11 @@ impl Shell {
         self.popup = None;
         let saved = self.state.read(cx).data().pip;
         let (shell, player, main) = (cx.entity(), self.player.clone(), window.window_handle());
-        let opening = Pip::open(shell.clone(), player, saved, aspect, cx);
+        let main_window = match window.is_fullscreen() {
+            true => MainWindow::Fullscreen,
+            false => MainWindow::Windowed,
+        };
+        let opening = Pip::open(shell.clone(), player, saved, aspect, main_window, cx);
         cx.spawn(async move |_, cx| {
             let pip = match opening.await {
                 Ok(pip) => pip,
@@ -378,9 +382,10 @@ impl Shell {
             return;
         };
         let shell = cx.entity();
+        let main_window = pip.read(cx).map_or(MainWindow::Windowed, Pip::main);
         let bounds = window_bounds::initial(Some(self.bounds), cx);
         let options = crate::window_options(bounds, cx);
-        let opening = cx.open_window(options, |window, cx| {
+        let opening = cx.open_window(options, move |window, cx| {
             shell.update(cx, |shell, cx| {
                 shell.remember_pip(cx);
                 shell.pip = None;
@@ -388,6 +393,10 @@ impl Shell {
                 let screen = shell.screen;
                 shell.show(screen, window, cx);
             });
+            // Over what it keeps: the bounds from before, maximized or not.
+            if main_window == MainWindow::Fullscreen {
+                window.toggle_fullscreen();
+            }
             shell
         });
         cx.spawn(async move |_, cx| match opening.await {
@@ -434,8 +443,10 @@ impl Shell {
 
     fn show(&mut self, screen: Screen, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx); // what had it may disappear
+        if screen != self.screen {
+            self.before_fullscreen = None;
+        }
         self.screen = screen;
-        self.before_fullscreen = None;
         let (placement, display) = match screen {
             _ if self.pip.is_some() => (Placement::Pip, None),
             Screen::Player { panel } => (Placement::Main, panel.then_some(Display::Panel)),

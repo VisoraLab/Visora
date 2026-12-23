@@ -13,6 +13,10 @@ the year and month of the release: `26.12` is December 2026.
 - See the video glide from where it was when the window enters or leaves the full screen.
 - Press Q to make the player a small card above the library, and again to bring it back.
 
+### Fixed
+
+- Get the window back as it was, maximized or in full screen, when leaving the picture in picture.
+
 ## [26.12] - 2026-12-22
 
 First release, as a Flatpak for x86_64 and aarch64 Linux.

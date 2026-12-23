@@ -19,6 +19,14 @@ const SMALLEST: Size<Pixels> = size(px(200.0), px(112.0));
 /// Between the window and the corner of the screen, the first time.
 const MARGIN: Pixels = px(32.0);
 
+/// How the main window was when the picture in picture opened, to open it so
+/// again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MainWindow {
+    Windowed,
+    Fullscreen,
+}
+
 /// The root of the window. Keeps the shell, whose own window is closed
 /// meanwhile, and gives it the keys.
 pub struct Pip {
@@ -26,6 +34,7 @@ pub struct Pip {
     player: Entity<PlayerView>,
     bounds: SavedBounds,
     _bounds: Subscription,
+    main: MainWindow,
 }
 
 impl Pip {
@@ -36,6 +45,7 @@ impl Pip {
         player: Entity<PlayerView>,
         saved: Option<SavedBounds>,
         aspect: f32,
+        main: MainWindow,
         cx: &mut App,
     ) -> Task<anyhow::Result<WindowHandle<Self>>> {
         let first = size(FIRST_WIDTH, FIRST_WIDTH / aspect.max(0.1));
@@ -56,14 +66,15 @@ impl Pip {
             window_decorations: Some(WindowDecorations::Client),
             ..Default::default()
         };
-        cx.open_window(options, |window, cx| {
-            cx.new(|cx| Self::new(shell, player, window, cx))
+        cx.open_window(options, move |window, cx| {
+            cx.new(|cx| Self::new(shell, player, main, window, cx))
         })
     }
 
     fn new(
         shell: Entity<Shell>,
         player: Entity<PlayerView>,
+        main: MainWindow,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -80,12 +91,17 @@ impl Pip {
             _bounds: cx.observe_window_bounds(window, |pip, window, _| {
                 pip.bounds.follow(window);
             }),
+            main,
         }
     }
 
     /// Where the window is, to open it there the next time.
     pub fn bounds(&self) -> SavedBounds {
         self.bounds
+    }
+
+    pub fn main(&self) -> MainWindow {
+        self.main
     }
 }
 

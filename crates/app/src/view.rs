@@ -455,6 +455,7 @@ impl PlayerView {
             }),
             cx.observe_window_bounds(window, Self::bounds_changed),
         ];
+        self.drawn.set(None); // in another window
         self.was_fullscreen = window.is_fullscreen();
         self.content_origin = on_screen::content_origin(window, cx);
         if let Some(sleep) = &mut self.sleep
