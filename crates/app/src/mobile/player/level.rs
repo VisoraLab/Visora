@@ -1,8 +1,13 @@
 //! What a gesture changes, shown over the video while it lasts: a gauge for the
-//! brightness and the volume, the seconds skipped by double taps.
+//! brightness and the volume, which a finger can also touch and slide, the seconds
+//! skipped by double taps.
 
-use gpui::{Div, div, prelude::*, px, relative, rgb, rgba};
+use std::cell::Cell;
+use std::rc::Rc;
 
+use gpui::{Div, Entity, TouchPhase, div, prelude::*, px, relative, rgb, rgba};
+
+use super::{PlayerView, touch_area};
 use crate::controls::glyph;
 use crate::icons::icon;
 use crate::mobile::gesture::Zone;
@@ -32,7 +37,8 @@ impl Level {
         Self::Seek { zone, seconds }
     }
 
-    pub fn render(self) -> Div {
+    /// `owner` follows the finger on the gauge, which sets its value in `view`.
+    pub fn render(self, owner: Rc<Cell<bool>>, view: Entity<PlayerView>) -> Div {
         let area = div().absolute().inset_0().flex().items_center().px_8();
         match self {
             Self::Gauge { kind, value } => {
@@ -57,20 +63,45 @@ impl Level {
                         .rounded(px(20.0))
                         .bg(rgba(theme::SCRIM))
                         .child(
+                            // Wider than its line, for a finger.
                             div()
                                 .relative()
-                                .w(px(6.0))
+                                .w(px(40.0))
                                 .h(px(140.0))
-                                .rounded(px(3.0))
-                                .overflow_hidden()
-                                .bg(rgba(theme::INK << 8 | 0x40))
+                                .flex()
+                                .justify_center()
                                 .child(
                                     div()
-                                        .absolute()
-                                        .bottom_0()
-                                        .w_full()
-                                        .h(relative(value))
-                                        .bg(rgb(theme::INK)),
+                                        .relative()
+                                        .w(px(6.0))
+                                        .h_full()
+                                        .rounded(px(3.0))
+                                        .overflow_hidden()
+                                        .bg(rgba(theme::INK << 8 | 0x40))
+                                        .child(
+                                            div()
+                                                .absolute()
+                                                .bottom_0()
+                                                .w_full()
+                                                .h(relative(value))
+                                                .bg(rgb(theme::INK)),
+                                        ),
+                                )
+                                .child(
+                                    touch_area(owner, move |event, bounds, window, cx| {
+                                        let from_top = (event.position.y - bounds.origin.y)
+                                            / bounds.size.height.max(px(1.0));
+                                        let value = (1.0 - from_top).clamp(0.0, 1.0);
+                                        let done = matches!(
+                                            event.phase,
+                                            TouchPhase::Ended | TouchPhase::Cancelled
+                                        );
+                                        view.update(cx, |view, cx| {
+                                            view.set_level(kind, value, done, window, cx)
+                                        });
+                                    })
+                                    .absolute()
+                                    .inset_0(),
                                 ),
                         )
                         .child(glyph(icon, theme::INK)),

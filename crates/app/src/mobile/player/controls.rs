@@ -3,8 +3,7 @@
 //! moves under a finger that slides from where playback is.
 
 use gpui::{
-    Background, Context, Div, ElementId, Pixels, Stateful, Window, div, linear_color_stop,
-    linear_gradient, prelude::*, px, relative, rgb, rgba, transparent_black,
+    Context, Div, ElementId, Pixels, Stateful, Window, div, prelude::*, px, relative, rgb, rgba,
 };
 
 use super::{PlayerView, touch_area};
@@ -30,7 +29,8 @@ pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>)
         px(44.0),
         cx,
         |view, window, cx| view.toggle_lock(window, cx),
-    );
+    )
+    .bg(rgba(theme::SCRIM));
     let area = div()
         .absolute()
         .inset_0()
@@ -65,15 +65,16 @@ pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>)
             .justify_between()
             .p_2()
             .pt(safe.top + px(8.0))
-            .pb(px(32.0))
-            .bg(shade(0.0))
-            .child(round_button(
-                "minimize",
-                icon!("chevron-down"),
-                px(44.0),
-                cx,
-                |view, window, cx| view.place(super::Placement::Mini, window, cx),
-            ))
+            .child(
+                round_button(
+                    "minimize",
+                    icon!("chevron-down"),
+                    px(44.0),
+                    cx,
+                    |view, window, cx| view.place(super::Placement::Mini, window, cx),
+                )
+                .bg(rgba(theme::SCRIM)),
+            )
             .child(lock),
     )
     .child(
@@ -92,49 +93,53 @@ pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>)
             .flex()
             .flex_col()
             .px_3()
-            .pt(px(32.0))
             .pb(safe.bottom + ABOVE_BOTTOM)
-            .bg(shade(180.0))
             .child(
                 div()
                     .flex()
                     .items_center()
                     .justify_between()
-                    .child(div().text_sm().text_color(rgb(theme::INK)).child(time))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(rgb(theme::INK))
+                            // On a card, to be read over any picture.
+                            .px_2()
+                            .py_1()
+                            .rounded(px(6.0))
+                            .bg(rgba(theme::SCRIM))
+                            .child(time),
+                    )
                     .child(
                         div()
                             .flex()
-                            .child(round_button(
-                                "tracks",
-                                match view.panel {
-                                    Some(_) => icon!("subtitles-active"),
-                                    None => icon!("subtitles"),
-                                },
-                                px(44.0),
-                                cx,
-                                |view, window, cx| view.toggle_panel(window, cx),
-                            ))
-                            .child(round_button(
-                                "options",
-                                icon!("more"),
-                                px(44.0),
-                                cx,
-                                |view, window, cx| view.toggle_menu(window, cx),
-                            )),
+                            .gap_2()
+                            .child(
+                                round_button(
+                                    "tracks",
+                                    match view.panel {
+                                        Some(_) => icon!("subtitles-active"),
+                                        None => icon!("subtitles"),
+                                    },
+                                    px(44.0),
+                                    cx,
+                                    |view, window, cx| view.toggle_panel(window, cx),
+                                )
+                                .bg(rgba(theme::SCRIM)),
+                            )
+                            .child(
+                                round_button(
+                                    "options",
+                                    icon!("more"),
+                                    px(44.0),
+                                    cx,
+                                    |view, window, cx| view.toggle_menu(window, cx),
+                                )
+                                .bg(rgba(theme::SCRIM)),
+                            ),
                     ),
             )
             .child(timeline(view, done, cx)),
-    )
-}
-
-/// Darkens the edge of the video toward which `angle` points, in degrees from up, and
-/// fades out toward the other: the controls stay readable without a band over the
-/// picture.
-fn shade(angle: f32) -> Background {
-    linear_gradient(
-        angle + 180.0,
-        linear_color_stop(rgba(theme::SCRIM), 0.0),
-        linear_color_stop(transparent_black(), 1.0),
     )
 }
 

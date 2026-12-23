@@ -1,6 +1,6 @@
 //! The queue, over the bottom of the video: pulled up by a finger sliding up the
-//! middle, pushed back down by its handle. Cards with the picture of each media when
-//! the phone is held sideways, a list otherwise.
+//! middle, pushed back down by its handle. A row of cards with the picture of each
+//! media.
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -20,13 +20,10 @@ const CARD_WIDTH: Pixels = px(200.0);
 /// The height of the handle, at the top of the sheet.
 const HANDLE_HEIGHT: Pixels = px(44.0);
 
-/// The height of the sheet once open, in a window of `viewport`.
-pub fn height(landscape: bool, viewport: gpui::Size<Pixels>) -> Pixels {
-    match landscape {
-        // The handle, a picture in 16:9, two lines of name and the margins.
-        true => (HANDLE_HEIGHT + CARD_WIDTH * 9.0 / 16.0 + px(72.0)).min(viewport.height * 0.8),
-        false => viewport.height * 0.6,
-    }
+/// The height of the sheet once open, in a window of `viewport`: the handle, a
+/// picture in 16:9, two lines of name and the margins.
+pub fn height(viewport: gpui::Size<Pixels>) -> Pixels {
+    (HANDLE_HEIGHT + CARD_WIDTH * 9.0 / 16.0 + px(72.0)).min(viewport.height * 0.8)
 }
 
 /// Darkens the video under the sheet as much as it is open, `shown` from 0 to 1, and
@@ -47,12 +44,11 @@ pub fn sheet(
     view: &PlayerView,
     handle: Rc<Cell<bool>>,
     shown: f32,
-    landscape: bool,
     window: &Window,
     cx: &mut Context<PlayerView>,
 ) -> Stateful<Div> {
     let safe = window.insets().safe_area;
-    let height = height(landscape, window.viewport_size());
+    let height = height(window.viewport_size());
     let queue = &view.state.read(cx).data().queue;
     let current = queue.current_index();
     let entries: Vec<PathBuf> = (queue.entries().iter())
@@ -62,27 +58,17 @@ pub fn sheet(
     let items: Vec<AnyElement> = entries
         .into_iter()
         .enumerate()
-        .map(|(index, path)| {
-            let playing = current == Some(index);
-            match landscape {
-                true => card(view, index, path, playing, cx),
-                false => row(index, path, playing, cx),
-            }
-        })
+        .map(|(index, path)| card(view, index, path, current == Some(index), cx))
         .collect();
     let list = div()
         .id("queue-list")
         .flex_1()
         .track_scroll(&view.queue_scroll)
-        .map(|list| match landscape {
-            true => list
-                .overflow_x_scroll()
-                .flex()
-                .gap_3()
-                .pl(safe.left + px(16.0))
-                .pr(safe.right + px(16.0)),
-            false => list.overflow_y_scroll(),
-        })
+        .overflow_x_scroll()
+        .flex()
+        .gap_3()
+        .pl(safe.left + px(16.0))
+        .pr(safe.right + px(16.0))
         .children(items);
     div()
         .id("queue")
@@ -95,7 +81,6 @@ pub fn sheet(
         .flex()
         .flex_col()
         .pb(safe.bottom)
-        .when(!landscape, |sheet| sheet.pl(safe.left).pr(safe.right))
         .rounded_t(px(16.0))
         .bg(rgb(theme::SURFACE_200))
         .text_color(rgb(theme::INK))
@@ -128,27 +113,7 @@ pub fn sheet(
         .child(list)
 }
 
-/// A media of the list, held upright.
-fn row(index: usize, path: PathBuf, playing: bool, cx: &mut Context<PlayerView>) -> AnyElement {
-    let name = crate::library::name(&path);
-    div()
-        .id(("queue-entry", index))
-        .flex()
-        .items_center()
-        .gap_3()
-        .px_4()
-        .min_h(px(52.0))
-        .when(playing, |row| row.text_color(rgb(theme::BRAND)))
-        .active(|style| style.bg(rgb(theme::SURFACE_300)))
-        .on_click(play(path, cx))
-        .child(div().w(px(20.0)).when(playing, |mark| {
-            mark.child(glyph(icon!("play"), theme::BRAND))
-        }))
-        .child(div().flex_1().truncate().child(name))
-        .into_any_element()
-}
-
-/// A media of the cards, held sideways: its picture, and its name under it.
+/// A media of the queue: its picture, and its name under it.
 fn card(
     view: &PlayerView,
     index: usize,

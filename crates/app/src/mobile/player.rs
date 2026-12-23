@@ -45,16 +45,31 @@ pub use self::tracks::Tab;
 const SAVE_EVERY: f64 = 5.0;
 /// How long the controls stay after the last touch, while playing.
 const CONTROLS_FOR: Duration = Duration::from_secs(4);
+/// How long what a gesture changed stays, once the finger left: long enough to touch
+/// the gauge.
+const LEVEL_FOR: Duration = Duration::from_millis(1500);
 /// How far a double tap seeks, in seconds.
 const TAP_SEEK: f64 = 10.0;
 /// What a drag over the whole height changes of the brightness or of the volume.
 const LEVEL_PER_HEIGHT: f32 = 1.2;
 /// How far down the video must be dragged to be minimized, in fraction of the height.
 const MINIMIZE_AT: f32 = 0.15;
+/// How far up the minimized player must be pulled to go over the whole window, in
+/// fraction of the way.
+const RAISE_AT: f32 = 0.15;
 /// How far up the queue must be dragged to open, in fraction of the height.
 const QUEUE_AT: f32 = 0.08;
 /// The height of the player once minimized, above the bottom inset.
 pub const MINI_HEIGHT: Pixels = px(72.0);
+/// The picture of the minimized player, and its margin on the left.
+const THUMBNAIL: Size<Pixels> = size(px(96.0), px(54.0));
+const THUMBNAIL_LEFT: Pixels = px(12.0);
+/// How far from minimized the bar of the minimized player is gone, from 0 to 1.
+const MINI_FADE: f32 = 0.15;
+/// The same for the controls of the player, from over the whole window.
+const FULL_FADE: f32 = 0.4;
+/// What the minimized player has above its row: its border and its progress line.
+const MINI_TOP: Pixels = px(3.0);
 /// How often playback is looked at while the picture loads, paused.
 const LOADING_POLL: Duration = Duration::from_millis(30);
 /// Seeks while scrubbing are at least this far apart in time, not to flood the engine.
@@ -114,8 +129,14 @@ pub struct PlayerView {
     touches: Touches,
     /// The value of what a drag changes, when it started.
     drag_base: Option<f32>,
-    /// While the video is dragged down, how far, in fraction of the height.
+    /// While the video is dragged down, how far it is from minimized: 1 over the
+    /// whole window, 0 minimized.
     minimizing: Option<f32>,
+    /// Where the finger on the video came down, and where it is, in the window.
+    finger: (Pixels, Pixels),
+    /// While the minimized player is pulled up, how far it is from minimized to over
+    /// the whole window, from 0 to 1.
+    raising: Option<f32>,
     /// The single tap waiting to know whether it is a double one.
     pending_tap: Option<Task<()>>,
     /// The brightness or the volume being changed, or the seeking of a double tap.
@@ -209,6 +230,8 @@ struct Touches {
     video: Rc<Cell<bool>>,
     timeline: Rc<Cell<bool>>,
     queue: Rc<Cell<bool>>,
+    mini: Rc<Cell<bool>>,
+    gauge: Rc<Cell<bool>>,
 }
 
 /// The finger on the timeline, which moves the position from where it was.
@@ -269,6 +292,8 @@ impl PlayerView {
             touches: Touches::default(),
             drag_base: None,
             minimizing: None,
+            finger: (px(0.0), px(0.0)),
+            raising: None,
             pending_tap: None,
             level: None,
             hide_level: None,
@@ -1040,6 +1065,7 @@ impl PlayerView {
         if event.phase == TouchPhase::Started {
             self.gesture_origin = bounds.origin;
         }
+        self.finger = (event.start_position.y, event.position.y);
         let at = event.position - self.gesture_origin;
         let gesture = match event.phase {
             TouchPhase::Started => {
@@ -1116,36 +1142,30 @@ impl PlayerView {
                 });
                 let value = (base + travel * LEVEL_PER_HEIGHT).clamp(0.0, 1.0);
                 let level = match kind {
-                    DragKind::Brightness => {
-                        self.brightness = Some(value);
-                        java::set_brightness(Some(value));
-                        LevelKind::Brightness
-                    }
-                    _ => {
-                        java::set_volume(value);
-                        LevelKind::Volume
-                    }
+                    DragKind::Brightness => LevelKind::Brightness,
+                    _ => LevelKind::Volume,
                 };
-                self.show_level(Level::new(level, value), window, cx);
+                self.set_level(level, value, done, window, cx);
             }
             DragKind::Minimize => {
                 let down = (-travel).max(0.0);
-                self.minimizing = Some(down);
+                let (start, now) = self.finger;
+                let full = self.full_under(start, now, window);
+                self.minimizing = Some(full);
                 if done {
                     self.minimizing = None;
+                    // On from where the finger left the video.
                     if phase == gesture::Phase::Ended && down > MINIMIZE_AT {
-                        // On from where the finger left the video.
-                        let height = f32::from(window.viewport_size().height);
-                        let travel = height - f32::from(self.mini_height(window));
-                        let full = 1.0 - down * height / travel.max(1.0);
                         self.full.release(false, full);
                         self.place(Placement::Mini, window, cx);
+                    } else {
+                        self.full.release(true, full);
                     }
                 }
             }
             DragKind::Queue => {
                 let viewport = window.viewport_size();
-                let height = queue::height(viewport.width > viewport.height, viewport);
+                let height = queue::height(viewport);
                 let shown = (travel * f32::from(viewport.height) / f32::from(height).max(1.0))
                     .clamp(0.0, 1.0);
                 match phase {
@@ -1173,13 +1193,39 @@ impl PlayerView {
         cx.notify();
     }
 
+    /// Sets the brightness or the volume, from 0 to 1, and shows its gauge, until a
+    /// moment after the finger is `done`.
+    pub(super) fn set_level(
+        &mut self,
+        kind: LevelKind,
+        value: f32,
+        done: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match kind {
+            LevelKind::Brightness => {
+                self.brightness = Some(value);
+                java::set_brightness(Some(value));
+            }
+            LevelKind::Volume => java::set_volume(value),
+        }
+        let level = Level::new(kind, value);
+        if done {
+            self.show_level(level, window, cx);
+        } else {
+            // Stays while the finger is on it.
+            self.level = Some(level);
+            self.hide_level = None;
+            cx.notify();
+        }
+    }
+
     /// Shows `level` over the video for a moment.
     fn show_level(&mut self, level: Level, window: &mut Window, cx: &mut Context<Self>) {
         self.level = Some(level);
         self.hide_level = Some(cx.spawn_in(window, async move |view, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(800))
-                .await;
+            cx.background_executor().timer(LEVEL_FOR).await;
             let _ = view.update(cx, |view, cx| {
                 view.level = None;
                 cx.notify();
@@ -1239,7 +1285,7 @@ impl PlayerView {
         cx: &mut Context<Self>,
     ) {
         let viewport = window.viewport_size();
-        let height = queue::height(viewport.width > viewport.height, viewport);
+        let height = queue::height(viewport);
         let down = event.position.y - event.start_position.y;
         let shown = (1.0 - down.max(px(0.0)) / height).clamp(0.0, 1.0);
         match event.phase {
@@ -1256,6 +1302,35 @@ impl PlayerView {
             TouchPhase::Cancelled => {
                 self.queue_drag = None;
                 self.queue_presence.release(true, shown);
+            }
+        }
+        cx.notify();
+    }
+
+    /// A finger on the minimized player: the video follows it up, and goes over the
+    /// whole window if it went far enough. A tap raises it too.
+    fn raised(&mut self, event: &TouchDragEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let up = event.start_position.y - event.position.y;
+        let raised = self.full_raised(event.start_position.y, event.position.y, window);
+        match event.phase {
+            TouchPhase::Started => {}
+            TouchPhase::Moved => {
+                if self.raising.is_some() || up.abs() > px(12.0) {
+                    self.raising = Some(raised);
+                }
+            }
+            TouchPhase::Ended => {
+                let dragged = self.raising.take().is_some();
+                if !dragged || raised > RAISE_AT {
+                    self.full.release(true, raised);
+                    self.place(Placement::Full, window, cx);
+                } else {
+                    self.full.release(false, raised);
+                }
+            }
+            TouchPhase::Cancelled => {
+                self.raising = None;
+                self.full.release(false, raised);
             }
         }
         cx.notify();
@@ -1310,6 +1385,68 @@ impl PlayerView {
         }));
     }
 
+    /// Where the picture of the minimized player is, in the window.
+    fn thumbnail_bounds(&self, window: &Window) -> Bounds<Pixels> {
+        let viewport = window.viewport_size();
+        let top = viewport.height - self.mini_height(window) + MINI_TOP;
+        let row = MINI_HEIGHT - MINI_TOP;
+        Bounds::new(
+            gpui::point(THUMBNAIL_LEFT, top + (row - THUMBNAIL.height) / 2.0),
+            THUMBNAIL,
+        )
+    }
+
+    /// How far the player is from minimized, 1 over the whole window and 0 minimized,
+    /// for the point of the video that was under a finger at `start` to be under it at
+    /// `now`, both heights in the window: the video goes as fast as the finger.
+    fn full_under(&self, start: Pixels, now: Pixels, window: &Window) -> f32 {
+        let height = window.viewport_size().height;
+        let small = self.thumbnail_bounds(window);
+        // The same point of the video, once in the picture of the minimized player.
+        let share = start / height.max(px(1.0));
+        let end = small.origin.y + small.size.height * share;
+        let way = end - start;
+        if way <= px(1.0) {
+            return 1.0;
+        }
+        (1.0 - (now - start) / way).clamp(0.0, 1.0)
+    }
+
+    /// The same, for a finger that came down at `start` on the minimized player and
+    /// pulls it up.
+    fn full_raised(&self, start: Pixels, now: Pixels, window: &Window) -> f32 {
+        let height = window.viewport_size().height;
+        let small = self.thumbnail_bounds(window);
+        let share = ((start - small.origin.y) / small.size.height.max(px(1.0))).clamp(0.0, 1.0);
+        // Where that point of the video is, over the whole window.
+        let end = height * share;
+        let way = start - end;
+        if way <= px(1.0) {
+            return 1.0;
+        }
+        ((start - now) / way).clamp(0.0, 1.0)
+    }
+
+    /// The video on its way between the whole window, `full` 1, and the picture of the
+    /// minimized player, 0. Placed in the coordinates of the window.
+    fn gliding_video(&self, full: f32, window: &Window) -> gpui::Div {
+        let viewport = window.viewport_size();
+        let small = self.thumbnail_bounds(window);
+        let between = |from: Pixels, to: Pixels| from + (to - from) * full;
+        let framing = (self.media.as_ref())
+            .map(|media| media.chosen.framing)
+            .unwrap_or_default();
+        div()
+            .absolute()
+            .left(between(small.origin.x, px(0.0)))
+            .top(between(small.origin.y, px(0.0)))
+            .w(between(small.size.width, viewport.width))
+            .h(between(small.size.height, viewport.height))
+            .rounded(px(4.0) * (1.0 - full))
+            .overflow_hidden()
+            .child(video(self.picture.clone(), framing))
+    }
+
     /// The height of the player once minimized, with the bar of the system under it.
     fn mini_height(&self, window: &Window) -> Pixels {
         MINI_HEIGHT + window.insets().safe_area.bottom
@@ -1350,18 +1487,24 @@ impl PlayerView {
             .as_ref()
             .map(|media| media.chosen.framing)
             .unwrap_or_default();
-        let shift = viewport.height * self.minimizing.unwrap_or(0.0)
-            + (viewport.height - self.mini_height(window)) * (1.0 - full);
+        // On its way to or from minimized, the video glides, the rest fades.
+        let gliding = full < 1.0;
         let cues = (self.media.as_ref())
             .map(|media| media.player.subtitles().to_vec())
             .unwrap_or_default();
         let subtitle_settings = self.settings.read(cx).data().subtitles.clone();
+        let safe = window.insets().safe_area;
+        let statistics = (self.media.as_ref())
+            .filter(|_| self.settings.read(cx).data().playback.statistics)
+            .map(|media| &media.player);
         let video_area = div()
             .id("video-area")
             .relative()
             .flex_1()
             .overflow_hidden()
-            .child(video(self.picture.clone(), framing))
+            .when(!gliding, |area| {
+                area.child(video(self.picture.clone(), framing))
+            })
             .child(div().absolute().inset_0().child(subtitles::overlay(
                 &cues,
                 &subtitle_settings,
@@ -1402,23 +1545,33 @@ impl PlayerView {
             .when(self.controls.shown, |area| {
                 area.child(controls::overlay(self, window, cx))
             })
-            .when_some(self.level, |area, level| area.child(level.render()))
+            .when_some(self.level, |area, level| {
+                area.child(level.render(touches.gauge.clone(), view.clone()))
+            })
+            // The codecs and what the engine does, below the top of the controls.
+            .when_some(statistics, |area, player| {
+                area.child(
+                    div()
+                        .absolute()
+                        .top(safe.top + px(56.0))
+                        .left(safe.left)
+                        .child(crate::statistics::overlay(player)),
+                )
+            })
             .when(queue_shown > 0.0, |area| {
                 area.child(queue::shade(queue_shown, cx))
                     .child(queue::sheet(
                         self,
                         touches.queue.clone(),
                         queue_shown,
-                        landscape,
                         window,
                         cx,
                     ))
             });
-        div()
+        let player = div()
             .id("player")
             .size_full()
             .relative()
-            .top(shift)
             .bg(rgb(theme::SURFACE_100))
             .flex()
             .map(|this| match landscape {
@@ -1438,7 +1591,32 @@ impl PlayerView {
             })
             .when_some(self.menu, |this, page| {
                 this.child(options::menu(self, page, window, cx))
-            })
+            });
+        if !gliding {
+            return player;
+        }
+        div()
+            .id("player-gliding")
+            .size_full()
+            .relative()
+            .child(
+                self.mini_bar(full, window, cx)
+                    .absolute()
+                    .left_0()
+                    .bottom_0()
+                    .w_full(),
+            )
+            // The background darkens the library all the way; the controls are gone
+            // as soon as the player starts to shrink, and back only at the end.
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .bg(rgb(theme::SURFACE_100))
+                    .opacity(full),
+            )
+            .child(player.opacity(((full - (1.0 - FULL_FADE)) / FULL_FADE).clamp(0.0, 1.0)))
+            .child(self.gliding_video(full, window))
     }
 
     /// `full`, from 0 to 1: the video still goes down to it.
@@ -1448,9 +1626,45 @@ impl PlayerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let bottom = window.insets().safe_area.bottom;
         let viewport = window.viewport_size();
         let rise = viewport.height - self.mini_height(window);
+        div()
+            .id("mini-player")
+            .relative()
+            .w_full()
+            .h(self.mini_height(window))
+            .child(self.mini_bar(full, window, cx).absolute().inset_0())
+            // Over the library, from the top of the window: the video on its way to
+            // or from its picture, and the background of the player fading.
+            .when(full > 0.0, |mini| {
+                mini.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top(-rise)
+                        .w_full()
+                        .h(viewport.height)
+                        .child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .bg(rgb(theme::SURFACE_100))
+                                .opacity(full),
+                        )
+                        .child(self.gliding_video(full, window)),
+                )
+            })
+    }
+
+    /// The bar of the minimized player, which fades out as soon as the player starts
+    /// to grow, `full` from 0 to 1, and back in only at the end.
+    fn mini_bar(
+        &mut self,
+        full: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let bottom = window.insets().safe_area.bottom;
         let (title, folder) = match (&self.media, &self.message) {
             (Some(media), _) => (media.title.clone(), media.folder.clone()),
             (None, Some(message)) => ("Cannot play".into(), message.clone()),
@@ -1468,8 +1682,8 @@ impl PlayerView {
                 (position / duration.max(f64::EPSILON)).clamp(0.0, 1.0) as f32
             });
         div()
-            .id("mini-player")
-            .relative()
+            .id("mini-bar")
+            .opacity((1.0 - full / MINI_FADE).clamp(0.0, 1.0))
             .w_full()
             .h(MINI_HEIGHT + bottom)
             .pb(bottom)
@@ -1478,7 +1692,17 @@ impl PlayerView {
             .bg(rgb(theme::SURFACE_200))
             .border_t_1()
             .border_color(rgb(theme::BORDER))
-            .on_click(cx.listener(|view, _, window, cx| view.place(Placement::Full, window, cx)))
+            // Under the buttons, which keep their taps.
+            .child(
+                touch_area(self.touches.mini.clone(), {
+                    let view = cx.entity();
+                    move |event, _, window, cx| {
+                        view.update(cx, |view, cx| view.raised(event, window, cx));
+                    }
+                })
+                .absolute()
+                .inset_0(),
+            )
             .child(div().h(px(2.0)).w_full().when_some(done, |line, done| {
                 line.child(div().h_full().w(gpui::relative(done)).bg(rgb(theme::BRAND)))
             }))
@@ -1488,11 +1712,11 @@ impl PlayerView {
                     .flex()
                     .items_center()
                     .gap_3()
-                    .px_3()
+                    .px(THUMBNAIL_LEFT)
                     .child(
                         div()
-                            .w(px(96.0))
-                            .h(px(54.0))
+                            .w(THUMBNAIL.width)
+                            .h(THUMBNAIL.height)
                             .rounded(px(4.0))
                             .overflow_hidden()
                             .bg(rgb(theme::SURFACE_100))
@@ -1535,19 +1759,6 @@ impl PlayerView {
                         |view, window, cx| view.close(window, cx),
                     )),
             )
-            // The video on its way down, over the library.
-            .when(full > 0.0, |mini| {
-                mini.child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .top(-rise * full)
-                        .w_full()
-                        .h(viewport.height)
-                        .bg(rgb(theme::SURFACE_100))
-                        .child(video(self.picture.clone(), framing)),
-                )
-            })
     }
 }
 
@@ -1555,9 +1766,11 @@ impl EventEmitter<PlayerEvent> for PlayerView {}
 
 impl Render for PlayerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let full = self
-            .full
-            .follow(self.placement == Placement::Full, window, cx);
+        let full = match (self.placement, self.raising, self.minimizing) {
+            (Placement::Mini, Some(raised), _) => raised,
+            (Placement::Full, _, Some(full)) => full,
+            _ => (self.full).follow(self.placement == Placement::Full, window, cx),
+        };
         match self.placement {
             Placement::Full => self.render_full(full, window, cx).into_any_element(),
             Placement::Mini => self.render_mini(full, window, cx).into_any_element(),

@@ -13,7 +13,7 @@ const SLOP: f32 = 12.0;
 pub const MULTI_TAP: Duration = Duration::from_millis(300);
 /// The width of each side, in fraction of the width: the middle is wider, as the
 /// finger aims for it less precisely.
-const SIDE: f32 = 0.22;
+const SIDE: f32 = 0.15;
 
 /// A side of the screen, or its middle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -241,7 +241,7 @@ mod tests {
             Some(DragKind::Queue)
         );
         assert_eq!(
-            kind(drag(at(250.0, 200.0), at(250.0, 300.0))),
+            kind(drag(at(200.0, 200.0), at(200.0, 300.0))),
             Some(DragKind::Minimize),
             "the middle is wider than a third"
         );

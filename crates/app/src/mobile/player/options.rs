@@ -1,5 +1,5 @@
 //! The menu of the options, opened by the button with three dots: speed, zoom,
-//! repeat, and the delays of the sound and of the subtitles. A choice among several
+//! repeat, the delays of the sound and of the subtitles, and the statistics. A choice among several
 //! opens a page of its own, with a way back.
 
 use gpui::{
@@ -8,7 +8,7 @@ use gpui::{
 };
 
 use super::{PlayerEvent, PlayerView};
-use crate::controls::glyph;
+use crate::controls::{glyph, switch};
 use crate::framing::Zoom;
 use crate::icons::icon;
 use crate::playback::{SPEEDS, speed_name};
@@ -65,6 +65,7 @@ fn main(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
     };
     let player = &media.player;
     let repeat = view.settings.read(cx).data().repeat;
+    let statistics = view.settings.read(cx).data().playback.statistics;
     let audio_delay = player.audio_delay();
     let subtitle_delay = player.subtitle_timing().delay;
     vec![
@@ -135,6 +136,18 @@ fn main(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
                 media.player.set_subtitle_timing(timing);
                 view.choose(cx, |chosen| chosen.subtitle_timing = timing);
                 view.tick(window, cx);
+            },
+        ),
+        toggle(
+            "statistics",
+            icon!("info"),
+            "Statistics",
+            statistics,
+            cx,
+            |view, cx| {
+                store::update(&view.settings, cx, |settings| {
+                    settings.playback.statistics ^= true
+                });
             },
         ),
         row(
@@ -219,6 +232,24 @@ fn row(
         .when_some(value, |row, value| {
             row.child(div().text_color(rgb(theme::MUTED)).child(value))
         })
+        .into_any_element()
+}
+
+/// A choice that is on or off, with its switch.
+fn toggle(
+    id: &'static str,
+    icon: &'static [u8],
+    name: &'static str,
+    on: bool,
+    cx: &mut Context<PlayerView>,
+    action: impl Fn(&mut PlayerView, &mut Context<PlayerView>) + 'static,
+) -> AnyElement {
+    line(id)
+        .active(|style| style.bg(rgb(theme::SURFACE_300)))
+        .on_click(cx.listener(move |view, _, _, cx| action(view, cx)))
+        .child(glyph(icon, theme::MUTED))
+        .child(div().flex_1().child(name))
+        .child(switch(on))
         .into_any_element()
 }
 
