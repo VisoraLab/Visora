@@ -7,6 +7,10 @@ the year and month of the release: `26.12` is December 2026.
 
 ## [Unreleased]
 
+### Changed
+
+- Press F on the small player card to watch its video in full screen, and leave the full screen to get the card back.
+
 ## [26.12] - 2026-12-22
 
 First release, as a Flatpak for x86_64 and aarch64 Linux.

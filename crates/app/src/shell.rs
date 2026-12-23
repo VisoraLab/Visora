@@ -180,6 +180,9 @@ pub struct Shell {
     preferences_shown: Presence,
     /// Where the window is, to open it there the next time.
     bounds: SavedBounds,
+    /// Where to go back when the window leaves the full screen: the player was
+    /// a small card before `f` made it take the whole screen.
+    before_fullscreen: Option<Screen>,
     /// The media whose folder the panel already went to.
     followed: Option<PathBuf>,
     popup: Option<Popup>,
@@ -259,6 +262,7 @@ impl Shell {
             lists_shown: Presence::new(false),
             preferences_shown: Presence::new(false),
             bounds: SavedBounds::of(window.window_bounds()),
+            before_fullscreen: None,
             followed: None,
             popup: None,
             menu_corner: Point::default(),
@@ -314,8 +318,13 @@ impl Shell {
             cx.subscribe_in(&self.sign_in, window, Self::sign_in_event),
         ];
         if self.pip.is_none() {
-            attached.push(cx.observe_window_bounds(window, |shell, window, _| {
+            attached.push(cx.observe_window_bounds(window, |shell, window, cx| {
                 shell.bounds = SavedBounds::of(window.window_bounds());
+                if !window.is_fullscreen()
+                    && let Some(screen) = shell.before_fullscreen.take()
+                {
+                    shell.show(screen, window, cx);
+                }
             }));
         }
         self.attached = attached;
@@ -426,6 +435,7 @@ impl Shell {
     fn show(&mut self, screen: Screen, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx); // what had it may disappear
         self.screen = screen;
+        self.before_fullscreen = None;
         let (placement, display) = match screen {
             _ if self.pip.is_some() => (Placement::Pip, None),
             Screen::Player { panel } => (Placement::Main, panel.then_some(Display::Panel)),
@@ -1198,6 +1208,14 @@ impl Shell {
                     .update(cx, |player, cx| player.key_pressed(event, window, cx));
             }
             (Screen::Library, _) if event.is_held => {}
+            // The small card grows into the full screen video.
+            (Screen::Library, "f") if self.player.read(cx).is_active() => {
+                self.show(Screen::Player { panel: false }, window, cx);
+                if !window.is_fullscreen() {
+                    window.toggle_fullscreen();
+                    self.before_fullscreen = Some(Screen::Library);
+                }
+            }
             (Screen::Library, "f") => window.toggle_fullscreen(),
             (Screen::Library, "backspace") => self.library.update(cx, Library::back),
             (Screen::Library, "escape") if window.is_fullscreen() => window.toggle_fullscreen(),
