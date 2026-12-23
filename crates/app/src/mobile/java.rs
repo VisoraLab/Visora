@@ -24,6 +24,10 @@ static ACTIVITY: Mutex<Option<Global<JObject<'static>>>> = Mutex::new(None);
 static FOLDER_ANSWER: Mutex<Option<async_channel::Sender<Option<PathBuf>>>> = Mutex::new(None);
 /// Where the answer to the media permission goes, while it is asked.
 static PERMISSION_ANSWER: Mutex<Option<async_channel::Sender<bool>>> = Mutex::new(None);
+/// Whether the window is a small one over the other apps, for
+/// [`picture_in_picture_changes`].
+static PICTURE_IN_PICTURE: LazyLock<(async_channel::Sender<bool>, async_channel::Receiver<bool>)> =
+    LazyLock::new(async_channel::unbounded);
 /// The buttons of the media session, for [`session_commands`].
 static COMMANDS: LazyLock<(
     async_channel::Sender<Command>,
@@ -43,6 +47,11 @@ const _: jni::NativeMethod = native_method! {
 const _: jni::NativeMethod = native_method! {
     java_type = "io.github.VisoraLab.Visora.MainActivity",
     extern fn on_session_command(command: jint, position: jlong) -> void,
+};
+
+const _: jni::NativeMethod = native_method! {
+    java_type = "io.github.VisoraLab.Visora.MainActivity",
+    extern fn on_picture_in_picture(shown: jboolean) -> void,
 };
 
 /// A button of the notification, of the lock screen or of a headset.
@@ -201,6 +210,27 @@ pub fn update_session(session: &Session) {
     log_error(result);
 }
 
+/// Lets the system shrink the window over the other apps when the user leaves the app,
+/// or stops it. `shape` is that of the video, which the small window takes.
+pub fn allow_picture_in_picture(allowed: bool, shape: gpui::Size<u32>) {
+    let side = |value: u32| jint::try_from(value).unwrap_or(jint::MAX);
+    log_error(call(
+        jni_str!("allowPictureInPicture"),
+        jni_sig!((boolean, int, int) -> void),
+        &[
+            JValue::Bool(allowed),
+            JValue::Int(side(shape.width)),
+            JValue::Int(side(shape.height)),
+        ],
+    ));
+}
+
+/// Whether the window is a small one over the other apps, each time that changes. There
+/// is a single stream: only one listener is to take from it.
+pub fn picture_in_picture_changes() -> async_channel::Receiver<bool> {
+    PICTURE_IN_PICTURE.1.clone()
+}
+
 /// Removes the notification and the controls of the lock screen.
 pub fn end_session() {
     log_error(call(jni_str!("endSession"), jni_sig!(() -> void), &[]));
@@ -321,6 +351,16 @@ fn on_session_command<'local>(
         }
     };
     let _ = COMMANDS.0.try_send(command);
+    Ok(())
+}
+
+/// The window became a small one over the other apps, or came back.
+fn on_picture_in_picture<'local>(
+    _env: &mut Env<'local>,
+    _activity: JObject<'local>,
+    shown: bool,
+) -> jni::errors::Result<()> {
+    let _ = PICTURE_IN_PICTURE.0.try_send(shown);
     Ok(())
 }
 

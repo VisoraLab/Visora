@@ -100,6 +100,17 @@ impl Presence {
         *self = Self::lasting(self.duration, shown);
     }
 
+    /// Moves it toward `shown` from `amount`, where the user's finger left it.
+    #[cfg_attr(
+        not(target_os = "android"),
+        allow(dead_code, reason = "only the android app drags it")
+    )]
+    pub fn release(&mut self, shown: bool, amount: f32) {
+        self.shown = shown;
+        self.from = amount.clamp(0.0, 1.0);
+        self.changed = Some(Instant::now());
+    }
+
     /// To be called for each picture of the window, with what is wanted. Returns
     /// how much of it to draw, from 0 to 1, and asks for the next picture.
     pub fn follow(&mut self, shown: bool, window: &Window, cx: &App) -> f32 {

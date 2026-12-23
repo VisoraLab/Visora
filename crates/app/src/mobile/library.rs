@@ -489,7 +489,7 @@ impl Render for LibraryView {
                             .id("menu-shade")
                             .occlude()
                             .absolute()
-                            .size_full()
+                            .inset_0()
                             .on_click(cx.listener(|view, _, _, cx| {
                                 view.menu_open = false;
                                 cx.notify();

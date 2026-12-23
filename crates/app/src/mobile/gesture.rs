@@ -11,11 +11,11 @@ const SLOP: f32 = 12.0;
 /// Two taps closer in time than that are counted together: a single tap waits that
 /// long to know whether it is a double one.
 pub const MULTI_TAP: Duration = Duration::from_millis(300);
-/// The height, from the top or the bottom, where a drag of the middle opens or closes
-/// something, in fraction of the height.
-const EDGE: f32 = 0.2;
+/// The width of each side, in fraction of the width: the middle is wider, as the
+/// finger aims for it less precisely.
+const SIDE: f32 = 0.22;
 
-/// A third of the width.
+/// A side of the screen, or its middle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Zone {
     Left,
@@ -30,9 +30,9 @@ pub enum DragKind {
     Brightness,
     /// Up or down on the right.
     Volume,
-    /// Down from the top of the middle.
+    /// Down in the middle.
     Minimize,
-    /// Up from the bottom of the middle.
+    /// Up in the middle.
     Queue,
 }
 
@@ -152,10 +152,10 @@ impl Recognizer {
 }
 
 fn zone(x: Pixels, width: Pixels) -> Zone {
-    let third = width / 3.0;
-    if x < third {
+    let side = width * SIDE;
+    if x < side {
         Zone::Left
-    } else if x > third * 2.0 {
+    } else if x > width - side {
         Zone::Right
     } else {
         Zone::Middle
@@ -167,14 +167,11 @@ fn kind(start: Point<Pixels>, dx: f32, dy: f32, size: Size<Pixels>) -> Option<Dr
     if dy.abs() <= dx.abs() {
         return None; // sideways: nothing yet
     }
-    let height = f32::from(size.height);
-    let y = f32::from(start.y);
     match zone(start.x, size.width) {
         Zone::Left => Some(DragKind::Brightness),
         Zone::Right => Some(DragKind::Volume),
-        Zone::Middle if y < height * EDGE && dy > 0.0 => Some(DragKind::Minimize),
-        Zone::Middle if y > height * (1.0 - EDGE) && dy < 0.0 => Some(DragKind::Queue),
-        Zone::Middle => None,
+        Zone::Middle if dy > 0.0 => Some(DragKind::Minimize),
+        Zone::Middle => Some(DragKind::Queue),
     }
 }
 
@@ -244,14 +241,9 @@ mod tests {
             Some(DragKind::Queue)
         );
         assert_eq!(
-            kind(drag(at(450.0, 20.0), at(450.0, 0.0))),
-            None,
-            "up from the top"
-        );
-        assert_eq!(
-            kind(drag(at(450.0, 200.0), at(450.0, 300.0))),
-            None,
-            "the middle of the middle"
+            kind(drag(at(250.0, 200.0), at(250.0, 300.0))),
+            Some(DragKind::Minimize),
+            "the middle is wider than a third"
         );
         assert_eq!(
             kind(drag(at(100.0, 200.0), at(300.0, 210.0))),
