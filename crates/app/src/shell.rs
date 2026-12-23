@@ -319,7 +319,7 @@ impl Shell {
         ];
         if self.pip.is_none() {
             attached.push(cx.observe_window_bounds(window, |shell, window, cx| {
-                shell.bounds = SavedBounds::of(window.window_bounds());
+                shell.bounds.follow(window);
                 if !window.is_fullscreen()
                     && let Some(screen) = shell.before_fullscreen.take()
                 {
@@ -467,6 +467,18 @@ impl Shell {
                     .update(cx, |library, cx| library.go(Place::Folder(path), cx));
                 self.show(Screen::Library, window, cx);
             }
+        }
+    }
+
+    /// Makes the player a small card above the library, or brings it back as
+    /// a click on the card does.
+    fn toggle_mini(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.screen {
+            Screen::Player { .. } => self.show(Screen::Library, window, cx),
+            Screen::Library if self.player.read(cx).is_active() => {
+                self.show(Screen::Player { panel: true }, window, cx);
+            }
+            Screen::Library => {}
         }
     }
 
@@ -1192,8 +1204,9 @@ impl Shell {
             return;
         }
         match key {
-            "n" | "p" | "s" | "i" if event.is_held => return,
+            "n" | "p" | "s" | "i" | "q" if event.is_held => return,
             "i" => return self.enter_pip(window, cx),
+            "q" => return self.toggle_mini(window, cx),
             "n" => return self.next(window, cx),
             "p" => return self.previous(window, cx),
             "s" if self.player.read(cx).media().is_some() => return self.stop(window, cx),

@@ -446,6 +446,7 @@ impl Builder<'_, '_> {
                     self.shortcut("From the Beginning", &[Shortcut::Key("Home")]),
                     self.shortcut("Mute", &[Shortcut::Key("M")]),
                     self.shortcut("Full Screen", &[Shortcut::Key("F")]),
+                    self.shortcut("Minimize or Maximize the Player", &[Shortcut::Key("Q")]),
                     self.shortcut("Hide or Show UI", &[Shortcut::Secondary("\\")]),
                     self.shortcut("Open Files", &[Shortcut::Secondary("O")]),
                     self.shortcut("Open Folder", &[Shortcut::SecondaryShift("O")]),

@@ -1,6 +1,6 @@
 //! Where to open the window: where it was closed.
 
-use gpui::{App, Bounds, Pixels, Size, WindowBounds, point, px, size};
+use gpui::{App, Bounds, Pixels, Size, Window, WindowBounds, point, px, size};
 use serde::{Deserialize, Serialize};
 
 const USUAL: Size<Pixels> = size(px(1280.0), px(720.0));
@@ -28,6 +28,14 @@ impl SavedBounds {
             width: size.width.into(),
             height: size.height.into(),
             maximized,
+        }
+    }
+
+    /// Follows the window, except in full screen: it keeps where the window was
+    /// before, maximized or not, which full screen bounds do not say.
+    pub fn follow(&mut self, window: &Window) {
+        if !window.is_fullscreen() {
+            *self = Self::of(window.window_bounds());
         }
     }
 }

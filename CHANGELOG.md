@@ -11,6 +11,7 @@ the year and month of the release: `26.12` is December 2026.
 
 - Press F on the small player card to watch its video in full screen, and leave the full screen to get the card back.
 - See the video glide from where it was when the window enters or leaves the full screen.
+- Press Q to make the player a small card above the library, and again to bring it back.
 
 ## [26.12] - 2026-12-22
 
