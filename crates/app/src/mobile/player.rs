@@ -416,6 +416,7 @@ impl PlayerView {
             }
             Placement::Mini => {
                 self.menu = None;
+                self.panel = None;
                 self.queue_shown = false;
                 self.minimizing = None;
                 self.leave_screen();
@@ -1472,8 +1473,16 @@ impl PlayerView {
 
     /// The video on its way between the whole window, `full` 1, and the picture of the
     /// minimized player, 0. Placed in the coordinates of the window.
-    fn gliding_video(&self, full: f32, window: &Window) -> gpui::Div {
-        let viewport = window.viewport_size();
+    /// `panel` is how far the panel of the tracks is open, which leaves the video less
+    /// room over the whole window.
+    fn gliding_video(&self, full: f32, panel: f32, window: &Window) -> gpui::Div {
+        let mut viewport = window.viewport_size();
+        let landscape = viewport.width > viewport.height;
+        let taken = tracks::extent(landscape, viewport) * panel;
+        match landscape {
+            true => viewport.width -= taken,
+            false => viewport.height -= taken,
+        }
         let small = self.thumbnail_bounds(window);
         let between = |from: Pixels, to: Pixels| from + (to - from) * full;
         let framing = (self.media.as_ref())
@@ -1659,7 +1668,7 @@ impl PlayerView {
                     .opacity(full),
             )
             .child(player.opacity(((full - (1.0 - FULL_FADE)) / FULL_FADE).clamp(0.0, 1.0)))
-            .child(self.gliding_video(full, window))
+            .child(self.gliding_video(full, panel_shown, window))
     }
 
     /// `full`, from 0 to 1: the video still goes down to it.
@@ -1671,6 +1680,8 @@ impl PlayerView {
     ) -> impl IntoElement {
         let viewport = window.viewport_size();
         let rise = viewport.height - self.mini_height(window);
+        // Closed while minimized: it closes as the video glides down.
+        let panel = self.panel_shown.follow(self.panel.is_some(), window, cx);
         div()
             .id("mini-player")
             .relative()
@@ -1694,7 +1705,7 @@ impl PlayerView {
                                 .bg(rgb(theme::SURFACE_100))
                                 .opacity(full),
                         )
-                        .child(self.gliding_video(full, window)),
+                        .child(self.gliding_video(full, panel, window)),
                 )
             })
     }
