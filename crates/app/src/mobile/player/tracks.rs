@@ -4,7 +4,8 @@
 
 use engine::Player;
 use gpui::{
-    AnyElement, Context, Div, IntoElement, SharedString, Stateful, Window, div, prelude::*, px, rgb,
+    AnyElement, Context, Div, IntoElement, Pixels, SharedString, Size, Stateful, Window, div,
+    prelude::*, px, rgb,
 };
 
 use super::PlayerView;
@@ -94,8 +95,8 @@ pub fn panel(
                 .enumerate()
                 .map(|(index, row)| row_element(index, row, cx)),
         );
-    let width = px(SMALLEST_WIDTH).max(viewport.width * 0.38);
-    let height = viewport.height * 0.55;
+    let width = extent(true, viewport);
+    let height = extent(false, viewport);
     let content = div()
         .flex()
         .flex_col()
@@ -198,4 +199,13 @@ fn row_element(index: usize, row: Row, cx: &mut Context<PlayerView>) -> AnyEleme
         }))
         .child(div().flex_1().truncate().child(name))
         .into_any_element()
+}
+
+/// What the open panel takes from the video: its width in landscape, beside the
+/// video, its height in portrait, below it.
+pub fn extent(landscape: bool, viewport: Size<Pixels>) -> Pixels {
+    match landscape {
+        true => px(SMALLEST_WIDTH).max(viewport.width * 0.38),
+        false => viewport.height * 0.55,
+    }
 }
