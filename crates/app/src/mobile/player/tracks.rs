@@ -8,10 +8,13 @@ use gpui::{
     prelude::*, px, rgb,
 };
 
-use super::PlayerView;
+use super::{PlayerView, touch_area};
 use crate::controls::{self, glyph};
 use crate::icons::icon;
 use crate::tracks::{audio_name, subtitle_name};
+
+/// The height of the tabs, which a finger slides to take the panel away.
+pub const TABS_HEIGHT: Pixels = px(48.0);
 
 /// The width of the column, at least.
 const SMALLEST_WIDTH: f32 = 300.0;
@@ -83,7 +86,7 @@ pub fn panel(
             ),
         ],
     )
-    .h(px(48.0))
+    .h(TABS_HEIGHT)
     .flex_none();
     let list = div()
         .id("track-list")
@@ -120,7 +123,26 @@ pub fn panel(
                 .border_t_1()
                 .border_color(rgb(theme::BORDER)),
         })
-        .child(tabs)
+        .child(
+            // Over the tabs, which it taps: a finger can also slide the panel away.
+            div()
+                .relative()
+                .flex_none()
+                .h(TABS_HEIGHT)
+                .child(tabs)
+                .child(
+                    touch_area(view.touches.tabs.clone(), {
+                        let view = cx.entity();
+                        move |event, bounds, window, cx| {
+                            view.update(cx, |view, cx| {
+                                view.tabs_touched(event, bounds, window, cx)
+                            });
+                        }
+                    })
+                    .absolute()
+                    .inset_0(),
+                ),
+        )
         .child(list);
     let area = div().id("tracks").occlude().overflow_hidden();
     match landscape {

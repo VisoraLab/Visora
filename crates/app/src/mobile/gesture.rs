@@ -23,6 +23,13 @@ pub enum Zone {
     Right,
 }
 
+/// The half of the screen a tap is on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Left,
+    Right,
+}
+
 /// What a drag changes, decided once the finger has moved far enough.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DragKind {
@@ -48,9 +55,9 @@ pub enum Phase {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Gesture {
-    /// The finger left without moving. `count` is 2 for a double tap, 3 for the
-    /// next one, and so on.
-    Tap { zone: Zone, count: u32 },
+    /// The finger left without moving, on the left or right half. `count` is 2 for
+    /// a double tap, 3 for the next one, and so on.
+    Tap { side: Side, count: u32 },
     /// `travel` is how far up the finger went since the start, in fraction of
     /// the height: negative when it went down.
     Drag {
@@ -80,7 +87,7 @@ struct Touch {
 #[derive(Debug, Clone, Copy)]
 struct Tap {
     at: Instant,
-    zone: Zone,
+    side: Side,
     count: u32,
 }
 
@@ -126,19 +133,23 @@ impl Recognizer {
                 phase: Phase::Ended,
             });
         }
-        let zone = zone(touch.start.x, size.width);
+        // Taps have no middle: each half seeks its way, with a double tap.
+        let side = match touch.start.x < size.width / 2.0 {
+            true => Side::Left,
+            false => Side::Right,
+        };
         let count = match self.last_tap {
-            Some(tap) if tap.zone == zone && now.duration_since(tap.at) <= MULTI_TAP => {
+            Some(tap) if tap.side == side && now.duration_since(tap.at) <= MULTI_TAP => {
                 tap.count + 1
             }
             _ => 1,
         };
         self.last_tap = Some(Tap {
             at: now,
-            zone,
+            side,
             count,
         });
-        Some(Gesture::Tap { zone, count })
+        Some(Gesture::Tap { side, count })
     }
 
     pub fn cancelled(&mut self, at: Point<Pixels>, size: Size<Pixels>) -> Option<Gesture> {
@@ -275,7 +286,7 @@ mod tests {
         assert_eq!(
             recognizer.ended(at(800.0, 200.0), SCREEN, now),
             Some(Gesture::Tap {
-                zone: Zone::Right,
+                side: Side::Right,
                 count: 1
             }),
             "the drag between them breaks the count"
