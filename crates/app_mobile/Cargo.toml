@@ -17,6 +17,9 @@ gpui_platform.workspace = true
 theme.workspace = true
 log.workspace = true
 android_logger.workspace = true
+anyhow.workspace = true
+async-channel.workspace = true
+jni.workspace = true
 
 [lints]
 workspace = true

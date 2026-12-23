@@ -315,9 +315,12 @@ name = "app_mobile"
 version = "0.1.0"
 dependencies = [
  "android_logger",
+ "anyhow",
+ "async-channel",
  "engine",
  "gpui",
  "gpui_platform",
+ "jni",
  "log",
  "theme",
 ]

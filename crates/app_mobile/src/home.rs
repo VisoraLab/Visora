@@ -1,20 +1,53 @@
-//! The first screen. For now, it only checks that drawing, text and touch work.
+//! The screen shown when nothing plays: a button to pick a file.
 
-use gpui::{Context, IntoElement, Render, Window, div, prelude::*, px, rgb};
+use gpui::{
+    App, ClickEvent, IntoElement, RenderOnce, SharedString, Window, div, prelude::*, px, rgb,
+};
 
-/// The screen shown at launch.
+/// What happens when the button is tapped.
+type OnOpen = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
+
+/// The screen shown at launch, or when the player was closed.
+#[derive(IntoElement)]
 pub struct Home {
-    taps: u32,
+    /// Said under the title: what is happening, or what went wrong.
+    note: Option<Note>,
+    on_open: Option<OnOpen>,
+}
+
+/// A line under the title.
+#[derive(Clone)]
+pub enum Note {
+    /// Something is under way.
+    Info(SharedString),
+    Error(SharedString),
 }
 
 impl Home {
-    pub fn new(_cx: &mut Context<Self>) -> Self {
-        Self { taps: 0 }
+    pub fn new() -> Self {
+        Self {
+            note: None,
+            on_open: None,
+        }
+    }
+
+    pub fn note(mut self, note: Option<Note>) -> Self {
+        self.note = note;
+        self
+    }
+
+    /// Called when the user asks to open a file.
+    pub fn on_open(
+        mut self,
+        on_open: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_open = Some(Box::new(on_open));
+        self
     }
 }
 
-impl Render for Home {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+impl RenderOnce for Home {
+    fn render(self, window: &mut Window, _cx: &mut App) -> impl IntoElement {
         // Keep clear of the status bar, the navigation bar and the camera.
         let safe_area = window.insets().safe_area;
         div()
@@ -31,25 +64,30 @@ impl Render for Home {
             .bg(rgb(theme::SURFACE_100))
             .text_color(rgb(theme::INK))
             .child(div().text_3xl().child("Visora"))
+            .when_some(self.note, |this, note| {
+                let (text, color) = match note {
+                    Note::Info(text) => (text, theme::MUTED),
+                    Note::Error(text) => (text, theme::DANGER),
+                };
+                this.child(
+                    div()
+                        .px_6()
+                        .text_center()
+                        .text_color(rgb(color))
+                        .child(text),
+                )
+            })
             .child(
                 div()
-                    .text_color(rgb(theme::MUTED))
-                    .child(format!("Taps: {}", self.taps)),
-            )
-            .child(
-                div()
-                    .id("tap")
+                    .id("open")
                     .px_6()
                     .py_3()
                     .rounded(px(24.))
                     .bg(rgb(theme::BRAND))
                     .active(|style| style.bg(rgb(theme::BRAND_STRONG)))
                     .text_color(rgb(theme::ON_BRAND))
-                    .child("Tap me")
-                    .on_click(cx.listener(|home, _, _, cx| {
-                        home.taps += 1;
-                        cx.notify();
-                    })),
+                    .child("Open a file")
+                    .when_some(self.on_open, |this, on_open| this.on_click(on_open)),
             )
     }
 }

@@ -6,10 +6,14 @@
 #![cfg(target_os = "android")]
 
 mod home;
+mod java;
+mod last;
+mod player;
+mod shell;
 
-use gpui::{App, AppContext as _, TaskExt as _, WindowOptions};
+use gpui::{App, AppContext as _, KeyBinding, TaskExt as _, WindowOptions};
 use gpui_platform::android_activity::AndroidApp;
-use log::LevelFilter;
+use log::{LevelFilter, error};
 
 /// Called by Android, through `android-activity`, on a thread of its own.
 #[allow(unsafe_code)]
@@ -22,9 +26,20 @@ fn android_main(app: AndroidApp) {
             .with_max_level(LevelFilter::Info)
             .with_tag("visora"),
     );
-    gpui_platform::android(app).run(|cx: &mut App| {
-        cx.open_window(WindowOptions::default(), |_, cx| cx.new(home::Home::new))
-            .detach_and_log_err(cx);
+    if let Err(e) = java::init(&app) {
+        error!("{e:#}");
+    }
+    let folder = app.internal_data_path();
+    gpui_platform::android(app).run(move |cx: &mut App| {
+        cx.bind_keys([KeyBinding::new(
+            gpui_platform::BACK_KEY,
+            player::Close,
+            Some(player::KEY_CONTEXT),
+        )]);
+        cx.open_window(WindowOptions::default(), |window, cx| {
+            cx.new(|cx| shell::Shell::new(folder, window, cx))
+        })
+        .detach_and_log_err(cx);
     });
     // Android keeps the process for the next launch, which calls `android_main` again, but
     // GPUI cannot run twice in a process. Leaving it makes the next launch start from scratch.
