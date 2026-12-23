@@ -1729,6 +1729,20 @@ impl PlayerView {
                     cx,
                 ))
             })
+            // Under the menu: a tap beside it only closes it.
+            .when(self.menu.is_some(), |this| {
+                this.child(
+                    div()
+                        .id("options-shade")
+                        .occlude()
+                        .absolute()
+                        .inset_0()
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.menu = None;
+                            cx.notify();
+                        })),
+                )
+            })
             .when_some(self.menu, |this, page| {
                 this.child(options::menu(self, page, window, cx))
             });
