@@ -27,7 +27,7 @@ use log::{error, info, warn};
 use crate::choices::{AudioChoice, Chosen, SubtitleChoice};
 use crate::framing::{Framing, Placed};
 use crate::history::History;
-use crate::mobile::gesture::{self, DragKind, Gesture, Recognizer, Zone};
+use crate::mobile::gesture::{self, DragKind, Gesture, Recognizer, Side};
 use crate::mobile::java::{self, Command};
 use crate::motion::Presence;
 use crate::settings::{Repeat, Settings};
@@ -64,6 +64,10 @@ pub const MINI_HEIGHT: Pixels = px(72.0);
 /// The picture of the minimized player, and its margin on the left.
 const THUMBNAIL: Size<Pixels> = size(px(96.0), px(54.0));
 const THUMBNAIL_LEFT: Pixels = px(12.0);
+/// How far a finger may move and still tap.
+const TAP_SLOP: f64 = 12.0;
+/// Below how much of it shown the panel of the tracks closes when a finger lets go.
+const PANEL_CLOSE_AT: f32 = 0.7;
 /// How far from minimized the bar of the minimized player is gone, from 0 to 1.
 const MINI_FADE: f32 = 0.15;
 /// The same for the controls of the player, from over the whole window.
@@ -102,6 +106,10 @@ pub struct PlayerView {
     panel: Option<Tab>,
     /// How much of the panel is shown, and its tab, kept while it slides away.
     panel_shown: Presence,
+    /// The controls over the video, which fade in and out.
+    controls_presence: Presence,
+    /// While a finger slides the panel of the tracks away, how much of it is shown.
+    panel_drag: Option<f32>,
     panel_tab: Tab,
     /// How far the player is from minimized to over the whole window.
     full: Presence,
@@ -126,7 +134,7 @@ pub struct PlayerView {
     /// there, though the video moves under it.
     gesture_origin: Point<Pixels>,
     /// Whether the video, the timeline and the handle of the queue follow the finger.
-    touches: Touches,
+    pub(super) touches: Touches,
     /// The value of what a drag changes, when it started.
     drag_base: Option<f32>,
     /// While the video is dragged down, how far it is from minimized: 1 over the
@@ -229,12 +237,13 @@ struct Controls {
 
 /// Whether each area that takes drags follows a finger: GPUI gives every drag to all.
 #[derive(Default, Clone)]
-struct Touches {
+pub(super) struct Touches {
     video: Rc<Cell<bool>>,
     timeline: Rc<Cell<bool>>,
     queue: Rc<Cell<bool>>,
     mini: Rc<Cell<bool>>,
     gauge: Rc<Cell<bool>>,
+    pub(super) tabs: Rc<Cell<bool>>,
 }
 
 /// The finger on the timeline, which moves the position from where it was.
@@ -279,6 +288,8 @@ impl PlayerView {
             locked: false,
             panel: None,
             panel_shown: Presence::wide(false),
+            controls_presence: Presence::new(true),
+            panel_drag: None,
             panel_tab: Tab::Subtitles,
             full: Presence::wide(false),
             picture_in_picture: false,
@@ -776,6 +787,9 @@ impl PlayerView {
         if let Some(shown) = self.queue_drag.take() {
             self.queue_presence.release(self.queue_shown, shown);
         }
+        if let Some(shown) = self.panel_drag.take() {
+            self.panel_shown.release(self.panel.is_some(), shown);
+        }
         cx.notify();
         // A video cannot be watched from there; music can still be heard.
         if let Some(media) = &mut self.media
@@ -1106,17 +1120,12 @@ impl PlayerView {
     fn gesture(&mut self, gesture: Gesture, window: &mut Window, cx: &mut Context<Self>) {
         match gesture {
             Gesture::Tap { .. } if self.locked => self.toggle_controls(window, cx),
-            // A tap beside what is open closes it.
-            Gesture::Tap { .. }
-                if self.menu.is_some() || self.panel.is_some() || self.queue_shown =>
-            {
+            // A tap beside the menu or the queue closes it. The panel of the tracks
+            // stays: the video beside it is still to be watched and touched.
+            Gesture::Tap { .. } if self.menu.is_some() || self.queue_shown => {
                 self.menu = None;
-                self.panel = None;
                 self.hide_queue(cx);
             }
-            Gesture::Tap {
-                zone: Zone::Middle, ..
-            } => self.toggle_controls(window, cx),
             Gesture::Tap { count: 1, .. } => {
                 // Unless a second tap makes it a double one.
                 self.pending_tap = Some(cx.spawn_in(window, async move |view, cx| {
@@ -1127,12 +1136,12 @@ impl PlayerView {
                     });
                 }));
             }
-            Gesture::Tap { zone, count } => {
+            Gesture::Tap { side, count } => {
                 self.pending_tap = None;
-                let sign = if zone == Zone::Left { -1.0 } else { 1.0 };
+                let sign = if side == Side::Left { -1.0 } else { 1.0 };
                 self.seek_by(sign * TAP_SEEK, window, cx);
                 let seconds = (count - 1) as f64 * TAP_SEEK;
-                self.show_level(Level::seek(zone, seconds), window, cx);
+                self.show_level(Level::seek(side, seconds), window, cx);
             }
             // The queue takes the touches while it is open.
             Gesture::Drag { .. } if self.locked || self.queue_shown => {}
@@ -1380,6 +1389,58 @@ impl PlayerView {
         system
     }
 
+    /// A finger on the tabs of the panel of the tracks, whose `bounds` they are: a tap
+    /// opens a tab, a slide toward the right in landscape or down in portrait takes the
+    /// panel away under the finger.
+    pub(super) fn tabs_touched(
+        &mut self,
+        event: &TouchDragEvent,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let viewport = window.viewport_size();
+        let landscape = viewport.width > viewport.height;
+        let moved = event.position - event.start_position;
+        let along = match landscape {
+            true => moved.x,
+            false => moved.y,
+        };
+        let shown = (1.0 - along.max(px(0.0)) / tracks::extent(landscape, viewport).max(px(1.0)))
+            .clamp(0.0, 1.0);
+        match event.phase {
+            TouchPhase::Started => {}
+            TouchPhase::Moved => {
+                if self.panel_drag.is_some() || moved.magnitude() >= TAP_SLOP {
+                    self.panel_drag = Some(shown);
+                }
+            }
+            TouchPhase::Ended => match self.panel_drag.take() {
+                Some(_) => {
+                    let close = shown < PANEL_CLOSE_AT;
+                    if close {
+                        self.panel = None;
+                    }
+                    self.panel_shown.release(!close, shown);
+                }
+                None => {
+                    let across =
+                        (event.position.x - bounds.origin.x) / bounds.size.width.max(px(1.0));
+                    self.panel = Some(match across < 0.5 {
+                        true => Tab::Audio,
+                        false => Tab::Subtitles,
+                    });
+                }
+            },
+            TouchPhase::Cancelled => {
+                if let Some(shown) = self.panel_drag.take() {
+                    self.panel_shown.release(true, shown);
+                }
+            }
+        }
+        cx.notify();
+    }
+
     /// Opens the queue, on the media that plays.
     fn show_queue(&mut self, cx: &mut Context<Self>) {
         self.queue_shown = true;
@@ -1526,8 +1587,12 @@ impl PlayerView {
         if let Some(tab) = self.panel {
             self.panel_tab = tab;
         }
-        let panel_shown = self.panel_shown.follow(self.panel.is_some(), window, cx);
+        let panel_shown = match self.panel_drag {
+            Some(shown) => shown,
+            None => (self.panel_shown).follow(self.panel.is_some(), window, cx),
+        };
         let panel_tab = self.panel_tab;
+        let controls_shown = (self.controls_presence).follow(self.controls.shown, window, cx);
         let queue_shown = match self.queue_drag {
             Some(shown) => shown,
             None => (self.queue_presence).follow(self.queue_shown, window, cx),
@@ -1594,8 +1659,8 @@ impl PlayerView {
                         .child(message),
                 )
             })
-            .when(self.controls.shown, |area| {
-                area.child(controls::overlay(self, window, cx))
+            .when(controls_shown > 0.0, |area| {
+                area.child(controls::overlay(self, window, cx).opacity(controls_shown))
             })
             .when_some(self.level, |area, level| {
                 area.child(level.render(touches.gauge.clone(), view.clone()))
@@ -1631,7 +1696,8 @@ impl PlayerView {
                 false => this.flex_col(),
             })
             .child(video_area)
-            .when(panel_shown > 0.0, |this| {
+            // Kept while a finger slides it, for the finger to let go of it.
+            .when(panel_shown > 0.0 || self.panel_drag.is_some(), |this| {
                 this.child(tracks::panel(
                     self,
                     panel_tab,

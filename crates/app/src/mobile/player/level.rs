@@ -10,7 +10,7 @@ use gpui::{Div, Entity, TouchPhase, div, prelude::*, px, relative, rgb, rgba};
 use super::{PlayerView, touch_area};
 use crate::controls::glyph;
 use crate::icons::icon;
-use crate::mobile::gesture::Zone;
+use crate::mobile::gesture::Side;
 
 /// What is shown.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -18,7 +18,7 @@ pub enum Level {
     /// A gauge, on the side of the finger.
     Gauge { kind: LevelKind, value: f32 },
     /// The seconds skipped by the taps of a side so far.
-    Seek { zone: Zone, seconds: f64 },
+    Seek { side: Side, seconds: f64 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,8 +33,8 @@ impl Level {
         Self::Gauge { kind, value }
     }
 
-    pub fn seek(zone: Zone, seconds: f64) -> Self {
-        Self::Seek { zone, seconds }
+    pub fn seek(side: Side, seconds: f64) -> Self {
+        Self::Seek { side, seconds }
     }
 
     /// `owner` follows the finger on the gauge, which sets its value in `view`.
@@ -107,11 +107,16 @@ impl Level {
                         .child(glyph(icon, theme::INK)),
                 )
             }
-            Self::Seek { zone, seconds } => {
-                let (text, icon) = match zone {
-                    Zone::Left => (format!("−{seconds:.0} s"), icon!("backward-10-sec")),
-                    _ => (format!("+{seconds:.0} s"), icon!("forward-10-sec")),
+            Self::Seek { side, seconds } => {
+                // The seconds of all the taps, once: the arrows say which way.
+                let (text, arrow) = match side {
+                    Side::Left => (format!("−{seconds:.0} s"), icon!("chevron-left")),
+                    _ => (format!("+{seconds:.0} s"), icon!("chevron-right")),
                 };
+                let arrows = div()
+                    .flex()
+                    .child(glyph(arrow, theme::INK))
+                    .child(glyph(arrow, theme::INK));
                 let bubble = div()
                     .flex()
                     .flex_col()
@@ -122,7 +127,7 @@ impl Level {
                     .rounded(px(40.0))
                     .bg(rgba(theme::SCRIM))
                     .text_color(rgb(theme::INK))
-                    .child(glyph(icon, theme::INK).size(px(32.0)))
+                    .child(arrows)
                     .child(text);
                 // In the middle of its half, under the finger rather than at the edge.
                 let half = || div().flex_1().flex().justify_center();
@@ -131,8 +136,8 @@ impl Level {
                     .inset_0()
                     .flex()
                     .items_center()
-                    .map(|area| match zone {
-                        Zone::Left => area.child(half().child(bubble)).child(half()),
+                    .map(|area| match side {
+                        Side::Left => area.child(half().child(bubble)).child(half()),
                         _ => area.child(half()).child(half().child(bubble)),
                     })
             }
