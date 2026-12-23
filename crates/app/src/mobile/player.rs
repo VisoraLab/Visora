@@ -134,6 +134,9 @@ pub struct PlayerView {
     minimizing: Option<f32>,
     /// Where the finger on the video came down, and where it is, in the window.
     finger: (Pixels, Pixels),
+    /// Whether the touch on the video or the minimized player started where the
+    /// system takes swipes for itself.
+    system_touch: bool,
     /// While the minimized player is pulled up, how far it is from minimized to over
     /// the whole window, from 0 to 1.
     raising: Option<f32>,
@@ -293,6 +296,7 @@ impl PlayerView {
             drag_base: None,
             minimizing: None,
             finger: (px(0.0), px(0.0)),
+            system_touch: false,
             raising: None,
             pending_tap: None,
             level: None,
@@ -759,6 +763,19 @@ impl PlayerView {
     /// The app went to the background: Android may end it at any time.
     fn went_away(&mut self, cx: &mut Context<Self>) {
         self.save_position(cx);
+        // A drag the system took without saying so goes back to where it started.
+        self.gestures = Recognizer::default();
+        self.drag_base = None;
+        if let Some(full) = self.raising.take() {
+            self.full.release(false, full);
+        }
+        if let Some(full) = self.minimizing.take() {
+            self.full.release(true, full);
+        }
+        if let Some(shown) = self.queue_drag.take() {
+            self.queue_presence.release(self.queue_shown, shown);
+        }
+        cx.notify();
         // A video cannot be watched from there; music can still be heard.
         if let Some(media) = &mut self.media
             && media.player.has_motion()
@@ -1062,6 +1079,9 @@ impl PlayerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.system_touch(event, window) {
+            return;
+        }
         if event.phase == TouchPhase::Started {
             self.gesture_origin = bounds.origin;
         }
@@ -1310,6 +1330,9 @@ impl PlayerView {
     /// A finger on the minimized player: the video follows it up, and goes over the
     /// whole window if it went far enough. A tap raises it too.
     fn raised(&mut self, event: &TouchDragEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.system_touch(event, window) {
+            return;
+        }
         let up = event.start_position.y - event.position.y;
         let raised = self.full_raised(event.start_position.y, event.position.y, window);
         match event.phase {
@@ -1334,6 +1357,26 @@ impl PlayerView {
             }
         }
         cx.notify();
+    }
+
+    /// Whether `event` belongs to a touch that started where the system takes swipes
+    /// for itself (going home, the recent apps), which the player leaves alone: the
+    /// system would take it a few frames later, after the player followed it.
+    fn system_touch(&mut self, event: &TouchDragEvent, window: &Window) -> bool {
+        if event.phase == TouchPhase::Started {
+            let band = window.insets().system_gestures;
+            let size = window.viewport_size();
+            let at = event.start_position;
+            self.system_touch = at.y > size.height - band.bottom
+                || at.y < band.top
+                || at.x < band.left
+                || at.x > size.width - band.right;
+        }
+        let system = self.system_touch;
+        if matches!(event.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+            self.system_touch = false;
+        }
+        system
     }
 
     /// Opens the queue, on the media that plays.

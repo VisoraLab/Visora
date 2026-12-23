@@ -3,14 +3,16 @@
 //! library.
 
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, IntoElement, Render, SharedString, Window, div,
-    prelude::*, px, rgb,
+    AnyElement, App, Context, DispatchPhase, Entity, EventEmitter, IntoElement, LongPressEvent,
+    Render, SharedString, TouchPhase, Window, canvas, div, prelude::*, px, rgb,
 };
 
 use crate::controls::{glyph, switch};
 use crate::icons::icon;
+use crate::mobile::java;
 use crate::settings::{FontSize, Settings, Speakers};
 use crate::state::State;
 use crate::store::{self, Store};
@@ -232,6 +234,9 @@ impl Render for SettingsPage {
         rows.push(heading("About"));
         rows.push(
             row("version")
+                .relative()
+                // A long press copies it, for a bug report.
+                .child(long_press(|_, _| java::copy_text(crate::VERSION)))
                 .child(div().flex_1().child(crate::NAME))
                 .child(div().text_color(rgb(theme::MUTED)).child(crate::VERSION))
                 .into_any_element(),
@@ -300,6 +305,29 @@ fn row(id: impl Into<gpui::ElementId>) -> gpui::Stateful<gpui::Div> {
         .px_4()
         .min_h(px(56.0))
         .active(|style| style.bg(rgb(theme::SURFACE_300)))
+}
+
+/// Over its parent, which must be `relative`: calls `action` when a finger stays on it.
+/// Scrolling still works, as only a press that stays is claimed.
+fn long_press(action: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
+    let action = Rc::new(action);
+    canvas(
+        |_, _, _| {},
+        move |bounds, _, window, _| {
+            let action = action.clone();
+            window.on_mouse_event(move |event: &LongPressEvent, phase, window, cx| {
+                if phase == DispatchPhase::Bubble
+                    && event.phase == TouchPhase::Started
+                    && bounds.contains(&event.start_position)
+                {
+                    window.prevent_default();
+                    action(window, cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
 }
 
 /// The value after `current` in `all`, and the first after the last.

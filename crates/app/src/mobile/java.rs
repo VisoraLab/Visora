@@ -186,6 +186,20 @@ pub fn set_volume(volume: f32) {
     ));
 }
 
+/// Puts `text` in the clipboard, which GPUI cannot reach yet on Android.
+pub fn copy_text(text: &str) {
+    log_error(with_activity(|env, activity| {
+        let text = env.new_string(text)?;
+        env.call_method(
+            activity,
+            jni_str!("copyText"),
+            jni_sig!((java.lang.String) -> void),
+            &[JValue::Object(&text)],
+        )?;
+        Ok(())
+    }));
+}
+
 /// Tells the system what plays, for the notification and the lock screen.
 pub fn update_session(session: &Session) {
     let result = with_activity(|env, activity| {

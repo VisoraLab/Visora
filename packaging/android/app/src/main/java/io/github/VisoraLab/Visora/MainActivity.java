@@ -6,6 +6,8 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.PictureInPictureParams;
 import android.content.BroadcastReceiver;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -24,6 +26,7 @@ import android.support.v4.media.session.PlaybackStateCompat;
 import android.util.Log;
 import android.util.Rational;
 import android.view.WindowManager;
+import android.widget.Toast;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.core.app.NotificationCompat;
@@ -284,6 +287,21 @@ public class MainActivity extends GameActivity {
         AudioManager audio = getSystemService(AudioManager.class);
         int max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
         return max == 0 ? 0 : (float) audio.getStreamVolume(AudioManager.STREAM_MUSIC) / max;
+    }
+
+    /**
+     * Puts text in the clipboard. Since Android 13, the system shows by itself that it was
+     * copied; before, a toast says so.
+     */
+    public void copyText(String text) {
+        runOnUiThread(
+                () -> {
+                    ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Visora", text));
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+                        Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show();
+                    }
+                });
     }
 
     /** Sets the volume of the media, from 0 to 1, without showing that of the system. */
