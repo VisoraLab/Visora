@@ -5,6 +5,8 @@ name: CI
 
 on:
   pull_request:
+  # Run on main by `cache.yml`, so that pull requests find its caches.
+  workflow_call:
 
 permissions:
   contents: read
@@ -75,7 +77,10 @@ jobs:
           rustup toolchain install stable --profile minimal -c clippy -c rustfmt
           rustup default stable
 
+      # Named, so that the key does not depend on the job id: `cache.yml` calls this workflow.
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ${{ matrix.name }}
 
       - if: runner.os == 'Linux'
         run: cargo fmt --check
@@ -132,6 +137,8 @@ jobs:
           key: ${{ steps.ffmpeg.outputs.key }}
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: android
 
       # The Linux job does not see the code under `cfg(target_os = "android")`.
       - run: just android-abi=x86_64 android-clippy

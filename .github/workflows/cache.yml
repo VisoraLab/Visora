@@ -1,0 +1,20 @@
+# Runs the CI on each push to main, only for its caches. GitHub gives a pull request the caches of
+# its own branch and of its base branch, never those of another pull request: without this, each
+# new pull request would compile everything, FFmpeg for Android included, from scratch.
+name: Cache
+
+on:
+  push:
+    branches: [main]
+  # To try a change of this workflow in its own pull request. Its caches stay in the pull request.
+  pull_request:
+    paths: [.github/workflows/cache.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    # The OpenSubtitles key: the same build as in the pull requests, hence the same cache keys.
+    secrets: inherit
