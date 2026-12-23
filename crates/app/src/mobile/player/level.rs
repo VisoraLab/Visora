@@ -108,15 +108,12 @@ impl Level {
                 )
             }
             Self::Seek { side, seconds } => {
-                // The seconds of all the taps, once: the arrows say which way.
+                // The seconds of all the taps, once: the arrow says which way.
                 let (text, arrow) = match side {
                     Side::Left => (format!("−{seconds:.0} s"), icon!("chevron-left")),
                     _ => (format!("+{seconds:.0} s"), icon!("chevron-right")),
                 };
-                let arrows = div()
-                    .flex()
-                    .child(glyph(arrow, theme::INK))
-                    .child(glyph(arrow, theme::INK));
+
                 let bubble = div()
                     .flex()
                     .flex_col()
@@ -127,7 +124,7 @@ impl Level {
                     .rounded(px(40.0))
                     .bg(rgba(theme::SCRIM))
                     .text_color(rgb(theme::INK))
-                    .child(arrows)
+                    .child(glyph(arrow, theme::INK))
                     .child(text);
                 // In the middle of its half, under the finger rather than at the edge.
                 let half = || div().flex_1().flex().justify_center();
