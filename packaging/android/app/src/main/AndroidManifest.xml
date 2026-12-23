@@ -15,12 +15,15 @@
         android:icon="@mipmap/ic_launcher"
         android:label="${appName}"
         android:theme="@style/Theme.AppCompat.NoActionBar">
-        <!-- configChanges: rotating keeps the activity, and only resizes the window. -->
+        <!-- configChanges: rotating keeps the activity, and only resizes the window, as does
+             picture in picture, where a video playing goes when the user leaves the app. -->
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density"
             android:exported="true"
-            android:launchMode="singleTask">
+            android:launchMode="singleTask"
+            android:resizeableActivity="true"
+            android:supportsPictureInPicture="true">
             <!-- GameActivity loads libvisora.so, whose android_main runs the application. -->
             <meta-data
                 android:name="android.app.lib_name"

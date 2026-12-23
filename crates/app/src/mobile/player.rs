@@ -8,6 +8,7 @@ mod queue;
 mod tracks;
 
 use std::cell::Cell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -17,9 +18,9 @@ use engine::subtitles::{self as engine_subtitles, SubtitleFile, TrackId};
 use engine::{AudioTrackId, HwMode, Look, Options, Player, State, VideoFrame};
 use gpui::{
     AppContext as _, AppLifecyclePhase, Bounds, ContentMask, Context, Corners, Entity,
-    EventEmitter, HardwareBufferFrame, ImageFrame, IntoElement, Pixels, Render, RenderImage,
-    SharedString, Size, Subscription, Task, TouchDragEvent, TouchPhase, Window, canvas, div,
-    prelude::*, px, rgb, size,
+    EventEmitter, HardwareBufferFrame, ImageFrame, IntoElement, Pixels, Point, Render, RenderImage,
+    ScrollHandle, SharedString, Size, Subscription, Task, TouchDragEvent, TouchPhase, Window,
+    canvas, div, prelude::*, px, rgb, size,
 };
 use log::{error, info, warn};
 
@@ -28,6 +29,7 @@ use crate::framing::{Framing, Placed};
 use crate::history::History;
 use crate::mobile::gesture::{self, DragKind, Gesture, Recognizer, Zone};
 use crate::mobile::java::{self, Command};
+use crate::motion::Presence;
 use crate::settings::{Repeat, Settings};
 use crate::state::State as AppState;
 use crate::store::{self, Store};
@@ -53,6 +55,8 @@ const MINIMIZE_AT: f32 = 0.15;
 const QUEUE_AT: f32 = 0.08;
 /// The height of the player once minimized, above the bottom inset.
 pub const MINI_HEIGHT: Pixels = px(72.0);
+/// How often playback is looked at while the picture loads, paused.
+const LOADING_POLL: Duration = Duration::from_millis(30);
 /// Seeks while scrubbing are at least this far apart in time, not to flood the engine.
 const SCRUB_SEEKS: Duration = Duration::from_millis(120);
 
@@ -81,10 +85,31 @@ pub struct PlayerView {
     locked: bool,
     /// The panel of the tracks, beside or below the video.
     panel: Option<Tab>,
+    /// How much of the panel is shown, and its tab, kept while it slides away.
+    panel_shown: Presence,
+    panel_tab: Tab,
+    /// How far the player is from minimized to over the whole window.
+    full: Presence,
+    /// The window is a small one over the other apps, which shows only the video.
+    picture_in_picture: bool,
+    /// What the system was last told about entering picture in picture: whether it
+    /// may, and the shape of the video.
+    picture_in_picture_allowed: Option<(bool, Size<u32>)>,
     /// The menu of the options, and its page.
     menu: Option<OptionsPage>,
     queue_shown: bool,
+    /// How much of the queue is shown, as it slides.
+    queue_presence: Presence,
+    /// While a finger pulls the queue, how much of it is shown, from 0 to 1.
+    queue_drag: Option<f32>,
+    /// The pictures of the media of the queue, for its cards.
+    queue_thumbnails: HashMap<PathBuf, Arc<RenderImage>>,
+    queue_thumbnailing: Option<Task<()>>,
+    queue_scroll: ScrollHandle,
     gestures: Recognizer,
+    /// Where the video was when the finger came down: the gesture is measured from
+    /// there, though the video moves under it.
+    gesture_origin: Point<Pixels>,
     /// Whether the video, the timeline and the handle of the queue follow the finger.
     touches: Touches,
     /// The value of what a drag changes, when it started.
@@ -227,9 +252,20 @@ impl PlayerView {
             controls: Controls::default(),
             locked: false,
             panel: None,
+            panel_shown: Presence::wide(false),
+            panel_tab: Tab::Subtitles,
+            full: Presence::wide(false),
+            picture_in_picture: false,
+            picture_in_picture_allowed: None,
             menu: None,
             queue_shown: false,
+            queue_presence: Presence::wide(false),
+            queue_drag: None,
+            queue_thumbnails: HashMap::new(),
+            queue_thumbnailing: None,
+            queue_scroll: ScrollHandle::new(),
             gestures: Recognizer::default(),
+            gesture_origin: Point::default(),
             touches: Touches::default(),
             drag_base: None,
             minimizing: None,
@@ -328,6 +364,10 @@ impl PlayerView {
         self.opening = None;
         self.message = None;
         self.show_picture(None, window, cx);
+        self.queue_thumbnailing = None;
+        for (_, image) in self.queue_thumbnails.drain() {
+            cx.drop_image(image, Some(window));
+        }
         self.leave_screen();
         cx.emit(PlayerEvent::Closed);
         cx.notify();
@@ -352,6 +392,7 @@ impl PlayerView {
                 self.leave_screen();
             }
         }
+        self.allow_picture_in_picture();
         if changed {
             cx.emit(PlayerEvent::Placed(placement));
         }
@@ -387,6 +428,25 @@ impl PlayerView {
             Command::Next => cx.emit(PlayerEvent::Next),
             Command::Previous => cx.emit(PlayerEvent::Previous),
         }
+    }
+
+    /// The window became a small one over the other apps, or came back.
+    pub fn set_picture_in_picture(
+        &mut self,
+        picture_in_picture: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.picture_in_picture = picture_in_picture;
+        if picture_in_picture {
+            self.controls.shown = false;
+            self.menu = None;
+            self.queue_shown = false;
+            self.level = None;
+        } else if self.placement == Placement::Full {
+            self.show_controls(window, cx);
+        }
+        cx.notify();
     }
 
     pub fn toggle_play(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -768,6 +828,7 @@ impl PlayerView {
         }
         self.update_session(position);
         self.keep_awake(cx);
+        self.allow_picture_in_picture();
         if ended && !self.ended {
             self.ended = true;
             self.save_position(cx);
@@ -778,6 +839,12 @@ impl PlayerView {
             }
             cx.emit(PlayerEvent::Ended);
         }
+        // Paused, the engine asks for no other poll, even before the first picture.
+        let loading = self
+            .media
+            .as_ref()
+            .is_some_and(|media| media.player.state() == State::Loading);
+        let deadline = deadline.or_else(|| loading.then(|| now + LOADING_POLL));
         self.timer = deadline.map(|deadline| {
             let wait = deadline.saturating_duration_since(now);
             cx.spawn_in(window, async move |view, cx| {
@@ -810,6 +877,24 @@ impl PlayerView {
         if !same {
             java::update_session(&session);
             self.session = Some(session);
+        }
+    }
+
+    /// Lets the system shrink the window over the other apps when the user leaves it,
+    /// while a video plays over the whole window.
+    fn allow_picture_in_picture(&mut self) {
+        let allowed = self.placement == Placement::Full && self.is_playing() && !self.locked;
+        let shape = match &self.picture {
+            Some(picture) => size(
+                picture.size.width.round() as u32,
+                picture.size.height.round() as u32,
+            ),
+            None => size(16, 9),
+        };
+        let wanted = (allowed && self.picture.is_some(), shape);
+        if self.picture_in_picture_allowed != Some(wanted) {
+            self.picture_in_picture_allowed = Some(wanted);
+            java::allow_picture_in_picture(wanted.0, wanted.1);
         }
     }
 
@@ -952,10 +1037,14 @@ impl PlayerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let at = event.position - bounds.origin;
+        if event.phase == TouchPhase::Started {
+            self.gesture_origin = bounds.origin;
+        }
+        let at = event.position - self.gesture_origin;
         let gesture = match event.phase {
             TouchPhase::Started => {
-                self.gestures.start(event.start_position - bounds.origin);
+                self.gestures
+                    .start(event.start_position - self.gesture_origin);
                 None
             }
             TouchPhase::Moved => self.gestures.moved(at, bounds.size),
@@ -970,10 +1059,13 @@ impl PlayerView {
     fn gesture(&mut self, gesture: Gesture, window: &mut Window, cx: &mut Context<Self>) {
         match gesture {
             Gesture::Tap { .. } if self.locked => self.toggle_controls(window, cx),
-            Gesture::Tap { .. } if self.menu.is_some() || self.queue_shown => {
+            // A tap beside what is open closes it.
+            Gesture::Tap { .. }
+                if self.menu.is_some() || self.panel.is_some() || self.queue_shown =>
+            {
                 self.menu = None;
-                self.queue_shown = false;
-                cx.notify();
+                self.panel = None;
+                self.hide_queue(cx);
             }
             Gesture::Tap {
                 zone: Zone::Middle, ..
@@ -995,7 +1087,8 @@ impl PlayerView {
                 let seconds = (count - 1) as f64 * TAP_SEEK;
                 self.show_level(Level::seek(zone, seconds), window, cx);
             }
-            Gesture::Drag { .. } if self.locked => {}
+            // The queue takes the touches while it is open.
+            Gesture::Drag { .. } if self.locked || self.queue_shown => {}
             Gesture::Drag {
                 kind,
                 travel,
@@ -1036,18 +1129,41 @@ impl PlayerView {
                 self.show_level(Level::new(level, value), window, cx);
             }
             DragKind::Minimize => {
-                self.minimizing = Some((-travel).max(0.0));
+                let down = (-travel).max(0.0);
+                self.minimizing = Some(down);
                 if done {
                     self.minimizing = None;
-                    if phase == gesture::Phase::Ended && -travel > MINIMIZE_AT {
+                    if phase == gesture::Phase::Ended && down > MINIMIZE_AT {
+                        // On from where the finger left the video.
+                        let height = f32::from(window.viewport_size().height);
+                        let travel = height - f32::from(self.mini_height(window));
+                        let full = 1.0 - down * height / travel.max(1.0);
+                        self.full.release(false, full);
                         self.place(Placement::Mini, window, cx);
                     }
                 }
             }
             DragKind::Queue => {
-                if phase == gesture::Phase::Ended && travel > QUEUE_AT {
-                    self.queue_shown = true;
-                    self.menu = None;
+                let viewport = window.viewport_size();
+                let height = queue::height(viewport.width > viewport.height, viewport);
+                let shown = (travel * f32::from(viewport.height) / f32::from(height).max(1.0))
+                    .clamp(0.0, 1.0);
+                match phase {
+                    gesture::Phase::Moved => {
+                        if self.queue_drag.is_none() {
+                            self.load_queue_thumbnails(cx);
+                        }
+                        self.queue_drag = Some(shown);
+                    }
+                    gesture::Phase::Ended if travel > QUEUE_AT => {
+                        self.queue_drag = None;
+                        self.queue_presence.release(true, shown);
+                        self.show_queue(cx);
+                    }
+                    gesture::Phase::Ended | gesture::Phase::Cancelled => {
+                        self.queue_drag = None;
+                        self.queue_presence.release(false, shown);
+                    }
                 }
             }
         }
@@ -1115,22 +1231,118 @@ impl PlayerView {
         cx.notify();
     }
 
-    /// A drag of the handle of the queue: down closes it.
-    fn queue_dragged(&mut self, event: &TouchDragEvent, cx: &mut Context<Self>) {
-        if event.phase == TouchPhase::Ended {
-            let down = event.position.y - event.start_position.y;
-            // A tap on the handle closes it too.
-            if down > px(24.0) || down.abs() < px(12.0) {
-                self.queue_shown = false;
-                cx.notify();
+    /// A drag of the handle of the queue, which follows the finger: down closes it.
+    pub(super) fn queue_dragged(
+        &mut self,
+        event: &TouchDragEvent,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let viewport = window.viewport_size();
+        let height = queue::height(viewport.width > viewport.height, viewport);
+        let down = event.position.y - event.start_position.y;
+        let shown = (1.0 - down.max(px(0.0)) / height).clamp(0.0, 1.0);
+        match event.phase {
+            TouchPhase::Started | TouchPhase::Moved => self.queue_drag = Some(shown),
+            TouchPhase::Ended => {
+                self.queue_drag = None;
+                // A tap on the handle closes it too.
+                let close = down > px(24.0) || down.abs() < px(12.0);
+                self.queue_presence.release(!close, shown);
+                if close {
+                    self.queue_shown = false;
+                }
+            }
+            TouchPhase::Cancelled => {
+                self.queue_drag = None;
+                self.queue_presence.release(true, shown);
             }
         }
+        cx.notify();
     }
 
-    fn render_full(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    /// Opens the queue, on the media that plays.
+    fn show_queue(&mut self, cx: &mut Context<Self>) {
+        self.queue_shown = true;
+        self.menu = None;
+        self.load_queue_thumbnails(cx);
+        if let Some(current) = self.state.read(cx).data().queue.current_index() {
+            self.queue_scroll.scroll_to_item(current);
+        }
+        cx.notify();
+    }
+
+    /// Closes the queue, which slides down.
+    pub(super) fn hide_queue(&mut self, cx: &mut Context<Self>) {
+        self.queue_shown = false;
+        self.queue_drag = None;
+        cx.notify();
+    }
+
+    /// Makes the pictures of the media of the queue that have none yet, one at a time.
+    fn load_queue_thumbnails(&mut self, cx: &mut Context<Self>) {
+        let missing: Vec<PathBuf> = (self.state.read(cx).data().queue.entries().iter())
+            .map(|entry| entry.path.clone())
+            .filter(|path| !self.queue_thumbnails.contains_key(path))
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        self.queue_thumbnailing = Some(cx.spawn(async move |view, cx| {
+            for path in missing {
+                let image = cx
+                    .background_spawn({
+                        let path = path.clone();
+                        async move { crate::library::thumbnail(&path) }
+                    })
+                    .await;
+                let Some(image) = image else {
+                    continue;
+                };
+                let kept = view.update(cx, |view, cx| {
+                    view.queue_thumbnails.insert(path, image);
+                    cx.notify();
+                });
+                if kept.is_err() {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// The height of the player once minimized, with the bar of the system under it.
+    fn mini_height(&self, window: &Window) -> Pixels {
+        MINI_HEIGHT + window.insets().safe_area.bottom
+    }
+
+    /// `full`, from 0 to 1, raises it from where it is minimized.
+    fn render_full(
+        &mut self,
+        full: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let viewport = window.viewport_size();
+        if self.picture_in_picture {
+            let framing = (self.media.as_ref())
+                .map(|media| media.chosen.framing)
+                .unwrap_or_default();
+            return div()
+                .id("player")
+                .size_full()
+                .bg(rgb(theme::SURFACE_100))
+                .child(video(self.picture.clone(), framing));
+        }
         let landscape = viewport.width > viewport.height;
-        let panel = self.panel;
+        if let Some(tab) = self.panel {
+            self.panel_tab = tab;
+        }
+        let panel_shown = self.panel_shown.follow(self.panel.is_some(), window, cx);
+        let panel_tab = self.panel_tab;
+        let queue_shown = match self.queue_drag {
+            Some(shown) => shown,
+            None => (self.queue_presence).follow(self.queue_shown, window, cx),
+        };
         let view = cx.entity();
         let touches = self.touches.clone();
         let framing = self
@@ -1138,7 +1350,8 @@ impl PlayerView {
             .as_ref()
             .map(|media| media.chosen.framing)
             .unwrap_or_default();
-        let shift = viewport.height * self.minimizing.unwrap_or(0.0);
+        let shift = viewport.height * self.minimizing.unwrap_or(0.0)
+            + (viewport.height - self.mini_height(window)) * (1.0 - full);
         let cues = (self.media.as_ref())
             .map(|media| media.player.subtitles().to_vec())
             .unwrap_or_default();
@@ -1149,7 +1362,7 @@ impl PlayerView {
             .flex_1()
             .overflow_hidden()
             .child(video(self.picture.clone(), framing))
-            .child(subtitles::overlay(
+            .child(div().absolute().inset_0().child(subtitles::overlay(
                 &cues,
                 &subtitle_settings,
                 match landscape {
@@ -1161,7 +1374,7 @@ impl PlayerView {
                 } else {
                     px(0.0)
                 },
-            ))
+            )))
             .child(
                 touch_area(touches.video, {
                     let view = view.clone();
@@ -1170,13 +1383,13 @@ impl PlayerView {
                     }
                 })
                 .absolute()
-                .size_full(),
+                .inset_0(),
             )
             .when_some(self.message.clone(), |area, message| {
                 area.child(
                     div()
                         .absolute()
-                        .size_full()
+                        .inset_0()
                         .flex()
                         .items_center()
                         .justify_center()
@@ -1190,31 +1403,54 @@ impl PlayerView {
                 area.child(controls::overlay(self, window, cx))
             })
             .when_some(self.level, |area, level| area.child(level.render()))
-            .when(self.queue_shown, |area| {
-                area.child(queue::sheet(self, touches.queue.clone(), window, cx))
+            .when(queue_shown > 0.0, |area| {
+                area.child(queue::shade(queue_shown, cx))
+                    .child(queue::sheet(
+                        self,
+                        touches.queue.clone(),
+                        queue_shown,
+                        landscape,
+                        window,
+                        cx,
+                    ))
             });
         div()
             .id("player")
             .size_full()
             .relative()
+            .top(shift)
             .bg(rgb(theme::SURFACE_100))
-            .pt(shift)
             .flex()
             .map(|this| match landscape {
                 true => this.flex_row(),
                 false => this.flex_col(),
             })
             .child(video_area)
-            .when_some(panel, |this, tab| {
-                this.child(tracks::panel(self, tab, landscape, window, cx))
+            .when(panel_shown > 0.0, |this| {
+                this.child(tracks::panel(
+                    self,
+                    panel_tab,
+                    landscape,
+                    panel_shown,
+                    window,
+                    cx,
+                ))
             })
             .when_some(self.menu, |this, page| {
                 this.child(options::menu(self, page, window, cx))
             })
     }
 
-    fn render_mini(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    /// `full`, from 0 to 1: the video still goes down to it.
+    fn render_mini(
+        &mut self,
+        full: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let bottom = window.insets().safe_area.bottom;
+        let viewport = window.viewport_size();
+        let rise = viewport.height - self.mini_height(window);
         let (title, folder) = match (&self.media, &self.message) {
             (Some(media), _) => (media.title.clone(), media.folder.clone()),
             (None, Some(message)) => ("Cannot play".into(), message.clone()),
@@ -1233,6 +1469,7 @@ impl PlayerView {
             });
         div()
             .id("mini-player")
+            .relative()
             .w_full()
             .h(MINI_HEIGHT + bottom)
             .pb(bottom)
@@ -1259,7 +1496,10 @@ impl PlayerView {
                             .rounded(px(4.0))
                             .overflow_hidden()
                             .bg(rgb(theme::SURFACE_100))
-                            .child(video(self.picture.clone(), framing)),
+                            // The same picture is drawn once: by the video on its way.
+                            .when(full == 0.0, |thumbnail| {
+                                thumbnail.child(video(self.picture.clone(), framing))
+                            }),
                     )
                     .child(
                         div()
@@ -1295,6 +1535,19 @@ impl PlayerView {
                         |view, window, cx| view.close(window, cx),
                     )),
             )
+            // The video on its way down, over the library.
+            .when(full > 0.0, |mini| {
+                mini.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top(-rise * full)
+                        .w_full()
+                        .h(viewport.height)
+                        .bg(rgb(theme::SURFACE_100))
+                        .child(video(self.picture.clone(), framing)),
+                )
+            })
     }
 }
 
@@ -1302,9 +1555,12 @@ impl EventEmitter<PlayerEvent> for PlayerView {}
 
 impl Render for PlayerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let full = self
+            .full
+            .follow(self.placement == Placement::Full, window, cx);
         match self.placement {
-            Placement::Full => self.render_full(window, cx).into_any_element(),
-            Placement::Mini => self.render_mini(window, cx).into_any_element(),
+            Placement::Full => self.render_full(full, window, cx).into_any_element(),
+            Placement::Mini => self.render_mini(full, window, cx).into_any_element(),
         }
     }
 }

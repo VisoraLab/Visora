@@ -4,11 +4,13 @@ import android.Manifest;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.app.PictureInPictureParams;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
@@ -20,6 +22,7 @@ import android.support.v4.media.MediaMetadataCompat;
 import android.support.v4.media.session.MediaSessionCompat;
 import android.support.v4.media.session.PlaybackStateCompat;
 import android.util.Log;
+import android.util.Rational;
 import android.view.WindowManager;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
@@ -65,7 +68,12 @@ public class MainActivity extends GameActivity {
             registerForActivityResult(
                     new ActivityResultContracts.RequestMultiplePermissions(), this::permitted);
 
+    /** The widest and the tallest shapes Android accepts for picture in picture. */
+    private static final float WIDEST = 2.39f;
+
     private MediaSessionCompat session;
+    /** Whether leaving the app shrinks it into a window over the others, a video playing. */
+    private volatile boolean pictureInPicture;
     private boolean receiving;
     private final BroadcastReceiver buttons =
             new BroadcastReceiver() {
@@ -186,6 +194,50 @@ public class MainActivity extends GameActivity {
                         controller.show(WindowInsetsCompat.Type.systemBars());
                     }
                 });
+    }
+
+    /**
+     * Lets the window shrink over the other apps when the user leaves the app, or stops it.
+     * The small window takes the shape of the video, width by height, within what Android
+     * accepts. Since Android 12, the system shrinks it by itself, with an animation.
+     */
+    public void allowPictureInPicture(boolean allowed, int width, int height) {
+        runOnUiThread(
+                () -> {
+                    pictureInPicture = allowed;
+                    setPictureInPictureParams(pictureInPictureParams(allowed, width, height));
+                });
+    }
+
+    private PictureInPictureParams pictureInPictureParams(boolean allowed, int width, int height) {
+        PictureInPictureParams.Builder builder = new PictureInPictureParams.Builder();
+        if (width > 0 && height > 0) {
+            float shape = Math.max(1 / WIDEST, Math.min(WIDEST, (float) width / height));
+            builder.setAspectRatio(new Rational(Math.round(shape * 10000), 10000));
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            builder.setAutoEnterEnabled(allowed).setSeamlessResizeEnabled(true);
+        }
+        return builder.build();
+    }
+
+    /** The user leaves the app: before Android 12, it shrinks only if asked here. */
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (pictureInPicture && Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+            try {
+                enterPictureInPictureMode();
+            } catch (IllegalStateException e) {
+                Log.w(TAG, "cannot enter picture in picture", e);
+            }
+        }
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean shown, Configuration configuration) {
+        super.onPictureInPictureModeChanged(shown, configuration);
+        onPictureInPicture(shown);
     }
 
     /** Keeps the screen on while the window is shown, or lets it turn off. */
@@ -392,4 +444,7 @@ public class MainActivity extends GameActivity {
 
     /** Gives a button of the session to Rust, with a position in milliseconds for a seek. */
     private native void onSessionCommand(int command, long position);
+
+    /** Tells Rust whether the window is now a small one over the other apps. */
+    private native void onPictureInPicture(boolean shown);
 }

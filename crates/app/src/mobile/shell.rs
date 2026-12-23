@@ -34,6 +34,8 @@ pub struct Shell {
     finding: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
     _commands: Task<()>,
+    /// Follows the window into picture in picture and back.
+    _picture_in_picture: Task<()>,
 }
 
 impl Shell {
@@ -75,6 +77,19 @@ impl Shell {
                 }
             }
         });
+        let picture_in_picture = java::picture_in_picture_changes();
+        let picture_in_picture = cx.spawn_in(window, async move |shell, cx| {
+            while let Ok(shown) = picture_in_picture.recv().await {
+                let changed = shell.update_in(cx, |shell, window, cx| {
+                    shell.player.update(cx, |player, cx| {
+                        player.set_picture_in_picture(shown, window, cx)
+                    });
+                });
+                if changed.is_err() {
+                    break;
+                }
+            }
+        });
         let resumed = state
             .read(cx)
             .data()
@@ -98,6 +113,7 @@ impl Shell {
             finding: None,
             _subscriptions: subscriptions,
             _commands: commands,
+            _picture_in_picture: picture_in_picture,
         }
     }
 
@@ -261,10 +277,10 @@ impl Render for Shell {
                 shell.child(self.player.clone())
             })
             .when(placement == Some(Placement::Full), |shell| {
-                shell.child(div().absolute().size_full().child(self.player.clone()))
+                shell.child(div().absolute().inset_0().child(self.player.clone()))
             })
             .when_some(self.settings_page.as_ref(), |shell, (page, _)| {
-                shell.child(div().absolute().size_full().child(page.clone()))
+                shell.child(div().absolute().inset_0().child(page.clone()))
             })
     }
 }

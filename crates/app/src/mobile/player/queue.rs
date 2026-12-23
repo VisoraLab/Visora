@@ -1,66 +1,101 @@
-//! The queue, over the bottom of the video: opened by sliding up from the bottom of
-//! the middle, closed by sliding its handle down.
+//! The queue, over the bottom of the video: pulled up by a finger sliding up the
+//! middle, pushed back down by its handle. Cards with the picture of each media when
+//! the phone is held sideways, a list otherwise.
 
 use std::cell::Cell;
+use std::path::PathBuf;
 use std::rc::Rc;
 
-use gpui::{Context, Div, Stateful, Window, div, prelude::*, px, relative, rgb};
+use gpui::{
+    AnyElement, Context, Div, ObjectFit, Pixels, Stateful, Window, div, img, prelude::*, px, rgb,
+    rgba,
+};
 
 use super::{PlayerEvent, PlayerView, touch_area};
 use crate::controls::glyph;
 use crate::icons::icon;
 
-/// The sheet, with the handle that closes it.
+/// The width of a card, and of its picture.
+const CARD_WIDTH: Pixels = px(200.0);
+/// The height of the handle, at the top of the sheet.
+const HANDLE_HEIGHT: Pixels = px(44.0);
+
+/// The height of the sheet once open, in a window of `viewport`.
+pub fn height(landscape: bool, viewport: gpui::Size<Pixels>) -> Pixels {
+    match landscape {
+        // The handle, a picture in 16:9, two lines of name and the margins.
+        true => (HANDLE_HEIGHT + CARD_WIDTH * 9.0 / 16.0 + px(72.0)).min(viewport.height * 0.8),
+        false => viewport.height * 0.6,
+    }
+}
+
+/// Darkens the video under the sheet as much as it is open, `shown` from 0 to 1, and
+/// takes its touches: a tap closes the queue.
+pub fn shade(shown: f32, cx: &mut Context<PlayerView>) -> Stateful<Div> {
+    div()
+        .id("queue-shade")
+        .occlude()
+        .absolute()
+        .inset_0()
+        .bg(rgba(theme::SCRIM))
+        .opacity(shown)
+        .on_click(cx.listener(|view, _, _, cx| view.hide_queue(cx)))
+}
+
+/// The sheet, risen by `shown`, from 0 to 1, with the handle that closes it.
 pub fn sheet(
     view: &PlayerView,
     handle: Rc<Cell<bool>>,
+    shown: f32,
+    landscape: bool,
     window: &Window,
     cx: &mut Context<PlayerView>,
 ) -> Stateful<Div> {
     let safe = window.insets().safe_area;
+    let height = height(landscape, window.viewport_size());
     let queue = &view.state.read(cx).data().queue;
     let current = queue.current_index();
-    let entries: Vec<_> = queue
-        .entries()
-        .iter()
+    let entries: Vec<PathBuf> = (queue.entries().iter())
         .map(|entry| entry.path.clone())
         .collect();
     let entity = cx.entity();
-    let rows = entries.into_iter().enumerate().map(|(index, path)| {
-        let playing = current == Some(index);
-        let name = crate::library::name(&path);
-        div()
-            .id(("queue-entry", index))
-            .flex()
-            .items_center()
-            .gap_3()
-            .px_4()
-            .min_h(px(52.0))
-            .when(playing, |row| row.text_color(rgb(theme::BRAND)))
-            .active(|style| style.bg(rgb(theme::SURFACE_300)))
-            .on_click(cx.listener(move |view, _, _, cx| {
-                view.queue_shown = false;
-                cx.emit(PlayerEvent::Play(path.clone()));
-                cx.notify();
-            }))
-            .child(div().w(px(20.0)).when(playing, |mark| {
-                mark.child(glyph(icon!("play"), theme::BRAND))
-            }))
-            .child(div().flex_1().truncate().child(name))
-    });
+    let items: Vec<AnyElement> = entries
+        .into_iter()
+        .enumerate()
+        .map(|(index, path)| {
+            let playing = current == Some(index);
+            match landscape {
+                true => card(view, index, path, playing, cx),
+                false => row(index, path, playing, cx),
+            }
+        })
+        .collect();
+    let list = div()
+        .id("queue-list")
+        .flex_1()
+        .track_scroll(&view.queue_scroll)
+        .map(|list| match landscape {
+            true => list
+                .overflow_x_scroll()
+                .flex()
+                .gap_3()
+                .pl(safe.left + px(16.0))
+                .pr(safe.right + px(16.0)),
+            false => list.overflow_y_scroll(),
+        })
+        .children(items);
     div()
         .id("queue")
         .occlude()
         .absolute()
-        .bottom_0()
         .left_0()
+        .bottom(-height * (1.0 - shown))
         .w_full()
-        .h(relative(0.6))
+        .h(height)
         .flex()
         .flex_col()
         .pb(safe.bottom)
-        .pl(safe.left)
-        .pr(safe.right)
+        .when(!landscape, |sheet| sheet.pl(safe.left).pr(safe.right))
         .rounded_t(px(16.0))
         .bg(rgb(theme::SURFACE_200))
         .text_color(rgb(theme::INK))
@@ -68,7 +103,7 @@ pub fn sheet(
             div()
                 .relative()
                 .flex_none()
-                .h(px(44.0))
+                .h(HANDLE_HEIGHT)
                 .flex()
                 .flex_col()
                 .items_center()
@@ -83,18 +118,94 @@ pub fn sheet(
                 )
                 .child(div().text_sm().text_color(rgb(theme::MUTED)).child("Queue"))
                 .child(
-                    touch_area(handle, move |event, _, _, cx| {
-                        entity.update(cx, |view, cx| view.queue_dragged(event, cx));
+                    touch_area(handle, move |event, _, window, cx| {
+                        entity.update(cx, |view, cx| view.queue_dragged(event, window, cx));
                     })
                     .absolute()
-                    .size_full(),
+                    .inset_0(),
                 ),
+        )
+        .child(list)
+}
+
+/// A media of the list, held upright.
+fn row(index: usize, path: PathBuf, playing: bool, cx: &mut Context<PlayerView>) -> AnyElement {
+    let name = crate::library::name(&path);
+    div()
+        .id(("queue-entry", index))
+        .flex()
+        .items_center()
+        .gap_3()
+        .px_4()
+        .min_h(px(52.0))
+        .when(playing, |row| row.text_color(rgb(theme::BRAND)))
+        .active(|style| style.bg(rgb(theme::SURFACE_300)))
+        .on_click(play(path, cx))
+        .child(div().w(px(20.0)).when(playing, |mark| {
+            mark.child(glyph(icon!("play"), theme::BRAND))
+        }))
+        .child(div().flex_1().truncate().child(name))
+        .into_any_element()
+}
+
+/// A media of the cards, held sideways: its picture, and its name under it.
+fn card(
+    view: &PlayerView,
+    index: usize,
+    path: PathBuf,
+    playing: bool,
+    cx: &mut Context<PlayerView>,
+) -> AnyElement {
+    let name = crate::library::name(&path);
+    let picture = match view.queue_thumbnails.get(&path) {
+        Some(image) => img(image.clone())
+            .size_full()
+            .object_fit(ObjectFit::Cover)
+            .into_any_element(),
+        None => glyph(icon!("video"), theme::MUTED)
+            .size(px(28.0))
+            .into_any_element(),
+    };
+    div()
+        .id(("queue-card", index))
+        .flex_none()
+        .w(CARD_WIDTH)
+        .flex()
+        .flex_col()
+        .gap_2()
+        .on_click(play(path, cx))
+        .child(
+            div()
+                .w_full()
+                .h(CARD_WIDTH * 9.0 / 16.0)
+                .rounded(px(8.0))
+                .overflow_hidden()
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(rgb(theme::SURFACE_300))
+                .when(playing, |frame| {
+                    frame.border_2().border_color(rgb(theme::BRAND))
+                })
+                .child(picture),
         )
         .child(
             div()
-                .id("queue-list")
-                .flex_1()
-                .overflow_y_scroll()
-                .children(rows),
+                .text_sm()
+                .line_clamp(2)
+                .when(playing, |name| name.text_color(rgb(theme::BRAND)))
+                .child(name),
         )
+        .into_any_element()
+}
+
+/// Plays the media at `path`, and closes the queue.
+fn play(
+    path: PathBuf,
+    cx: &mut Context<PlayerView>,
+) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
+    cx.listener(move |view, _, _, cx| {
+        view.hide_queue(cx);
+        cx.emit(PlayerEvent::Play(path.clone()));
+    })
 }

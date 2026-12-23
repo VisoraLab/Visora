@@ -33,7 +33,7 @@ impl Level {
     }
 
     pub fn render(self) -> Div {
-        let area = div().absolute().size_full().flex().items_center().px_8();
+        let area = div().absolute().inset_0().flex().items_center().px_8();
         match self {
             Self::Gauge { kind, value } => {
                 let (icon, left) = match kind {
@@ -81,24 +81,29 @@ impl Level {
                     Zone::Left => (format!("−{seconds:.0} s"), icon!("backward-10-sec")),
                     _ => (format!("+{seconds:.0} s"), icon!("forward-10-sec")),
                 };
-                area.map(|area| match zone {
-                    Zone::Left => area.justify_start(),
-                    _ => area.justify_end(),
-                })
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap_1()
-                        .px_4()
-                        .py_3()
-                        .rounded(px(40.0))
-                        .bg(rgba(theme::SCRIM))
-                        .text_color(rgb(theme::INK))
-                        .child(glyph(icon, theme::INK).size(px(32.0)))
-                        .child(text),
-                )
+                let bubble = div()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .gap_1()
+                    .px_4()
+                    .py_3()
+                    .rounded(px(40.0))
+                    .bg(rgba(theme::SCRIM))
+                    .text_color(rgb(theme::INK))
+                    .child(glyph(icon, theme::INK).size(px(32.0)))
+                    .child(text);
+                // In the middle of its half, under the finger rather than at the edge.
+                let half = || div().flex_1().flex().justify_center();
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .map(|area| match zone {
+                        Zone::Left => area.child(half().child(bubble)).child(half()),
+                        _ => area.child(half()).child(half().child(bubble)),
+                    })
             }
         }
     }

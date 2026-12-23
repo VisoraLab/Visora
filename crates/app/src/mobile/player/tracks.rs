@@ -4,8 +4,7 @@
 
 use engine::Player;
 use gpui::{
-    AnyElement, Context, Div, IntoElement, SharedString, Stateful, Window, div, prelude::*, px,
-    relative, rgb,
+    AnyElement, Context, Div, IntoElement, SharedString, Stateful, Window, div, prelude::*, px, rgb,
 };
 
 use super::PlayerView;
@@ -37,11 +36,13 @@ enum Choice {
     Audio(Option<engine::AudioTrackId>),
 }
 
-/// The panel, on `tab`.
+/// The panel, on `tab`. `shown`, from 0 to 1, slides it in: from the right beside
+/// the video, which shrinks as it comes, or from the bottom.
 pub fn panel(
     view: &PlayerView,
     tab: Tab,
     landscape: bool,
+    shown: f32,
     window: &Window,
     cx: &mut Context<PlayerView>,
 ) -> Stateful<Div> {
@@ -55,20 +56,10 @@ pub fn panel(
     let tabs = controls::tabs(
         "track-tabs",
         match tab {
-            Tab::Subtitles => 0,
-            Tab::Audio => 1,
+            Tab::Audio => 0,
+            Tab::Subtitles => 1,
         },
         vec![
-            controls::tab(
-                "Subtitles",
-                icon!("subtitles"),
-                tab == Tab::Subtitles,
-                cx,
-                |view, _, cx| {
-                    view.panel = Some(Tab::Subtitles);
-                    cx.notify();
-                },
-            ),
             controls::tab(
                 "Audio",
                 icon!("audio"),
@@ -76,6 +67,16 @@ pub fn panel(
                 cx,
                 |view, _, cx| {
                     view.panel = Some(Tab::Audio);
+                    cx.notify();
+                },
+            ),
+            controls::tab(
+                "Subtitles",
+                icon!("subtitles"),
+                tab == Tab::Subtitles,
+                cx,
+                |view, _, cx| {
+                    view.panel = Some(Tab::Subtitles);
                     cx.notify();
                 },
             ),
@@ -93,9 +94,9 @@ pub fn panel(
                 .enumerate()
                 .map(|(index, row)| row_element(index, row, cx)),
         );
-    div()
-        .id("tracks")
-        .occlude()
+    let width = px(SMALLEST_WIDTH).max(viewport.width * 0.38);
+    let height = viewport.height * 0.55;
+    let content = div()
         .flex()
         .flex_col()
         .bg(rgb(theme::SURFACE_200))
@@ -104,38 +105,29 @@ pub fn panel(
             true => panel
                 .flex_none()
                 .h_full()
-                .w(px(SMALLEST_WIDTH).max(viewport.width * 0.38))
+                .w(width)
                 .pt(safe.top)
                 .pb(safe.bottom)
                 .pr(safe.right)
                 .border_l_1()
                 .border_color(rgb(theme::BORDER)),
-            false => panel
-                .absolute()
-                .bottom_0()
-                .left_0()
-                .w_full()
-                .h(relative(0.55))
-                .pb(safe.bottom)
-                .rounded_t(px(16.0)),
+            false => panel.size_full().pb(safe.bottom),
         })
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .child(div().flex_1().child(tabs))
-                .child(super::controls::round_button(
-                    "close-tracks",
-                    icon!("close"),
-                    px(48.0),
-                    cx,
-                    |view, _, cx| {
-                        view.panel = None;
-                        cx.notify();
-                    },
-                )),
-        )
-        .child(list)
+        .child(tabs)
+        .child(list);
+    let area = div().id("tracks").occlude().overflow_hidden();
+    match landscape {
+        // Its content keeps its width: only what is seen of it grows.
+        true => area.flex_none().h_full().w(width * shown).child(content),
+        false => area
+            .absolute()
+            .left_0()
+            .bottom(-height * (1.0 - shown))
+            .w_full()
+            .h(height)
+            .rounded_t(px(16.0))
+            .child(content),
+    }
 }
 
 /// The choices of `tab`, "None" first.

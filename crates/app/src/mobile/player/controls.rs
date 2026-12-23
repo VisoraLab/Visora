@@ -1,9 +1,10 @@
-//! The controls over the video: close and lock at the top, play in the middle, and
+//! The controls over the video: minimize and lock at the top, play in the middle, and
 //! at the bottom the time, the tracks, the options and a thin timeline, which only
 //! moves under a finger that slides from where playback is.
 
 use gpui::{
-    Context, Div, ElementId, Pixels, Stateful, Window, div, prelude::*, px, relative, rgb, rgba,
+    Background, Context, Div, ElementId, Pixels, Stateful, Window, div, linear_color_stop,
+    linear_gradient, prelude::*, px, relative, rgb, rgba, transparent_black,
 };
 
 use super::{PlayerView, touch_area};
@@ -13,6 +14,9 @@ use crate::layout;
 
 /// The height that takes the finger on the timeline, larger than its line.
 const TIMELINE_HEIGHT: Pixels = px(32.0);
+/// Between the timeline and the bottom of the screen, away from the gestures of the
+/// system.
+const ABOVE_BOTTOM: Pixels = px(20.0);
 
 /// Over the whole video, under the safe area of the screen.
 pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>) -> Div {
@@ -29,16 +33,14 @@ pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>)
     );
     let area = div()
         .absolute()
-        .size_full()
+        .inset_0()
         .flex()
         .flex_col()
         .justify_between()
-        .pt(safe.top)
-        .pb(safe.bottom)
         .pl(safe.left)
         .pr(safe.right);
     if view.locked {
-        return area.child(div().flex().justify_end().p_2().child(lock));
+        return area.child(div().flex().justify_end().p_2().pt(safe.top).child(lock));
     }
     let position = view.scrub.map(|scrub| scrub.to).or_else(|| view.position());
     let duration = view.duration();
@@ -62,13 +64,15 @@ pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>)
             .flex()
             .justify_between()
             .p_2()
-            .bg(rgba(theme::SCRIM))
+            .pt(safe.top + px(8.0))
+            .pb(px(32.0))
+            .bg(shade(0.0))
             .child(round_button(
-                "close",
-                icon!("close"),
+                "minimize",
+                icon!("chevron-down"),
                 px(44.0),
                 cx,
-                |view, window, cx| view.close(window, cx),
+                |view, window, cx| view.place(super::Placement::Mini, window, cx),
             ))
             .child(lock),
     )
@@ -88,7 +92,9 @@ pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>)
             .flex()
             .flex_col()
             .px_3()
-            .bg(rgba(theme::SCRIM))
+            .pt(px(32.0))
+            .pb(safe.bottom + ABOVE_BOTTOM)
+            .bg(shade(180.0))
             .child(
                 div()
                     .flex()
@@ -118,6 +124,17 @@ pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>)
                     ),
             )
             .child(timeline(view, done, cx)),
+    )
+}
+
+/// Darkens the edge of the video toward which `angle` points, in degrees from up, and
+/// fades out toward the other: the controls stay readable without a band over the
+/// picture.
+fn shade(angle: f32) -> Background {
+    linear_gradient(
+        angle + 180.0,
+        linear_color_stop(rgba(theme::SCRIM), 0.0),
+        linear_color_stop(transparent_black(), 1.0),
     )
 }
 
@@ -188,6 +205,6 @@ fn timeline(view: &PlayerView, done: Option<f32>, cx: &mut Context<PlayerView>) 
                 },
             )
             .absolute()
-            .size_full(),
+            .inset_0(),
         )
 }
