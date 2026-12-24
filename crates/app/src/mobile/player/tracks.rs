@@ -7,14 +7,15 @@ use gpui::{AnyElement, Context, Div, Pixels, Size, Stateful, Window, div, prelud
 use super::{PlayerView, touch_area};
 use crate::controls;
 use crate::icons::icon;
+use crate::mobile::size;
 use crate::online_subtitles::{Known, Rows};
 use crate::tracks::Tracks;
 
 /// The height of the tabs, which a finger slides to take the panel away.
-pub const TABS_HEIGHT: Pixels = px(48.0);
+pub const TABS_HEIGHT: Pixels = size::TOUCH;
 
 /// The width of the column, at least.
-const SMALLEST_WIDTH: f32 = 300.0;
+const SMALLEST_WIDTH: f32 = 340.0;
 
 /// A tab of the panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

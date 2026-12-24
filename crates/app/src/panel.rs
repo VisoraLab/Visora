@@ -14,7 +14,7 @@ use crate::playback::{Playback, Sleep};
 use crate::preferences::Page;
 use crate::settings::{PictureSettings, PlaybackSettings, Settings, SubtitleSettings};
 use crate::subtitle_options::SubtitleOptions;
-use crate::track_sources::TrackSources;
+use crate::track_sources::{Input, TrackSources};
 use crate::tracks::{self, Tracks};
 use crate::video_options::VideoOptions;
 use crate::view::{PlayerEvent, PlayerView};
@@ -215,7 +215,7 @@ pub fn panel(
 ) -> impl IntoElement {
     let rows = match content {
         Content::Playback(playback) => playback.rows(sleep, cx),
-        Content::Video(info) => tracks::video(info.as_ref()),
+        Content::Video(info) => tracks::video(info.as_ref(), Input::KeyboardAndMouse),
         Content::Tracks(tracks, sources) => tracks.rows(sources, cx),
         Content::VideoOptions(options) => options.rows(cx),
         Content::AudioOptions(options) => options.rows(cx),

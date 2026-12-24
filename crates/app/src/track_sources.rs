@@ -9,7 +9,7 @@ use engine::Player;
 use engine::subtitles::{self as engine_subtitles, SubtitleFile, TrackId};
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, Pixels, Point, ScrollAnchor, SharedString,
-    Task, Window,
+    Task, Window, px,
 };
 use log::warn;
 use opensubtitles::FileId;
@@ -30,6 +30,25 @@ pub enum Input {
         allow(dead_code, reason = "only Android is touched")
     )]
     Touch,
+}
+
+impl Input {
+    /// The height of a row to choose, `mouse` with a mouse, enough for a finger
+    /// otherwise.
+    pub fn row(self, mouse: Pixels) -> Pixels {
+        match self {
+            Self::KeyboardAndMouse => mouse,
+            Self::Touch => px(48.0),
+        }
+    }
+
+    /// The side of a button with only an icon.
+    pub fn button(self) -> Pixels {
+        match self {
+            Self::KeyboardAndMouse => crate::controls::BUTTON,
+            Self::Touch => px(40.0),
+        }
+    }
 }
 
 /// Sent to the player that keeps the entity.

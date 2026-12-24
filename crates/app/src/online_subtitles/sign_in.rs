@@ -3,7 +3,7 @@
 use gpui::{
     AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, Window, div, prelude::FluentBuilder as _, px, rgb,
+    Subscription, Task, Window, div, prelude::FluentBuilder as _, px, rems, rgb,
 };
 use opensubtitles::Rights;
 
@@ -295,7 +295,8 @@ fn muted(text: impl Into<SharedString>) -> gpui::Div {
 fn wide_button(name: &'static str, enabled: bool) -> gpui::Stateful<gpui::Div> {
     div()
         .id(name)
-        .h(px(32.0))
+        // In rems: it grows with the text, larger on a phone.
+        .h(rems(2.0))
         .flex()
         .items_center()
         .justify_center()

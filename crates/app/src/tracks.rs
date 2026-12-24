@@ -7,7 +7,7 @@ use engine::{AudioTrack, AudioTrackId, Label, Player, VideoInfo};
 use gpui::{
     AnyElement, App, Context, Div, ElementId, Entity, InteractiveElement as _, IntoElement,
     MouseButton, MouseDownEvent, ParentElement as _, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px, rgb,
+    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px, rems, rgb,
 };
 
 use crate::controls::{button, glyph, turning_button, unavailable};
@@ -111,7 +111,7 @@ impl Tracks {
                 selected,
                 can_play,
                 can_disable,
-            } => audio(list, *selected, *can_play, *can_disable, cx),
+            } => audio(list, *selected, *can_play, *can_disable, input, cx),
             Self::Subtitles {
                 list,
                 selected,
@@ -139,14 +139,14 @@ pub enum Selection {
 }
 
 /// The video being played: there is no choice yet.
-pub fn video(info: Option<&VideoInfo>) -> Vec<AnyElement> {
+pub fn video(info: Option<&VideoInfo>, input: Input) -> Vec<AnyElement> {
     let name = match info {
         Some(info) => format!("{}, {} × {}", info.codec, info.width, info.height).into(),
         None => "None".into(),
     };
     vec![
         heading("Embedded Tracks").into_any_element(),
-        track("video-track", name, true).into_any_element(),
+        track("video-track", name, true, input).into_any_element(),
     ]
 }
 
@@ -155,6 +155,7 @@ fn audio(
     selected: Option<AudioTrackId>,
     can_play: bool,
     can_disable: bool,
+    input: Input,
     cx: &mut Context<TrackSources>,
 ) -> Vec<AnyElement> {
     let none = choice(
@@ -162,6 +163,7 @@ fn audio(
         "None".into(),
         selected.is_none(),
         can_disable.then_some(Selection::Audio(None)),
+        input,
         cx,
     );
     let rows = list.iter().map(|track| {
@@ -170,6 +172,7 @@ fn audio(
             audio_name(track),
             selected == Some(track.id),
             (can_play && track.supported).then_some(Selection::Audio(Some(track.id))),
+            input,
             cx,
         )
     });
@@ -198,6 +201,7 @@ fn subtitles(
         "None".into(),
         selected.is_none(),
         Some(Selection::Subtitles(None)),
+        input,
         cx,
     );
     let (mut embedded, mut files) = (Vec::new(), Vec::new());
@@ -211,6 +215,7 @@ fn subtitles(
             subtitle_name(track),
             selected == Some(track.id),
             (track.supported).then_some(Selection::Subtitles(Some(track.id))),
+            input,
             cx,
         );
         let id = track.id;
@@ -244,14 +249,19 @@ fn subtitles(
             move |sources, _, cx| sources.refresh(known.clone(), cx),
         );
         let add = button("add-track", icon!("add"), cx, TrackSources::ask_file);
+        let (refresh, add) = (refresh.size(input.button()), add.size(input.button()));
         (
             refresh.tooltip(tooltip("Refresh Files")).into_any_element(),
             add.tooltip(tooltip("Add File")).into_any_element(),
         )
     } else {
         (
-            unavailable(icon!("refresh")).into_any_element(),
-            unavailable(icon!("add")).into_any_element(),
+            unavailable(icon!("refresh"))
+                .size(input.button())
+                .into_any_element(),
+            unavailable(icon!("add"))
+                .size(input.button())
+                .into_any_element(),
         )
     };
     let external = heading("External Tracks")
@@ -275,7 +285,8 @@ fn subtitles(
 
 pub fn heading(text: &'static str) -> Div {
     div()
-        .h(px(32.0))
+        // In rems: it grows with the text, larger on a phone.
+        .h(rems(2.0))
         .flex()
         .items_center()
         .gap_2()
@@ -283,10 +294,15 @@ pub fn heading(text: &'static str) -> Div {
         .child(text)
 }
 
-fn track(id: impl Into<ElementId>, name: SharedString, selected: bool) -> Stateful<Div> {
+fn track(
+    id: impl Into<ElementId>,
+    name: SharedString,
+    selected: bool,
+    input: Input,
+) -> Stateful<Div> {
     div()
         .id(id)
-        .h(px(32.0))
+        .h(input.row(px(32.0)))
         .flex()
         .items_center()
         .gap_2()
@@ -303,9 +319,10 @@ fn choice(
     name: SharedString,
     selected: bool,
     selection: Option<Selection>,
+    input: Input,
     cx: &mut Context<TrackSources>,
 ) -> Stateful<Div> {
-    track(id, name, selected).map(|row| match selection {
+    track(id, name, selected, input).map(|row| match selection {
         Some(selection) => row
             .cursor_pointer()
             .hover(|style| style.bg(rgb(theme::SURFACE_300)))

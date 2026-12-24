@@ -11,6 +11,7 @@ use super::{PlayerEvent, PlayerView};
 use crate::controls::{glyph, switch};
 use crate::framing::Zoom;
 use crate::icons::icon;
+use crate::mobile::size;
 use crate::playback::{SPEEDS, speed_name};
 use crate::settings::Repeat;
 use crate::store;
@@ -48,7 +49,7 @@ pub fn menu(
         .right(safe.right + px(8.0))
         // Above the button that opens it, with a gap.
         .bottom(safe.bottom + super::controls::above_buttons() + px(12.0))
-        .w(px(300.0))
+        .w(px(340.0))
         .max_h(window.viewport_size().height * 0.7)
         .overflow_y_scroll()
         .py_1()
@@ -228,7 +229,7 @@ fn row(
     line(id)
         .active(|style| style.bg(rgb(theme::SURFACE_300)))
         .on_click(cx.listener(move |view, _, window, cx| action(view, window, cx)))
-        .child(glyph(icon, theme::MUTED))
+        .child(glyph(icon, theme::MUTED).size(size::ROW_ICON))
         .child(div().flex_1().child(name))
         .when_some(value, |row, value| {
             row.child(div().text_color(rgb(theme::MUTED)).child(value))
@@ -248,7 +249,7 @@ fn toggle(
     line(id)
         .active(|style| style.bg(rgb(theme::SURFACE_300)))
         .on_click(cx.listener(move |view, _, _, cx| action(view, cx)))
-        .child(glyph(icon, theme::MUTED))
+        .child(glyph(icon, theme::MUTED).size(size::ROW_ICON))
         .child(div().flex_1().child(name))
         .child(switch(on))
         .into_any_element()
@@ -268,7 +269,7 @@ fn stepper(
         let step = step.clone();
         div()
             .id((id, usize::from(sign > 0.0)))
-            .size(px(40.0))
+            .size(px(48.0))
             .rounded_full()
             .flex()
             .items_center()
@@ -284,12 +285,12 @@ fn stepper(
     };
     line(id)
         .when(!enabled, |line| line.opacity(0.5))
-        .child(glyph(icon, theme::MUTED))
+        .child(glyph(icon, theme::MUTED).size(size::ROW_ICON))
         .child(div().flex_1().child(name))
         .child(button("−", -1.0, cx))
         .child(
             div()
-                .w(px(64.0))
+                .w(px(72.0))
                 .text_center()
                 .child(format!("{:+.2} s", value)),
         )
@@ -308,8 +309,8 @@ fn choice(
     line(id)
         .active(|style| style.bg(rgb(theme::SURFACE_300)))
         .on_click(cx.listener(move |view, _, window, cx| action(view, window, cx)))
-        .child(div().w(px(20.0)).when(checked, |mark| {
-            mark.child(glyph(icon!("check-active"), theme::BRAND))
+        .child(div().w(size::ROW_ICON).when(checked, |mark| {
+            mark.child(glyph(icon!("check-active"), theme::BRAND).size(size::ROW_ICON))
         }))
         .child(
             div()
@@ -330,7 +331,7 @@ fn back(cx: &mut Context<PlayerView>) -> AnyElement {
         }))
         .border_b_1()
         .border_color(rgb(theme::BORDER))
-        .child(glyph(icon!("chevron-left"), theme::MUTED))
+        .child(glyph(icon!("chevron-left"), theme::MUTED).size(size::ROW_ICON))
         .child("Back")
         .into_any_element()
 }
@@ -342,5 +343,5 @@ fn line(id: impl Into<ElementId>) -> Stateful<Div> {
         .items_center()
         .gap_3()
         .px_4()
-        .min_h(px(48.0))
+        .min_h(size::TOUCH)
 }

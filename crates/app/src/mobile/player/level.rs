@@ -11,6 +11,7 @@ use super::{PlayerView, touch_area};
 use crate::controls::glyph;
 use crate::icons::icon;
 use crate::mobile::gesture::Side;
+use crate::mobile::size;
 
 /// What is shown.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -60,22 +61,22 @@ impl Level {
                         .items_center()
                         .gap_2()
                         .p_2()
-                        .rounded(px(20.0))
+                        .rounded(px(24.0))
                         .bg(rgba(theme::SCRIM))
                         .child(
                             // Wider than its line, for a finger.
                             div()
                                 .relative()
-                                .w(px(40.0))
-                                .h(px(140.0))
+                                .w(px(48.0))
+                                .h(px(168.0))
                                 .flex()
                                 .justify_center()
                                 .child(
                                     div()
                                         .relative()
-                                        .w(px(6.0))
+                                        .w(px(8.0))
                                         .h_full()
-                                        .rounded(px(3.0))
+                                        .rounded(px(4.0))
                                         .overflow_hidden()
                                         .bg(rgba(theme::INK << 8 | 0x40))
                                         .child(
@@ -104,7 +105,7 @@ impl Level {
                                     .inset_0(),
                                 ),
                         )
-                        .child(glyph(icon, theme::INK)),
+                        .child(glyph(icon, theme::INK).size(size::ROW_ICON)),
                 )
             }
             Self::Seek { side, seconds } => {
@@ -124,7 +125,7 @@ impl Level {
                     .rounded(px(40.0))
                     .bg(rgba(theme::SCRIM))
                     .text_color(rgb(theme::INK))
-                    .child(glyph(arrow, theme::INK))
+                    .child(glyph(arrow, theme::INK).size(size::ROW_ICON))
                     .child(text);
                 // In the middle of its half, under the finger rather than at the edge.
                 let half = || div().flex_1().flex().justify_center();
