@@ -73,13 +73,15 @@ impl SignIn {
         }
     }
 
-    /// Called as it is shown: lets the user type, or asks how many files are
-    /// left today.
+    /// Called as it is shown: lets the user type, with the soft keyboard where
+    /// there is one, or asks how many files are left today.
     pub fn shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.user(cx) {
-            None => self
-                .username
-                .update(cx, |field, cx| field.focus(window, cx)),
+            None => {
+                self.username
+                    .update(cx, |field, cx| field.focus(window, cx));
+                window.request_virtual_keyboard();
+            }
             Some(_) => self.ask_remaining(cx),
         }
     }

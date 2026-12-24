@@ -17,7 +17,7 @@ use crate::language::Language;
 use crate::motion;
 use crate::options::{self, Typing, row};
 use crate::tooltip::tooltip;
-use crate::track_sources::{Input, SourcesEvent, TrackSources};
+use crate::track_sources::{SourcesEvent, TrackSources};
 use crate::tracks::heading;
 
 /// That of the values of the request.
@@ -36,7 +36,6 @@ pub struct Rows {
     downloaded: Vec<DownloadedFile>,
     /// How many more files can be downloaded today, once it is known.
     left: Option<u32>,
-    input: Input,
     /// The value of the request being typed.
     typing: Option<Typing<RequestField>>,
     /// Lets the panel show the request and the results.
@@ -74,7 +73,6 @@ impl Rows {
             languages: (sources.settings(cx).subtitles.search_languages).clone(),
             downloaded,
             left: sources.downloads_left(),
-            input: sources.input(),
             typing,
             anchor: sources.anchor().clone(),
         })
@@ -83,7 +81,7 @@ impl Rows {
     pub fn rows(&self, cx: &mut Context<TrackSources>) -> Vec<AnyElement> {
         let mut content = vec![self.header(cx).into_any_element()];
         // Each change of what the card holds rises into place.
-        let request = match self.edits && self.can_edit() {
+        let request = match self.edits {
             true => motion::rise("online-form", div().children(self.form(cx))).into_any_element(),
             false => {
                 motion::rise("online-summary", div().child(self.summary(cx))).into_any_element()
@@ -118,14 +116,6 @@ impl Rows {
             }
         }
         content
-    }
-
-    /// The account and the request need a keyboard.
-    fn can_edit(&self) -> bool {
-        match self.input {
-            Input::KeyboardAndMouse => true,
-            Input::Touch => false,
-        }
     }
 
     /// The title, and the two things to do: change the request, search.
@@ -170,9 +160,8 @@ impl Rows {
             .anchor_scroll(Some(self.anchor.clone()))
             .mt_3()
             .child(div().flex_1())
-            .when(self.can_edit(), |heading| {
-                heading.child(account).child(edit)
-            })
+            .child(account)
+            .child(edit)
             .child(search)
     }
 
@@ -205,11 +194,8 @@ impl Rows {
             .items_center()
             .gap_1()
             .text_xs()
-            .when(self.can_edit(), |summary| {
-                summary.cursor_pointer().on_click(
-                    cx.listener(|view, _, window, cx| view.toggle_request_editing(window, cx)),
-                )
-            })
+            .cursor_pointer()
+            .on_click(cx.listener(|view, _, window, cx| view.toggle_request_editing(window, cx)))
             .child(title.pl_1().flex_1().min_w_0().truncate())
             .children(episode.map(|episode| tag(episode.into()).text_color(rgb(theme::ACCENT))))
             .child(

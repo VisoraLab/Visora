@@ -8,6 +8,8 @@
         android:maxSdkVersion="32" />
     <!-- The notification of the media session. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- The subtitles of OpenSubtitles.com. -->
+    <uses-permission android:name="android.permission.INTERNET" />
     <!-- enableOnBackInvokedCallback: the back button still reaches the app as a key, which GPUI
          receives as `back`. -->
     <application

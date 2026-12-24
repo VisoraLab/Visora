@@ -24,14 +24,12 @@ use crate::tracks::Selection;
 /// What the user has to act with, which decides what the panel offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Input {
-    /// The desktop: the request can be typed, an account signed in to, and a
-    /// right click opens the menu of a file.
+    /// The desktop: a right click opens the menu of a file.
     KeyboardAndMouse,
-    /// Android, for now: no keyboard, no menu. The guessed request is searched
-    /// as is.
+    /// Android: taps only, no right click.
     #[cfg_attr(
         not(target_os = "android"),
-        allow(dead_code, reason = "only Android has no keyboard yet")
+        allow(dead_code, reason = "only Android is touched")
     )]
     Touch,
 }
@@ -49,13 +47,11 @@ pub enum SourcesEvent {
     /// Only with [`Input::KeyboardAndMouse`]: the menu of a track read from a
     /// file, at `at`.
     TrackMenu { track: TrackId, at: Point<Pixels> },
-    /// Only with [`Input::KeyboardAndMouse`]: lets the user sign in to
-    /// OpenSubtitles, or out.
+    /// Lets the user sign in to OpenSubtitles, or out.
     SignIn,
-    /// Only with [`Input::KeyboardAndMouse`]: lets the user type a value of the
-    /// request, in the field of the player.
+    /// Lets the user type a value of the request, in the field of the player.
     Type(RequestField),
-    /// Only with [`Input::KeyboardAndMouse`]: opens a menu with its corner there.
+    /// Opens a menu with its corner there.
     Choose { items: Vec<Item>, at: Point<Pixels> },
 }
 
