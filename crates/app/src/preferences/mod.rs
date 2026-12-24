@@ -508,7 +508,24 @@ impl Preferences {
                 );
             }
         }
-        list
+        // At the bottom, below the pages: it opens a popup, not a page.
+        let about = div()
+            .id("about")
+            .flex_none()
+            .h(px(36.0))
+            .px_2()
+            .flex()
+            .items_center()
+            .gap_2()
+            .rounded(px(6.0))
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(theme::SURFACE_300)))
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(PreferencesEvent::Run(Command::About))))
+            .child(glyph(icon!("info"), theme::MUTED))
+            .child(format!("About {}", crate::NAME));
+        list.child(div().flex_1())
+            .child(div().flex_none().my_1().h(px(1.0)).bg(rgb(theme::BORDER)))
+            .child(about)
     }
 
     fn group(&self, group: Group, cx: &mut Context<Self>) -> Stateful<gpui::Div> {

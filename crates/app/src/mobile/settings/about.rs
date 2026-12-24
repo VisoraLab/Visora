@@ -3,13 +3,11 @@
 use gpui::{AnyElement, SharedString, div, img, prelude::*, px, rgb};
 
 use super::{SettingsPage, heading, row};
+use crate::about::{DESCRIPTION, LICENSE, REPOSITORY, issues_url, license_url};
 use crate::controls::glyph;
 use crate::icons::icon;
 use crate::mobile::{java, size};
 use crate::title_bar::LOGO;
-
-const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
-const LICENSE: &str = env!("CARGO_PKG_LICENSE");
 
 impl SettingsPage {
     pub(super) fn about(&mut self) -> Vec<AnyElement> {
@@ -22,11 +20,7 @@ impl SettingsPage {
             .gap_2()
             .child(img(LOGO.clone()).size(px(96.0)))
             .child(div().text_2xl().child(crate::NAME))
-            .child(
-                div()
-                    .text_color(rgb(theme::MUTED))
-                    .child("Play video and audio files"),
-            )
+            .child(div().text_color(rgb(theme::MUTED)).child(DESCRIPTION))
             .into_any_element();
         vec![
             identity,
@@ -37,18 +31,10 @@ impl SettingsPage {
                 .child(div().flex_1().child("Version"))
                 .child(div().text_color(rgb(theme::MUTED)).child(crate::VERSION))
                 .into_any_element(),
-            link(
-                "License",
-                Some(LICENSE),
-                format!("{REPOSITORY}/blob/main/LICENSE").into(),
-            ),
+            link("License", Some(LICENSE), license_url().into()),
             heading("Project"),
             link("Source Code", None, REPOSITORY.into()),
-            link(
-                "Report an Issue",
-                None,
-                format!("{REPOSITORY}/issues").into(),
-            ),
+            link("Report an Issue", None, issues_url().into()),
         ]
     }
 }

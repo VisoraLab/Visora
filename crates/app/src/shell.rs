@@ -1,6 +1,7 @@
 //! The window: places the player and the library, and gives them the keys.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use engine::subtitles::is_subtitle_file;
 use gpui::{
@@ -29,7 +30,6 @@ use crate::preferences::{self, Page, Preferences, PreferencesEvent, Step};
 use crate::settings::{Change, Repeat, Settings, SortBy, SubtitleChange};
 use crate::state::State;
 use crate::store::{self, Store};
-use crate::text_field::TextField;
 use crate::title_bar::{self, PanelButton};
 use crate::track_sources::{Input, TrackSources};
 use crate::tracks::Selection;
@@ -40,6 +40,8 @@ use engine::subtitles::TrackId;
 
 /// Between the lists and what is beside them.
 const LISTS_MARGIN: Pixels = px(6.0);
+/// How long the About popup says that the version was copied.
+const COPIED_FOR: Duration = Duration::from_secs(2);
 
 /// What the user asks to open.
 #[derive(Debug, Clone)]
@@ -173,8 +175,8 @@ pub struct Shell {
     /// Kept while hidden, not to stop a sign in.
     sign_in: Entity<SignIn>,
     request_form: Entity<RequestForm>,
-    /// The version in the About popup, to select and copy.
-    version: Entity<TextField>,
+    /// The version was copied from the About popup, which says so until it ends.
+    version_copied: Option<Task<()>>,
     /// The preferences are over the rest.
     shows_preferences: bool,
     /// How much is shown of the library and the lists beside the video, and of
@@ -231,11 +233,6 @@ impl Shell {
             cx.new(|cx| Preferences::new(state.clone(), settings.clone(), window, cx));
         let sign_in = cx.new(|cx| SignIn::new(state.clone(), cx));
         let request_form = cx.new(|cx| RequestForm::new(settings.clone(), cx));
-        let version = cx.new(|cx| {
-            let mut field = TextField::new("", cx).read_only();
-            field.set_text(crate::VERSION.into(), cx);
-            field
-        });
         let volume = (state.read(cx).data().volume)
             .filter(|_| settings.read(cx).data().audio.remember_volume);
         if let Some(volume) = volume {
@@ -263,7 +260,7 @@ impl Shell {
             preferences,
             sign_in,
             request_form,
-            version,
+            version_copied: None,
             shows_preferences: false,
             // Not there at all if there is something to play.
             library_shown: Presence::new(!matches!(target, Some(Target::Media(_)))),
@@ -838,6 +835,18 @@ impl Shell {
 
     fn show_about(&mut self, cx: &mut Context<Self>) {
         self.popup = Some(Popup::About);
+        cx.notify();
+    }
+
+    /// The About popup says that the version was copied, for a moment.
+    pub fn version_copied(&mut self, cx: &mut Context<Self>) {
+        self.version_copied = Some(cx.spawn(async |shell, cx| {
+            cx.background_executor().timer(COPIED_FOR).await;
+            let _ = shell.update(cx, |shell, cx| {
+                shell.version_copied = None;
+                cx.notify();
+            });
+        }));
         cx.notify();
     }
 
@@ -1602,7 +1611,7 @@ impl Render for Shell {
                         .child(motion::rise(id, div().child(view)))
                 };
                 match popup {
-                    Popup::About => root.child(about::overlay(&self.version, cx)),
+                    Popup::About => root.child(about::overlay(self.version_copied.is_some(), cx)),
                     Popup::SignIn => {
                         root.child(centered("sign-in-rises", self.sign_in.clone().into(), cx))
                     }
