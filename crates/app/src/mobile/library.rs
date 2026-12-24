@@ -189,8 +189,8 @@ impl LibraryView {
         }));
     }
 
-    /// Asks the user for a folder, and adds it.
-    fn add_folder(&mut self, cx: &mut Context<Self>) {
+    /// Asks the user for a folder, adds it and shows it.
+    pub fn add_folder(&mut self, cx: &mut Context<Self>) {
         self.menu_open = false;
         let answer = match java::pick_folder() {
             Ok(answer) => answer,

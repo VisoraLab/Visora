@@ -34,6 +34,8 @@ pub enum SettingsEvent {
     Closed,
     /// To the OpenSubtitles account, or out of it.
     SignIn,
+    /// Asks the user for a folder to add to the library.
+    AddFolder,
 }
 
 /// A page over the first one.

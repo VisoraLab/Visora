@@ -333,6 +333,39 @@ impl SettingsPage {
                 .enumerate()
                 .map(|(index, folder)| self.folder(index, folder, cx)),
         );
+        let removed = self.state.read(cx).data().folders.removed_defaults();
+        if !removed.is_empty() {
+            rows.push(heading("Removed"));
+        }
+        rows.extend(removed.into_iter().enumerate().map(|(index, folder)| {
+            let add = push_button(("add-default", index), "Add").on_click(cx.listener({
+                let folder = folder.clone();
+                move |page, _, _, cx| {
+                    let folder = folder.clone();
+                    crate::store::update(&page.state, cx, |state| state.folders.add(folder));
+                }
+            }));
+            folder_row(("default", index), &folder)
+                .child(add)
+                .into_any_element()
+        }));
+        let add = push_button("add-folder", "Add a Folder…")
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(super::SettingsEvent::AddFolder)));
+        rows.push(div().h_4().into_any_element());
+        rows.push(
+            div()
+                .flex()
+                .items_center()
+                .gap_3()
+                .px_4()
+                .min_h(size::ROW)
+                .child(named(
+                    "Add a Folder",
+                    Some("The files themselves are never touched"),
+                ))
+                .child(add)
+                .into_any_element(),
+        );
         rows
     }
 
@@ -409,22 +442,9 @@ impl SettingsPage {
             Reset::All => "reset-all".into(),
             Reset::Section(section) => format!("reset-{}", section.name()).into(),
         };
-        // Drawn as on the desktop, with a border, and larger for a finger.
-        let button = div()
-            .id(id)
-            .flex_none()
-            .h(px(44.0))
-            .px_4()
-            .flex()
-            .items_center()
-            .rounded(px(8.0))
-            .border_1()
-            .border_color(rgb(theme::BORDER))
-            .bg(rgb(theme::SURFACE_200))
-            .active(|style| style.bg(rgb(theme::SURFACE_300)))
+        let button = push_button(id, button)
             .when(confirming, |button| button.text_color(rgb(theme::DANGER)))
-            .on_click(cx.listener(move |page, _, _, cx| page.erase(what, cx)))
-            .child(button);
+            .on_click(cx.listener(move |page, _, _, cx| page.erase(what, cx)));
         div()
             .flex()
             .items_center()
@@ -440,25 +460,7 @@ impl SettingsPage {
     }
 
     fn folder(&self, index: usize, folder: PathBuf, cx: &mut Context<Self>) -> AnyElement {
-        let name = crate::library::name(&folder);
-        let path: SharedString = folder.display().to_string().into();
-        row(("folder", index))
-            .child(glyph(icon!("folder"), theme::MUTED).size(size::ROW_ICON))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(name)
-                    .child(
-                        div()
-                            .truncate()
-                            .text_sm()
-                            .text_color(rgb(theme::MUTED))
-                            .child(path),
-                    ),
-            )
+        folder_row(("folder", index), &folder)
             .child(
                 div()
                     .id(("remove-folder", index))
@@ -477,6 +479,45 @@ impl SettingsPage {
             )
             .into_any_element()
     }
+}
+
+/// A folder, with its name and its path, before what is done to it.
+fn folder_row(id: impl Into<gpui::ElementId>, folder: &Path) -> gpui::Stateful<gpui::Div> {
+    let path: SharedString = folder.display().to_string().into();
+    row(id)
+        .child(glyph(icon!("folder"), theme::MUTED).size(size::ROW_ICON))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .child(crate::library::name(folder))
+                .child(
+                    div()
+                        .truncate()
+                        .text_sm()
+                        .text_color(rgb(theme::MUTED))
+                        .child(path),
+                ),
+        )
+}
+
+/// A button drawn as on the desktop, with a border, and larger for a finger.
+fn push_button(id: impl Into<gpui::ElementId>, name: &'static str) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .h(px(44.0))
+        .px_4()
+        .flex()
+        .items_center()
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(rgb(theme::BORDER))
+        .bg(rgb(theme::SURFACE_200))
+        .active(|style| style.bg(rgb(theme::SURFACE_300)))
+        .child(name)
 }
 
 /// The name of a setting, with what it does not say below.
