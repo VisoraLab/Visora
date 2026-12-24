@@ -1,19 +1,25 @@
-//! The root view: the library, the player over it or minimized below it, and the
-//! settings over everything. Follows the queue, and the buttons of the media session.
+//! The root view: the library, the player over it or minimized below it, the
+//! settings over everything, and the popups over them. Follows the queue, and the buttons
+//! of the media session.
 
 use std::path::PathBuf;
 
 use gpui::{
-    AppContext as _, Context, Entity, FocusHandle, IntoElement, Render, Subscription, Task, Window,
-    actions, div, prelude::*, rgb,
+    AppContext as _, Context, Entity, FocusHandle, IntoElement, Pixels, Point, Render,
+    Subscription, Task, Window, actions, div, prelude::*, rgb,
 };
+use log::warn;
 
 use crate::lists::{self, Opened};
+use crate::menu::{self, Item, Menu, MenuHost};
 use crate::mobile::java;
 use crate::mobile::library::{LibraryEvent, LibraryView};
 use crate::mobile::player::{Placement, PlayerEvent, PlayerView};
 use crate::mobile::settings::{SettingsEvent, SettingsPage};
+use crate::motion;
+use crate::online_subtitles::sign_in::{SignIn, SignInEvent};
 use crate::settings::Settings;
+use crate::shell::Command;
 use crate::state::State;
 use crate::store::{self, Store};
 
@@ -21,6 +27,12 @@ use crate::store::{self, Store};
 pub const KEY_CONTEXT: &str = "Shell";
 
 actions!(shell, [Back]);
+
+/// What is over everything else.
+enum Popup {
+    Menu(Menu),
+    SignIn,
+}
 
 pub struct Shell {
     focus: FocusHandle,
@@ -30,6 +42,10 @@ pub struct Shell {
     player: Entity<PlayerView>,
     /// Over everything, once opened.
     settings_page: Option<(Entity<SettingsPage>, Subscription)>,
+    /// Over the settings.
+    popup: Option<Popup>,
+    /// Kept while the app runs, so that closing it does not stop a sign in.
+    sign_in: Entity<SignIn>,
     /// The series of the media being played, for the queue.
     finding: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -53,9 +69,17 @@ impl Shell {
         let settings = cx.new(|_| settings);
         let library = cx.new(|cx| LibraryView::new(state.clone(), settings.clone(), cx));
         let player = cx.new(|cx| PlayerView::new(state.clone(), settings.clone(), window, cx));
+        let sign_in = cx.new(|cx| SignIn::new(state.clone(), cx));
         let subscriptions = vec![
             cx.subscribe_in(&library, window, Self::library_event),
             cx.subscribe_in(&player, window, Self::player_event),
+            cx.subscribe_in(
+                &sign_in,
+                window,
+                |shell, _, event, window, cx| match event {
+                    SignInEvent::Close => shell.dismiss_popup(window, cx),
+                },
+            ),
             cx.on_app_quit(|shell, cx| {
                 shell.player.update(cx, |player, cx| player.quit(cx));
                 // The process is killed right after: the files are written first.
@@ -110,6 +134,8 @@ impl Shell {
             library,
             player,
             settings_page: None,
+            popup: None,
+            sign_in,
             finding: None,
             _subscriptions: subscriptions,
             _commands: commands,
@@ -233,13 +259,30 @@ impl Shell {
             PlayerEvent::Next => self.next(window, cx),
             PlayerEvent::Previous => self.previous(window, cx),
             PlayerEvent::OpenSettings => self.open_settings(window, cx),
+            PlayerEvent::Typed => window.focus(&self.focus, cx),
+            PlayerEvent::SignIn => self.show_sign_in(window, cx),
+            PlayerEvent::Choose { items, at } => self.show_items(items.clone(), *at),
         }
         cx.notify();
+    }
+
+    fn show_items(&mut self, items: Vec<Item>, at: Point<Pixels>) {
+        self.popup = Some(Popup::Menu(Menu::new(at, items)));
+    }
+
+    fn show_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.popup = Some(Popup::SignIn);
+        self.sign_in
+            .update(cx, |sign_in, cx| sign_in.shown(window, cx));
     }
 
     /// Closes what is on top, or goes up. Left to Android, which leaves the app, when
     /// there is nothing to close.
     fn back(&mut self, _: &Back, window: &mut Window, cx: &mut Context<Self>) {
+        if self.popup.is_some() {
+            self.dismiss_popup(window, cx);
+            return;
+        }
         if self.settings_page.take().is_some() {
             cx.notify();
             return;
@@ -247,7 +290,7 @@ impl Shell {
         let player = self.player.read(cx);
         if player.is_active() && player.placement() == Placement::Full {
             self.player.update(cx, |player, cx| {
-                if !player.back(cx) {
+                if !player.back(window, cx) {
                     player.place(Placement::Mini, window, cx);
                 }
             });
@@ -259,8 +302,41 @@ impl Shell {
     }
 }
 
+impl MenuHost for Shell {
+    fn menu(&mut self) -> Option<&mut Menu> {
+        match &mut self.popup {
+            Some(Popup::Menu(menu)) => Some(menu),
+            Some(Popup::SignIn) | None => None,
+        }
+    }
+
+    /// Runs the commands of the menus that Android shows, those of the panel of the
+    /// tracks.
+    fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        match command {
+            Command::ToggleSearchLanguage(language) => {
+                store::update(&self.settings, cx, |settings| {
+                    settings.subtitles.toggle_search_language(language);
+                });
+            }
+            Command::SignIn => self.show_sign_in(window, cx),
+            command => warn!("{command:?} is not available on android"),
+        }
+    }
+
+    fn close_popup(&mut self, cx: &mut Context<Self>) {
+        self.popup = None;
+        cx.notify();
+    }
+
+    fn dismiss_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_popup(cx);
+        window.focus(&self.focus, cx);
+    }
+}
+
 impl Render for Shell {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let player = self.player.read(cx);
         let placement = player.is_active().then(|| player.placement());
         div()
@@ -277,10 +353,44 @@ impl Render for Shell {
                 shell.child(self.player.clone())
             })
             .when(placement == Some(Placement::Full), |shell| {
-                shell.child(div().absolute().inset_0().child(self.player.clone()))
+                // Above the keyboard while the user types, as a whole.
+                let insets = window.insets();
+                let lift = match player.is_typing(window, cx) {
+                    true => (insets.ime.bottom - insets.safe_area.bottom).max(Pixels::ZERO),
+                    false => Pixels::ZERO,
+                };
+                shell.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .right_0()
+                        .top(-lift)
+                        .bottom(lift)
+                        .child(self.player.clone()),
+                )
             })
             .when_some(self.settings_page.as_ref(), |shell, (page, _)| {
                 shell.child(div().absolute().inset_0().child(page.clone()))
+            })
+            .map(|shell| match &self.popup {
+                None => shell,
+                Some(Popup::Menu(menu)) => shell.child(menu::overlay(menu, window, cx)),
+                // Above the keyboard.
+                Some(Popup::SignIn) => {
+                    let insets = window.insets();
+                    shell.child(
+                        menu::backdrop(cx)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .pt(insets.safe_area.top)
+                            .pb(insets.ime.bottom.max(insets.safe_area.bottom))
+                            .child(motion::rise(
+                                "sign-in-rises",
+                                div().child(self.sign_in.clone()),
+                            )),
+                    )
+                }
             })
     }
 }

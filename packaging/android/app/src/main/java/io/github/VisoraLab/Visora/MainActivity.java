@@ -103,6 +103,16 @@ public class MainActivity extends GameActivity {
                 }
             };
 
+    /**
+     * GameActivity asks for its window to be resized above the keyboard, which the manifest
+     * cannot change. The app moves its content above the keyboard itself, from its insets.
+     */
+    @Override
+    protected void onSetUpWindow() {
+        super.onSetUpWindow();
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         // Draw behind the system bars, as Android 15 does by default: GPUI gets their insets.

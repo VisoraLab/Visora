@@ -35,7 +35,7 @@ pub fn panel(
 ) -> Stateful<Div> {
     let viewport = window.viewport_size();
     let safe = window.insets().safe_area;
-    let rows = rows(view, tab, cx);
+    let rows = rows(view, tab, window, cx);
     let tabs = controls::tabs(
         "track-tabs",
         match tab {
@@ -129,7 +129,12 @@ pub fn panel(
 }
 
 /// The rows of `tab`, those of the panel of the desktop.
-fn rows(view: &PlayerView, tab: Tab, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
+fn rows(
+    view: &PlayerView,
+    tab: Tab,
+    window: &Window,
+    cx: &mut Context<PlayerView>,
+) -> Vec<AnyElement> {
     let media = view.media.as_ref();
     let player = media.map(|media| &media.player);
     let tracks = match tab {
@@ -139,7 +144,7 @@ fn rows(view: &PlayerView, tab: Tab, cx: &mut Context<PlayerView>) -> Vec<AnyEle
                 downloaded: (media.into_iter())
                     .flat_map(|media| media.chosen.downloaded.iter().cloned())
                     .collect(),
-                typing: None,
+                typing: view.typing(window, cx),
             };
             let sources = view.sources.read(cx);
             let online = Rows::new(sources, known, cx).map(Box::new);
