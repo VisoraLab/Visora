@@ -529,7 +529,7 @@ public class MainActivity extends GameActivity {
                 Log.w(TAG, "not a folder of the shared storage: " + tree);
             }
         }
-        onFolderPicked(path);
+        onFolderPicked(tree != null, path);
     }
 
     /**
@@ -574,7 +574,7 @@ public class MainActivity extends GameActivity {
     }
 
     /** Gives the answer of the folder picker to Rust. */
-    private native void onFolderPicked(String path);
+    private native void onFolderPicked(boolean chosen, String path);
 
     /** Gives the answer of the subtitle file picker to Rust. */
     private native void onSubtitlesPicked(String path);
