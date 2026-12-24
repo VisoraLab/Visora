@@ -10,8 +10,8 @@ mod pages;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Context, Entity, EventEmitter, IntoElement, Pixels, Render, SharedString, Task,
-    Window, div, prelude::*, px, rgb,
+    AnyElement, Context, Entity, EventEmitter, IntoElement, Pixels, Render, ScrollHandle,
+    SharedString, Task, Window, div, prelude::*, px, rgb,
 };
 
 use self::choices::{Choice, Mark};
@@ -50,6 +50,8 @@ struct Layer {
     /// `false` once the user went back, while it slides out.
     shown: bool,
     presence: Presence,
+    /// Kept while a page above covers it, which forgets it otherwise.
+    scroll: ScrollHandle,
 }
 
 /// What a button erases once tapped twice.
@@ -64,6 +66,8 @@ pub struct SettingsPage {
     settings: Entity<Store<Settings>>,
     /// Over the first page, the last on top.
     layers: Vec<Layer>,
+    /// Where the first page is scrolled.
+    home_scroll: ScrollHandle,
     /// The button tapped once, which forgets it after a while.
     confirming: Option<(Reset, Task<()>)>,
     /// Those of the system, read once the page of the font is opened.
@@ -82,6 +86,7 @@ impl SettingsPage {
             state,
             settings,
             layers: Vec::new(),
+            home_scroll: ScrollHandle::new(),
             confirming: None,
             fonts: Rc::new([]),
         }
@@ -110,6 +115,7 @@ impl SettingsPage {
             page,
             shown: true,
             presence: Presence::wide(false),
+            scroll: ScrollHandle::new(),
         });
         self.confirming = None;
         cx.notify();
@@ -148,6 +154,7 @@ impl SettingsPage {
     fn page(
         &mut self,
         page: Option<Page>,
+        scroll: &ScrollHandle,
         settings: &Settings,
         window: &Window,
         cx: &mut Context<Self>,
@@ -209,6 +216,7 @@ impl SettingsPage {
                     .id(id)
                     .flex_1()
                     .overflow_y_scroll()
+                    .track_scroll(scroll)
                     .pb_4()
                     .children(rows),
             )
@@ -258,9 +266,14 @@ impl SettingsPage {
             .into_iter()
             .enumerate()
             .map(|(index, choosable)| {
+                // What is chosen stands out in orange.
+                let checked = match choosable.mark {
+                    Mark::Check(checked) => checked,
+                    Mark::Rank(rank) => rank.is_some(),
+                };
                 let mark = match choosable.mark {
                     Mark::Check(true) => Some(
-                        glyph(icon!("check-active"), theme::INK)
+                        glyph(icon!("check-active"), theme::BRAND)
                             .size(size::ROW_ICON)
                             .into_any_element(),
                     ),
@@ -280,11 +293,16 @@ impl SettingsPage {
                             .w(size::ROW_ICON)
                             .flex()
                             .justify_center()
-                            .text_color(rgb(theme::INK))
+                            .text_color(rgb(theme::BRAND))
                             .children(mark),
                     )
                     .when_some(choosable.swatch, |row, color| row.child(swatch(color.0)))
-                    .child(div().flex_1().child(choosable.name))
+                    .child(
+                        div()
+                            .flex_1()
+                            .when(checked, |name| name.text_color(rgb(theme::BRAND)))
+                            .child(choosable.name),
+                    )
                     .into_any_element()
             });
         rows.collect()
@@ -299,26 +317,26 @@ impl Render for SettingsPage {
         let width = window.viewport_size().width;
         // How much of each page is shown, the first one entirely, and those that left
         // forgotten.
-        let mut shown = vec![(None, 1.0)];
+        let mut shown = vec![(None, 1.0, self.home_scroll.clone())];
         for layer in &mut self.layers {
             let amount = layer.presence.follow(layer.shown, window, cx);
-            shown.push((Some(layer.page), amount));
+            shown.push((Some(layer.page), amount, layer.scroll.clone()));
         }
-        let mut amounts = shown.iter().skip(1).map(|&(_, amount)| amount);
+        let mut amounts = shown.iter().skip(1).map(|&(_, amount, _)| amount);
         self.layers.retain(|layer| {
             amounts
                 .next()
                 .is_some_and(|amount| layer.shown || amount > 0.0)
         });
-        shown.retain(|&(page, amount)| page.is_none() || amount > 0.0);
+        shown.retain(|&(page, amount, _)| page.is_none() || amount > 0.0);
         // Those below one that covers everything are not drawn.
         let first = (shown.iter())
-            .rposition(|&(_, amount)| amount >= 1.0)
+            .rposition(|&(_, amount, _)| amount >= 1.0)
             .unwrap_or(0);
         let pages: Vec<_> = (first..shown.len())
             .map(|index| {
-                let (page, amount) = shown[index];
-                let above = shown.get(index + 1).map_or(0.0, |&(_, amount)| amount);
+                let (page, amount, scroll) = shown[index].clone();
+                let above = shown.get(index + 1).map_or(0.0, |&(_, amount, _)| amount);
                 let left = offset(width, amount, above);
                 div()
                     .id(("layer", index))
@@ -328,7 +346,7 @@ impl Render for SettingsPage {
                     .left(left)
                     .w(width)
                     .occlude()
-                    .child(self.page(page, &settings, window, cx))
+                    .child(self.page(page, &scroll, &settings, window, cx))
             })
             .collect();
         div()

@@ -333,6 +333,7 @@ impl Shell {
         self.popup = Some(Popup::SignIn);
         self.sign_in
             .update(cx, |sign_in, cx| sign_in.shown(window, cx));
+        cx.notify();
     }
 
     /// Closes what is on top, or goes up. Left to Android, which leaves the app, when
