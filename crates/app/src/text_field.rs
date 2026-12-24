@@ -3,7 +3,6 @@
 
 use std::ops::Range;
 
-use gpui::prelude::FluentBuilder as _;
 use gpui::{
     App, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId, ElementInputHandler,
     Entity, EntityInputHandler, EventEmitter, FocusHandle, GlobalElementId, InspectorElementId,
@@ -94,14 +93,6 @@ pub enum Shown {
     Hidden,
 }
 
-/// Whether the user can change the text, or only select and copy it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Editing {
-    Allowed,
-    /// No caret, and the field is as wide as its text.
-    ReadOnly,
-}
-
 /// Positions in the text are in bytes, except for the system, which counts in
 /// UTF-16.
 pub struct TextField {
@@ -119,7 +110,6 @@ pub struct TextField {
     /// is too long to fit.
     drawn: Option<(ShapedLine, Bounds<Pixels>)>,
     shown: Shown,
-    editing: Editing,
     /// Where Enter and Tab go, instead of confirming the value.
     next: Option<Entity<TextField>>,
     history: History,
@@ -139,7 +129,6 @@ impl TextField {
             selecting: false,
             drawn: None,
             shown: Shown::Plain,
-            editing: Editing::Allowed,
             next: None,
             history: History::default(),
         }
@@ -155,13 +144,6 @@ impl TextField {
     /// keyboard shows Enter as a key to go on.
     pub fn followed_by(mut self, next: Entity<TextField>) -> Self {
         self.next = Some(next);
-        self
-    }
-
-    /// For a text to select and copy, such as the version. Clicking it gives it
-    /// the keys, until the caller focuses something else.
-    pub fn read_only(mut self) -> Self {
-        self.editing = Editing::ReadOnly;
         self
     }
 
@@ -302,20 +284,19 @@ impl TextField {
         // Ctrl, or Cmd on a Mac.
         let secondary = modifiers.secondary(cx);
         // Other keys go on to the parents, such as Escape to close a popup.
-        let editable = self.editing == Editing::Allowed;
         match event.keystroke.key.as_str() {
             "a" if secondary => {
                 self.move_to(0, false, window, cx);
                 self.move_to(self.text.len(), true, window, cx);
             }
             "c" if secondary => self.copy(cx),
-            "z" if secondary && editable && !shift => self.undo(window, cx),
-            "z" | "y" if secondary && editable => self.redo(window, cx),
-            "x" if secondary && editable => {
+            "z" if secondary && !shift => self.undo(window, cx),
+            "z" | "y" if secondary => self.redo(window, cx),
+            "x" if secondary => {
                 self.copy(cx);
                 self.insert("", window, cx);
             }
-            "v" if secondary && editable => {
+            "v" if secondary => {
                 if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
                     self.insert(&text.replace(['\n', '\r'], " "), window, cx);
                 }
@@ -331,23 +312,23 @@ impl TextField {
             "right" => self.move_to(self.next(self.caret()), shift, window, cx),
             "home" | "up" => self.move_to(0, shift, window, cx),
             "end" | "down" => self.move_to(self.text.len(), shift, window, cx),
-            "backspace" if editable => {
+            "backspace" => {
                 if self.selected.is_empty() {
                     self.selected.start = self.previous(self.selected.start);
                 }
                 self.insert("", window, cx);
             }
-            "delete" if editable => {
+            "delete" => {
                 if self.selected.is_empty() {
                     self.selected.end = self.next(self.selected.end);
                 }
                 self.insert("", window, cx);
             }
-            "escape" if editable => cx.emit(FieldEvent::Cancelled),
-            "enter" | "tab" if editable && let Some(next) = self.next.clone() => {
+            "escape" => cx.emit(FieldEvent::Cancelled),
+            "enter" | "tab" if let Some(next) = self.next.clone() => {
                 next.update(cx, |next, cx| next.focus(window, cx));
             }
-            "enter" if editable => cx.emit(FieldEvent::Confirmed),
+            "enter" => cx.emit(FieldEvent::Confirmed),
             _ => return,
         }
         cx.stop_propagation();
@@ -383,10 +364,7 @@ impl TextField {
 
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.selecting = true;
-        match self.editing {
-            Editing::Allowed => window.request_virtual_keyboard(),
-            Editing::ReadOnly => window.focus(&self.focus, cx),
-        }
+        window.request_virtual_keyboard();
         let to = self.index_at(event.position);
         self.move_to(to, event.modifiers.shift, window, cx);
     }
@@ -522,9 +500,6 @@ impl EntityInputHandler for TextField {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.editing == Editing::ReadOnly {
-            return;
-        }
         let range = range.map(|range| self.range_in_bytes(&range));
         self.remember(Edit::Typing);
         self.replace(range, new);
@@ -539,9 +514,6 @@ impl EntityInputHandler for TextField {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.editing == Editing::ReadOnly {
-            return;
-        }
         let range = range.map(|range| self.range_in_bytes(&range));
         self.remember(Edit::Typing);
         let start = self.replace(range, new);
@@ -651,12 +623,8 @@ impl Element for Line {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        let field = self.field.read(cx);
         let mut style = Style::default();
-        style.size.width = match field.editing {
-            Editing::Allowed => relative(1.0).into(),
-            Editing::ReadOnly => shape(field, window).width.into(),
-        };
+        style.size.width = relative(1.0).into();
         style.size.height = window.line_height().into();
         (window.request_layout(style, [], cx), ())
     }
@@ -674,12 +642,9 @@ impl Element for Line {
         let line = shape(field, window);
         let focused = field.focus.is_focused(window);
 
-        // Keeps the caret inside. A read-only field fits its text.
+        // Keeps the caret inside.
         let caret = line.x_for_index(field.to_screen(field.caret()));
-        let hidden = match field.editing {
-            Editing::Allowed => (caret + CARET - bounds.size.width).max(Pixels::ZERO),
-            Editing::ReadOnly => Pixels::ZERO,
-        };
+        let hidden = (caret + CARET - bounds.size.width).max(Pixels::ZERO);
         let bounds = Bounds::new(bounds.origin - point(hidden, Pixels::ZERO), bounds.size);
         let part = |from: Pixels, width: Pixels, color| {
             let origin = bounds.origin + point(from, Pixels::ZERO);
@@ -692,8 +657,7 @@ impl Element for Line {
         Prepared {
             selection: (focused && !field.selected.is_empty())
                 .then(|| part(start, end - start, rgba(theme::BRAND_DIM))),
-            caret: (focused && field.editing == Editing::Allowed)
-                .then(|| part(caret, CARET, rgb(theme::BRAND))),
+            caret: focused.then(|| part(caret, CARET, rgb(theme::BRAND))),
             line,
             bounds,
         }
@@ -734,7 +698,7 @@ impl Element for Line {
 impl Render for TextField {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         div()
-            .when(self.editing == Editing::Allowed, |field| field.w_full())
+            .w_full()
             .track_focus(&self.focus)
             .overflow_hidden()
             .cursor(CursorStyle::IBeam)

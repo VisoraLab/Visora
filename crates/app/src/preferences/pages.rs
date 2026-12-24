@@ -101,16 +101,6 @@ impl Builder<'_, '_> {
         let file = paths::settings().join("settings.json");
         vec![
             (
-                "Application",
-                vec![
-                    Line::beside(
-                        format!("About {}", crate::NAME),
-                        self.runs("About", Command::About),
-                    )
-                    .note(concat!("Version ", env!("VISORA_FULL_VERSION"))),
-                ],
-            ),
-            (
                 "Diagnostics",
                 vec![
                     self.switch("Show Statistics", |s| &mut s.playback.statistics)

@@ -14,6 +14,7 @@ the year and month of the release: `26.12` is December 2026.
 - Press Q to make the player a small card above the library, and again to bring it back.
 - Tap larger buttons, rows and text on Android.
 - Browse the settings on Android one section at a time, choose the subtitle font, languages and style, the preferred audio language and the animations, reset each section, and read about the app.
+- Open About from the bottom of the settings sidebar, click the version to copy it, and follow the links to the license, the source code and the issues.
 
 ### Fixed
 
