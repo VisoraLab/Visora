@@ -24,7 +24,7 @@ use crate::menu::Item;
 use crate::shell::Command;
 
 pub use guess::Guess;
-pub use rows::Rows;
+pub use rows::{Known, Rows};
 
 /// Holds the key of the API, which OpenSubtitles requires for everything.
 /// Read when the application is compiled (the CI gives it from a secret), and

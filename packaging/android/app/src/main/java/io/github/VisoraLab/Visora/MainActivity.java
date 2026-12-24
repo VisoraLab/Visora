@@ -46,7 +46,7 @@ import java.util.Map;
 /**
  * The activity of the application. GameActivity loads libvisora.so (the android.app.lib_name
  * of the manifest), whose android_main runs GPUI; everything else is in Rust, apart from what
- * only Java can do: the folder picker and the permissions, the window, the volume and the media
+ * only Java can do: the pickers and the permissions, the window, the volume and the media
  * session. Every public method is called by Rust (app/src/mobile/java.rs), from any thread.
  */
 public class MainActivity extends GameActivity {
@@ -70,6 +70,9 @@ public class MainActivity extends GameActivity {
     private final ActivityResultLauncher<Uri> folderPicker =
             registerForActivityResult(
                     new ActivityResultContracts.OpenDocumentTree(), this::folderPicked);
+    private final ActivityResultLauncher<String[]> subtitlesPicker =
+            registerForActivityResult(
+                    new ActivityResultContracts.OpenDocument(), this::subtitlesPicked);
     private final ActivityResultLauncher<String[]> permissions =
             registerForActivityResult(
                     new ActivityResultContracts.RequestMultiplePermissions(), this::permitted);
@@ -162,6 +165,14 @@ public class MainActivity extends GameActivity {
     /** Opens the folder picker. The answer comes later, through onFolderPicked. */
     public void pickFolder() {
         runOnUiThread(() -> folderPicker.launch(null));
+    }
+
+    /**
+     * Opens the file picker, for subtitles. The answer comes later, through onSubtitlesPicked.
+     * Any type: Android knows few of those of subtitles.
+     */
+    public void pickSubtitles() {
+        runOnUiThread(() -> subtitlesPicker.launch(new String[] {"*/*"}));
     }
 
     /** Whether the app may read the videos and the music of the shared storage. */
@@ -471,7 +482,7 @@ public class MainActivity extends GameActivity {
     private void folderPicked(Uri tree) {
         String path = null;
         if (tree != null) {
-            path = pathOf(tree);
+            path = pathOf(tree.getAuthority(), DocumentsContract.getTreeDocumentId(tree));
             if (path == null) {
                 Log.w(TAG, "not a folder of the shared storage: " + tree);
             }
@@ -480,14 +491,29 @@ public class MainActivity extends GameActivity {
     }
 
     /**
-     * The path of a folder of the external storage provider: `primary:Movies` is
+     * The answer of the subtitle file picker, as a path of the shared storage, which the media
+     * permission lets the app read (MediaStore counts subtitles with the videos); null if the
+     * user went back or chose another place.
+     */
+    private void subtitlesPicked(Uri file) {
+        String path = null;
+        if (file != null && DocumentsContract.isDocumentUri(this, file)) {
+            path = pathOf(file.getAuthority(), DocumentsContract.getDocumentId(file));
+        }
+        if (file != null && path == null) {
+            Log.w(TAG, "not a file of the shared storage: " + file);
+        }
+        onSubtitlesPicked(path);
+    }
+
+    /**
+     * The path of a document of the external storage provider, from its id: `primary:Movies` is
      * `/storage/emulated/0/Movies`, `1234-5678:Movies` is on a memory card.
      */
-    private static String pathOf(Uri tree) {
-        if (!"com.android.externalstorage.documents".equals(tree.getAuthority())) {
+    private static String pathOf(String authority, String id) {
+        if (!"com.android.externalstorage.documents".equals(authority)) {
             return null;
         }
-        String id = DocumentsContract.getTreeDocumentId(tree);
         int colon = id.indexOf(':');
         if (colon < 0) {
             return null;
@@ -507,6 +533,9 @@ public class MainActivity extends GameActivity {
 
     /** Gives the answer of the folder picker to Rust. */
     private native void onFolderPicked(String path);
+
+    /** Gives the answer of the subtitle file picker to Rust. */
+    private native void onSubtitlesPicked(String path);
 
     /** Tells Rust whether it may now read the shared media. */
     private native void onMediaPermission(boolean granted);

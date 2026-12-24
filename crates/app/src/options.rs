@@ -125,12 +125,12 @@ pub fn row(name: &'static str) -> Div {
 }
 
 /// An option to turn on or off.
-pub fn switch_row(
+pub fn switch_row<V: 'static>(
     name: &'static str,
     on: bool,
     enabled: bool,
-    cx: &mut Context<PlayerView>,
-    toggle: impl Fn(&mut PlayerView, &mut Window, &mut Context<PlayerView>) + 'static,
+    cx: &mut Context<V>,
+    toggle: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
 ) -> Stateful<Div> {
     row(name)
         .id(name)

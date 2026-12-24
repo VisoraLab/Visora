@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use engine::VideoInfo;
 use gpui::{
-    Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, ScrollAnchor,
+    Context, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _, ScrollAnchor,
     ScrollHandle, Stateful, StatefulInteractiveElement as _, Styled as _, div, px, rgb,
 };
 
@@ -14,6 +14,7 @@ use crate::playback::{Playback, Sleep};
 use crate::preferences::Page;
 use crate::settings::{PictureSettings, PlaybackSettings, Settings, SubtitleSettings};
 use crate::subtitle_options::SubtitleOptions;
+use crate::track_sources::TrackSources;
 use crate::tracks::{self, Tracks};
 use crate::video_options::VideoOptions;
 use crate::view::{PlayerEvent, PlayerView};
@@ -197,7 +198,8 @@ impl Memory {
 pub enum Content {
     /// `None` if the media has no video.
     Video(Option<VideoInfo>),
-    Tracks(Tracks),
+    /// Their clicks go to the entity.
+    Tracks(Tracks, Entity<TrackSources>),
     Playback(Playback),
     VideoOptions(VideoOptions),
     AudioOptions(AudioOptions),
@@ -214,7 +216,7 @@ pub fn panel(
     let rows = match content {
         Content::Playback(playback) => playback.rows(sleep, cx),
         Content::Video(info) => tracks::video(info.as_ref()),
-        Content::Tracks(tracks) => tracks.rows(cx),
+        Content::Tracks(tracks, sources) => tracks.rows(sources, cx),
         Content::VideoOptions(options) => options.rows(cx),
         Content::AudioOptions(options) => options.rows(cx),
         Content::SubtitleOptions(options) => options.rows(cx),

@@ -2,16 +2,13 @@
 //! column on its right when the phone is held sideways, below it otherwise. A tab for the
 //! subtitles, one for the audio, as on the desktop.
 
-use engine::Player;
-use gpui::{
-    AnyElement, Context, Div, IntoElement, Pixels, SharedString, Size, Stateful, Window, div,
-    prelude::*, px, rgb,
-};
+use gpui::{AnyElement, Context, Div, Pixels, Size, Stateful, Window, div, prelude::*, px, rgb};
 
 use super::{PlayerView, touch_area};
-use crate::controls::{self, glyph};
+use crate::controls;
 use crate::icons::icon;
-use crate::tracks::{audio_name, subtitle_name};
+use crate::online_subtitles::{Known, Rows};
+use crate::tracks::Tracks;
 
 /// The height of the tabs, which a finger slides to take the panel away.
 pub const TABS_HEIGHT: Pixels = px(48.0);
@@ -26,20 +23,6 @@ pub enum Tab {
     Audio,
 }
 
-/// A choice in a tab.
-struct Row {
-    name: SharedString,
-    selected: bool,
-    enabled: bool,
-    choose: Choice,
-}
-
-#[derive(Clone, Copy)]
-enum Choice {
-    Subtitles(Option<engine::subtitles::TrackId>),
-    Audio(Option<engine::AudioTrackId>),
-}
-
 /// The panel, on `tab`. `shown`, from 0 to 1, slides it in, from the right or from
 /// the bottom, while the video shrinks.
 pub fn panel(
@@ -52,11 +35,7 @@ pub fn panel(
 ) -> Stateful<Div> {
     let viewport = window.viewport_size();
     let safe = window.insets().safe_area;
-    let rows = view
-        .media
-        .as_ref()
-        .map(|media| rows(&media.player, tab))
-        .unwrap_or_default();
+    let rows = rows(view, tab, cx);
     let tabs = controls::tabs(
         "track-tabs",
         match tab {
@@ -92,12 +71,9 @@ pub fn panel(
         .id("track-list")
         .flex_1()
         .overflow_y_scroll()
-        .py_2()
-        .children(
-            rows.into_iter()
-                .enumerate()
-                .map(|(index, row)| row_element(index, row, cx)),
-        );
+        .track_scroll(&view.tracks_scroll)
+        .p_2()
+        .children(rows);
     let width = extent(true, viewport);
     let height = extent(false, viewport);
     let content = div()
@@ -152,75 +128,25 @@ pub fn panel(
     }
 }
 
-/// The choices of `tab`, "None" first.
-fn rows(player: &Player, tab: Tab) -> Vec<Row> {
-    match tab {
+/// The rows of `tab`, those of the panel of the desktop.
+fn rows(view: &PlayerView, tab: Tab, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
+    let media = view.media.as_ref();
+    let player = media.map(|media| &media.player);
+    let tracks = match tab {
+        Tab::Audio => Tracks::audio(player),
         Tab::Subtitles => {
-            let selected = player.subtitle_track();
-            let none = Row {
-                name: "None".into(),
-                selected: selected.is_none(),
-                enabled: true,
-                choose: Choice::Subtitles(None),
+            let known = Known {
+                downloaded: (media.into_iter())
+                    .flat_map(|media| media.chosen.downloaded.iter().cloned())
+                    .collect(),
+                typing: None,
             };
-            let tracks = player.subtitle_tracks().map(|track| Row {
-                name: subtitle_name(track),
-                selected: selected == Some(track.id),
-                enabled: track.supported,
-                choose: Choice::Subtitles(Some(track.id)),
-            });
-            std::iter::once(none).chain(tracks).collect()
+            let sources = view.sources.read(cx);
+            let online = Rows::new(sources, known, cx).map(Box::new);
+            Tracks::subtitles(player, sources.refreshes(), online)
         }
-        Tab::Audio => {
-            let selected = player.audio_track();
-            let none = Row {
-                name: "None".into(),
-                selected: selected.is_none(),
-                enabled: player.can_disable_audio(),
-                choose: Choice::Audio(None),
-            };
-            let can_play = player.has_sound_card();
-            let tracks = player.audio_tracks().map(|track| Row {
-                name: audio_name(track),
-                selected: selected == Some(track.id),
-                enabled: can_play && track.supported,
-                choose: Choice::Audio(Some(track.id)),
-            });
-            std::iter::once(none).chain(tracks).collect()
-        }
-    }
-}
-
-fn row_element(index: usize, row: Row, cx: &mut Context<PlayerView>) -> AnyElement {
-    let Row {
-        name,
-        selected,
-        enabled,
-        choose,
-    } = row;
-    div()
-        .id(("track", index))
-        .flex()
-        .items_center()
-        .gap_3()
-        .px_4()
-        .min_h(px(48.0))
-        .when(selected, |row| row.text_color(rgb(theme::BRAND)))
-        .when(!enabled, |row| {
-            row.text_color(rgb(theme::MUTED)).opacity(0.5)
-        })
-        .when(enabled, |row| {
-            row.active(|style| style.bg(rgb(theme::SURFACE_300)))
-                .on_click(cx.listener(move |view, _, window, cx| match choose {
-                    Choice::Subtitles(track) => view.select_subtitles(track, window, cx),
-                    Choice::Audio(track) => view.select_audio(track, window, cx),
-                }))
-        })
-        .child(div().w(px(20.0)).when(selected, |mark| {
-            mark.child(glyph(icon!("check-active"), theme::BRAND))
-        }))
-        .child(div().flex_1().truncate().child(name))
-        .into_any_element()
+    };
+    tracks.rows(&view.sources, cx)
 }
 
 /// What the open panel takes from the video: its width in landscape, beside the

@@ -467,7 +467,7 @@ impl Shell {
                 let has_media = self.player.read(cx).media().is_some();
                 if has_media && is_subtitle_file(&path) {
                     self.player.update(cx, |player, cx| {
-                        player.open_subtitles(path, window, cx);
+                        player.open_subtitles(path, cx);
                     });
                 } else {
                     self.play(path, window, cx);
@@ -712,7 +712,7 @@ impl Shell {
                 .checked(status.muted)
                 .separated(),
         );
-        let mut subtitles = player.subtitles().items();
+        let mut subtitles = player.subtitles(cx).items();
         subtitles.push(
             Item::new("Add Subtitles…", Command::AddSubtitles)
                 .enabled(has_media)

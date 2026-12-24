@@ -1,11 +1,13 @@
 //! The audio and the subtitles to choose from.
 
+use std::path::PathBuf;
+
 use engine::subtitles::{Origin, Track, TrackId};
 use engine::{AudioTrack, AudioTrackId, Label, Player, VideoInfo};
 use gpui::{
-    AnyElement, Context, Div, ElementId, InteractiveElement as _, IntoElement, MouseButton,
-    MouseDownEvent, ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, div, prelude::FluentBuilder as _, px, rgb,
+    AnyElement, App, Context, Div, ElementId, Entity, InteractiveElement as _, IntoElement,
+    MouseButton, MouseDownEvent, ParentElement as _, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px, rgb,
 };
 
 use crate::controls::{button, glyph, turning_button, unavailable};
@@ -15,7 +17,7 @@ use crate::menu::Item;
 use crate::online_subtitles::Rows;
 use crate::shell::Command;
 use crate::tooltip::tooltip;
-use crate::view::PlayerView;
+use crate::track_sources::{Input, SourcesEvent, TrackSources};
 
 /// The tracks of a kind, and the one being played.
 pub enum Tracks {
@@ -96,7 +98,13 @@ impl Tracks {
         }
     }
 
-    pub fn rows(&self, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
+    /// The rows of the panel. Their clicks go to `sources`, which tells the
+    /// player.
+    pub fn rows(&self, sources: &Entity<TrackSources>, cx: &mut App) -> Vec<AnyElement> {
+        sources.update(cx, |sources, cx| self.rows_in(sources.input(), cx))
+    }
+
+    fn rows_in(&self, input: Input, cx: &mut Context<TrackSources>) -> Vec<AnyElement> {
         match self {
             Self::Audio {
                 list,
@@ -110,7 +118,15 @@ impl Tracks {
                 can_add,
                 refreshes,
                 online,
-            } => subtitles(list, *selected, *can_add, *refreshes, online.as_deref(), cx),
+            } => subtitles(
+                list,
+                *selected,
+                *can_add,
+                *refreshes,
+                online.as_deref(),
+                input,
+                cx,
+            ),
         }
     }
 }
@@ -139,7 +155,7 @@ fn audio(
     selected: Option<AudioTrackId>,
     can_play: bool,
     can_disable: bool,
-    cx: &mut Context<PlayerView>,
+    cx: &mut Context<TrackSources>,
 ) -> Vec<AnyElement> {
     let none = choice(
         ("no-audio", 0),
@@ -174,7 +190,8 @@ fn subtitles(
     can_add: bool,
     refreshes: usize,
     online: Option<&Rows>,
-    cx: &mut Context<PlayerView>,
+    input: Input,
+    cx: &mut Context<TrackSources>,
 ) -> Vec<AnyElement> {
     let none = choice(
         ("no-track", 0),
@@ -197,26 +214,36 @@ fn subtitles(
             cx,
         );
         let id = track.id;
-        let row = match &track.origin {
-            Origin::Embedded(_) => row,
-            Origin::File(_) => row.on_mouse_down(
+        let row = match (&track.origin, input) {
+            (Origin::Embedded(_), _) | (Origin::File(_), Input::Touch) => row,
+            (Origin::File(_), Input::KeyboardAndMouse) => row.on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |view, event: &MouseDownEvent, _, cx| {
-                    view.show_track_menu(id, event.position, cx);
+                cx.listener(move |_, event: &MouseDownEvent, _, cx| {
+                    cx.emit(SourcesEvent::TrackMenu {
+                        track: id,
+                        at: event.position,
+                    });
                 }),
             ),
         };
         rows.push(row.into_any_element());
     }
+    // Those already read, not to read again.
+    let known: Vec<PathBuf> = (list.iter())
+        .filter_map(|track| match &track.origin {
+            Origin::File(path) => Some(path.clone()),
+            Origin::Embedded(_) => None,
+        })
+        .collect();
     let (refresh, add) = if can_add {
         let refresh = turning_button(
             "refresh-tracks",
             icon!("refresh"),
             refreshes,
             cx,
-            PlayerView::refresh_subtitles,
+            move |sources, _, cx| sources.refresh(known.clone(), cx),
         );
-        let add = button("add-track", icon!("add"), cx, PlayerView::ask_subtitles);
+        let add = button("add-track", icon!("add"), cx, TrackSources::ask_file);
         (
             refresh.tooltip(tooltip("Refresh Files")).into_any_element(),
             add.tooltip(tooltip("Add File")).into_any_element(),
@@ -276,14 +303,14 @@ fn choice(
     name: SharedString,
     selected: bool,
     selection: Option<Selection>,
-    cx: &mut Context<PlayerView>,
+    cx: &mut Context<TrackSources>,
 ) -> Stateful<Div> {
     track(id, name, selected).map(|row| match selection {
         Some(selection) => row
             .cursor_pointer()
             .hover(|style| style.bg(rgb(theme::SURFACE_300)))
-            .on_click(cx.listener(move |view, _, window, cx| {
-                view.select(selection, window, cx);
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.emit(SourcesEvent::Select(selection));
             })),
         None => row.text_color(rgb(theme::MUTED)).opacity(0.5),
     })

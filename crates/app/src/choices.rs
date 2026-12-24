@@ -78,15 +78,6 @@ impl AudioChoice {
 }
 
 impl Chosen {
-    /// Where `file` was written when it was downloaded, if it was.
-    pub fn downloaded(&self, file: FileId) -> Option<&Path> {
-        let downloaded = self
-            .downloaded
-            .iter()
-            .find(|downloaded| downloaded.file == file);
-        downloaded.map(|downloaded| downloaded.path.as_path())
-    }
-
     /// Forgets a downloaded file that the user threw away.
     pub fn forget_download(&mut self, path: &Path) {
         self.downloaded.retain(|downloaded| downloaded.path != path);
