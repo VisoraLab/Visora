@@ -15,7 +15,7 @@ use log::{error, warn};
 use crate::controls::glyph;
 use crate::icons::icon;
 use crate::library::listing::{self, Entry, Kind};
-use crate::mobile::java;
+use crate::mobile::{java, size};
 use crate::settings::Settings;
 use crate::state::State;
 use crate::store::{self, Store};
@@ -275,13 +275,13 @@ impl LibraryView {
                 })
                 .into_any_element(),
             (None, Kind::Folder) => glyph(icon!("folder"), theme::BRAND)
-                .size(px(28.0))
+                .size(px(32.0))
                 .into_any_element(),
             (None, Kind::Media(MediaKind::Video)) => glyph(icon!("video"), theme::MUTED)
-                .size(px(28.0))
+                .size(px(32.0))
                 .into_any_element(),
             (None, Kind::Media(MediaKind::Audio)) => glyph(icon!("music"), theme::MUTED)
-                .size(px(28.0))
+                .size(px(32.0))
                 .into_any_element(),
         };
         let name = entry.name.clone();
@@ -298,8 +298,8 @@ impl LibraryView {
                 div()
                     .relative()
                     .flex_none()
-                    .w(px(112.0))
-                    .h(px(63.0))
+                    .w(px(128.0))
+                    .h(px(72.0))
                     .rounded(px(6.0))
                     .overflow_hidden()
                     .bg(rgb(theme::SURFACE_200))
@@ -347,18 +347,18 @@ impl LibraryView {
                 .items_center()
                 .gap_3()
                 .px_4()
-                .min_h(px(48.0))
+                .min_h(size::TOUCH)
                 .active(|style| style.bg(rgb(theme::SURFACE_300)))
-                .child(glyph(icon, theme::MUTED))
+                .child(glyph(icon, theme::MUTED).size(size::ROW_ICON))
                 .child(name)
         };
         div()
             .id("library-menu")
             .occlude()
             .absolute()
-            .top(px(52.0))
+            .top(size::BAR)
             .right(px(8.0))
-            .w(px(240.0))
+            .w(px(264.0))
             .py_1()
             .rounded(px(12.0))
             .bg(rgb(theme::SURFACE_200))
@@ -396,14 +396,14 @@ impl Render for LibraryView {
             .flex()
             .items_center()
             .gap_1()
-            .h(px(56.0))
+            .h(size::BAR)
             .px_1()
             .when(!at_top, |header| {
                 header.child(icon_button("up", icon!("arrow-left"), cx, |view, cx| {
                     view.back(cx);
                 }))
             })
-            .when(at_top, |header| header.child(div().w(px(12.0))))
+            .when(at_top, |header| header.child(div().w(px(16.0))))
             .child(div().flex_1().truncate().text_xl().child(title.clone()))
             .child(icon_button(
                 "library-more",
@@ -451,9 +451,9 @@ impl Render for LibraryView {
                             div()
                                 .id("allow")
                                 .self_start()
-                                .px_4()
-                                .py_2()
-                                .rounded(px(20.0))
+                                .px_5()
+                                .py_3()
+                                .rounded_full()
                                 .bg(rgb(theme::BRAND))
                                 .text_color(rgb(theme::ON_BRAND))
                                 .active(|style| style.bg(rgb(theme::BRAND_STRONG)))
@@ -508,12 +508,12 @@ fn icon_button(
 ) -> impl IntoElement {
     div()
         .id(id)
-        .size(px(48.0))
+        .size(size::TOUCH)
         .rounded_full()
         .flex()
         .items_center()
         .justify_center()
         .active(|style| style.bg(rgb(theme::SURFACE_300)))
         .on_click(cx.listener(move |view, _, _, cx| action(view, cx)))
-        .child(glyph(icon, theme::INK).size(px(24.0)))
+        .child(glyph(icon, theme::INK).size(size::ICON))
 }

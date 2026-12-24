@@ -14,21 +14,22 @@ use gpui::{
 use super::{PlayerEvent, PlayerView, touch_area};
 use crate::controls::glyph;
 use crate::icons::icon;
+use crate::mobile::size;
 
 /// The width of a card, and of its picture.
-const CARD_WIDTH: Pixels = px(200.0);
+const CARD_WIDTH: Pixels = px(224.0);
 /// The height of the handle, at the top of the sheet.
-const HANDLE_HEIGHT: Pixels = px(32.0);
+const HANDLE_HEIGHT: Pixels = px(40.0);
 
 /// The height of a row of the list, in portrait.
-const ROW_HEIGHT: Pixels = px(52.0);
+const ROW_HEIGHT: Pixels = size::TOUCH;
 
 /// The height of the sheet once open, in a window of `viewport`. In landscape: the
 /// handle, a picture in 16:9, two lines of name and the margins. In portrait, a list
 /// over most of the screen.
 pub fn height(viewport: gpui::Size<Pixels>) -> Pixels {
     match viewport.width > viewport.height {
-        true => (HANDLE_HEIGHT + CARD_WIDTH * 9.0 / 16.0 + px(72.0)).min(viewport.height * 0.8),
+        true => (HANDLE_HEIGHT + CARD_WIDTH * 9.0 / 16.0 + px(84.0)).min(viewport.height * 0.8),
         false => viewport.height * 0.6,
     }
 }
@@ -112,8 +113,8 @@ pub fn sheet(
                 .justify_center()
                 .child(
                     div()
-                        .w(px(40.0))
-                        .h(px(4.0))
+                        .w(px(48.0))
+                        .h(px(5.0))
                         .rounded(px(2.0))
                         .bg(rgb(theme::MUTED)),
                 )
@@ -143,7 +144,7 @@ fn card(
             .object_fit(ObjectFit::Cover)
             .into_any_element(),
         None => glyph(icon!("video"), theme::MUTED)
-            .size(px(28.0))
+            .size(px(32.0))
             .into_any_element(),
     };
     div()
@@ -198,10 +199,12 @@ fn row(index: usize, path: PathBuf, playing: bool, cx: &mut Context<PlayerView>)
         .on_click(play(path, cx))
         .child(
             div()
-                .w(px(20.0))
+                .w(size::ROW_ICON)
                 .flex()
                 .justify_center()
-                .when(playing, |mark| mark.child(glyph(icon!("play"), color))),
+                .when(playing, |mark| {
+                    mark.child(glyph(icon!("play"), color).size(size::ROW_ICON))
+                }),
         )
         .child(
             div()

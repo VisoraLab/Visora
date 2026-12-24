@@ -12,7 +12,7 @@ use gpui::{
 
 use crate::controls::{glyph, switch};
 use crate::icons::icon;
-use crate::mobile::java;
+use crate::mobile::{java, size};
 use crate::settings::{Color, FontSize, Settings, Speakers};
 use crate::state::State;
 use crate::store::{self, Store};
@@ -108,7 +108,7 @@ impl SettingsPage {
             .child(div().text_color(rgb(theme::BRAND)).child(label))
             .child(
                 div()
-                    .size(px(20.0))
+                    .size(px(24.0))
                     .rounded_full()
                     .border_1()
                     .border_color(rgb(theme::BORDER))
@@ -121,7 +121,7 @@ impl SettingsPage {
         let name = crate::library::name(&folder);
         let path: SharedString = folder.display().to_string().into();
         row(("folder", index))
-            .child(glyph(icon!("folder"), theme::BRAND))
+            .child(glyph(icon!("folder"), theme::BRAND).size(size::ROW_ICON))
             .child(
                 div()
                     .flex_1()
@@ -140,7 +140,7 @@ impl SettingsPage {
             .child(
                 div()
                     .id(("remove-folder", index))
-                    .size(px(44.0))
+                    .size(size::TOUCH)
                     .rounded_full()
                     .flex()
                     .items_center()
@@ -149,7 +149,7 @@ impl SettingsPage {
                     .on_click(cx.listener(move |page, _, _, cx| {
                         store::update(&page.state, cx, |state| state.folders.remove(&folder));
                     }))
-                    .child(glyph(icon!("remove"), theme::MUTED)),
+                    .child(glyph(icon!("remove"), theme::MUTED).size(size::ROW_ICON)),
             )
             .into_any_element()
     }
@@ -309,19 +309,19 @@ impl Render for SettingsPage {
                     .flex()
                     .items_center()
                     .gap_1()
-                    .h(px(56.0))
+                    .h(size::BAR)
                     .px_1()
                     .child(
                         div()
                             .id("close-settings")
-                            .size(px(48.0))
+                            .size(size::TOUCH)
                             .rounded_full()
                             .flex()
                             .items_center()
                             .justify_center()
                             .active(|style| style.bg(rgb(theme::SURFACE_300)))
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Closed)))
-                            .child(glyph(icon!("arrow-left"), theme::INK).size(px(24.0))),
+                            .child(glyph(icon!("arrow-left"), theme::INK).size(size::ICON)),
                     )
                     .child(div().text_xl().child("Settings")),
             )
@@ -354,7 +354,7 @@ fn row(id: impl Into<gpui::ElementId>) -> gpui::Stateful<gpui::Div> {
         .items_center()
         .gap_3()
         .px_4()
-        .min_h(px(56.0))
+        .min_h(size::ROW)
         .active(|style| style.bg(rgb(theme::SURFACE_300)))
 }
 

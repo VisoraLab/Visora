@@ -23,7 +23,7 @@ use crate::settings::Settings;
 use crate::shell::Command;
 use crate::state::State;
 use crate::store::{self, Store};
-use crate::track_sources::TrackSources;
+use crate::track_sources::{Input, TrackSources};
 
 /// The key context of the whole app, where the back button is handled.
 pub const KEY_CONTEXT: &str = "Shell";
@@ -282,7 +282,7 @@ impl Shell {
     }
 
     fn show_items(&mut self, items: Vec<Item>, at: Point<Pixels>) {
-        self.menu = Some(Menu::new(at, items));
+        self.menu = Some(Menu::new(at, items, Input::Touch));
     }
 
     fn show_request(

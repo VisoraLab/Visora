@@ -14,8 +14,9 @@ use crate::controls::glyph;
 use crate::icons::{icon, two_tone};
 use crate::motion;
 use crate::shell::Command;
+use crate::track_sources::Input;
 
-/// Height of an item.
+/// Height of an item, with a mouse.
 const ROW: Pixels = px(28.0);
 /// Between a menu and the edges of the window.
 const MARGIN: Pixels = px(8.0);
@@ -164,16 +165,19 @@ pub struct Menu {
     switching: Option<Task<()>>,
     /// Knows where the items are.
     scroll: ScrollHandle,
+    /// The height of an item.
+    row: Pixels,
 }
 
 impl Menu {
-    pub fn new(position: Point<Pixels>, items: Vec<Item>) -> Self {
+    pub fn new(position: Point<Pixels>, items: Vec<Item>, input: Input) -> Self {
         Self {
             position,
             items,
             open: None,
             switching: None,
             scroll: ScrollHandle::new(),
+            row: input.row(ROW),
         }
     }
 
@@ -233,10 +237,10 @@ impl Menu {
         let item = self.scroll.bounds_for_item(index)?;
         let menu = self.scroll.bounds();
         // Without the line above it.
-        let top = item.bottom() - ROW + self.scroll.offset().y;
+        let top = item.bottom() - self.row + self.scroll.offset().y;
         Some(Bounds::new(
             point(menu.left(), top),
-            size(menu.size.width, ROW),
+            size(menu.size.width, self.row),
         ))
     }
 }
@@ -281,12 +285,13 @@ fn row<V: MenuHost>(
     index: usize,
     item: &Item,
     is_open: bool,
+    height: Pixels,
     cx: &mut Context<V>,
 ) -> impl IntoElement {
     let is_mac = cx.platform_info().is_mac();
     let row = div()
         .id(index)
-        .h(ROW)
+        .h(height)
         .px_2()
         .flex()
         .items_center()
@@ -383,11 +388,12 @@ fn list<V: MenuHost>(
     items: &[Item],
     open: Option<usize>,
     scroll: Option<&ScrollHandle>,
+    height: Pixels,
     window: &Window,
     cx: &mut Context<V>,
 ) -> Stateful<Div> {
     let rows: Vec<_> = (items.iter().enumerate())
-        .map(|(i, item)| row(level, i, item, open == Some(i), cx).into_any_element())
+        .map(|(i, item)| row(level, i, item, open == Some(i), height, cx).into_any_element())
         .collect();
     div()
         .id(match level {
@@ -435,7 +441,7 @@ pub fn overlay<V: MenuHost>(menu: &Menu, window: &Window, cx: &mut Context<V>) -
     let submenu = menu.open.and_then(|index| {
         let items = menu.submenu(index)?;
         let beside = menu.item_bounds(index)?;
-        let list = list(Level::Submenu, items, None, None, window, cx);
+        let list = list(Level::Submenu, items, None, None, menu.row, window, cx);
         Some(
             anchored()
                 .attach(beside, Anchor::TopRight)
@@ -458,6 +464,7 @@ pub fn overlay<V: MenuHost>(menu: &Menu, window: &Window, cx: &mut Context<V>) -
                         &menu.items,
                         menu.open,
                         Some(&menu.scroll),
+                        menu.row,
                         window,
                         cx,
                     ),

@@ -31,7 +31,7 @@ use crate::state::State;
 use crate::store::{self, Store};
 use crate::text_field::TextField;
 use crate::title_bar::{self, PanelButton};
-use crate::track_sources::TrackSources;
+use crate::track_sources::{Input, TrackSources};
 use crate::tracks::Selection;
 use crate::view::{Placement, PlayerEvent, PlayerView};
 use crate::window_bounds::{self, SavedBounds};
@@ -781,7 +781,7 @@ impl Shell {
 
     /// Opens a menu with its corner at `position`.
     fn show_items(&mut self, items: Vec<Item>, position: Point<Pixels>, cx: &mut Context<Self>) {
-        self.menu = Some(Menu::new(position, items));
+        self.menu = Some(Menu::new(position, items, Input::KeyboardAndMouse));
         cx.notify();
     }
 

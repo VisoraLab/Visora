@@ -16,7 +16,7 @@ use crate::icons::icon;
 use crate::language::Language;
 use crate::motion;
 use crate::tooltip::tooltip;
-use crate::track_sources::{SourcesEvent, TrackSources};
+use crate::track_sources::{Input, SourcesEvent, TrackSources};
 use crate::tracks::heading;
 
 /// What the panel shows of the search, made or not.
@@ -33,6 +33,7 @@ pub struct Rows {
     left: Option<u32>,
     /// Lets the panel show the request and the results.
     anchor: ScrollAnchor,
+    input: Input,
 }
 
 /// What the player adds to the search: what it knows of the media.
@@ -63,6 +64,7 @@ impl Rows {
             downloaded,
             left: sources.downloads_left(),
             anchor: sources.anchor().clone(),
+            input: sources.input(),
         })
     }
 
@@ -128,9 +130,9 @@ impl Rows {
             .anchor_scroll(Some(self.anchor.clone()))
             .mt_3()
             .child(div().flex_1())
-            .child(account)
-            .child(edit)
-            .child(search)
+            .child(account.size(self.input.button()))
+            .child(edit.size(self.input.button()))
+            .child(search.size(self.input.button()))
     }
 
     /// What is asked, on one line: the title as it is typed, then a tag

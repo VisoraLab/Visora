@@ -9,6 +9,7 @@ mod library;
 mod player;
 mod settings;
 mod shell;
+mod size;
 
 use gpui::{App, AppContext as _, KeyBinding, TaskExt as _, WindowOptions};
 use gpui_platform::android_activity::AndroidApp;
@@ -43,6 +44,7 @@ fn android_main(app: AndroidApp) {
             Some(shell::KEY_CONTEXT),
         )]);
         cx.open_window(WindowOptions::default(), |window, cx| {
+            window.set_rem_size(size::REM);
             cx.new(|cx| shell::Shell::new(state, settings, window, cx))
         })
         .detach_and_log_err(cx);

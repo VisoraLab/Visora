@@ -11,10 +11,12 @@ use crate::controls::glyph;
 use crate::icons::icon;
 use crate::layout;
 
-/// The height that takes the finger on the timeline, larger than its line.
 /// The size of the round buttons over the video.
-const BUTTON: Pixels = px(44.0);
-const TIMELINE_HEIGHT: Pixels = px(32.0);
+pub const BUTTON: Pixels = px(52.0);
+/// The size of the play button, in the middle.
+const PLAY: Pixels = px(88.0);
+/// The height that takes the finger on the timeline, larger than its line.
+const TIMELINE_HEIGHT: Pixels = px(40.0);
 /// Between the timeline and the bottom of the screen, away from the gestures of the
 /// system.
 const ABOVE_BOTTOM: Pixels = px(20.0);
@@ -84,7 +86,7 @@ pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>)
     )
     .child(
         div().flex().justify_center().child(
-            round_button("play", play, px(72.0), cx, |view, window, cx| {
+            round_button("play", play, PLAY, cx, |view, window, cx| {
                 match view.ended {
                     true => view.replay(window, cx),
                     false => view.toggle_play(window, cx),
@@ -118,14 +120,14 @@ pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>)
                             // On a card, to be read over any picture.
                             .px_2()
                             .py_1()
-                            .rounded(px(6.0))
+                            .rounded(px(8.0))
                             .bg(rgba(theme::SCRIM))
                             .child(time),
                     )
                     .child(
                         div()
                             .flex()
-                            .gap_2()
+                            .gap_3()
                             .child(
                                 round_button(
                                     "rotation",
@@ -204,8 +206,8 @@ pub fn round_button(
 fn timeline(view: &PlayerView, done: Option<f32>, cx: &mut Context<PlayerView>) -> Div {
     let entity = cx.entity();
     let scrubbing = view.scrub.is_some();
-    let knob = if scrubbing { px(16.0) } else { px(10.0) };
-    let line = if scrubbing { px(4.0) } else { px(2.0) };
+    let knob = if scrubbing { px(20.0) } else { px(12.0) };
+    let line = if scrubbing { px(6.0) } else { px(3.0) };
     let done = done.unwrap_or(0.0);
     div()
         .relative()

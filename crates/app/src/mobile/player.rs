@@ -62,9 +62,9 @@ const RAISE_AT: f32 = 0.15;
 /// How far up the queue must be dragged to open, in fraction of the height.
 const QUEUE_AT: f32 = 0.08;
 /// The height of the player once minimized, above the bottom inset.
-pub const MINI_HEIGHT: Pixels = px(72.0);
+pub const MINI_HEIGHT: Pixels = px(84.0);
 /// The picture of the minimized player, and its margin on the left.
-const THUMBNAIL: Size<Pixels> = size(px(96.0), px(54.0));
+const THUMBNAIL: Size<Pixels> = size(px(112.0), px(63.0));
 const THUMBNAIL_LEFT: Pixels = px(12.0);
 /// How far a finger may move and still tap.
 const TAP_SLOP: f64 = 12.0;
@@ -1747,7 +1747,7 @@ impl PlayerView {
                         },
                     )
                     .raised(match self.controls.shown {
-                        true => px(56.0),
+                        true => px(64.0),
                         false => Pixels::ZERO,
                     }),
                 ),
@@ -1787,7 +1787,7 @@ impl PlayerView {
                 area.child(
                     div()
                         .absolute()
-                        .top(safe.top + px(56.0))
+                        .top(safe.top + px(72.0))
                         .left(safe.left)
                         .child(crate::statistics::overlay(player)),
                 )
@@ -1998,14 +1998,14 @@ impl PlayerView {
                         } else {
                             crate::icons::icon!("play")
                         },
-                        px(44.0),
+                        controls::BUTTON,
                         cx,
                         |view, window, cx| view.toggle_play(window, cx),
                     ))
                     .child(controls::round_button(
                         "mini-close",
                         crate::icons::icon!("close"),
-                        px(44.0),
+                        controls::BUTTON,
                         cx,
                         |view, window, cx| view.close(window, cx),
                     )),
