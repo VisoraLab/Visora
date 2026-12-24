@@ -11,7 +11,7 @@ use super::{PlayerEvent, PlayerView};
 use crate::controls::{glyph, switch};
 use crate::framing::Zoom;
 use crate::icons::icon;
-use crate::mobile::size;
+use crate::mobile::{size, stepper};
 use crate::playback::{SPEEDS, speed_name};
 use crate::settings::Repeat;
 use crate::store;
@@ -265,36 +265,17 @@ fn stepper(
     cx: &mut Context<PlayerView>,
     step: impl Fn(&mut PlayerView, f64, &mut Window, &mut Context<PlayerView>) + Clone + 'static,
 ) -> AnyElement {
-    let button = |label: &'static str, sign: f64, cx: &mut Context<PlayerView>| {
-        let step = step.clone();
-        div()
-            .id((id, usize::from(sign > 0.0)))
-            .size(px(48.0))
-            .rounded_full()
-            .flex()
-            .items_center()
-            .justify_center()
-            .text_lg()
-            .bg(rgb(theme::SURFACE_300))
-            .when(enabled, |button| {
-                button
-                    .active(|style| style.bg(rgb(theme::BORDER)))
-                    .on_click(cx.listener(move |view, _, window, cx| step(view, sign, window, cx)))
-            })
-            .child(label)
-    };
     line(id)
         .when(!enabled, |line| line.opacity(0.5))
         .child(glyph(icon, theme::MUTED).size(size::ROW_ICON))
         .child(div().flex_1().child(name))
-        .child(button("−", -1.0, cx))
-        .child(
-            div()
-                .w(px(72.0))
-                .text_center()
-                .child(format!("{:+.2} s", value)),
-        )
-        .child(button("+", 1.0, cx))
+        .child(stepper::stepper(
+            id,
+            format!("{:+.2} s", value),
+            enabled,
+            cx,
+            step,
+        ))
         .into_any_element()
 }
 

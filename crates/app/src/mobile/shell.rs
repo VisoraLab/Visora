@@ -14,7 +14,7 @@ use crate::lists::{self, Opened};
 use crate::menu::{self, Item, Menu, MenuHost};
 use crate::mobile::java;
 use crate::mobile::library::{LibraryEvent, LibraryView};
-use crate::mobile::player::{Placement, PlayerEvent, PlayerView};
+use crate::mobile::player::{Over, Placement, PlayerEvent, PlayerView};
 use crate::mobile::settings::{SettingsEvent, SettingsPage};
 use crate::motion;
 use crate::online_subtitles::request_form::{RequestForm, RequestFormEvent};
@@ -73,6 +73,7 @@ impl Shell {
         window.focus(&focus, cx);
         let state = cx.new(|_| state);
         let settings = cx.new(|_| settings);
+        crate::shell::apply_motion(&settings, cx);
         let library = cx.new(|cx| LibraryView::new(state.clone(), settings.clone(), cx));
         let player = cx.new(|cx| PlayerView::new(state.clone(), settings.clone(), window, cx));
         let sign_in = cx.new(|cx| SignIn::new(state.clone(), cx));
@@ -88,6 +89,9 @@ impl Shell {
                 },
             ),
             cx.subscribe_in(&request_form, window, Self::request_form_event),
+            cx.observe(&settings, |_, settings, cx| {
+                crate::shell::apply_motion(&settings, cx)
+            }),
             cx.on_app_quit(|shell, cx| {
                 shell.player.update(cx, |player, cx| player.quit(cx));
                 // The process is killed right after: the files are written first.
@@ -226,12 +230,14 @@ impl Shell {
 
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let page = cx.new(|cx| SettingsPage::new(self.state.clone(), self.settings.clone(), cx));
-        let subscription = cx.subscribe_in(&page, window, |shell, _, event, _, cx| match event {
-            SettingsEvent::Closed => {
-                shell.settings_page = None;
-                cx.notify();
-            }
-        });
+        let subscription =
+            cx.subscribe_in(&page, window, |shell, _, event, window, cx| match event {
+                SettingsEvent::Closed => {
+                    shell.settings_page = None;
+                    cx.notify();
+                }
+                SettingsEvent::SignIn => shell.show_sign_in(window, cx),
+            });
         self.settings_page = Some((page, subscription));
         cx.notify();
     }
@@ -336,7 +342,10 @@ impl Shell {
             self.dismiss_popup(window, cx);
             return;
         }
-        if self.settings_page.take().is_some() {
+        if let Some((page, _)) = &self.settings_page {
+            if !page.update(cx, |page, cx| page.back(cx)) {
+                self.settings_page = None;
+            }
             cx.notify();
             return;
         }
@@ -397,9 +406,12 @@ impl MenuHost for Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let typing = self.is_typing(window, cx);
-        self.player
-            .update(cx, |player, _| player.show_bars_for_keyboard(typing));
+        let over = match (self.settings_page.is_some(), self.is_typing(window, cx)) {
+            (true, _) => Over::Settings,
+            (false, true) => Over::Keyboard,
+            (false, false) => Over::Nothing,
+        };
+        self.player.update(cx, |player, _| player.set_over(over));
         let player = self.player.read(cx);
         let placement = player.is_active().then(|| player.placement());
         let insets = window.insets();

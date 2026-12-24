@@ -1,38 +1,73 @@
-//! The page of the settings, over the whole screen. It only changes the same
-//! [`Settings`] as on the desktop, which the player follows, and the folders of the
-//! library.
+//! The settings, over the whole screen: a first page with the sections, whose pages
+//! slide in over it, and the choices of a setting over them. They only change the
+//! same [`Settings`] as on the desktop, which the player follows, and the folders of
+//! the library.
 
-use std::path::{Path, PathBuf};
+mod about;
+mod choices;
+mod pages;
+
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, App, Context, DispatchPhase, Entity, EventEmitter, IntoElement, LongPressEvent,
-    Render, SharedString, TouchPhase, Window, canvas, div, prelude::*, px, rgb,
+    AnyElement, Context, Entity, EventEmitter, IntoElement, Pixels, Render, SharedString, Task,
+    Window, div, prelude::*, px, rgb,
 };
 
-use crate::controls::{glyph, switch};
+use self::choices::{Choice, Mark};
+use self::pages::Section;
+use crate::controls::glyph;
 use crate::icons::icon;
-use crate::mobile::{java, size};
-use crate::settings::{Color, FontSize, Settings, Speakers};
+use crate::mobile::size;
+use crate::motion::Presence;
+use crate::preferences::CONFIRM_WITHIN;
+use crate::settings::Settings;
 use crate::state::State;
 use crate::store::{self, Store};
+
+/// How far the page below moves to the left while another slides over it, as a
+/// share of the width.
+const PARALLAX: f32 = 0.3;
 
 /// Sent to the view that shows the page.
 pub enum SettingsEvent {
     Closed,
+    /// To the OpenSubtitles account, or out of it.
+    SignIn,
+}
+
+/// A page over the first one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Section(Section),
+    Choice(Choice),
+    About,
+}
+
+/// A page over the first one, on its way in, shown, or on its way out.
+struct Layer {
+    page: Page,
+    /// `false` once the user went back, while it slides out.
+    shown: bool,
+    presence: Presence,
+}
+
+/// What a button erases once tapped twice.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Reset {
+    All,
+    Section(Section),
 }
 
 pub struct SettingsPage {
     state: Entity<Store<State>>,
     settings: Entity<Store<Settings>>,
-}
-
-/// A setting that is on or off.
-struct Toggle {
-    id: &'static str,
-    name: &'static str,
-    on: bool,
-    change: fn(&mut Settings),
+    /// Over the first page, the last on top.
+    layers: Vec<Layer>,
+    /// The button tapped once, which forgets it after a while.
+    confirming: Option<(Reset, Task<()>)>,
+    /// Those of the system, read once the page of the font is opened.
+    fonts: Rc<[SharedString]>,
 }
 
 impl SettingsPage {
@@ -43,258 +78,97 @@ impl SettingsPage {
     ) -> Self {
         cx.observe(&settings, |_, _, cx| cx.notify()).detach();
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
-        Self { state, settings }
-    }
-
-    fn toggle(&self, toggle: Toggle, cx: &mut Context<Self>) -> AnyElement {
-        let Toggle {
-            id,
-            name,
-            on,
-            change,
-        } = toggle;
-        row(id)
-            .on_click(cx.listener(move |page, _, _, cx| {
-                store::update(&page.settings, cx, change);
-            }))
-            .child(div().flex_1().child(name))
-            .child(div().id((id, 1usize)).child(switch(on)))
-            .into_any_element()
-    }
-
-    /// A setting with several values: a tap chooses the next one.
-    fn cycle(
-        &self,
-        id: &'static str,
-        name: &'static str,
-        value: &'static str,
-        change: fn(&mut Settings),
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        row(id)
-            .on_click(cx.listener(move |page, _, _, cx| {
-                store::update(&page.settings, cx, change);
-            }))
-            .child(div().flex_1().child(name))
-            .child(div().text_color(rgb(theme::BRAND)).child(value))
-            .into_any_element()
-    }
-
-    /// A colour among those offered, as on the desktop: a tap chooses the next one.
-    fn color(
-        &self,
-        id: &'static str,
-        name: &'static str,
-        current: Color,
-        change: fn(&mut Settings, Color),
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let choices = theme::SUBTITLE_CHOICES;
-        let index = choices
-            .iter()
-            .position(|&(_, color)| Color(color) == current);
-        let (_, after) = choices[index.map_or(0, |index| (index + 1) % choices.len())];
-        let label: SharedString = match index {
-            Some(index) => choices[index].0.into(),
-            None => current.to_string().into(),
-        };
-        row(id)
-            .on_click(cx.listener(move |page, _, _, cx| {
-                store::update(&page.settings, cx, |settings| {
-                    change(settings, Color(after))
-                });
-            }))
-            .child(div().flex_1().child(name))
-            .child(div().text_color(rgb(theme::BRAND)).child(label))
-            .child(
-                div()
-                    .size(px(24.0))
-                    .rounded_full()
-                    .border_1()
-                    .border_color(rgb(theme::BORDER))
-                    .bg(rgb(current.0)),
-            )
-            .into_any_element()
-    }
-
-    fn folder(&self, index: usize, folder: PathBuf, cx: &mut Context<Self>) -> AnyElement {
-        let name = crate::library::name(&folder);
-        let path: SharedString = folder.display().to_string().into();
-        row(("folder", index))
-            .child(glyph(icon!("folder"), theme::BRAND).size(size::ROW_ICON))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .child(name)
-                    .child(
-                        div()
-                            .truncate()
-                            .text_sm()
-                            .text_color(rgb(theme::MUTED))
-                            .child(path),
-                    ),
-            )
-            .child(
-                div()
-                    .id(("remove-folder", index))
-                    .size(size::TOUCH)
-                    .rounded_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .active(|style| style.bg(rgb(theme::SURFACE_300)))
-                    .on_click(cx.listener(move |page, _, _, cx| {
-                        store::update(&page.state, cx, |state| state.folders.remove(&folder));
-                    }))
-                    .child(glyph(icon!("remove"), theme::MUTED).size(size::ROW_ICON)),
-            )
-            .into_any_element()
-    }
-}
-
-impl EventEmitter<SettingsEvent> for SettingsPage {}
-
-impl Render for SettingsPage {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let safe = window.insets().safe_area;
-        let settings = self.settings.read(cx).data().clone();
-        let folders: Vec<PathBuf> = self
-            .state
-            .read(cx)
-            .data()
-            .folders
-            .iter()
-            .map(Path::to_owned)
-            .collect();
-        let playback = [
-            Toggle {
-                id: "play-next",
-                name: "Play the next media at the end",
-                on: settings.playback.play_next,
-                change: |settings| settings.playback.play_next ^= true,
-            },
-            Toggle {
-                id: "statistics",
-                name: "Show the statistics over the video",
-                on: settings.playback.statistics,
-                change: |settings| settings.playback.statistics ^= true,
-            },
-            Toggle {
-                id: "resume",
-                name: "Resume where I left off",
-                on: settings.history.resume,
-                change: |settings| settings.history.resume ^= true,
-            },
-            Toggle {
-                id: "remember",
-                name: "Remember the positions",
-                on: settings.history.remember,
-                change: |settings| settings.history.remember ^= true,
-            },
-        ];
-        let video = [
-            Toggle {
-                id: "hardware",
-                name: "Decode on the GPU",
-                on: settings.video.hardware,
-                change: |settings| settings.video.hardware ^= true,
-            },
-            Toggle {
-                id: "keep-screen-on",
-                name: "Keep the screen on during a video",
-                on: settings.video.keep_screen_on,
-                change: |settings| settings.video.keep_screen_on ^= true,
-            },
-        ];
-        let night_mode = Toggle {
-            id: "night-mode",
-            name: "Night mode",
-            on: settings.audio.night_mode,
-            change: |settings| settings.audio.night_mode ^= true,
-        };
-        let subtitles = [
-            Toggle {
-                id: "subtitles-enabled",
-                name: "Show subtitles",
-                on: settings.subtitles.enabled,
-                change: |settings| settings.subtitles.enabled ^= true,
-            },
-            Toggle {
-                id: "subtitle-files",
-                name: "Load the subtitle files beside a media",
-                on: settings.subtitles.load_files,
-                change: |settings| settings.subtitles.load_files ^= true,
-            },
-        ];
-        let mut rows = vec![heading("Playback")];
-        rows.extend(playback.into_iter().map(|toggle| self.toggle(toggle, cx)));
-        rows.push(heading("Video"));
-        rows.extend(video.into_iter().map(|toggle| self.toggle(toggle, cx)));
-        rows.push(heading("Audio"));
-        rows.push(self.toggle(night_mode, cx));
-        rows.push(self.cycle(
-            "speakers",
-            "Speakers",
-            settings.audio.stereo.name(),
-            |settings| settings.audio.stereo = next(&Speakers::ALL, settings.audio.stereo),
-            cx,
-        ));
-        rows.push(heading("Subtitles"));
-        rows.extend(subtitles.into_iter().map(|toggle| self.toggle(toggle, cx)));
-        rows.push(self.cycle(
-            "subtitle-size",
-            "Size",
-            settings.subtitles.size.name(),
-            |settings| settings.subtitles.size = next(&FontSize::ALL, settings.subtitles.size),
-            cx,
-        ));
-        rows.push(self.color(
-            "subtitle-color",
-            "Color",
-            settings.subtitles.color,
-            |settings, color| settings.subtitles.color = color,
-            cx,
-        ));
-        rows.push(self.color(
-            "subtitle-outline",
-            "Outline color",
-            settings.subtitles.outline_color,
-            |settings, color| settings.subtitles.outline_color = color,
-            cx,
-        ));
-        rows.push(heading("Library"));
-        if folders.is_empty() {
-            rows.push(
-                div()
-                    .px_4()
-                    .py_3()
-                    .text_color(rgb(theme::MUTED))
-                    .child("No folder yet.")
-                    .into_any_element(),
-            );
+        Self {
+            state,
+            settings,
+            layers: Vec::new(),
+            confirming: None,
+            fonts: Rc::new([]),
         }
-        rows.extend(
-            folders
-                .into_iter()
-                .enumerate()
-                .map(|(index, folder)| self.folder(index, folder, cx)),
-        );
-        rows.push(heading("About"));
-        rows.push(
-            row("version")
-                .relative()
-                // A long press copies it, for a bug report.
-                .child(long_press(|_, _| java::copy_text(crate::VERSION)))
-                .child(div().flex_1().child(crate::NAME))
-                .child(div().text_color(rgb(theme::MUTED)).child(crate::VERSION))
-                .into_any_element(),
-        );
+    }
+
+    /// Goes back to the page below. `false` on the first page, which the caller
+    /// closes.
+    pub fn back(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(layer) = self.layers.iter_mut().rev().find(|layer| layer.shown) else {
+            return false;
+        };
+        layer.shown = false;
+        self.confirming = None;
+        cx.notify();
+        true
+    }
+
+    /// Slides `page` in over the current one.
+    fn open(&mut self, page: Page, cx: &mut Context<Self>) {
+        if page == Page::Choice(Choice::Font) && self.fonts.is_empty() {
+            self.fonts = crate::subtitle_options::font_names(cx).into();
+        }
+        // One still on its way out would be drawn below the new one.
+        self.layers.retain(|layer| layer.shown);
+        self.layers.push(Layer {
+            page,
+            shown: true,
+            presence: Presence::wide(false),
+        });
+        self.confirming = None;
+        cx.notify();
+    }
+
+    fn change(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
+        store::update(&self.settings, cx, change);
+    }
+
+    /// Asks for a second tap, then erases.
+    fn erase(&mut self, what: Reset, cx: &mut Context<Self>) {
+        let confirmed = matches!(self.confirming.take(), Some((asked, _)) if asked == what);
+        if confirmed {
+            self.change(cx, |settings| match what {
+                Reset::All => *settings = Settings::default(),
+                Reset::Section(section) => {
+                    if let Some(reset) = section.reset() {
+                        reset(settings);
+                    }
+                }
+            });
+        } else {
+            let timeout = cx.spawn(async move |page, cx| {
+                cx.background_executor().timer(CONFIRM_WITHIN).await;
+                let _ = page.update(cx, |page, cx| {
+                    page.confirming = None;
+                    cx.notify();
+                });
+            });
+            self.confirming = Some((what, timeout));
+        }
+        cx.notify();
+    }
+
+    /// The bar and the lines of a page: the first one if `page` is `None`.
+    fn page(
+        &mut self,
+        page: Option<Page>,
+        settings: &Settings,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let safe = window.insets().safe_area;
+        let (id, title, rows): (SharedString, SharedString, _) = match page {
+            None => ("settings-home".into(), "Settings".into(), self.home(cx)),
+            Some(Page::Section(section)) => (
+                format!("section-{}", section.name()).into(),
+                section.name().into(),
+                self.section(section, settings, cx),
+            ),
+            Some(Page::Choice(choice)) => (
+                format!("choice-{}", choice.title()).into(),
+                choice.title().into(),
+                self.choice(choice, settings, cx),
+            ),
+            Some(Page::About) => ("about".into(), "About".into(), self.about()),
+        };
+        let first = page.is_none();
         div()
-            .id("settings")
-            .occlude()
             .size_full()
             .flex()
             .flex_col()
@@ -313,27 +187,165 @@ impl Render for SettingsPage {
                     .px_1()
                     .child(
                         div()
-                            .id("close-settings")
+                            .id("back")
                             .size(size::TOUCH)
                             .rounded_full()
                             .flex()
                             .items_center()
                             .justify_center()
                             .active(|style| style.bg(rgb(theme::SURFACE_300)))
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Closed)))
+                            .on_click(cx.listener(move |page, _, _, cx| match first {
+                                true => cx.emit(SettingsEvent::Closed),
+                                false => {
+                                    page.back(cx);
+                                }
+                            }))
                             .child(glyph(icon!("arrow-left"), theme::INK).size(size::ICON)),
                     )
-                    .child(div().text_xl().child("Settings")),
+                    .child(div().flex_1().min_w_0().truncate().text_xl().child(title)),
             )
             .child(
                 div()
-                    .id("settings-list")
+                    .id(id)
                     .flex_1()
                     .overflow_y_scroll()
                     .pb_4()
                     .children(rows),
             )
     }
+
+    /// The sections, then what the application is.
+    fn home(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let sections = Section::ALL.map(|section| {
+            let opens = Page::Section(section);
+            self.opener(section.name(), section.icon(), opens, cx)
+        });
+        let about = self.opener("About", icon!("info"), Page::About, cx);
+        let separator = div()
+            .my_2()
+            .h(px(1.0))
+            .bg(rgb(theme::BORDER))
+            .into_any_element();
+        sections.into_iter().chain([separator, about]).collect()
+    }
+
+    /// A line of the first page, which opens `page`.
+    fn opener(
+        &self,
+        name: &'static str,
+        icon: &'static [u8],
+        page: Page,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        row(name)
+            .on_click(cx.listener(move |settings, _, _, cx| settings.open(page, cx)))
+            .child(glyph(icon, theme::MUTED).size(size::ROW_ICON))
+            .child(div().flex_1().child(name))
+            .child(glyph(icon!("chevron-right"), theme::MUTED).size(size::ROW_ICON))
+            .into_any_element()
+    }
+
+    /// The values of `choice`: a tap chooses one and goes back, or, among several
+    /// that can be chosen, adds it or takes it away.
+    fn choice(
+        &mut self,
+        choice: Choice,
+        settings: &Settings,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let choosables = choice.choosables(settings, &self.fonts);
+        let rows = choosables
+            .into_iter()
+            .enumerate()
+            .map(|(index, choosable)| {
+                let mark = match choosable.mark {
+                    Mark::Check(true) => Some(
+                        glyph(icon!("check-active"), theme::INK)
+                            .size(size::ROW_ICON)
+                            .into_any_element(),
+                    ),
+                    Mark::Rank(Some(rank)) => Some(rank.to_string().into_any_element()),
+                    Mark::Check(false) | Mark::Rank(None) => None,
+                };
+                let (mark_kind, change) = (choosable.mark, choosable.change);
+                row(("choosable", index))
+                    .on_click(cx.listener(move |page, _, _, cx| {
+                        page.change(cx, |settings| change(settings));
+                        if let Mark::Check(_) = mark_kind {
+                            page.back(cx);
+                        }
+                    }))
+                    .child(
+                        div()
+                            .w(size::ROW_ICON)
+                            .flex()
+                            .justify_center()
+                            .text_color(rgb(theme::INK))
+                            .children(mark),
+                    )
+                    .when_some(choosable.swatch, |row, color| row.child(swatch(color.0)))
+                    .child(div().flex_1().child(choosable.name))
+                    .into_any_element()
+            });
+        rows.collect()
+    }
+}
+
+impl EventEmitter<SettingsEvent> for SettingsPage {}
+
+impl Render for SettingsPage {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let settings = self.settings.read(cx).data().clone();
+        let width = window.viewport_size().width;
+        // How much of each page is shown, the first one entirely, and those that left
+        // forgotten.
+        let mut shown = vec![(None, 1.0)];
+        for layer in &mut self.layers {
+            let amount = layer.presence.follow(layer.shown, window, cx);
+            shown.push((Some(layer.page), amount));
+        }
+        let mut amounts = shown.iter().skip(1).map(|&(_, amount)| amount);
+        self.layers.retain(|layer| {
+            amounts
+                .next()
+                .is_some_and(|amount| layer.shown || amount > 0.0)
+        });
+        shown.retain(|&(page, amount)| page.is_none() || amount > 0.0);
+        // Those below one that covers everything are not drawn.
+        let first = (shown.iter())
+            .rposition(|&(_, amount)| amount >= 1.0)
+            .unwrap_or(0);
+        let pages: Vec<_> = (first..shown.len())
+            .map(|index| {
+                let (page, amount) = shown[index];
+                let above = shown.get(index + 1).map_or(0.0, |&(_, amount)| amount);
+                let left = offset(width, amount, above);
+                div()
+                    .id(("layer", index))
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(left)
+                    .w(width)
+                    .occlude()
+                    .child(self.page(page, &settings, window, cx))
+            })
+            .collect();
+        div()
+            .id("settings")
+            .occlude()
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .bg(rgb(theme::SURFACE_100))
+            .children(pages)
+    }
+}
+
+/// Where the left edge of a page is, in from the right as `amount` goes to 1, and
+/// pushed to the left as the page `above` comes in.
+fn offset(width: Pixels, amount: f32, above: f32) -> Pixels {
+    width * (1.0 - amount) - width * (PARALLAX * above)
 }
 
 fn heading(name: &'static str) -> AnyElement {
@@ -358,31 +370,13 @@ fn row(id: impl Into<gpui::ElementId>) -> gpui::Stateful<gpui::Div> {
         .active(|style| style.bg(rgb(theme::SURFACE_300)))
 }
 
-/// Over its parent, which must be `relative`: calls `action` when a finger stays on it.
-/// Scrolling still works, as only a press that stays is claimed.
-fn long_press(action: impl Fn(&mut Window, &mut App) + 'static) -> impl IntoElement {
-    let action = Rc::new(action);
-    canvas(
-        |_, _, _| {},
-        move |bounds, _, window, _| {
-            let action = action.clone();
-            window.on_mouse_event(move |event: &LongPressEvent, phase, window, cx| {
-                if phase == DispatchPhase::Bubble
-                    && event.phase == TouchPhase::Started
-                    && bounds.contains(&event.start_position)
-                {
-                    window.prevent_default();
-                    action(window, cx);
-                }
-            });
-        },
-    )
-    .absolute()
-    .inset_0()
-}
-
-/// The value after `current` in `all`, and the first after the last.
-fn next<T: Copy + PartialEq>(all: &[T], current: T) -> T {
-    let index = all.iter().position(|value| *value == current).unwrap_or(0);
-    all[(index + 1) % all.len()]
+/// A colour, in a small circle.
+fn swatch(color: u32) -> gpui::Div {
+    div()
+        .flex_none()
+        .size(px(24.0))
+        .rounded_full()
+        .border_1()
+        .border_color(rgb(theme::BORDER))
+        .bg(rgb(color))
 }

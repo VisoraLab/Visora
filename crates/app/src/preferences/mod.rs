@@ -36,7 +36,8 @@ const SIDEBAR: Pixels = px(216.0);
 /// Width of what changes a setting, on the right of its name.
 const CONTROL: Pixels = px(320.0);
 /// How long the user has to confirm.
-const CONFIRM_WITHIN: Duration = Duration::from_secs(4);
+/// How long a button that erases waits for its second click or tap.
+pub const CONFIRM_WITHIN: Duration = Duration::from_secs(4);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
