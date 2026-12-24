@@ -172,9 +172,20 @@ pub struct PlayerView {
     session: Option<java::Session>,
     /// The screen is kept on.
     awake: bool,
-    /// The system bars are shown while the user types in a popup.
-    bars_for_keyboard: bool,
+    /// What is over the video in full screen, as the window was last made for it.
+    over: Over,
     _subscriptions: Vec<Subscription>,
+}
+
+/// What covers the video in full screen, which the window must make room for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Over {
+    Nothing,
+    /// The user types in a popup: the keyboard paints the background of a hidden
+    /// status bar, a white band over the video.
+    Keyboard,
+    /// The page of the settings, an ordinary page of the app.
+    Settings,
 }
 
 /// Where the player is.
@@ -344,7 +355,7 @@ impl PlayerView {
             brightness: None,
             session: None,
             awake: false,
-            bars_for_keyboard: false,
+            over: Over::Nothing,
             _subscriptions: vec![lifecycle, observed, sources_events, sources_changed],
         }
     }
@@ -449,7 +460,7 @@ impl PlayerView {
         match placement {
             Placement::Full => {
                 java::set_immersive(true);
-                self.bars_for_keyboard = false;
+                self.over = Over::Nothing;
                 if let Some(brightness) = self.brightness {
                     java::set_brightness(Some(brightness));
                 }
@@ -799,15 +810,27 @@ impl PlayerView {
         }
     }
 
-    /// Shows the system bars while the user types in a popup: the keyboard
-    /// paints the background of a hidden status bar, a white band over the
-    /// video. Only in full screen, where they are hidden.
-    pub fn show_bars_for_keyboard(&mut self, typing: bool) {
-        let shown = typing && self.placement == Placement::Full;
-        if self.bars_for_keyboard != shown {
-            self.bars_for_keyboard = shown;
-            java::set_immersive(!shown);
+    /// Makes the window fit for what is over the video, in full screen only: the
+    /// system bars come back over anything, and the brightness of the system over
+    /// the settings.
+    pub fn set_over(&mut self, over: Over) {
+        let over = match self.placement {
+            Placement::Full => over,
+            Placement::Mini => Over::Nothing,
+        };
+        if self.over == over {
+            return;
         }
+        java::set_immersive(over == Over::Nothing);
+        let settings_changed = (self.over == Over::Settings) != (over == Over::Settings);
+        // Out of full screen, the brightness is already that of the system.
+        if settings_changed && self.placement == Placement::Full {
+            java::set_brightness(match over {
+                Over::Settings => None,
+                Over::Nothing | Over::Keyboard => self.brightness,
+            });
+        }
+        self.over = over;
     }
 
     /// Shows these subtitles, and remembers them for the media.

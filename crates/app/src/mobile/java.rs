@@ -242,6 +242,20 @@ pub fn copy_text(text: &str) {
     }));
 }
 
+/// Opens a web page in the browser.
+pub fn open_url(url: &str) {
+    log_error(with_activity(|env, activity| {
+        let url = env.new_string(url)?;
+        env.call_method(
+            activity,
+            jni_str!("openUrl"),
+            jni_sig!((java.lang.String) -> void),
+            &[JValue::Object(&url)],
+        )?;
+        Ok(())
+    }));
+}
+
 /// Tells the system what plays, for the notification and the lock screen.
 pub fn update_session(session: &Session) {
     let result = with_activity(|env, activity| {

@@ -285,17 +285,21 @@ pub fn fonts(current: Option<&SharedString>, cx: &App) -> Vec<Item> {
         let checked = font.as_ref() == current;
         Item::new(name, Command::Subtitles(SubtitleChange::Font(font))).checked(checked)
     };
+    let known = font_names(cx)
+        .into_iter()
+        .map(|name| choice(name.clone(), Some(name)));
+    std::iter::once(choice(DEFAULT_FONT.into(), None))
+        .chain(known)
+        .collect()
+}
+
+/// The fonts of the system that the user can choose, sorted.
+pub fn font_names(cx: &App) -> Vec<SharedString> {
     let mut names = cx.text_system().all_font_names();
     names.retain(|name| !name.starts_with('.')); // private to the system
     names.sort_by_cached_key(|name| name.to_lowercase());
     names.dedup();
-    let known = names.into_iter().map(|name| {
-        let name = SharedString::from(name);
-        choice(name.clone(), Some(name))
-    });
-    std::iter::once(choice(DEFAULT_FONT.into(), None))
-        .chain(known)
-        .collect()
+    names.into_iter().map(SharedString::from).collect()
 }
 
 /// The menu of a colour.

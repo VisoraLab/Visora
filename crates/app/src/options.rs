@@ -258,7 +258,7 @@ pub enum Unset {
 }
 
 impl Unset {
-    fn name(self) -> SharedString {
+    pub fn name(self) -> SharedString {
         match self {
             Self::Original => "Original".into(),
             Self::System => {

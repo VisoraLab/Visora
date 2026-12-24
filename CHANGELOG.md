@@ -13,9 +13,11 @@ the year and month of the release: `26.12` is December 2026.
 - See the video glide from where it was when the window enters or leaves the full screen.
 - Press Q to make the player a small card above the library, and again to bring it back.
 - Tap larger buttons, rows and text on Android.
+- Browse the settings on Android one section at a time, choose the subtitle font, languages and style, the preferred audio language and the animations, reset each section, and read about the app.
 
 ### Fixed
 
+- Show the system bars when the settings are opened from the full-screen player on Android.
 - Get the window back as it was, maximized or in full screen, when leaving the picture in picture.
 - Read the subtitles in the picture in picture and on the small player card.
 

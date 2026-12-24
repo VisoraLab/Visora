@@ -1373,7 +1373,8 @@ impl Shell {
     }
 }
 
-fn apply_motion(settings: &Entity<Store<Settings>>, cx: &mut App) {
+/// Turns the animations on or off, as the settings say.
+pub fn apply_motion(settings: &Entity<Store<Settings>>, cx: &mut App) {
     let animations = settings.read(cx).data().window.animations;
     cx.set_reduce_motion(!animations);
 }

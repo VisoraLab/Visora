@@ -6,6 +6,7 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.PictureInPictureParams;
 import android.content.BroadcastReceiver;
+import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -391,6 +392,18 @@ public class MainActivity extends GameActivity {
                     clipboard.setPrimaryClip(ClipData.newPlainText("Visora", text));
                     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
                         Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show();
+                    }
+                });
+    }
+
+    /** Opens a web page in the browser, if the phone has one. */
+    public void openUrl(String url) {
+        runOnUiThread(
+                () -> {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                    } catch (ActivityNotFoundException error) {
+                        Log.w("visora", "cannot open " + url, error);
                     }
                 });
     }
