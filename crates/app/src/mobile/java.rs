@@ -22,6 +22,8 @@ use log::error;
 static ACTIVITY: Mutex<Option<Global<JObject<'static>>>> = Mutex::new(None);
 /// Where the answer of the folder picker goes, while one is open.
 static FOLDER_ANSWER: Mutex<Option<async_channel::Sender<Option<PathBuf>>>> = Mutex::new(None);
+/// Where the answer of the subtitle file picker goes, while one is open.
+static SUBTITLES_ANSWER: Mutex<Option<async_channel::Sender<Option<PathBuf>>>> = Mutex::new(None);
 /// Where the answer to the media permission goes, while it is asked.
 static PERMISSION_ANSWER: Mutex<Option<async_channel::Sender<bool>>> = Mutex::new(None);
 /// Whether the window is a small one over the other apps, for
@@ -39,6 +41,10 @@ static COMMANDS: LazyLock<(
 const _: jni::NativeMethod = native_method! {
     java_type = "io.github.VisoraLab.Visora.MainActivity",
     extern fn on_folder_picked(path: JString) -> void,
+};
+const _: jni::NativeMethod = native_method! {
+    java_type = "io.github.VisoraLab.Visora.MainActivity",
+    extern fn on_subtitles_picked(path: JString) -> void,
 };
 const _: jni::NativeMethod = native_method! {
     java_type = "io.github.VisoraLab.Visora.MainActivity",
@@ -106,6 +112,16 @@ pub fn pick_folder() -> Result<async_channel::Receiver<Option<PathBuf>>> {
     let (sender, receiver) = async_channel::bounded(1);
     *lock(&FOLDER_ANSWER) = Some(sender);
     call(jni_str!("pickFolder"), jni_sig!(() -> void), &[])?;
+    Ok(receiver)
+}
+
+/// Opens the system file picker, for subtitles. The receiver gets the path of the
+/// chosen file, or `None` if the user went back or chose a place that is not the
+/// storage.
+pub fn pick_subtitles() -> Result<async_channel::Receiver<Option<PathBuf>>> {
+    let (sender, receiver) = async_channel::bounded(1);
+    *lock(&SUBTITLES_ANSWER) = Some(sender);
+    call(jni_str!("pickSubtitles"), jni_sig!(() -> void), &[])?;
     Ok(receiver)
 }
 
@@ -353,6 +369,23 @@ fn on_folder_picked<'local>(
         Some(PathBuf::from(path.try_to_string(env)?))
     };
     if let Some(answer) = lock(&FOLDER_ANSWER).take() {
+        let _ = answer.try_send(path);
+    }
+    Ok(())
+}
+
+/// The answer of the subtitle file picker: a path, or null.
+fn on_subtitles_picked<'local>(
+    env: &mut Env<'local>,
+    _activity: JObject<'local>,
+    path: JString<'local>,
+) -> jni::errors::Result<()> {
+    let path = if path.is_null() {
+        None
+    } else {
+        Some(PathBuf::from(path.try_to_string(env)?))
+    };
+    if let Some(answer) = lock(&SUBTITLES_ANSWER).take() {
         let _ = answer.try_send(path);
     }
     Ok(())

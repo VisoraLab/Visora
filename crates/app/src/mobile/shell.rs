@@ -52,7 +52,7 @@ impl Shell {
         let state = cx.new(|_| state);
         let settings = cx.new(|_| settings);
         let library = cx.new(|cx| LibraryView::new(state.clone(), settings.clone(), cx));
-        let player = cx.new(|cx| PlayerView::new(state.clone(), settings.clone(), cx));
+        let player = cx.new(|cx| PlayerView::new(state.clone(), settings.clone(), window, cx));
         let subscriptions = vec![
             cx.subscribe_in(&library, window, Self::library_event),
             cx.subscribe_in(&player, window, Self::player_event),

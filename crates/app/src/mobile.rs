@@ -4,7 +4,7 @@
 //! `android-activity` and the `GameActivity` of `packaging/android/app`.
 
 mod gesture;
-mod java;
+pub(crate) mod java;
 mod library;
 mod player;
 mod settings;

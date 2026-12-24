@@ -19,8 +19,8 @@ use engine::{AudioTrackId, HwMode, Look, Options, Player, State, VideoFrame};
 use gpui::{
     AppContext as _, AppLifecyclePhase, Bounds, ContentMask, Context, Corners, Entity,
     EventEmitter, HardwareBufferFrame, ImageFrame, IntoElement, Pixels, Point, Render, RenderImage,
-    ScrollHandle, SharedString, Size, Subscription, Task, TouchDragEvent, TouchPhase, Window,
-    canvas, div, prelude::*, px, rgb, size,
+    ScrollAnchor, ScrollHandle, SharedString, Size, Subscription, Task, TouchDragEvent, TouchPhase,
+    Window, canvas, div, prelude::*, px, rgb, size,
 };
 use log::{error, info, warn};
 
@@ -35,6 +35,8 @@ use crate::state::State as AppState;
 use crate::store::{self, Store};
 use crate::subtitles::Subtitles;
 use crate::track_choice::{self, DefaultSubtitles};
+use crate::track_sources::{self, Input, Read, SourcesEvent, TrackSources};
+use crate::tracks::Selection;
 
 use self::level::{Level, LevelKind};
 pub use self::options::Page as OptionsPage;
@@ -95,6 +97,10 @@ pub struct PlayerView {
     timer: Option<Task<()>>,
     /// Subtitle files being read for the media.
     reading: Option<Task<()>>,
+    /// Subtitles read from other files, or found on the internet.
+    sources: Entity<TrackSources>,
+    /// The list of the panel of the tracks, which scrolls to the search on the internet.
+    tracks_scroll: ScrollHandle,
     /// The end of the media was told, not to tell it twice.
     ended: bool,
     /// The position saved last in the history, in seconds.
@@ -269,6 +275,7 @@ impl PlayerView {
     pub fn new(
         state: Entity<Store<AppState>>,
         settings: Entity<Store<Settings>>,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let view = cx.weak_entity();
@@ -278,6 +285,11 @@ impl PlayerView {
             }
         });
         let observed = cx.observe(&settings, |view, _, cx| view.apply_settings(cx));
+        let tracks_scroll = ScrollHandle::new();
+        let anchor = ScrollAnchor::for_handle(tracks_scroll.clone());
+        let sources = cx.new(|_| TrackSources::new(settings.clone(), Input::Touch, anchor));
+        let sources_events = cx.subscribe_in(&sources, window, Self::sources_event);
+        let sources_changed = cx.observe(&sources, |_, _, cx| cx.notify());
         Self {
             state,
             settings,
@@ -288,6 +300,8 @@ impl PlayerView {
             picture: None,
             timer: None,
             reading: None,
+            sources,
+            tracks_scroll,
             ended: false,
             saved: 0.0,
             controls: Controls::default(),
@@ -324,7 +338,7 @@ impl PlayerView {
             brightness: None,
             session: None,
             awake: false,
-            _subscriptions: vec![lifecycle, observed],
+            _subscriptions: vec![lifecycle, observed, sources_events, sources_changed],
         }
     }
 
@@ -612,6 +626,7 @@ impl PlayerView {
             path: path.clone(),
             chosen,
         });
+        (self.sources).update(cx, |sources, cx| sources.media_changed(Some(&path), cx));
         self.choose_subtitles(&path, &settings, window, cx);
         self.show_picture(None, window, cx);
         self.show_controls(window, cx);
@@ -730,6 +745,54 @@ impl PlayerView {
         self.tick(window, cx);
     }
 
+    /// Does what the entity that finds subtitles tells.
+    fn sources_event(
+        &mut self,
+        _: &Entity<TrackSources>,
+        event: &SourcesEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // What went wrong with a file no longer holds once another one is shown.
+        if self.media.is_some() && matches!(event, SourcesEvent::Read | SourcesEvent::Select(_)) {
+            self.message = None;
+        }
+        match event {
+            SourcesEvent::Read => {
+                let read = (self.sources).update(cx, |sources, _| sources.take_read());
+                let Some(media) = &mut self.media else {
+                    return;
+                };
+                let mut shown = None;
+                for Read { files, show } in read {
+                    shown = track_sources::add_files(&mut media.player, files, show.as_deref())
+                        .or(shown);
+                }
+                if shown.is_some() {
+                    self.select_subtitles(shown, window, cx);
+                }
+                cx.notify();
+            }
+            SourcesEvent::Select(Selection::Audio(track)) => self.select_audio(*track, window, cx),
+            SourcesEvent::Select(Selection::Subtitles(track)) => {
+                self.select_subtitles(*track, window, cx);
+            }
+            SourcesEvent::Downloaded { file, path } => {
+                self.choose(cx, |chosen| chosen.remember_download(*file, path.clone()));
+            }
+            SourcesEvent::Failed(message) => {
+                error!("{message}");
+                self.message = Some(message.clone());
+                cx.notify();
+            }
+            // Never sent with `Input::Touch`: no right click, no keyboard, no menu.
+            SourcesEvent::TrackMenu { .. }
+            | SourcesEvent::SignIn
+            | SourcesEvent::Type(_)
+            | SourcesEvent::Choose { .. } => {}
+        }
+    }
+
     /// Shows these subtitles, and remembers them for the media.
     fn select_subtitles(
         &mut self,
@@ -835,6 +898,7 @@ impl PlayerView {
         self.media = None;
         self.timer = None;
         self.reading = None;
+        (self.sources).update(cx, |sources, cx| sources.media_changed(None, cx));
         self.scrub = None;
         self.panel = None;
         self.menu = None;

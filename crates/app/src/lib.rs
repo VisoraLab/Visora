@@ -49,6 +49,7 @@ mod text_field;
 mod title_bar;
 mod tooltip;
 mod track_choice;
+mod track_sources;
 mod tracks;
 mod trash;
 mod video_options;

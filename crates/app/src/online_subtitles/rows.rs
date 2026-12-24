@@ -1,5 +1,7 @@
 //! The subtitles found on the internet, below the tracks in the panel.
 
+use std::path::PathBuf;
+
 use gpui::{
     AnyElement, App, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, ScrollAnchor, SharedString, Stateful, StatefulInteractiveElement as _,
@@ -8,15 +10,15 @@ use gpui::{
 use opensubtitles::{FileId, Found};
 
 use super::{Answer, Online, Request, RequestField, language_items, language_name, languages_name};
+use crate::choices::DownloadedFile;
 use crate::controls::{button, colored_button, glyph};
 use crate::icons::icon;
 use crate::language::Language;
 use crate::motion;
-use crate::options::{self, Typed, Typing, row};
-use crate::settings::SubtitleSettings;
+use crate::options::{self, Typing, row};
 use crate::tooltip::tooltip;
+use crate::track_sources::{Input, SourcesEvent, TrackSources};
 use crate::tracks::heading;
-use crate::view::PlayerView;
 
 /// That of the values of the request.
 const WIDTH: gpui::Pixels = px(200.0);
@@ -31,23 +33,28 @@ pub struct Rows {
     /// Those to search in, a setting.
     languages: Vec<Language>,
     /// Those downloaded for this media before: a click shows them.
-    downloaded: Vec<FileId>,
+    downloaded: Vec<DownloadedFile>,
     /// How many more files can be downloaded today, once it is known.
     left: Option<u32>,
-    typing: Option<Typing>,
+    input: Input,
+    /// The value of the request being typed.
+    typing: Option<Typing<RequestField>>,
     /// Lets the panel show the request and the results.
     anchor: ScrollAnchor,
 }
 
+/// What the player adds to the search: what it knows of the media.
+#[derive(Clone, Default)]
+pub struct Known {
+    /// Those downloaded for it before.
+    pub downloaded: Vec<DownloadedFile>,
+    /// The value of the request being typed, in the field of the player.
+    pub typing: Option<Typing<RequestField>>,
+}
+
 impl Rows {
-    pub fn new(
-        online: &Online,
-        settings: &SubtitleSettings,
-        downloaded: Vec<FileId>,
-        left: Option<u32>,
-        typing: Option<Typing>,
-        anchor: ScrollAnchor,
-    ) -> Self {
+    /// `None` without a media.
+    pub fn new(sources: &TrackSources, known: Known, cx: &App) -> Option<Self> {
         let Online {
             request,
             edits,
@@ -56,25 +63,27 @@ impl Rows {
             failure,
             searching: _,
             download: _,
-        } = online;
-        Self {
+        } = sources.online()?;
+        let Known { downloaded, typing } = known;
+        Some(Self {
             request: request.clone(),
             edits: *edits,
             answer: answer.clone(),
             downloading: *downloading,
             failure: failure.clone(),
-            languages: settings.search_languages.clone(),
+            languages: (sources.settings(cx).subtitles.search_languages).clone(),
             downloaded,
-            left,
+            left: sources.downloads_left(),
+            input: sources.input(),
             typing,
-            anchor,
-        }
+            anchor: sources.anchor().clone(),
+        })
     }
 
-    pub fn rows(&self, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
+    pub fn rows(&self, cx: &mut Context<TrackSources>) -> Vec<AnyElement> {
         let mut content = vec![self.header(cx).into_any_element()];
         // Each change of what the card holds rises into place.
-        let request = match self.edits {
+        let request = match self.edits && self.can_edit() {
             true => motion::rise("online-form", div().children(self.form(cx))).into_any_element(),
             false => {
                 motion::rise("online-summary", div().child(self.summary(cx))).into_any_element()
@@ -96,7 +105,9 @@ impl Rows {
                     content.push(note(failure.clone()));
                 }
                 for (index, found) in found.iter().enumerate() {
-                    let downloaded = self.downloaded.contains(&found.file);
+                    let downloaded = (self.downloaded.iter())
+                        .find(|downloaded| downloaded.file == found.file)
+                        .map(|downloaded| downloaded.path.clone());
                     content.push(result(index, found, downloaded, self.downloading, cx));
                 }
                 let mut source = String::from("From OpenSubtitles.com");
@@ -109,8 +120,16 @@ impl Rows {
         content
     }
 
+    /// The account and the request need a keyboard.
+    fn can_edit(&self) -> bool {
+        match self.input {
+            Input::KeyboardAndMouse => true,
+            Input::Touch => false,
+        }
+    }
+
     /// The title, and the two things to do: change the request, search.
-    fn header(&self, cx: &mut Context<PlayerView>) -> Stateful<Div> {
+    fn header(&self, cx: &mut Context<TrackSources>) -> Stateful<Div> {
         let color = match self.edits {
             true => theme::BRAND,
             false => theme::INK,
@@ -138,18 +157,12 @@ impl Rows {
                 format!("Sign In to OpenSubtitles: {}", super::account::LIMITS),
             ),
         };
-        let account = colored_button(
-            "online-account",
-            icon!("profile"),
-            color,
-            cx,
-            |view, _, cx| {
-                view.sign_in(cx);
-            },
-        )
+        let account = colored_button("online-account", icon!("profile"), color, cx, |_, _, cx| {
+            cx.emit(SourcesEvent::SignIn)
+        })
         .tooltip(tooltip(about));
         let search = button("online-search", icon!("search"), cx, |view, window, cx| {
-            view.search_subtitles(window, cx);
+            view.search(window, cx);
         })
         .tooltip(tooltip("Search OpenSubtitles.com"));
         heading("Online Tracks")
@@ -157,15 +170,16 @@ impl Rows {
             .anchor_scroll(Some(self.anchor.clone()))
             .mt_3()
             .child(div().flex_1())
-            .child(account)
-            .child(edit)
+            .when(self.can_edit(), |heading| {
+                heading.child(account).child(edit)
+            })
             .child(search)
     }
 
     /// What is asked, on one line: the title as it is typed, then a tag
     /// for each of the rest, `S01E04`, the languages, `Hash`. A click shows
     /// it to be changed.
-    fn summary(&self, cx: &mut Context<PlayerView>) -> impl IntoElement {
+    fn summary(&self, cx: &mut Context<TrackSources>) -> impl IntoElement {
         let Request {
             title,
             season,
@@ -191,8 +205,11 @@ impl Rows {
             .items_center()
             .gap_1()
             .text_xs()
-            .cursor_pointer()
-            .on_click(cx.listener(|view, _, window, cx| view.toggle_request_editing(window, cx)))
+            .when(self.can_edit(), |summary| {
+                summary.cursor_pointer().on_click(
+                    cx.listener(|view, _, window, cx| view.toggle_request_editing(window, cx)),
+                )
+            })
             .child(title.pl_1().flex_1().min_w_0().truncate())
             .children(episode.map(|episode| tag(episode.into()).text_color(rgb(theme::ACCENT))))
             .child(
@@ -206,13 +223,12 @@ impl Rows {
     }
 
     /// What is asked, to be changed.
-    fn form(&self, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
+    fn form(&self, cx: &mut Context<TrackSources>) -> Vec<AnyElement> {
         let typing = self.typing.as_ref();
         let mut field = |name, id, field: RequestField| {
             let value = self.request.text(field);
-            let typed = Typed::Online(field);
             row(name)
-                .child(options::typed_field(id, typed, value, typing, cx).w(WIDTH))
+                .child(options::typed_field(id, field, value, typing, cx).w(WIDTH))
                 .into_any_element()
         };
         let mut content = vec![
@@ -248,9 +264,9 @@ impl Rows {
 fn result(
     index: usize,
     found: &Found,
-    downloaded: bool,
+    downloaded: Option<PathBuf>,
     downloading: Option<FileId>,
-    cx: &mut Context<PlayerView>,
+    cx: &mut Context<TrackSources>,
 ) -> AnyElement {
     let Found {
         file,
@@ -265,7 +281,7 @@ fn result(
     let mut about: Vec<SharedString> = Vec::new();
     if is_downloading {
         about.push("Downloading…".into());
-    } else if downloaded {
+    } else if downloaded.is_some() {
         about.push("Downloaded".into());
     }
     about.push(format!("{downloads} downloads").into());
@@ -321,8 +337,8 @@ fn result(
             None => row
                 .cursor_pointer()
                 .hover(|style| style.bg(rgb(theme::SURFACE_300)))
-                .on_click(cx.listener(move |view, _, window, cx| {
-                    view.download_subtitles(file, language.clone(), window, cx);
+                .on_click(cx.listener(move |view, _, _, cx| {
+                    view.download(file, language.clone(), downloaded.clone(), cx);
                 })),
         })
         .into_any_element()
