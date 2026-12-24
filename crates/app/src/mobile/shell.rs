@@ -5,7 +5,7 @@
 use std::path::PathBuf;
 
 use gpui::{
-    AppContext as _, Context, Entity, FocusHandle, IntoElement, Pixels, Point, Render,
+    AnyView, AppContext as _, Context, Entity, FocusHandle, IntoElement, Pixels, Point, Render,
     Subscription, Task, Window, actions, div, prelude::*, rgb,
 };
 use log::warn;
@@ -17,21 +17,24 @@ use crate::mobile::library::{LibraryEvent, LibraryView};
 use crate::mobile::player::{Placement, PlayerEvent, PlayerView};
 use crate::mobile::settings::{SettingsEvent, SettingsPage};
 use crate::motion;
+use crate::online_subtitles::request_form::{RequestForm, RequestFormEvent};
 use crate::online_subtitles::sign_in::{SignIn, SignInEvent};
 use crate::settings::Settings;
 use crate::shell::Command;
 use crate::state::State;
 use crate::store::{self, Store};
+use crate::track_sources::TrackSources;
 
 /// The key context of the whole app, where the back button is handled.
 pub const KEY_CONTEXT: &str = "Shell";
 
 actions!(shell, [Back]);
 
-/// What is over everything else.
+/// What is over everything else but a menu.
 enum Popup {
-    Menu(Menu),
     SignIn,
+    /// Changes the request of the subtitles searched on the internet.
+    Request,
 }
 
 pub struct Shell {
@@ -44,8 +47,11 @@ pub struct Shell {
     settings_page: Option<(Entity<SettingsPage>, Subscription)>,
     /// Over the settings.
     popup: Option<Popup>,
+    /// Above everything, a popup too.
+    menu: Option<Menu>,
     /// Kept while the app runs, so that closing it does not stop a sign in.
     sign_in: Entity<SignIn>,
+    request_form: Entity<RequestForm>,
     /// The series of the media being played, for the queue.
     finding: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -70,6 +76,7 @@ impl Shell {
         let library = cx.new(|cx| LibraryView::new(state.clone(), settings.clone(), cx));
         let player = cx.new(|cx| PlayerView::new(state.clone(), settings.clone(), window, cx));
         let sign_in = cx.new(|cx| SignIn::new(state.clone(), cx));
+        let request_form = cx.new(|cx| RequestForm::new(settings.clone(), cx));
         let subscriptions = vec![
             cx.subscribe_in(&library, window, Self::library_event),
             cx.subscribe_in(&player, window, Self::player_event),
@@ -80,6 +87,7 @@ impl Shell {
                     SignInEvent::Close => shell.dismiss_popup(window, cx),
                 },
             ),
+            cx.subscribe_in(&request_form, window, Self::request_form_event),
             cx.on_app_quit(|shell, cx| {
                 shell.player.update(cx, |player, cx| player.quit(cx));
                 // The process is killed right after: the files are written first.
@@ -135,7 +143,9 @@ impl Shell {
             player,
             settings_page: None,
             popup: None,
+            menu: None,
             sign_in,
+            request_form,
             finding: None,
             _subscriptions: subscriptions,
             _commands: commands,
@@ -175,6 +185,12 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         store::update(&self.state, cx, |state| state.queue.select(&path));
+        // They may be about the previous media.
+        self.menu = None;
+        if let Some(Popup::Request) = self.popup {
+            self.popup = None;
+            self.request_form.update(cx, |form, _| form.forget());
+        }
         let player = self.player.read(cx);
         let placement = placement
             .or_else(|| player.is_active().then(|| player.placement()))
@@ -259,15 +275,52 @@ impl Shell {
             PlayerEvent::Next => self.next(window, cx),
             PlayerEvent::Previous => self.previous(window, cx),
             PlayerEvent::OpenSettings => self.open_settings(window, cx),
-            PlayerEvent::Typed => window.focus(&self.focus, cx),
             PlayerEvent::SignIn => self.show_sign_in(window, cx),
-            PlayerEvent::Choose { items, at } => self.show_items(items.clone(), *at),
+            PlayerEvent::EditRequest(sources) => self.show_request(sources, window, cx),
         }
         cx.notify();
     }
 
     fn show_items(&mut self, items: Vec<Item>, at: Point<Pixels>) {
-        self.popup = Some(Popup::Menu(Menu::new(at, items)));
+        self.menu = Some(Menu::new(at, items));
+    }
+
+    fn show_request(
+        &mut self,
+        sources: &Entity<TrackSources>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.popup = Some(Popup::Request);
+        (self.request_form).update(cx, |form, cx| form.shown(sources, window, cx));
+    }
+
+    fn request_form_event(
+        &mut self,
+        _: &Entity<RequestForm>,
+        event: &RequestFormEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            RequestFormEvent::Close => {
+                self.menu = None;
+                self.dismiss_popup(window, cx);
+            }
+            RequestFormEvent::Choose { items, at } => {
+                self.show_items(items.clone(), *at);
+                cx.notify();
+            }
+        }
+    }
+
+    /// A field of a popup has the keys, for the soft keyboard.
+    fn is_typing(&self, window: &Window, cx: &gpui::App) -> bool {
+        match self.popup {
+            Some(Popup::SignIn) => self.sign_in.read(cx).is_typing(window, cx),
+            Some(Popup::Request) => self.request_form.read(cx).is_typing(window, cx),
+            None => false,
+        }
     }
 
     fn show_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -279,7 +332,7 @@ impl Shell {
     /// Closes what is on top, or goes up. Left to Android, which leaves the app, when
     /// there is nothing to close.
     fn back(&mut self, _: &Back, window: &mut Window, cx: &mut Context<Self>) {
-        if self.popup.is_some() {
+        if self.popup.is_some() || self.menu.is_some() {
             self.dismiss_popup(window, cx);
             return;
         }
@@ -290,7 +343,7 @@ impl Shell {
         let player = self.player.read(cx);
         if player.is_active() && player.placement() == Placement::Full {
             self.player.update(cx, |player, cx| {
-                if !player.back(window, cx) {
+                if !player.back(cx) {
                     player.place(Placement::Mini, window, cx);
                 }
             });
@@ -304,10 +357,7 @@ impl Shell {
 
 impl MenuHost for Shell {
     fn menu(&mut self) -> Option<&mut Menu> {
-        match &mut self.popup {
-            Some(Popup::Menu(menu)) => Some(menu),
-            Some(Popup::SignIn) | None => None,
-        }
+        self.menu.as_mut()
     }
 
     /// Runs the commands of the menus that Android shows, those of the panel of the
@@ -324,21 +374,45 @@ impl MenuHost for Shell {
         }
     }
 
+    /// Closes the menu, once an item is chosen.
     fn close_popup(&mut self, cx: &mut Context<Self>) {
-        self.popup = None;
+        self.menu = None;
         cx.notify();
     }
 
+    /// Closes the menu, or else the popup, and takes back the keys from a
+    /// field it may have. A popup below a menu keeps them.
     fn dismiss_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_popup(cx);
+        let menu = self.menu.take();
+        cx.notify();
+        if menu.is_some() && self.popup.is_some() {
+            return;
+        }
+        if let Some(Popup::Request) = self.popup.take() {
+            (self.request_form).update(cx, |form, cx| form.closed(window, cx));
+        }
         window.focus(&self.focus, cx);
     }
 }
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let typing = self.is_typing(window, cx);
+        self.player
+            .update(cx, |player, _| player.show_bars_for_keyboard(typing));
         let player = self.player.read(cx);
         let placement = player.is_active().then(|| player.placement());
+        let insets = window.insets();
+        // Above the keyboard.
+        let centered = |id, view: AnyView, cx: &mut Context<Self>| {
+            menu::backdrop(cx)
+                .flex()
+                .items_center()
+                .justify_center()
+                .pt(insets.safe_area.top)
+                .pb(insets.ime.bottom.max(insets.safe_area.bottom))
+                .child(motion::rise(id, div().child(view)))
+        };
         div()
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
@@ -353,44 +427,24 @@ impl Render for Shell {
                 shell.child(self.player.clone())
             })
             .when(placement == Some(Placement::Full), |shell| {
-                // Above the keyboard while the user types, as a whole.
-                let insets = window.insets();
-                let lift = match player.is_typing(window, cx) {
-                    true => (insets.ime.bottom - insets.safe_area.bottom).max(Pixels::ZERO),
-                    false => Pixels::ZERO,
-                };
-                shell.child(
-                    div()
-                        .absolute()
-                        .left_0()
-                        .right_0()
-                        .top(-lift)
-                        .bottom(lift)
-                        .child(self.player.clone()),
-                )
+                shell.child(div().absolute().inset_0().child(self.player.clone()))
             })
             .when_some(self.settings_page.as_ref(), |shell, (page, _)| {
                 shell.child(div().absolute().inset_0().child(page.clone()))
             })
             .map(|shell| match &self.popup {
                 None => shell,
-                Some(Popup::Menu(menu)) => shell.child(menu::overlay(menu, window, cx)),
-                // Above the keyboard.
                 Some(Popup::SignIn) => {
-                    let insets = window.insets();
-                    shell.child(
-                        menu::backdrop(cx)
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .pt(insets.safe_area.top)
-                            .pb(insets.ime.bottom.max(insets.safe_area.bottom))
-                            .child(motion::rise(
-                                "sign-in-rises",
-                                div().child(self.sign_in.clone()),
-                            )),
-                    )
+                    shell.child(centered("sign-in-rises", self.sign_in.clone().into(), cx))
                 }
+                Some(Popup::Request) => shell.child(centered(
+                    "request-rises",
+                    self.request_form.clone().into(),
+                    cx,
+                )),
+            })
+            .when_some(self.menu.as_ref(), |shell, menu| {
+                shell.child(menu::overlay(menu, window, cx))
             })
     }
 }

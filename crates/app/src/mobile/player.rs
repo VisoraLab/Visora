@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use engine::subtitles::{self as engine_subtitles, SubtitleFile, TrackId};
 use engine::{AudioTrackId, HwMode, Look, Options, Player, State, VideoFrame};
 use gpui::{
-    App, AppContext as _, AppLifecyclePhase, Bounds, ContentMask, Context, Corners, Entity,
+    AppContext as _, AppLifecyclePhase, Bounds, ContentMask, Context, Corners, Entity,
     EventEmitter, HardwareBufferFrame, ImageFrame, IntoElement, Pixels, Point, Render, RenderImage,
     ScrollAnchor, ScrollHandle, SharedString, Size, Subscription, Task, TouchDragEvent, TouchPhase,
     Window, canvas, div, prelude::*, px, rgb, size,
@@ -27,17 +27,13 @@ use log::{error, info, warn};
 use crate::choices::{AudioChoice, Chosen, SubtitleChoice};
 use crate::framing::{Framing, Placed};
 use crate::history::History;
-use crate::menu::Item;
 use crate::mobile::gesture::{self, DragKind, Gesture, Recognizer, Side};
 use crate::mobile::java::{self, Command};
 use crate::motion::Presence;
-use crate::online_subtitles::RequestField;
-use crate::options::Typing;
 use crate::settings::{Repeat, Settings};
 use crate::state::State as AppState;
 use crate::store::{self, Store};
 use crate::subtitles::Subtitles;
-use crate::text_field::{FieldEvent, TextField};
 use crate::track_choice::{self, DefaultSubtitles};
 use crate::track_sources::{self, Input, Read, SourcesEvent, TrackSources};
 use crate::tracks::Selection;
@@ -105,10 +101,6 @@ pub struct PlayerView {
     sources: Entity<TrackSources>,
     /// The list of the panel of the tracks, which scrolls to the search on the internet.
     tracks_scroll: ScrollHandle,
-    /// Where a value of the request is typed, once tapped.
-    field: Entity<TextField>,
-    /// Which value it is.
-    typed: RequestField,
     /// The end of the media was told, not to tell it twice.
     ended: bool,
     /// The position saved last in the history, in seconds.
@@ -180,7 +172,7 @@ pub struct PlayerView {
     session: Option<java::Session>,
     /// The screen is kept on.
     awake: bool,
-    /// The system bars are shown while the user types.
+    /// The system bars are shown while the user types in a popup.
     bars_for_keyboard: bool,
     _subscriptions: Vec<Subscription>,
 }
@@ -209,15 +201,10 @@ pub enum PlayerEvent {
     Previous,
     /// The user asked for the settings.
     OpenSettings,
-    /// The user is done typing: the shell takes the focus back.
-    Typed,
     /// The user wants to sign in to OpenSubtitles, or out.
     SignIn,
-    /// Opens a menu with its corner at `at`.
-    Choose {
-        items: Vec<Item>,
-        at: Point<Pixels>,
-    },
+    /// Shows the popup to change the request of these sources.
+    EditRequest(Entity<TrackSources>),
 }
 
 /// The media being played.
@@ -309,8 +296,6 @@ impl PlayerView {
         let sources = cx.new(|_| TrackSources::new(settings.clone(), Input::Touch, anchor));
         let sources_events = cx.subscribe_in(&sources, window, Self::sources_event);
         let sources_changed = cx.observe(&sources, |_, _, cx| cx.notify());
-        let field = cx.new(|cx| TextField::new("", cx));
-        let typed = cx.subscribe_in(&field, window, Self::value_typed);
         Self {
             state,
             settings,
@@ -323,8 +308,6 @@ impl PlayerView {
             reading: None,
             sources,
             tracks_scroll,
-            field,
-            typed: RequestField::Title,
             ended: false,
             saved: 0.0,
             controls: Controls::default(),
@@ -362,7 +345,7 @@ impl PlayerView {
             session: None,
             awake: false,
             bars_for_keyboard: false,
-            _subscriptions: vec![lifecycle, observed, sources_events, sources_changed, typed],
+            _subscriptions: vec![lifecycle, observed, sources_events, sources_changed],
         }
     }
 
@@ -490,11 +473,8 @@ impl PlayerView {
 
     /// Answers the back button. `false` if there was nothing to close, and the
     /// player is to be minimized.
-    pub fn back(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
-        let closed = if self.is_typing(window, cx) {
-            cx.emit(PlayerEvent::Typed);
-            true
-        } else if self.menu.is_some() {
+    pub fn back(&mut self, cx: &mut Context<Self>) -> bool {
+        let closed = if self.menu.is_some() {
             self.menu = None;
             true
         } else if self.panel.is_some() {
@@ -814,73 +794,20 @@ impl PlayerView {
                 cx.notify();
             }
             SourcesEvent::SignIn => cx.emit(PlayerEvent::SignIn),
-            SourcesEvent::Type(field) => self.type_value(*field, window, cx),
-            SourcesEvent::Choose { items, at } => cx.emit(PlayerEvent::Choose {
-                items: items.clone(),
-                at: *at,
-            }),
-            // Never sent with `Input::Touch`: there is no right click.
+            SourcesEvent::EditRequest => cx.emit(PlayerEvent::EditRequest(self.sources.clone())),
             SourcesEvent::TrackMenu { .. } => {}
         }
     }
 
-    /// Lets the user type a value of the request, with the soft keyboard.
-    fn type_value(&mut self, typed: RequestField, window: &mut Window, cx: &mut Context<Self>) {
-        let current = (self.sources.read(cx).online())
-            .map(|online| online.request.text(typed))
-            .unwrap_or_default();
-        self.typed = typed;
-        self.field.update(cx, |field, cx| {
-            field.set_text(current, cx);
-            field.focus(window, cx);
-        });
-        window.request_virtual_keyboard();
-        // The form, above the keyboard.
-        self.sources.read(cx).anchor().clone().scroll_to(window, cx);
-        cx.notify();
-    }
-
-    /// The user is typing a value of the request.
-    pub fn is_typing(&self, window: &Window, cx: &App) -> bool {
-        self.field.read(cx).is_focused(window)
-    }
-
-    /// Shows the system bars while the user types: the keyboard paints the
-    /// background of a hidden status bar, a white band over the video.
-    fn show_bars_for_keyboard(&mut self, window: &Window, cx: &App) {
-        let typing = self.is_typing(window, cx);
-        if self.bars_for_keyboard != typing {
-            self.bars_for_keyboard = typing;
-            java::set_immersive(!typing);
+    /// Shows the system bars while the user types in a popup: the keyboard
+    /// paints the background of a hidden status bar, a white band over the
+    /// video. Only in full screen, where they are hidden.
+    pub fn show_bars_for_keyboard(&mut self, typing: bool) {
+        let shown = typing && self.placement == Placement::Full;
+        if self.bars_for_keyboard != shown {
+            self.bars_for_keyboard = shown;
+            java::set_immersive(!shown);
         }
-    }
-
-    /// What is being typed, for the rows of the panel.
-    fn typing(&self, window: &Window, cx: &App) -> Option<Typing<RequestField>> {
-        self.is_typing(window, cx).then(|| Typing {
-            typed: self.typed,
-            field: self.field.clone(),
-        })
-    }
-
-    fn value_typed(
-        &mut self,
-        field: &Entity<TextField>,
-        event: &FieldEvent,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        match event {
-            FieldEvent::Changed => return,
-            FieldEvent::Confirmed => {
-                let text = field.read(cx).text().to_owned();
-                let typed = self.typed;
-                (self.sources).update(cx, |sources, cx| sources.set_request(typed, &text, cx));
-            }
-            FieldEvent::Cancelled => {}
-        }
-        cx.emit(PlayerEvent::Typed);
-        cx.notify();
     }
 
     /// Shows these subtitles, and remembers them for the media.
@@ -2096,10 +2023,7 @@ impl Render for PlayerView {
             _ => (self.full).follow(self.placement == Placement::Full, window, cx),
         };
         match self.placement {
-            Placement::Full => {
-                self.show_bars_for_keyboard(window, cx);
-                self.render_full(full, window, cx).into_any_element()
-            }
+            Placement::Full => self.render_full(full, window, cx).into_any_element(),
             Placement::Mini => self.render_mini(full, window, cx).into_any_element(),
         }
     }

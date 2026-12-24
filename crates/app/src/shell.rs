@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use engine::subtitles::is_subtitle_file;
 use gpui::{
-    AnyWindowHandle, App, AppContext as _, Context, Entity, ExternalPaths, FocusHandle,
+    AnyView, AnyWindowHandle, App, AppContext as _, Context, Entity, ExternalPaths, FocusHandle,
     InteractiveElement as _, IntoElement, KeyDownEvent, Modifiers, MouseButton, ParentElement as _,
     Pixels, Point, Render, SharedString, StyleRefinement, Styled as _, Subscription, Task, Window,
     WindowHandle, div, prelude::FluentBuilder as _, px, rgb,
@@ -21,6 +21,7 @@ use crate::library::{self, Display, Library, LibraryEvent, Place};
 use crate::lists::{self, Lists, ListsEvent, Opened};
 use crate::menu::{self, Item, Menu, Shortcut};
 use crate::motion::{self, Presence};
+use crate::online_subtitles::request_form::{RequestForm, RequestFormEvent};
 use crate::online_subtitles::sign_in::{SignIn, SignInEvent};
 use crate::pip::{MainWindow, Pip};
 use crate::playback::SleepTimer;
@@ -30,6 +31,7 @@ use crate::state::State;
 use crate::store::{self, Store};
 use crate::text_field::TextField;
 use crate::title_bar::{self, PanelButton};
+use crate::track_sources::TrackSources;
 use crate::tracks::Selection;
 use crate::view::{Placement, PlayerEvent, PlayerView};
 use crate::window_bounds::{self, SavedBounds};
@@ -139,11 +141,12 @@ impl Command {
     }
 }
 
-/// What is above everything else, until a click elsewhere.
+/// What is above everything else but a menu, until a click elsewhere.
 enum Popup {
-    Menu(Menu),
     About,
     SignIn,
+    /// Changes the request of the subtitles searched on the internet.
+    Request,
 }
 
 /// What takes most of the window.
@@ -169,6 +172,7 @@ pub struct Shell {
     preferences: Entity<Preferences>,
     /// Kept while hidden, not to stop a sign in.
     sign_in: Entity<SignIn>,
+    request_form: Entity<RequestForm>,
     /// The version in the About popup, to select and copy.
     version: Entity<TextField>,
     /// The preferences are over the rest.
@@ -186,6 +190,8 @@ pub struct Shell {
     /// The media whose folder the panel already went to.
     followed: Option<PathBuf>,
     popup: Option<Popup>,
+    /// Above everything, a popup too.
+    menu: Option<Menu>,
     /// Where the menu of the title bar opens.
     menu_corner: Point<Pixels>,
     /// Looks at what to open. Asking for something else cancels it.
@@ -224,6 +230,7 @@ impl Shell {
         let preferences =
             cx.new(|cx| Preferences::new(state.clone(), settings.clone(), window, cx));
         let sign_in = cx.new(|cx| SignIn::new(state.clone(), cx));
+        let request_form = cx.new(|cx| RequestForm::new(settings.clone(), cx));
         let version = cx.new(|cx| {
             let mut field = TextField::new("", cx).read_only();
             field.set_text(crate::VERSION.into(), cx);
@@ -255,6 +262,7 @@ impl Shell {
             lists,
             preferences,
             sign_in,
+            request_form,
             version,
             shows_preferences: false,
             // Not there at all if there is something to play.
@@ -265,6 +273,7 @@ impl Shell {
             before_fullscreen: None,
             followed: None,
             popup: None,
+            menu: None,
             menu_corner: Point::default(),
             looking: None,
             finding: None,
@@ -316,6 +325,7 @@ impl Shell {
             cx.subscribe_in(&self.lists, window, Self::lists_event),
             cx.subscribe_in(&self.preferences, window, Self::preferences_event),
             cx.subscribe_in(&self.sign_in, window, Self::sign_in_event),
+            cx.subscribe_in(&self.request_form, window, Self::request_form_event),
         ];
         if self.pip.is_none() {
             attached.push(cx.observe_window_bounds(window, |shell, window, cx| {
@@ -349,7 +359,7 @@ impl Shell {
         if self.pip.is_some() {
             return;
         }
-        self.popup = None;
+        self.forget_popups(cx);
         let saved = self.state.read(cx).data().pip;
         let (shell, player, main) = (cx.entity(), self.player.clone(), window.window_handle());
         let main_window = match window.is_fullscreen() {
@@ -771,16 +781,13 @@ impl Shell {
 
     /// Opens a menu with its corner at `position`.
     fn show_items(&mut self, items: Vec<Item>, position: Point<Pixels>, cx: &mut Context<Self>) {
-        self.popup = Some(Popup::Menu(Menu::new(position, items)));
+        self.menu = Some(Menu::new(position, items));
         cx.notify();
     }
 
     /// The menu that is open.
     pub fn menu(&mut self) -> Option<&mut Menu> {
-        match &mut self.popup {
-            Some(Popup::Menu(menu)) => Some(menu),
-            Some(Popup::About | Popup::SignIn) | None => None,
-        }
+        self.menu.as_mut()
     }
 
     fn show_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -802,19 +809,63 @@ impl Shell {
         }
     }
 
+    fn show_request(
+        &mut self,
+        sources: &Entity<TrackSources>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.popup = Some(Popup::Request);
+        (self.request_form).update(cx, |form, cx| form.shown(sources, window, cx));
+        cx.notify();
+    }
+
+    fn request_form_event(
+        &mut self,
+        _: &Entity<RequestForm>,
+        event: &RequestFormEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            RequestFormEvent::Close => {
+                self.menu = None;
+                self.dismiss_popup(window, cx);
+            }
+            RequestFormEvent::Choose { items, at } => self.show_items(items.clone(), *at, cx),
+        }
+    }
+
     fn show_about(&mut self, cx: &mut Context<Self>) {
         self.popup = Some(Popup::About);
         cx.notify();
     }
 
-    /// Closes the popup, and takes back the keys from a field it may have.
+    /// Closes the menu, or else the popup, and takes back the keys from a
+    /// field it may have. A popup below a menu keeps them.
     pub fn dismiss_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.close_popup(cx);
+        let menu = self.menu.take();
+        cx.notify();
+        if menu.is_some() && self.popup.is_some() {
+            return;
+        }
+        if let Some(Popup::Request) = self.popup.take() {
+            (self.request_form).update(cx, |form, cx| form.closed(window, cx));
+        }
         window.focus(&self.focus, cx);
     }
 
+    /// Closes the menu, once an item is chosen.
     pub fn close_popup(&mut self, cx: &mut Context<Self>) {
+        self.menu = None;
+        cx.notify();
+    }
+
+    /// Closes the menu and the popup, without searching again.
+    fn forget_popups(&mut self, cx: &mut Context<Self>) {
+        self.menu = None;
         self.popup = None;
+        self.request_form.update(cx, |form, _| form.forget());
         cx.notify();
     }
 
@@ -1009,8 +1060,9 @@ impl Shell {
     ) {
         match event {
             PlayerEvent::MediaChanged => {
-                if self.menu().is_some() {
-                    self.popup = None; // it may list the tracks of the previous one
+                // They may be about the previous one.
+                if self.menu.is_some() || matches!(self.popup, Some(Popup::Request)) {
+                    self.forget_popups(cx);
                 }
                 let media = player.read(cx).media().map(Path::to_owned);
                 self.library
@@ -1048,6 +1100,7 @@ impl Shell {
             PlayerEvent::Typed => window.focus(&self.focus, cx),
             PlayerEvent::MoreSettings(page) => self.show_preferences(Some(*page), window, cx),
             PlayerEvent::SignIn => self.show_sign_in(window, cx),
+            PlayerEvent::EditRequest(sources) => self.show_request(sources, window, cx),
         }
     }
 
@@ -1182,7 +1235,7 @@ impl Shell {
             self.key_in_pip(event, window, cx);
             return;
         }
-        if self.popup.is_some() {
+        if self.popup.is_some() || self.menu.is_some() {
             if key == "escape" {
                 self.dismiss_popup(window, cx);
             }
@@ -1539,19 +1592,28 @@ impl Render for Shell {
                         ),
                 )
             })
-            .when_some(self.popup.as_ref(), |root, popup| match popup {
-                Popup::Menu(menu) => root.child(menu::overlay(menu, window, cx)),
-                Popup::About => root.child(about::overlay(&self.version, cx)),
-                Popup::SignIn => root.child(
+            .when_some(self.popup.as_ref(), |root, popup| {
+                let centered = |id, view: AnyView, cx: &mut Context<Self>| {
                     menu::backdrop(cx)
                         .flex()
                         .items_center()
                         .justify_center()
-                        .child(motion::rise(
-                            "sign-in-rises",
-                            div().child(self.sign_in.clone()),
-                        )),
-                ),
+                        .child(motion::rise(id, div().child(view)))
+                };
+                match popup {
+                    Popup::About => root.child(about::overlay(&self.version, cx)),
+                    Popup::SignIn => {
+                        root.child(centered("sign-in-rises", self.sign_in.clone().into(), cx))
+                    }
+                    Popup::Request => root.child(centered(
+                        "request-rises",
+                        self.request_form.clone().into(),
+                        cx,
+                    )),
+                }
+            })
+            .when_some(self.menu.as_ref(), |root, menu| {
+                root.child(menu::overlay(menu, window, cx))
             })
             .when(
                 title_bar::owns_frame(window) && !window.is_maximized(),

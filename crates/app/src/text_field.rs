@@ -9,8 +9,8 @@ use gpui::{
     Entity, EntityInputHandler, EventEmitter, FocusHandle, GlobalElementId, InspectorElementId,
     InteractiveElement as _, IntoElement, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent,
     MouseMoveEvent, PaintQuad, ParentElement as _, Pixels, Point, Render, ShapedLine, SharedString,
-    Style, Styled as _, TextAlign, TextRun, UTF16Selection, UnderlineStyle, Window, div, fill,
-    point, px, relative, rgb, rgba, size,
+    Style, Styled as _, TextAlign, TextInputAction, TextInputConfiguration, TextRun,
+    UTF16Selection, UnderlineStyle, Window, div, fill, point, px, relative, rgb, rgba, size,
 };
 use log::warn;
 use unicode_segmentation::UnicodeSegmentation as _;
@@ -120,6 +120,8 @@ pub struct TextField {
     drawn: Option<(ShapedLine, Bounds<Pixels>)>,
     shown: Shown,
     editing: Editing,
+    /// Where Enter and Tab go, instead of confirming the value.
+    next: Option<Entity<TextField>>,
     history: History,
 }
 
@@ -138,6 +140,7 @@ impl TextField {
             drawn: None,
             shown: Shown::Plain,
             editing: Editing::Allowed,
+            next: None,
             history: History::default(),
         }
     }
@@ -145,6 +148,13 @@ impl TextField {
     /// For a password.
     pub fn hidden(mut self) -> Self {
         self.shown = Shown::Hidden;
+        self
+    }
+
+    /// For a field followed by `next`, where Enter and Tab go: the soft
+    /// keyboard shows Enter as a key to go on.
+    pub fn followed_by(mut self, next: Entity<TextField>) -> Self {
+        self.next = Some(next);
         self
     }
 
@@ -334,6 +344,9 @@ impl TextField {
                 self.insert("", window, cx);
             }
             "escape" if editable => cx.emit(FieldEvent::Cancelled),
+            "enter" | "tab" if editable && let Some(next) = self.next.clone() => {
+                next.update(cx, |next, cx| next.focus(window, cx));
+            }
             "enter" if editable => cx.emit(FieldEvent::Confirmed),
             _ => return,
         }
@@ -437,6 +450,21 @@ fn to_utf16(text: &str, offset: usize) -> usize {
 
 /// How the system types, composes accents or ideograms, and reads the text.
 impl EntityInputHandler for TextField {
+    fn text_input_configuration(
+        &mut self,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> TextInputConfiguration {
+        let input_action = match self.next {
+            Some(_) => TextInputAction::Next,
+            None => TextInputAction::Done,
+        };
+        TextInputConfiguration {
+            input_action,
+            ..TextInputConfiguration::default()
+        }
+    }
+
     fn text_for_range(
         &mut self,
         range: Range<usize>,

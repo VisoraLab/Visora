@@ -8,8 +8,6 @@ use gpui::{
 use opensubtitles::Rights;
 
 use super::account::{self, SignedIn};
-use crate::controls::button;
-use crate::icons::icon;
 use crate::options;
 use crate::state::State;
 use crate::store::{self, Store};
@@ -54,8 +52,9 @@ impl EventEmitter<SignInEvent> for SignIn {}
 
 impl SignIn {
     pub fn new(state: Entity<Store<State>>, cx: &mut Context<Self>) -> Self {
-        let username = cx.new(|cx| TextField::new("Username, not the email", cx));
         let password = cx.new(|cx| TextField::new("Password", cx).hidden());
+        let username = cx
+            .new(|cx| TextField::new("Username, not the email", cx).followed_by(password.clone()));
         let events = [
             cx.subscribe(&username, Self::typed),
             cx.subscribe(&password, Self::typed),
@@ -96,6 +95,17 @@ impl SignIn {
             FieldEvent::Confirmed => self.sign_in(cx),
             FieldEvent::Cancelled => cx.emit(SignInEvent::Close),
         }
+    }
+
+    /// A field has the keys, for the soft keyboard.
+    #[cfg_attr(
+        not(target_os = "android"),
+        allow(dead_code, reason = "only Android has a soft keyboard")
+    )]
+    pub fn is_typing(&self, window: &Window, cx: &gpui::App) -> bool {
+        [&self.username, &self.password]
+            .iter()
+            .any(|field| field.read(cx).is_focused(window))
     }
 
     fn sign_in(&mut self, cx: &mut Context<Self>) {
@@ -255,30 +265,10 @@ impl Render for SignIn {
             Some(user) => self.signed_in(user, cx),
             None => self.signed_out(cx),
         };
-        let close = button("sign-in-close", icon!("close"), cx, |_, _, cx| {
+        super::popup("OpenSubtitles Account", cx, |_, _, cx| {
             cx.emit(SignInEvent::Close);
-        });
-        div()
-            .w(px(360.0))
-            .p_5()
-            .flex()
-            .flex_col()
-            .gap_3()
-            .rounded(px(12.0))
-            .border_1()
-            .border_color(rgb(theme::BORDER))
-            .bg(rgb(theme::SURFACE_200))
-            .text_color(rgb(theme::INK))
-            .text_sm()
-            .occlude()
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .child(div().flex_1().text_lg().child("OpenSubtitles Account"))
-                    .child(close),
-            )
-            .children(content)
+        })
+        .children(content)
     }
 }
 
