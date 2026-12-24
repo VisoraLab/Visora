@@ -55,6 +55,10 @@ trash = { version = "5", default-features = false, features = ["coinit_apartment
 ashpd = { version = "0.14", default-features = false, features = ["async-io", "trash"] }
 # The passwords of the user, in the keychain of the system.
 keyring = "4"
+# The same on Android, where `keyring` has no store: SharedPreferences encrypted by a key of the
+# Android Keystore. It finds the app through `ndk-context`, which `android-activity` sets.
+keyring-core = "1"
+android-native-keyring-store = "2"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 # The language of the user, on every system.
 sys-locale = "0.3"
