@@ -1338,6 +1338,24 @@ fn open_items() -> Vec<Item> {
     ]
 }
 
+impl menu::MenuHost for Shell {
+    fn menu(&mut self) -> Option<&mut Menu> {
+        Shell::menu(self)
+    }
+
+    fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        Shell::run(self, command, window, cx);
+    }
+
+    fn close_popup(&mut self, cx: &mut Context<Self>) {
+        Shell::close_popup(self, cx);
+    }
+
+    fn dismiss_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        Shell::dismiss_popup(self, window, cx);
+    }
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let player = self.player.read(cx);

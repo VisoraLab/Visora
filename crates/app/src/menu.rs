@@ -13,7 +13,7 @@ use gpui::{
 use crate::controls::glyph;
 use crate::icons::{icon, two_tone};
 use crate::motion;
-use crate::shell::{Command, Shell};
+use crate::shell::Command;
 
 /// Height of an item.
 const ROW: Pixels = px(28.0);
@@ -24,6 +24,18 @@ const PADDING: Pixels = px(4.0);
 /// How long the mouse stays on another item before the submenu closes: it
 /// crosses some on its way to the submenu.
 const SWITCH_AFTER: Duration = Duration::from_millis(150);
+
+/// A view that shows a menu over everything else, and runs its commands: the
+/// shell of the desktop, or that of Android.
+pub trait MenuHost: Sized + 'static {
+    /// The menu that is open.
+    fn menu(&mut self) -> Option<&mut Menu>;
+    fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>);
+    /// Closes the menu once an item is chosen.
+    fn close_popup(&mut self, cx: &mut Context<Self>);
+    /// Closes the menu, chosen nothing.
+    fn dismiss_popup(&mut self, window: &mut Window, cx: &mut Context<Self>);
+}
 
 /// Keys that do the same as an item.
 #[derive(Debug, Clone, Copy)]
@@ -175,14 +187,14 @@ impl Menu {
 
     /// Opens the submenu of an item instead of the current one. Only closes
     /// the current one if the item has none.
-    pub fn open(&mut self, index: usize, cx: &mut Context<Shell>) {
+    pub fn open<V: MenuHost>(&mut self, index: usize, cx: &mut Context<V>) {
         self.switching = None;
         self.open = self.submenu(index).is_some().then_some(index);
         cx.notify();
     }
 
     /// Checks an item that was not, or unchecks it.
-    fn flip(&mut self, level: Level, index: usize, cx: &mut Context<Shell>) {
+    fn flip<V: MenuHost>(&mut self, level: Level, index: usize, cx: &mut Context<V>) {
         let items = match level {
             Level::Menu => Some(&mut self.items),
             Level::Submenu => match self.open.and_then(|open| self.items.get_mut(open)) {
@@ -199,7 +211,7 @@ impl Menu {
     }
 
     /// The mouse is over an item of the menu, not of its submenu.
-    fn item_hovered(&mut self, index: usize, cx: &mut Context<Shell>) {
+    fn item_hovered<V: MenuHost>(&mut self, index: usize, cx: &mut Context<V>) {
         if self.open == Some(index) {
             self.switching = None;
         } else if self.open.is_none() {
@@ -264,12 +276,12 @@ enum Level {
 }
 
 /// An item of a list, and the line above it.
-fn row(
+fn row<V: MenuHost>(
     level: Level,
     index: usize,
     item: &Item,
     is_open: bool,
-    cx: &mut Context<Shell>,
+    cx: &mut Context<V>,
 ) -> impl IntoElement {
     let is_mac = cx.platform_info().is_mac();
     let row = div()
@@ -366,13 +378,13 @@ fn row(
         .child(row)
 }
 
-fn list(
+fn list<V: MenuHost>(
     level: Level,
     items: &[Item],
     open: Option<usize>,
     scroll: Option<&ScrollHandle>,
     window: &Window,
-    cx: &mut Context<Shell>,
+    cx: &mut Context<V>,
 ) -> Stateful<Div> {
     let rows: Vec<_> = (items.iter().enumerate())
         .map(|(i, item)| row(level, i, item, open == Some(i), cx).into_any_element())
@@ -407,8 +419,8 @@ fn list(
 }
 
 /// Covers the window: a click outside of what is above only closes it.
-pub fn backdrop(cx: &mut Context<Shell>) -> Div {
-    let close = |button, area: Div, cx: &mut Context<Shell>| {
+pub fn backdrop<V: MenuHost>(cx: &mut Context<V>) -> Div {
+    let close = |button, area: Div, cx: &mut Context<V>| {
         area.on_mouse_down(
             button,
             cx.listener(|shell, _, window, cx| shell.dismiss_popup(window, cx)),
@@ -419,7 +431,7 @@ pub fn backdrop(cx: &mut Context<Shell>) -> Div {
     close(MouseButton::Right, area, cx)
 }
 
-pub fn overlay(menu: &Menu, window: &Window, cx: &mut Context<Shell>) -> impl IntoElement {
+pub fn overlay<V: MenuHost>(menu: &Menu, window: &Window, cx: &mut Context<V>) -> impl IntoElement {
     let submenu = menu.open.and_then(|index| {
         let items = menu.submenu(index)?;
         let beside = menu.item_bounds(index)?;
