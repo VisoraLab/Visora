@@ -122,8 +122,24 @@ pub fn username() -> Option<String> {
     lock().as_ref().map(|account| account.username.clone())
 }
 
+#[cfg(not(target_os = "android"))]
 fn keychain(username: &str) -> keyring::Result<keyring::Entry> {
     keyring::Entry::new(SERVICE, username)
+}
+
+/// The password of `username`, in the encrypted preferences of the app.
+#[cfg(target_os = "android")]
+fn keychain(username: &str) -> keyring_core::Result<keyring_core::Entry> {
+    static STORE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| {
+        android_native_keyring_store::Store::new()
+            .inspect_err(|e| warn!("cannot open the store of passwords: {e}"))
+            .map(|store| keyring_core::set_default_store(store))
+            .is_ok()
+    });
+    if !*STORE {
+        return Err(keyring_core::Error::NoDefaultStore);
+    }
+    keyring_core::Entry::new(SERVICE, username)
 }
 
 /// Nothing is left half changed under the lock: it cannot be poisoned for long.
