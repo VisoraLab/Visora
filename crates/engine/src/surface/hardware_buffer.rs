@@ -8,10 +8,11 @@
 #![allow(unsafe_code)]
 
 use std::fmt;
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{Arc, Condvar, Mutex, Once};
 use std::time::{Duration, Instant};
 
 use ffmpeg_next::{self as ffmpeg, Rational, util::frame};
+use log::debug;
 use ndk::hardware_buffer::{HardwareBufferRef, HardwareBufferUsage};
 use ndk::media::image_reader::{AcquireResult, Image, ImageFormat, ImageReader};
 use ndk::media_error::MediaError;
@@ -42,6 +43,8 @@ pub(crate) struct Images {
     time_base: Rational,
     /// Bits per value of the stream.
     bits: u32,
+    /// Logs the layout of the first image only.
+    described: Once,
 }
 
 /// The memory of a [`GpuSurface`] under Android.
@@ -111,6 +114,7 @@ impl Images {
             arrived,
             time_base,
             bits,
+            described: Once::new(),
         })
     }
 
@@ -129,6 +133,13 @@ impl Images {
         mediacodec::render(decoded).map_err(ImageError::Render)?;
         let expected = decoded.pts().map(|pts| self.nanoseconds(pts));
         let image = self.next_image(expected)?;
+        self.described.call_once(|| match image.hardware_buffer() {
+            Ok(buffer) => debug!(
+                "video: first image from MediaCodec: {:?}",
+                buffer.describe()
+            ),
+            Err(e) => debug!("video: cannot describe the first image from MediaCodec: {e}"),
+        });
         let memory = Memory {
             image: SharedImage(image),
             _images: Arc::clone(self),

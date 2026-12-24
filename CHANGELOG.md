@@ -22,6 +22,7 @@ the year and month of the release: `26.12` is December 2026.
 - Show the system bars when the settings are opened from the full-screen player on Android.
 - Get the window back as it was, maximized or in full screen, when leaving the picture in picture.
 - Read the subtitles in the picture in picture and on the small player card.
+- Play 10-bit videos on the GPU on more Android phones, such as those with an Adreno 630, without copying their pictures.
 
 ## [26.12] - 2026-12-22
 
