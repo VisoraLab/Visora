@@ -237,6 +237,11 @@ impl Shell {
                     cx.notify();
                 }
                 SettingsEvent::SignIn => shell.show_sign_in(window, cx),
+                SettingsEvent::AddFolder => {
+                    shell
+                        .library
+                        .update(cx, |library, cx| library.add_folder(cx));
+                }
             });
         self.settings_page = Some((page, subscription));
         cx.notify();

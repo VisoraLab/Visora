@@ -458,6 +458,12 @@ impl Builder<'_, '_> {
                 Line::beside(name, self.runs("Remove", Command::RemoveFolder(folder)))
             })
             .collect();
+        let removed = self.folders.removed_defaults().into_iter().map(|folder| {
+            let name = folder.display().to_string();
+            Line::beside(name, self.runs("Add", Command::AddThisFolder(folder)))
+                .note("In the library at first, then removed")
+        });
+        lines.extend(removed.collect::<Vec<_>>());
         lines.push(
             Line::beside("Add a Folder", self.runs("Add…", Command::AddFolder))
                 .note("The files themselves are never touched"),

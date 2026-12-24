@@ -40,6 +40,14 @@ impl Folders {
         }
     }
 
+    /// Those the library starts with that the user removed, to add again: the
+    /// system's folder picker cannot give some of them.
+    pub fn removed_defaults(&self) -> Vec<PathBuf> {
+        (Self::default().0.into_iter())
+            .filter(|folder| !self.contains(folder))
+            .collect()
+    }
+
     /// Forgets a folder. The disk is not touched.
     pub fn remove(&mut self, folder: &Path) {
         self.0.retain(|known| known != folder);
