@@ -15,7 +15,8 @@ use log::{error, warn};
 use crate::controls::glyph;
 use crate::icons::icon;
 use crate::library::listing::{self, Entry, Kind};
-use crate::mobile::{java, size};
+use crate::mobile::java::{self, Picked};
+use crate::mobile::size;
 use crate::settings::Settings;
 use crate::state::State;
 use crate::store::{self, Store};
@@ -206,14 +207,15 @@ impl LibraryView {
             let _ = view.update(cx, |view, cx| {
                 view.asking = None;
                 match answer {
-                    Some(folder) => {
+                    Picked::Folder(folder) => {
                         store::update(&view.state, cx, |state| state.folders.add(folder.clone()));
                         if !view.can_read {
                             view.ask_permission(cx);
                         }
                         view.go(Some(folder), cx);
                     }
-                    None => {
+                    Picked::Nothing => cx.notify(),
+                    Picked::Elsewhere => {
                         view.error =
                             Some("Only a folder of the phone's storage can be added.".into());
                         cx.notify();

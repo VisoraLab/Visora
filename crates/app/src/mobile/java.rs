@@ -21,7 +21,7 @@ use log::error;
 /// The activity, kept for as long as the process: Android runs a single one.
 static ACTIVITY: Mutex<Option<Global<JObject<'static>>>> = Mutex::new(None);
 /// Where the answer of the folder picker goes, while one is open.
-static FOLDER_ANSWER: Mutex<Option<async_channel::Sender<Option<PathBuf>>>> = Mutex::new(None);
+static FOLDER_ANSWER: Mutex<Option<async_channel::Sender<Picked>>> = Mutex::new(None);
 /// Where the answer of the subtitle file picker goes, while one is open.
 static SUBTITLES_ANSWER: Mutex<Option<async_channel::Sender<Option<PathBuf>>>> = Mutex::new(None);
 /// Where the answer to the media permission goes, while it is asked.
@@ -40,7 +40,7 @@ static COMMANDS: LazyLock<(
 /// the next ones.
 const _: jni::NativeMethod = native_method! {
     java_type = "io.github.VisoraLab.Visora.MainActivity",
-    extern fn on_folder_picked(path: JString) -> void,
+    extern fn on_folder_picked(chosen: jboolean, path: JString) -> void,
 };
 const _: jni::NativeMethod = native_method! {
     java_type = "io.github.VisoraLab.Visora.MainActivity",
@@ -59,6 +59,17 @@ const _: jni::NativeMethod = native_method! {
     java_type = "io.github.VisoraLab.Visora.MainActivity",
     extern fn on_picture_in_picture(shown: jboolean) -> void,
 };
+
+/// What the user did in the folder picker.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Picked {
+    Folder(PathBuf),
+    /// Went back without choosing.
+    Nothing,
+    /// A place that is not a folder of the phone's storage, which the app cannot read
+    /// by its path.
+    Elsewhere,
+}
 
 /// A button of the notification, of the lock screen or of a headset.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -106,9 +117,8 @@ pub fn init(app: &AndroidApp) -> Result<()> {
     })
 }
 
-/// Opens the system folder picker. The receiver gets the path of the chosen folder, or
-/// `None` if the user went back or chose a place that is not a folder of the storage.
-pub fn pick_folder() -> Result<async_channel::Receiver<Option<PathBuf>>> {
+/// Opens the system folder picker. The receiver gets what the user did there.
+pub fn pick_folder() -> Result<async_channel::Receiver<Picked>> {
     let (sender, receiver) = async_channel::bounded(1);
     *lock(&FOLDER_ANSWER) = Some(sender);
     call(jni_str!("pickFolder"), jni_sig!(() -> void), &[])?;
@@ -371,19 +381,21 @@ fn log_error(result: Result<impl Sized>) {
     }
 }
 
-/// The answer of the folder picker: a path, or null.
+/// The answer of the folder picker: whether a place was chosen, and its path if it is
+/// one of the storage.
 fn on_folder_picked<'local>(
     env: &mut Env<'local>,
     _activity: JObject<'local>,
+    chosen: bool,
     path: JString<'local>,
 ) -> jni::errors::Result<()> {
-    let path = if path.is_null() {
-        None
-    } else {
-        Some(PathBuf::from(path.try_to_string(env)?))
+    let picked = match (chosen, path.is_null()) {
+        (false, _) => Picked::Nothing,
+        (true, true) => Picked::Elsewhere,
+        (true, false) => Picked::Folder(PathBuf::from(path.try_to_string(env)?)),
     };
     if let Some(answer) = lock(&FOLDER_ANSWER).take() {
-        let _ = answer.try_send(path);
+        let _ = answer.try_send(picked);
     }
     Ok(())
 }
