@@ -211,7 +211,7 @@ impl SettingsPage {
         };
         if section.reset().is_some() {
             rows.push(div().h_4().into_any_element());
-            rows.push(self.erase_button(Reset::Section(section), None, "Reset to Defaults", cx));
+            rows.push(self.erase_button(Reset::Section(section), None, "Reset to Default", cx));
         }
         rows
     }
@@ -409,21 +409,33 @@ impl SettingsPage {
             Reset::All => "reset-all".into(),
             Reset::Section(section) => format!("reset-{}", section.name()).into(),
         };
-        row(id)
-            .justify_end()
+        // Drawn as on the desktop, with a border, and larger for a finger.
+        let button = div()
+            .id(id)
+            .flex_none()
+            .h(px(44.0))
+            .px_4()
+            .flex()
+            .items_center()
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(rgb(theme::BORDER))
+            .bg(rgb(theme::SURFACE_200))
+            .active(|style| style.bg(rgb(theme::SURFACE_300)))
+            .when(confirming, |button| button.text_color(rgb(theme::DANGER)))
             .on_click(cx.listener(move |page, _, _, cx| page.erase(what, cx)))
+            .child(button);
+        div()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap_3()
+            .px_4()
+            .min_h(size::ROW)
             .when_some(label, |row, (name, note)| {
                 row.child(named(name, Some(note)))
             })
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(rgb(theme::DANGER))
-                    .when(confirming, |button| {
-                        button.font_weight(gpui::FontWeight::SEMIBOLD)
-                    })
-                    .child(button),
-            )
+            .child(button)
             .into_any_element()
     }
 
