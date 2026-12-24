@@ -9,24 +9,19 @@ use gpui::{
 };
 use opensubtitles::{FileId, Found};
 
-use super::{Answer, Online, Request, RequestField, language_items, language_name, languages_name};
+use super::{Answer, Online, Request, language_name, languages_name};
 use crate::choices::DownloadedFile;
 use crate::controls::{button, colored_button, glyph};
 use crate::icons::icon;
 use crate::language::Language;
 use crate::motion;
-use crate::options::{self, Typing, row};
 use crate::tooltip::tooltip;
 use crate::track_sources::{SourcesEvent, TrackSources};
 use crate::tracks::heading;
 
-/// That of the values of the request.
-const WIDTH: gpui::Pixels = px(200.0);
-
 /// What the panel shows of the search, made or not.
 pub struct Rows {
     request: Request,
-    edits: bool,
     answer: Option<Answer>,
     downloading: Option<FileId>,
     failure: Option<SharedString>,
@@ -36,8 +31,6 @@ pub struct Rows {
     downloaded: Vec<DownloadedFile>,
     /// How many more files can be downloaded today, once it is known.
     left: Option<u32>,
-    /// The value of the request being typed.
-    typing: Option<Typing<RequestField>>,
     /// Lets the panel show the request and the results.
     anchor: ScrollAnchor,
 }
@@ -47,8 +40,6 @@ pub struct Rows {
 pub struct Known {
     /// Those downloaded for it before.
     pub downloaded: Vec<DownloadedFile>,
-    /// The value of the request being typed, in the field of the player.
-    pub typing: Option<Typing<RequestField>>,
 }
 
 impl Rows {
@@ -56,38 +47,28 @@ impl Rows {
     pub fn new(sources: &TrackSources, known: Known, cx: &App) -> Option<Self> {
         let Online {
             request,
-            edits,
             answer,
             downloading,
             failure,
             searching: _,
             download: _,
         } = sources.online()?;
-        let Known { downloaded, typing } = known;
+        let Known { downloaded } = known;
         Some(Self {
             request: request.clone(),
-            edits: *edits,
             answer: answer.clone(),
             downloading: *downloading,
             failure: failure.clone(),
             languages: (sources.settings(cx).subtitles.search_languages).clone(),
             downloaded,
             left: sources.downloads_left(),
-            typing,
             anchor: sources.anchor().clone(),
         })
     }
 
     pub fn rows(&self, cx: &mut Context<TrackSources>) -> Vec<AnyElement> {
         let mut content = vec![self.header(cx).into_any_element()];
-        // Each change of what the card holds rises into place.
-        let request = match self.edits {
-            true => motion::rise("online-form", div().children(self.form(cx))).into_any_element(),
-            false => {
-                motion::rise("online-summary", div().child(self.summary(cx))).into_any_element()
-            }
-        };
-        content.push(card().child(request).into_any_element());
+        content.push(card().child(self.summary(cx)).into_any_element());
         let Some(answer) = &self.answer else {
             return content;
         };
@@ -120,23 +101,10 @@ impl Rows {
 
     /// The title, and the two things to do: change the request, search.
     fn header(&self, cx: &mut Context<TrackSources>) -> Stateful<Div> {
-        let color = match self.edits {
-            true => theme::BRAND,
-            false => theme::INK,
-        };
-        let edit = colored_button(
-            "online-edit",
-            icon!("edit"),
-            color,
-            cx,
-            |view, window, cx| {
-                view.toggle_request_editing(window, cx);
-            },
-        )
-        .tooltip(tooltip(match self.edits {
-            true => "Hide the Search Options",
-            false => "Change the Search Options",
-        }));
+        let edit = button("online-edit", icon!("edit"), cx, |_, _, cx| {
+            cx.emit(SourcesEvent::EditRequest);
+        })
+        .tooltip(tooltip("Change the Search Options"));
         let (color, about) = match super::account::username() {
             Some(user) => (
                 theme::BRAND,
@@ -167,7 +135,7 @@ impl Rows {
 
     /// What is asked, on one line: the title as it is typed, then a tag
     /// for each of the rest, `S01E04`, the languages, `Hash`. A click shows
-    /// it to be changed.
+    /// the popup to change it.
     fn summary(&self, cx: &mut Context<TrackSources>) -> impl IntoElement {
         let Request {
             title,
@@ -195,7 +163,7 @@ impl Rows {
             .gap_1()
             .text_xs()
             .cursor_pointer()
-            .on_click(cx.listener(|view, _, window, cx| view.toggle_request_editing(window, cx)))
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(SourcesEvent::EditRequest)))
             .child(title.pl_1().flex_1().min_w_0().truncate())
             .children(episode.map(|episode| tag(episode.into()).text_color(rgb(theme::ACCENT))))
             .child(
@@ -206,42 +174,6 @@ impl Rows {
                     .text_color(rgb(theme::GREEN)),
             )
             .when(*by_hash, |row| row.child(tag("Hash".into())))
-    }
-
-    /// What is asked, to be changed.
-    fn form(&self, cx: &mut Context<TrackSources>) -> Vec<AnyElement> {
-        let typing = self.typing.as_ref();
-        let mut field = |name, id, field: RequestField| {
-            let value = self.request.text(field);
-            row(name)
-                .child(options::typed_field(id, field, value, typing, cx).w(WIDTH))
-                .into_any_element()
-        };
-        let mut content = vec![
-            field("Title", "online-title", RequestField::Title),
-            field("Season", "online-season", RequestField::Season),
-            field("Episode", "online-episode", RequestField::Episode),
-        ];
-        let chosen = self.languages.clone();
-        let items = move |_: &App| language_items(&chosen);
-        let name = languages_name(&self.languages);
-        let languages = options::dropdown("online-languages", name, items, cx);
-        content.push(
-            row("Languages")
-                .child(languages.w(WIDTH))
-                .into_any_element(),
-        );
-        let by_hash = options::switch_row(
-            "Search by File Hash",
-            self.request.by_hash,
-            true,
-            cx,
-            |view, _, cx| {
-                view.toggle_search_by_hash(cx);
-            },
-        );
-        content.push(by_hash.into_any_element());
-        content
     }
 }
 

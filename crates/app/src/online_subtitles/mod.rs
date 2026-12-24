@@ -5,6 +5,7 @@
 
 pub mod account;
 mod guess;
+pub mod request_form;
 mod rows;
 pub mod sign_in;
 
@@ -15,10 +16,15 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 
 use engine::subtitles::is_subtitle_file;
-use gpui::{SharedString, Task};
+use gpui::{
+    Context, Div, InteractiveElement as _, ParentElement as _, SharedString, Styled as _, Task,
+    Window, div, px, rgb,
+};
 use log::warn;
 use opensubtitles::{Client, Downloaded, FileId, Found, MovieHash, Query};
 
+use crate::controls::button;
+use crate::icons::icon;
 use crate::language::Language;
 use crate::menu::Item;
 use crate::shell::Command;
@@ -38,8 +44,6 @@ const MAX_NAMES: usize = 10;
 /// The search for the current media: what to ask, and what came of it.
 pub struct Online {
     pub request: Request,
-    /// The request is shown, to be changed.
-    pub edits: bool,
     /// `None` before the first search.
     pub answer: Option<Answer>,
     /// The file being downloaded, while it is.
@@ -84,7 +88,6 @@ impl Online {
     pub fn new(request: Request) -> Self {
         Self {
             request,
-            edits: false,
             answer: None,
             downloading: None,
             failure: None,
@@ -228,6 +231,35 @@ pub fn download(
         .map_err(|e| format!("cannot write the subtitles: {e}"))?;
     // As the tracks are known, to tell whether it is one of them.
     Ok((crate::library::absolute(&path), downloaded.remaining))
+}
+
+/// The card of a popup, with its title and a button that calls `close`.
+fn popup<V: 'static>(
+    title: &'static str,
+    cx: &mut Context<V>,
+    close: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
+) -> Div {
+    let close = button("popup-close", icon!("close"), cx, close);
+    div()
+        .w(px(360.0))
+        .p_5()
+        .flex()
+        .flex_col()
+        .gap_3()
+        .rounded(px(12.0))
+        .border_1()
+        .border_color(rgb(theme::BORDER))
+        .bg(rgb(theme::SURFACE_200))
+        .text_color(rgb(theme::INK))
+        .text_sm()
+        .occlude()
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .child(div().flex_1().text_lg().child(title))
+                .child(close),
+        )
 }
 
 /// The languages to search in, for a menu where several can be chosen.

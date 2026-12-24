@@ -14,9 +14,7 @@ use gpui::{
 use log::warn;
 use opensubtitles::FileId;
 
-use crate::menu::Item;
 use crate::online_subtitles::{self, Answer, Online, Request, RequestField};
-use crate::options::Form;
 use crate::settings::Settings;
 use crate::store::Store;
 use crate::tracks::Selection;
@@ -49,10 +47,8 @@ pub enum SourcesEvent {
     TrackMenu { track: TrackId, at: Point<Pixels> },
     /// Lets the user sign in to OpenSubtitles, or out.
     SignIn,
-    /// Lets the user type a value of the request, in the field of the player.
-    Type(RequestField),
-    /// Opens a menu with its corner there.
-    Choose { items: Vec<Item>, at: Point<Pixels> },
+    /// Lets the user change the request, in the popup of the shell.
+    EditRequest,
 }
 
 /// Subtitle files read, to be added as tracks unless they already are (see
@@ -314,14 +310,6 @@ impl TrackSources {
         cx.emit(SourcesEvent::Read);
     }
 
-    /// Shows the request to be changed, and scrolls to it, or hides it.
-    pub fn toggle_request_editing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.change_request(cx, |online| online.edits = !online.edits);
-        if self.online.as_ref().is_some_and(|online| online.edits) {
-            self.anchor.scroll_to(window, cx);
-        }
-    }
-
     /// Asks for subtitles made for this very file too, or not.
     pub fn toggle_search_by_hash(&mut self, cx: &mut Context<Self>) {
         self.change_request(cx, |online| {
@@ -343,20 +331,6 @@ impl TrackSources {
 }
 
 impl EventEmitter<SourcesEvent> for TrackSources {}
-
-/// The values of the request are typed in the field of the player, and the
-/// menus are its own.
-impl Form for TrackSources {
-    type Typed = RequestField;
-
-    fn type_value(&mut self, field: RequestField, _: &mut Window, cx: &mut Context<Self>) {
-        cx.emit(SourcesEvent::Type(field));
-    }
-
-    fn choose(&mut self, items: Vec<Item>, at: Point<Pixels>, cx: &mut Context<Self>) {
-        cx.emit(SourcesEvent::Choose { items, at });
-    }
-}
 
 /// Adds the files read to `player`, but those it already has, and returns the
 /// track of `show`, among them.

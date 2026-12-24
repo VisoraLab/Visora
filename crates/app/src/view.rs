@@ -130,6 +130,8 @@ pub enum PlayerEvent {
     MoreSettings(Page),
     /// The user wants to sign in to OpenSubtitles, or out.
     SignIn,
+    /// Shows the popup to change the request of these sources.
+    EditRequest(Entity<TrackSources>),
 }
 
 /// How far a media was played, in seconds.
@@ -839,13 +841,7 @@ impl PlayerView {
                 cx.emit(PlayerEvent::Choose { items, at: *at });
             }
             SourcesEvent::SignIn => cx.emit(PlayerEvent::SignIn),
-            SourcesEvent::Type(field) => self.type_value(Typed::Online(*field), window, cx),
-            SourcesEvent::Choose { items, at } => {
-                cx.emit(PlayerEvent::Choose {
-                    items: items.clone(),
-                    at: *at,
-                });
-            }
+            SourcesEvent::EditRequest => cx.emit(PlayerEvent::EditRequest(self.sources.clone())),
         }
     }
 
@@ -902,18 +898,8 @@ impl PlayerView {
             }
             Tab::Tracks(TracksTab::Audio) => Content::Tracks(self.audio(), self.sources.clone()),
             Tab::Tracks(TracksTab::Subtitles) => {
-                let typing = self
-                    .typing(window, cx)
-                    .and_then(|typing| match typing.typed {
-                        Typed::Online(field) => Some(Typing {
-                            typed: field,
-                            field: typing.field,
-                        }),
-                        _ => None,
-                    });
                 let known = Known {
                     downloaded: self.chosen.downloaded.clone(),
-                    typing,
                 };
                 let sources = self.sources.read(cx);
                 let online = Rows::new(sources, known, cx).map(Box::new);
@@ -1423,11 +1409,6 @@ impl PlayerView {
                             self.edit_subtitles(edit, window, cx);
                         }
                     }
-                    Typed::Online(field) => {
-                        let text = text.to_owned();
-                        (self.sources)
-                            .update(cx, |sources, cx| sources.set_request(field, &text, cx));
-                    }
                 }
             }
             FieldEvent::Cancelled => {}
@@ -1682,9 +1663,6 @@ impl Form for PlayerView {
                 let settings = &self.settings.read(cx).data().subtitles;
                 value.text(settings, timing.unwrap_or_default())
             }
-            Typed::Online(field) => (self.sources.read(cx).online())
-                .map(|online| online.request.text(field))
-                .unwrap_or_default(),
         };
         self.typed = typed;
         self.field.update(cx, |field, cx| {
