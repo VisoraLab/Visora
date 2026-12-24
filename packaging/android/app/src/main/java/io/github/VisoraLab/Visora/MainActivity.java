@@ -27,6 +27,7 @@ import android.support.v4.media.session.PlaybackStateCompat;
 import android.util.Log;
 import android.util.Rational;
 import android.view.Display;
+import android.view.KeyEvent;
 import android.view.Surface;
 import android.view.WindowManager;
 import android.widget.Toast;
@@ -111,6 +112,24 @@ public class MainActivity extends GameActivity {
     protected void onSetUpWindow() {
         super.onSetUpWindow();
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
+    }
+
+    /**
+     * GameTextInput takes Enter from the soft keyboard as the confirm key of the text input, but
+     * on its release too: the key would confirm twice, moving two fields on. Only the press is
+     * kept; the release is of no use to the app.
+     */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        boolean enter =
+                event.getKeyCode() == KeyEvent.KEYCODE_ENTER
+                        || event.getKeyCode() == KeyEvent.KEYCODE_NUMPAD_ENTER;
+        if (enter
+                && event.getAction() == KeyEvent.ACTION_UP
+                && (event.getFlags() & KeyEvent.FLAG_SOFT_KEYBOARD) != 0) {
+            return true;
+        }
+        return super.dispatchKeyEvent(event);
     }
 
     @Override
