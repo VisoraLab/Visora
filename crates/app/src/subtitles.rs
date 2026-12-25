@@ -43,6 +43,10 @@ const AROUND: [(f32, f32); 8] = [
     (0.7, 0.7),
 ];
 
+/// Room left under a picture for its subtitles to be read there rather than
+/// over it, in letters of their size: two lines and their margins.
+const ROOM_UNDER: f32 = 4.0;
+
 /// A length that follows the height of the area, less than proportionally.
 struct Proportion {
     at_reference: f32,
@@ -64,7 +68,15 @@ pub struct Subtitles {
     settings: SubtitleSettings,
     height: Pixels,
     raised: Pixels,
+    picture: Option<PictureEdge>,
     scale: f32,
+}
+
+/// The bottom of the picture in the area, when it does not reach that of the area.
+#[derive(Clone, Copy)]
+struct PictureEdge {
+    bottom: Pixels,
+    area: Pixels,
 }
 
 impl Subtitles {
@@ -74,6 +86,7 @@ impl Subtitles {
             settings: settings.clone(),
             height,
             raised: Pixels::ZERO,
+            picture: None,
             scale: 1.0,
         }
     }
@@ -81,6 +94,19 @@ impl Subtitles {
     /// Leaves that room below them, for what covers the bottom of the area.
     pub fn raised(mut self, raised: Pixels) -> Self {
         self.raised = raised;
+        self
+    }
+
+    /// Follows the picture, whose bottom is that far from the top of the area,
+    /// of `area` height: under it if the bar below has room for them, else at
+    /// its bottom rather than at that of the area. For a tall screen, where
+    /// the picture sits in the middle.
+    #[cfg_attr(
+        not(target_os = "android"),
+        allow(dead_code, reason = "only phones are upright")
+    )]
+    pub fn under_picture(mut self, bottom: Pixels, area: Pixels) -> Self {
+        self.picture = Some(PictureEdge { bottom, area });
         self
     }
 
@@ -99,22 +125,36 @@ impl RenderOnce for Subtitles {
             settings,
             height,
             raised,
+            picture,
             scale,
         } = self;
         let size = LETTERS.of(height).min(BIGGEST) * scale * settings.size.scale();
+        let offset = px(settings.offset as f32);
+        // Their top just under the picture, moved by the offset but kept in the bar.
+        let under = picture
+            .filter(|edge| edge.area - edge.bottom >= size * ROOM_UNDER)
+            .map(|edge| {
+                (edge.bottom + size * 0.5 - offset).clamp(edge.bottom, edge.area - size * 2.5)
+            });
+        // Below the picture, what covers the bottom of the area is under the bar.
+        let raised = match picture {
+            Some(edge) => raised.max(edge.area - edge.bottom),
+            None => raised,
+        };
         // Whatever the offset, they stay in the area.
-        let bottom =
-            (MARGIN.of(height) + px(settings.offset as f32)).clamp(Pixels::ZERO, height * 0.85);
+        let bottom = (MARGIN.of(height) + offset).clamp(Pixels::ZERO, height * 0.85);
         div()
             .absolute()
             // Over the area, wherever the elements before it end.
             .inset_0()
             .flex()
             .flex_col()
-            .justify_end()
             .items_center()
             .px(relative(SIDES))
-            .pb(bottom + raised)
+            .map(|area| match under {
+                Some(top) => area.justify_start().pt(top),
+                None => area.justify_end().pb(bottom + raised),
+            })
             .text_size(size)
             .line_height(relative(1.25))
             .font_weight(FontWeight::MEDIUM)
