@@ -16,6 +16,9 @@ the year and month of the release: `26.12` is December 2026.
 - Browse the settings on Android one section at a time, choose the subtitle font, languages and style, the preferred audio language and the animations, reset each section, and read about the app.
 - Open About from the bottom of the settings sidebar, click the version to copy it, and follow the links to the license, the source code and the issues.
 - Add back the folders the library started with, such as Download on Android, and add a folder from the library settings.
+- Find the media played lately and the favorites as cards on the home page on Android, above the folders of the library.
+- See the path of a folder on Android, tap one of the folders that lead to it to go there, and go back to the folder seen before.
+- Hold a media or a folder on Android to add it to the favorites or the queue, remove it from the recent ones, or select others with it.
 
 ### Fixed
 

@@ -10,7 +10,7 @@ use gpui::{
     Pixels, Point, Render, SharedString, StyleRefinement, Styled as _, Subscription, Task, Window,
     WindowHandle, div, prelude::FluentBuilder as _, px, rgb,
 };
-use log::error;
+use log::{error, warn};
 
 use crate::controls::Around;
 use crate::dialog::{self, Wanted};
@@ -93,6 +93,23 @@ pub enum Command {
     PlayNext(Vec<PathBuf>),
     /// Plays them after the whole queue.
     Enqueue(Vec<PathBuf>),
+    /// Adds folders or media to the favorites.
+    #[cfg_attr(
+        not(target_os = "android"),
+        allow(dead_code, reason = "only on android yet")
+    )]
+    Favorite(Vec<PathBuf>),
+    #[cfg_attr(
+        not(target_os = "android"),
+        allow(dead_code, reason = "only on android yet")
+    )]
+    Unfavorite(Vec<PathBuf>),
+    /// Starts a selection with this folder or media, to select others.
+    #[cfg_attr(
+        not(target_os = "android"),
+        allow(dead_code, reason = "only on android yet")
+    )]
+    SelectMore(PathBuf),
     /// Shows it in the file manager of the system.
     Reveal(PathBuf),
     TogglePlay,
@@ -935,6 +952,9 @@ impl Shell {
                     }
                 });
                 self.offer_queue(cx);
+            }
+            command @ (Command::Favorite(_) | Command::Unfavorite(_) | Command::SelectMore(_)) => {
+                warn!("{command:?} is not available on the desktop");
             }
             Command::Reveal(path) => cx.reveal_path(&path),
             Command::TogglePlay => self.player.update(cx, |player, cx| {

@@ -260,6 +260,10 @@ impl Shell {
         match event {
             LibraryEvent::Play(path) => self.play(path.clone(), window, cx),
             LibraryEvent::OpenSettings => self.open_settings(window, cx),
+            LibraryEvent::Menu { items, at } => {
+                self.show_items(items.clone(), *at);
+                cx.notify();
+            }
         }
     }
 
@@ -390,8 +394,8 @@ impl MenuHost for Shell {
         self.menu.as_mut()
     }
 
-    /// Runs the commands of the menus that Android shows, those of the panel of the
-    /// tracks.
+    /// Runs the commands of the menus that Android shows: those of the panel of the
+    /// tracks, and those of the library.
     fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
         match command {
             Command::ToggleSearchLanguage(language) => {
@@ -400,6 +404,21 @@ impl MenuHost for Shell {
                 });
             }
             Command::SignIn => self.show_sign_in(window, cx),
+            Command::Favorite(paths) => {
+                (self.library).update(cx, |library, cx| library.favorite(&paths, cx));
+            }
+            Command::Unfavorite(paths) => {
+                (self.library).update(cx, |library, cx| library.unfavorite(&paths, cx));
+            }
+            Command::Enqueue(paths) => {
+                (self.library).update(cx, |library, cx| library.enqueue(paths, cx));
+            }
+            Command::Forget(paths) => {
+                (self.library).update(cx, |library, cx| library.forget(&paths, cx));
+            }
+            Command::SelectMore(path) => {
+                (self.library).update(cx, |library, cx| library.select_more(path, cx));
+            }
             command => warn!("{command:?} is not available on android"),
         }
     }
@@ -407,6 +426,7 @@ impl MenuHost for Shell {
     /// Closes the menu, once an item is chosen.
     fn close_popup(&mut self, cx: &mut Context<Self>) {
         self.menu = None;
+        self.library.update(cx, LibraryView::menu_closed);
         cx.notify();
     }
 
@@ -414,6 +434,7 @@ impl MenuHost for Shell {
     /// field it may have. A popup below a menu keeps them.
     fn dismiss_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let menu = self.menu.take();
+        self.library.update(cx, LibraryView::menu_closed);
         cx.notify();
         if menu.is_some() && self.popup.is_some() {
             return;

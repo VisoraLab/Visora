@@ -7,22 +7,22 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use engine::MediaKind;
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter,
-    InteractiveElement as _, Interpolate as _, IntoElement, MouseButton, ObjectFit,
-    ParentElement as _, Pixels, Render, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, StyledImage as _, Subscription, Task, UniformListScrollHandle, Window, div, img,
-    prelude::FluentBuilder as _, px, rgb, uniform_list,
+    InteractiveElement as _, Interpolate as _, IntoElement, MouseButton, ParentElement as _,
+    Pixels, Render, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, UniformListScrollHandle, Window, div, prelude::FluentBuilder as _, px, rgb,
+    uniform_list,
 };
 use log::warn;
 
+use super::Thumbnails;
+use super::card::{self, Card, badge, kind_icon};
 use super::folders::Folders;
 use super::listing::{self, Entry, Kind};
 use super::selection::Selection;
-use super::thumbnails::Thumbnails;
 use crate::choices::Chosen;
-use crate::controls::{self, button, colored_button, glyph, unavailable};
+use crate::controls::{button, colored_button, glyph, unavailable};
 use crate::dialog::{self, Wanted};
 use crate::history::{History, Progress};
 use crate::icons::icon;
@@ -333,27 +333,6 @@ impl Library {
         }
     }
 
-    /// Makes the pictures that are visible, a few at a time.
-    fn make_thumbnails(&mut self, cx: &mut Context<Self>) {
-        while let Some(path) = self.thumbnails.start() {
-            let image = cx.background_spawn({
-                let path = path.clone();
-                async move { super::thumbnail(&path) }
-            });
-            cx.spawn(async move |library, cx| {
-                let image = image.await;
-                let _ = library.update(cx, |library, cx| {
-                    for old in library.thumbnails.finish(path, image) {
-                        cx.drop_image(old, None);
-                    }
-                    library.make_thumbnails(cx);
-                    cx.notify();
-                });
-            })
-            .detach();
-        }
-    }
-
     // The search.
 
     fn query(&self, cx: &App) -> String {
@@ -442,9 +421,9 @@ impl Library {
     }
 
     /// Also shows the change, if the user is looking at what was played.
-    fn change_history(&mut self, change: impl FnOnce(&mut History), cx: &mut Context<Self>) {
+    fn change_history(&mut self, change: impl FnOnce(&mut State), cx: &mut Context<Self>) {
         let shown = (self.place == Place::Recent).then(|| self.recent(cx));
-        store::update(&self.state, cx, |state| change(&mut state.history));
+        store::update(&self.state, cx, change);
         if shown.is_some_and(|shown| shown != self.recent(cx)) {
             self.refresh(cx);
         }
@@ -462,7 +441,7 @@ impl Library {
         let wanted = self.settings.read(cx).data().history.remember;
         if wanted && History::accepts(&at.media) {
             self.change_history(
-                |history| history.record(&at.media, at.position, at.duration),
+                |state| (state.history).record(&at.media, at.position, at.duration),
                 cx,
             );
         }
@@ -480,13 +459,18 @@ impl Library {
 
     /// Forgets how far all media were played, and what was chosen for them.
     pub fn clear_history(&mut self, cx: &mut Context<Self>) {
-        store::update(&self.state, cx, |state| state.choices.clear());
-        self.change_history(History::clear, cx);
+        self.change_history(
+            |state| {
+                state.choices.clear();
+                state.history.clear();
+            },
+            cx,
+        );
     }
 
     pub fn mark_watched(&mut self, media: &[PathBuf], cx: &mut Context<Self>) {
         self.change_history(
-            |history| media.iter().for_each(|path| history.mark_watched(path)),
+            |state| (media.iter()).for_each(|path| state.history.mark_watched(path)),
             cx,
         );
         self.clear_selection(cx);
@@ -495,11 +479,8 @@ impl Library {
     /// Forgets that they were played, where the user stopped and what was chosen
     /// for them.
     pub fn forget(&mut self, media: &[PathBuf], cx: &mut Context<Self>) {
-        store::update(&self.state, cx, |state| {
-            media.iter().for_each(|path| state.choices.forget(path));
-        });
         self.change_history(
-            |history| media.iter().for_each(|path| history.forget(path)),
+            |state| media.iter().for_each(|path| state.forget_played(path)),
             cx,
         );
         self.clear_selection(cx);
@@ -1019,57 +1000,23 @@ impl Library {
         let media = (self.entries[visible].iter()).filter(|entry| entry.kind != Kind::Folder);
         self.thumbnails
             .want(media.map(|entry| entry.path.as_path()));
-        self.make_thumbnails(cx);
+        super::make_thumbnails(self, |library| &mut library.thumbnails, cx);
 
         let mut card = |index: usize| {
             let entry = self.entries.get(index)?;
             let number = self.selection.number(&entry.path);
+            let done = (self.state.read(cx).data().history.get(&entry.path)).map(Progress::done);
             let card = self
                 .entry(index, entry, cx)
                 .group("card")
                 .flex_none()
                 .w(grid.card)
                 .child(
-                    div()
-                        .relative()
-                        .w_full()
-                        .h(picture_height(grid))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(8.0))
-                        .bg(rgb(theme::SURFACE_200))
-                        .group_hover("card", |style| style.bg(rgb(theme::SURFACE_300)))
-                        .child(self.picture(entry))
-                        .when_some(
-                            self.state.read(cx).data().history.get(&entry.path),
-                            |area, at| {
-                                let bar = controls::progress(Some(at.done())).h(px(3.0));
-                                area.child(bar.absolute().bottom_0().left_0())
-                            },
-                        )
-                        .when_some(number, |area, number| {
-                            area.child(
-                                div()
-                                    .absolute()
-                                    .inset_0()
-                                    .p_2()
-                                    .flex()
-                                    .items_start()
-                                    .rounded(px(8.0))
-                                    .border_2()
-                                    .border_color(rgb(theme::BRAND))
-                                    .child(badge(number)),
-                            )
-                        }),
-                )
-                .child(
-                    div()
-                        .w_full()
-                        .h(LINE)
-                        .line_height(LINE)
-                        .truncate()
-                        .child(entry.name.clone()),
+                    Card::new(entry.kind, entry.name.clone(), grid.card)
+                        .image(self.thumbnails.image(&entry.path))
+                        .done(done)
+                        .selected(number.into())
+                        .hover_group("card"),
                 );
             Some(card)
         };
@@ -1084,23 +1031,6 @@ impl Library {
                 .into_any_element()
         })
         .collect()
-    }
-
-    /// What a file shows, or an icon.
-    fn picture(&self, entry: &Entry) -> AnyElement {
-        match self.thumbnails.image(&entry.path) {
-            Some(image) => img(image)
-                .size_full()
-                .rounded(px(8.0))
-                .object_fit(match entry.kind {
-                    Kind::Media(MediaKind::Audio) => ObjectFit::Contain, // a square cover
-                    Kind::Media(MediaKind::Video) | Kind::Folder => ObjectFit::Cover,
-                })
-                .into_any_element(),
-            None => glyph(kind_icon(entry.kind), theme::MUTED)
-                .size(px(40.0))
-                .into_any_element(),
-        }
     }
 
     fn entries(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -1169,12 +1099,8 @@ fn arrangement_of<'a>(
     }
 }
 
-fn picture_height(grid: Grid) -> Pixels {
-    grid.card * (9.0 / 16.0)
-}
-
 fn row_height(grid: Grid) -> Pixels {
-    picture_height(grid) + LINE + GAP
+    card::picture_height(grid.card) + card::NAME_HEIGHT + GAP
 }
 
 /// The media among `entries`, without the folders.
@@ -1186,31 +1112,6 @@ fn media(entries: &[Entry]) -> impl Iterator<Item = &Path> {
 
 fn reveal_item(path: PathBuf) -> Item {
     Item::new("Show in File Explorer", Command::Reveal(path)).icon(icon!("arrow-right-two-tone"))
-}
-
-/// The place of an entry in the selection.
-fn badge(number: usize) -> Div {
-    div()
-        .flex_none()
-        .min_w(px(20.0))
-        .h(px(20.0))
-        .px_1()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded_full()
-        .bg(rgb(theme::BRAND))
-        .text_color(rgb(theme::ON_BRAND))
-        .text_xs()
-        .child(number.to_string())
-}
-
-fn kind_icon(kind: Kind) -> &'static [u8] {
-    match kind {
-        Kind::Folder => icon!("folder"),
-        Kind::Media(MediaKind::Video) => icon!("video"),
-        Kind::Media(MediaKind::Audio) => icon!("music"),
-    }
 }
 
 /// An icon, then its name as the sections go from narrow to wide.

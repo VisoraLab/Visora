@@ -4,6 +4,10 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
+/// Where Android shows the storage of the phone to the user.
+#[cfg(target_os = "android")]
+pub const SHARED_STORAGE: &str = "/storage/emulated/0";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Folders(Vec<PathBuf>);
@@ -15,7 +19,7 @@ impl Default for Folders {
         // `dirs` knows no folder on Android: those of the shared storage.
         #[cfg(target_os = "android")]
         let folders = ["Movies", "Download"]
-            .map(|name| PathBuf::from("/storage/emulated/0").join(name))
+            .map(|name| PathBuf::from(SHARED_STORAGE).join(name))
             .to_vec();
         #[cfg(not(target_os = "android"))]
         let folders = dirs::video_dir().into_iter().collect();

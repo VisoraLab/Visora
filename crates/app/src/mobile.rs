@@ -11,6 +11,7 @@ mod settings;
 mod shell;
 mod size;
 mod stepper;
+mod touch;
 
 use gpui::{App, AppContext as _, KeyBinding, TaskExt as _, WindowOptions};
 use gpui_platform::android_activity::AndroidApp;
