@@ -1686,13 +1686,7 @@ impl PlayerView {
     /// `panel` is how far the panel of the tracks is open, which leaves the video less
     /// room over the whole window.
     fn gliding_video(&self, full: f32, panel: f32, window: &Window) -> gpui::Div {
-        let mut viewport = window.viewport_size();
-        let landscape = viewport.width > viewport.height;
-        let taken = tracks::extent(landscape, viewport) * panel;
-        match landscape {
-            true => viewport.width -= taken,
-            false => viewport.height -= taken,
-        }
+        let viewport = video_area(window.viewport_size(), panel);
         let small = self.thumbnail_bounds(window);
         let between = |from: Pixels, to: Pixels| from + (to - from) * full;
         let framing = (self.media.as_ref())
@@ -1771,6 +1765,13 @@ impl PlayerView {
         let statistics = (self.media.as_ref())
             .filter(|_| self.settings.read(cx).data().playback.statistics)
             .map(|media| &media.player);
+        // Where the picture ends in the area of the video, which the panel shrinks.
+        let area = video_area(viewport, panel_shown);
+        let picture_bottom = self.picture.as_ref().map(|picture| {
+            let bounds = Bounds::new(Point::default(), area);
+            let placed = framing.place(picture.size, bounds, window.scale_factor());
+            placed.visible.bottom()
+        });
         let video_area = div()
             .id("video-area")
             .relative()
@@ -1784,14 +1785,15 @@ impl PlayerView {
                     Subtitles::new(
                         &cues,
                         &subtitle_settings,
-                        match landscape {
-                            true => viewport.height,
-                            false => viewport.width * 9.0 / 16.0,
-                        },
+                        // The short side: as big upright as sideways.
+                        viewport.width.min(viewport.height),
                     )
                     .raised(match self.controls.shown {
                         true => px(64.0),
                         false => Pixels::ZERO,
+                    })
+                    .when_some(picture_bottom, |subtitles, bottom| {
+                        subtitles.under_picture(bottom, area.height)
                     }),
                 ),
             )
@@ -2075,6 +2077,18 @@ impl Render for PlayerView {
 }
 
 /// Draws the picture in the space there is, as `framing` says.
+/// The room of the video in the whole window, of that size, when the panel of the
+/// tracks is that far open, from 0 to 1: beside it sideways, under it upright.
+fn video_area(mut viewport: Size<Pixels>, panel: f32) -> Size<Pixels> {
+    let landscape = viewport.width > viewport.height;
+    let taken = tracks::extent(landscape, viewport) * panel;
+    match landscape {
+        true => viewport.width -= taken,
+        false => viewport.height -= taken,
+    }
+    viewport
+}
+
 fn video(picture: Option<Picture>, framing: Framing) -> impl IntoElement {
     canvas(
         |_, _, _| (),

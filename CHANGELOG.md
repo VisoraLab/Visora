@@ -15,6 +15,7 @@ that month.
 ### Changed
 
 - Recognize Visora by its logo in the Android notification and status bar.
+- Read larger subtitles on Android with the phone upright, just under the video rather than at the bottom of the screen.
 
 ## [26.12.1] - 2026-12-25
 
