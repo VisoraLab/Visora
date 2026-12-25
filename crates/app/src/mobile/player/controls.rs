@@ -10,6 +10,8 @@ use super::{PlayerView, touch_area};
 use crate::controls::glyph;
 use crate::icons::icon;
 use crate::layout;
+use crate::mobile::java;
+use crate::mobile::touch::long_press_area;
 
 /// The size of the round buttons over the video.
 pub const BUTTON: Pixels = px(52.0);
@@ -70,6 +72,7 @@ pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>)
         (false, false) => icon!("play"),
     };
     let title = view.media.as_ref().map(|media| media.title.clone());
+    let player = cx.entity().downgrade();
     area.child(
         top_bar()
             .items_center()
@@ -90,8 +93,10 @@ pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>)
                 |middle, title| {
                     middle.child(
                         // On as many lines as it needs, on a card to be read over any
-                        // picture.
+                        // picture. A finger held on it copies it, to search for it.
                         div()
+                            .relative()
+                            .occlude()
                             .min_w_0()
                             .text_center()
                             .text_color(rgb(theme::INK))
@@ -99,7 +104,17 @@ pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>)
                             .py_1()
                             .rounded(px(8.0))
                             .bg(rgba(theme::SCRIM))
-                            .child(title),
+                            .child(title.clone())
+                            .child(
+                                long_press_area(move |window, cx| {
+                                    java::copy_text(&title);
+                                    let _ = player.update(cx, |view, cx| {
+                                        view.show_controls(window, cx);
+                                    });
+                                })
+                                .absolute()
+                                .inset_0(),
+                            ),
                     )
                 },
             ))

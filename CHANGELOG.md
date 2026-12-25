@@ -10,7 +10,7 @@ that month.
 
 ### Added
 
-- See the title of the media at the top of the player on Android, with its controls.
+- See the title of the media at the top of the player on Android, with its controls, and hold it to copy it.
 
 ### Changed
 
