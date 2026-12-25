@@ -25,10 +25,16 @@ impl Guess {
         let words: Vec<_> = words.split_whitespace().collect();
         let (mut season, mut episode) = (None, None);
         let mut title = Vec::new();
+        // A year or a tag ends the title, but the episode may come after:
+        // `Show (2018) - S03E02`.
+        let mut title_ended = false;
         for (index, word) in words.iter().enumerate() {
             if let Some((s, e)) = episode_of(word) {
                 (season, episode) = (Some(s), Some(e));
                 break;
+            }
+            if title_ended {
+                continue;
             }
             // `Anime - 05`
             let next = words.get(index + 1).and_then(|next| number(next));
@@ -47,7 +53,8 @@ impl Guess {
                     .is_ok_and(|year| (1900..2100).contains(&year));
             // A film may be named after a year: "1917".
             if (is_year && index > 0) || TAGS.contains(&bare) || word.starts_with('[') {
-                break;
+                title_ended = true;
+                continue;
             }
             title.push(*word);
         }
@@ -107,6 +114,16 @@ mod tests {
             episode("the wand", 2, 10)
         );
         assert_eq!(guess("Show S03E01E02.mkv"), episode("show", 3, 1));
+        assert_eq!(
+            guess("Campus.Drivers.S01E05.1080p.HEVC.x265-MeGusta[EZTVx.to].mkv"),
+            episode("campus drivers", 1, 5)
+        );
+        assert_eq!(
+            guess(
+                "Succession (2018) - S03E02 - Mass in Time of War (1080p AMZN WEB-DL x265 Silence).mkv"
+            ),
+            episode("succession", 3, 2)
+        );
         assert_eq!(guess("Some.Film.2019.2160p.mkv"), film("some film"));
         assert_eq!(guess("Some Film (2019).mkv"), film("some film"));
         assert_eq!(guess("1917.2019.BluRay.mkv"), film("1917"));
