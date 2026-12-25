@@ -1,4 +1,4 @@
-//! The controls over the video: minimize and lock at the top, play in the middle, and
+//! The controls over the video: minimize, the title and lock at the top, play in the middle, and
 //! at the bottom the time, the tracks, the options and a thin timeline, which only
 //! moves under a finger that slides from where playback is.
 
@@ -69,9 +69,11 @@ pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>)
         (false, true) => icon!("pause"),
         (false, false) => icon!("play"),
     };
+    let title = view.media.as_ref().map(|media| media.title.clone());
     area.child(
         top_bar()
-            .justify_between()
+            .items_center()
+            .gap_2()
             .child(
                 round_button(
                     "minimize",
@@ -82,6 +84,25 @@ pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>)
                 )
                 .bg(rgba(theme::SCRIM)),
             )
+            // Between the buttons, which keep their place when it is long.
+            .child(div().flex_1().min_w_0().flex().justify_center().when_some(
+                title,
+                |middle, title| {
+                    middle.child(
+                        // On as many lines as it needs, on a card to be read over any
+                        // picture.
+                        div()
+                            .min_w_0()
+                            .text_center()
+                            .text_color(rgb(theme::INK))
+                            .px_3()
+                            .py_1()
+                            .rounded(px(8.0))
+                            .bg(rgba(theme::SCRIM))
+                            .child(title),
+                    )
+                },
+            ))
             .child(lock),
     )
     .child(
