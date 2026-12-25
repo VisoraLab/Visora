@@ -3,9 +3,12 @@
 All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions follow
-the year and month of the release: `26.12` is December 2026.
+the year and month of the release: `26.12` is December 2026, and `26.12.1` the next release of
+that month.
 
 ## [Unreleased]
+
+## [26.12.1] - 2026-12-25
 
 ### Added
 
@@ -60,5 +63,6 @@ First release, as a Flatpak for x86_64 and aarch64 Linux.
 - Play the original audio by default, with subtitles in the system language when it differs.
 - Keep a single window open: media opened from elsewhere play in it.
 
-[Unreleased]: https://github.com/VisoraLab/Visora/compare/v26.12...HEAD
+[Unreleased]: https://github.com/VisoraLab/Visora/compare/v26.12.1...HEAD
+[26.12.1]: https://github.com/VisoraLab/Visora/compare/v26.12...v26.12.1
 [26.12]: https://github.com/VisoraLab/Visora/releases/tag/v26.12
