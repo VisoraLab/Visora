@@ -252,6 +252,15 @@ pub fn copy_text(text: &str) {
     }));
 }
 
+/// Goes back as Android would without the app, which leaves it: GameActivity takes the back
+/// key from the system, whatever GPUI does with it.
+pub fn go_back() {
+    log_error(with_activity(|env, activity| {
+        env.call_method(activity, jni_str!("goBack"), jni_sig!(() -> void), &[])?;
+        Ok(())
+    }));
+}
+
 /// Opens a web page in the browser.
 pub fn open_url(url: &str) {
     log_error(with_activity(|env, activity| {

@@ -396,6 +396,14 @@ public class MainActivity extends GameActivity {
                 });
     }
 
+    /**
+     * Goes back as Android would without the app: GameActivity takes the back key from the
+     * system, which never sees it, so the app calls this when it has nothing to close.
+     */
+    public void goBack() {
+        runOnUiThread(() -> getOnBackPressedDispatcher().onBackPressed());
+    }
+
     /** Opens a web page in the browser, if the phone has one. */
     public void openUrl(String url) {
         runOnUiThread(
