@@ -1,0 +1,67 @@
+# What a build of the Android app needs on an Ubuntu runner: the NDK of the justfile, Java, Rust,
+# just, cargo-ndk, and FFmpeg for one processor, restored from its cache or built.
+name: Set up Android
+description: Install the tools of the Android build and FFmpeg for one processor.
+
+inputs:
+  abi:
+    description: The processor to build FFmpeg for (arm64-v8a, armeabi-v7a or x86_64).
+    required: true
+  rust-cache:
+    description: The shared key of the Rust cache, or empty for none.
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    # Rust, FFmpeg and the emulator do not fit in the free space of the runner.
+    - name: Free disk space
+      shell: bash
+      run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost
+
+    - name: Install dependencies
+      shell: bash
+      run: sudo apt-get update && sudo apt-get install -y meson ninja-build nasm pkg-config
+
+    - uses: actions/setup-java@v5
+      with:
+        distribution: temurin
+        java-version: 21
+
+    - name: Install Rust
+      shell: bash
+      # The version of `rust-toolchain.toml`.
+      run: rustup toolchain install
+
+    - uses: taiki-e/install-action@v2
+      with:
+        tool: just,cargo-ndk
+
+    # The runner has another NDK in ANDROID_NDK_HOME: install and use the one of the justfile.
+    - name: Install the NDK
+      shell: bash
+      run: |
+        ndk="$(env -u ANDROID_NDK_HOME just --evaluate android-ndk)"
+        yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$(basename "$ndk")" > /dev/null
+        echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+
+    - name: Cache key of FFmpeg
+      id: ffmpeg
+      shell: bash
+      run: echo "key=$(just android-ffmpeg-cache-key ${{ inputs.abi }})" >> "$GITHUB_OUTPUT"
+
+    # Building FFmpeg and dav1d is the longest step: only when the script changes.
+    - uses: actions/cache@v6
+      with:
+        path: packaging/android/ffmpeg/${{ inputs.abi }}
+        key: ${{ steps.ffmpeg.outputs.key }}
+
+    # Does nothing when the cache has it.
+    - name: Build FFmpeg
+      shell: bash
+      run: just android-abi=${{ inputs.abi }} android-ffmpeg
+
+    - if: inputs.rust-cache != ''
+      uses: Swatinem/rust-cache@v2
+      with:
+        shared-key: ${{ inputs.rust-cache }}

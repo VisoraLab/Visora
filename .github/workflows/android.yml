@@ -1,0 +1,70 @@
+# Builds the release APK of the Android app, one for each processor, signed with the release key
+# kept in the secrets ANDROID_KEYSTORE (the PKCS12 file, in base64), ANDROID_KEYSTORE_PASSWORD and
+# ANDROID_KEY_ALIAS. A pull request that touches the Android packaging only builds them; one from a
+# fork, without the secrets, fails. Called by release.yml for a tag.
+name: Android
+
+on:
+  pull_request:
+    paths:
+      - packaging/android/**
+      - .github/actions/setup-android/**
+      - .github/workflows/android.yml
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  # Compiled into the application, to search subtitles on OpenSubtitles.com.
+  VISORA_OPENSUBTITLES_KEY: ${{ secrets.VISORA_OPENSUBTITLES_KEY }}
+
+jobs:
+  build:
+    name: Build (${{ matrix.abi }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, armeabi-v7a, x86_64]
+    steps:
+      - uses: actions/checkout@v7
+
+      # No Rust cache: a tag only sees the caches of main, which never builds in release.
+      - uses: ./.github/actions/setup-android
+        with:
+          abi: ${{ matrix.abi }}
+
+      # Gradle reads the keystore from a file. Written in the job, never uploaded as an artifact.
+      - name: Write the release key
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+        run: printf '%s' "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.p12"
+
+      - run: just debug=0 android-abi=${{ matrix.abi }} android-app-build
+        env:
+          VISORA_KEYSTORE: ${{ runner.temp }}/release.p12
+          VISORA_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          VISORA_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+
+      - name: Name the APK
+        env:
+          ABI: ${{ matrix.abi }}
+        run: |
+          set -euo pipefail
+          variant="$(just --evaluate debug=0 android-build-type)"
+          mkdir dist
+          cp "$(just --evaluate debug=0 android-app-apk)" "dist/visora-$(just --evaluate version)-$ABI-${variant,,}.apk"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: android-${{ matrix.abi }}
+          path: dist/*.apk
+          if-no-files-found: error

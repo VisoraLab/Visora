@@ -31,6 +31,8 @@ android-min-api := '29'
 android-build-type := if debug == '1' { 'Debug' } else { 'Release' }
 android-app-id := appid + if debug == '1' { '.Debug' } else { '' }
 android-app-log-tags := '-s visora android-activity RustStdoutStderr'
+# The `versionCode` of the APK: 26.12 is 261200, which leaves room for fixes within the month.
+android-version-code := replace(version, '.', '') + '00'
 android-app-apk := 'packaging/android/app/build/outputs/apk' / lowercase(android-build-type) / 'app-' + lowercase(android-build-type) + '.apk'
 
 default: build
@@ -87,7 +89,7 @@ android-app: android-app-install
 # Build the Android APK, for every processor of `android-abi`.
 [env('ANDROID_HOME', android-sdk)]
 android-app-build: _android-app-clean *(_android-app-lib *split(android-abi))
-    cd packaging/android && ./gradlew :app:assemble{{ android-build-type }}
+    cd packaging/android && ./gradlew :app:assemble{{ android-build-type }} -PversionName={{ version }} -PversionCode={{ android-version-code }}
 
 # Gradle would package the libraries of processors no longer built.
 _android-app-clean:
@@ -114,6 +116,10 @@ android-ffmpeg: *(_android-ffmpeg *split(android-abi))
 [env('ANDROID_NDK_HOME', android-ndk)]
 _android-ffmpeg abi:
     packaging/android/ffmpeg/build.sh {{ abi }} {{ android-min-api }}
+
+# Print the key of the CI cache of FFmpeg for one processor: it changes with the NDK, the API and the script.
+android-ffmpeg-cache-key abi:
+    @echo android-ffmpeg-{{ abi }}-{{ file_name(android-ndk) }}-api{{ android-min-api }}-{{ sha256_file('packaging/android/ffmpeg/build.sh') }}
 
 # Run the unit tests of the engine on the phone connected to adb.
 [env('ANDROID_HOME', android-sdk)]
