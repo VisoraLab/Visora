@@ -59,6 +59,8 @@ public class MainActivity extends GameActivity {
     /** Sent by the buttons of the notification, before Android 13 draws them from the session. */
     private static final String ACTION_TOGGLE = "io.github.VisoraLab.Visora.TOGGLE";
     private static final String ACTION_CLOSE = "io.github.VisoraLab.Visora.CLOSE";
+    /** Opens the activity from the notification, to show the player over the whole window. */
+    private static final String ACTION_SHOW_PLAYER = "io.github.VisoraLab.Visora.SHOW_PLAYER";
 
     /** What the media session tells Rust: see `Command` in java.rs. */
     private static final int COMMAND_PLAY = 0;
@@ -67,6 +69,7 @@ public class MainActivity extends GameActivity {
     private static final int COMMAND_STOP = 3;
     private static final int COMMAND_NEXT = 4;
     private static final int COMMAND_PREVIOUS = 5;
+    private static final int COMMAND_SHOW = 6;
 
     /** The system pickers. Registered before the activity starts, as Android requires. */
     private final ActivityResultLauncher<Uri> folderPicker =
@@ -397,11 +400,20 @@ public class MainActivity extends GameActivity {
     }
 
     /**
-     * Goes back as Android would without the app: GameActivity takes the back key from the
-     * system, which never sees it, so the app calls this when it has nothing to close.
+     * Goes back to what was on screen before the app, which keeps running, as Android does
+     * since version 12. GameActivity takes the back key from the system, which never sees it,
+     * so the app calls this when it has nothing to close.
      */
     public void goBack() {
-        runOnUiThread(() -> getOnBackPressedDispatcher().onBackPressed());
+        runOnUiThread(() -> moveTaskToBack(true));
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (ACTION_SHOW_PLAYER.equals(intent.getAction())) {
+            onSessionCommand(COMMAND_SHOW, 0);
+        }
     }
 
     /** Opens a web page in the browser, if the phone has one. */
@@ -478,7 +490,11 @@ public class MainActivity extends GameActivity {
         }
         int flags = PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT;
         PendingIntent open =
-                PendingIntent.getActivity(this, 0, new Intent(this, MainActivity.class), flags);
+                PendingIntent.getActivity(
+                        this,
+                        0,
+                        new Intent(this, MainActivity.class).setAction(ACTION_SHOW_PLAYER),
+                        flags);
         PendingIntent toggle =
                 PendingIntent.getBroadcast(
                         this, 1, new Intent(ACTION_TOGGLE).setPackage(getPackageName()), flags);

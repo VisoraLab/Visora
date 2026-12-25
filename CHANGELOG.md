@@ -24,7 +24,8 @@ the year and month of the release: `26.12` is December 2026.
 - Read the subtitles in the picture in picture and on the small player card.
 - Play 10-bit videos on the GPU on more Android phones, such as those with an Adreno 630, without copying their pictures.
 - See the buttons, rows and cards light up under the finger on Android.
-- Leave the app with the back button on Android.
+- Leave the app with the back button on Android, still hearing what plays.
+- Tap the notification to get the player back over the whole screen on Android.
 
 ## [26.12] - 2026-12-22
 

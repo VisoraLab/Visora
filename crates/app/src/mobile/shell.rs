@@ -104,6 +104,9 @@ impl Shell {
         let commands = cx.spawn_in(window, async move |shell, cx| {
             while let Ok(command) = commands.recv().await {
                 let played = shell.update_in(cx, |shell, window, cx| {
+                    if command == java::Command::Show {
+                        shell.uncover_player(window, cx);
+                    }
                     shell
                         .player
                         .update(cx, |player, cx| player.command(command, window, cx));
@@ -334,6 +337,16 @@ impl Shell {
         }
     }
 
+    /// Closes what is over the player, for it to come over the whole window.
+    fn uncover_player(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The menu first, then the popup under it.
+        while self.popup.is_some() || self.menu.is_some() {
+            self.dismiss_popup(window, cx);
+        }
+        self.settings_page = None;
+        cx.notify();
+    }
+
     fn show_sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.popup = Some(Popup::SignIn);
         self.sign_in
@@ -342,7 +355,7 @@ impl Shell {
     }
 
     /// Closes what is on top, or goes up. When there is nothing to close, Android goes
-    /// back, which leaves the app.
+    /// back, which leaves the app, still playing.
     fn back(&mut self, _: &Back, window: &mut Window, cx: &mut Context<Self>) {
         if self.popup.is_some() || self.menu.is_some() {
             self.dismiss_popup(window, cx);
@@ -365,6 +378,8 @@ impl Shell {
             return;
         }
         if !self.library.update(cx, |library, cx| library.back(cx)) {
+            self.player
+                .update(cx, |player, _| player.keep_playing_away());
             java::go_back();
         }
     }
