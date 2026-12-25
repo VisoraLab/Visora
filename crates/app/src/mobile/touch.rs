@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    App, Bounds, Canvas, DispatchPhase, Hitbox, HitboxBehavior, LongPressEvent, Pixels,
+    App, Bounds, Canvas, DispatchPhase, Hitbox, HitboxBehavior, LongPressEvent, Pixels, Point,
     TouchDragEvent, TouchPhase, Window, canvas,
 };
 
@@ -61,4 +61,16 @@ pub fn long_press_area(on_press: impl Fn(&mut Window, &mut App) + 'static) -> Ca
             });
         },
     )
+}
+
+/// Whether a touch that starts `at` is where the system takes swipes for itself (going
+/// home, going back, the recent apps): the app leaves it alone, as the system would take
+/// it a few frames later, after the app followed it.
+pub fn in_system_band(at: Point<Pixels>, window: &Window) -> bool {
+    let band = window.insets().system_gestures;
+    let size = window.viewport_size();
+    at.y > size.height - band.bottom
+        || at.y < band.top
+        || at.x < band.left
+        || at.x > size.width - band.right
 }

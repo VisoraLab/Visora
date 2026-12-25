@@ -29,7 +29,7 @@ use crate::framing::{Framing, Placed};
 use crate::history::History;
 use crate::mobile::gesture::{self, DragKind, Gesture, Recognizer, Side};
 use crate::mobile::java::{self, Command};
-use crate::mobile::touch::touch_area;
+use crate::mobile::touch::{in_system_band, touch_area};
 use crate::motion::Presence;
 use crate::settings::{Repeat, Settings};
 use crate::state::State as AppState;
@@ -1525,18 +1525,11 @@ impl PlayerView {
         cx.notify();
     }
 
-    /// Whether `event` belongs to a touch that started where the system takes swipes
-    /// for itself (going home, the recent apps), which the player leaves alone: the
-    /// system would take it a few frames later, after the player followed it.
+    /// Whether `event` belongs to a touch that started where the system takes swipes,
+    /// which the player leaves alone.
     fn system_touch(&mut self, event: &TouchDragEvent, window: &Window) -> bool {
         if event.phase == TouchPhase::Started {
-            let band = window.insets().system_gestures;
-            let size = window.viewport_size();
-            let at = event.start_position;
-            self.system_touch = at.y > size.height - band.bottom
-                || at.y < band.top
-                || at.x < band.left
-                || at.x > size.width - band.right;
+            self.system_touch = in_system_band(event.start_position, window);
         }
         let system = self.system_touch;
         if matches!(event.phase, TouchPhase::Ended | TouchPhase::Cancelled) {

@@ -3,6 +3,7 @@
 //! Android loads the library of this crate and calls `android_main`, through
 //! `android-activity` and the `GameActivity` of `packaging/android/app`.
 
+mod drawer;
 mod gesture;
 pub(crate) mod java;
 mod library;
@@ -11,6 +12,7 @@ mod settings;
 mod shell;
 mod size;
 mod stepper;
+mod swipe;
 mod touch;
 
 use gpui::{App, AppContext as _, KeyBinding, TaskExt as _, WindowOptions};

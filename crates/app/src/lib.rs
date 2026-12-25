@@ -27,6 +27,9 @@ mod mobile;
 #[path = "mobile/gesture.rs"]
 #[allow(dead_code, reason = "only its tests use it on the desktop")]
 mod mobile_gesture;
+#[cfg(all(test, not(target_os = "android")))]
+#[path = "mobile/swipe.rs"]
+mod mobile_swipe;
 mod motion;
 mod on_screen;
 mod online_subtitles;
