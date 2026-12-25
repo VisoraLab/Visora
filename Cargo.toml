@@ -22,8 +22,6 @@ rtrb = "0.4"
 chardetng = "1"
 encoding_rs = "0.8"
 
-winit = "0.30"
-softbuffer = "0.4"
 # Our fork of GPUI. To work on it, clone it next to this repository and patch
 # it in `.cargo/config.toml` (see CLAUDE.md).
 gpui = { git = "https://github.com/VisoraLab/gpui", branch = "visora", default-features = false, features = ["wayland", "x11", "font-kit"] }
