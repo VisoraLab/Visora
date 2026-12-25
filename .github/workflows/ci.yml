@@ -71,11 +71,13 @@ jobs:
 
       - name: Install Rust
         run: |
-          if command -v rustup-init > /dev/null; then rustup-init -y --profile minimal; fi
+          if command -v rustup-init > /dev/null; then
+            rustup-init -y --profile minimal --default-toolchain none
+          fi
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           export PATH="$HOME/.cargo/bin:$PATH"
-          rustup toolchain install stable --profile minimal -c clippy -c rustfmt
-          rustup default stable
+          # The version of `rust-toolchain.toml`.
+          rustup toolchain install
 
       # Named, so that the key does not depend on the job id: `cache.yml` calls this workflow.
       - uses: Swatinem/rust-cache@v2
@@ -110,8 +112,8 @@ jobs:
 
       - name: Install Rust
         run: |
-          rustup toolchain install stable --profile minimal -c clippy -t x86_64-linux-android
-          rustup default stable
+          # The version of `rust-toolchain.toml`.
+          rustup toolchain install
 
       - uses: taiki-e/install-action@v2
         with:

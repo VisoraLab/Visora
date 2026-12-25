@@ -1,0 +1,7 @@
+# The version of Rust that builds Visora, here and in the CI. The Flatpak takes that of its SDK.
+[toolchain]
+channel = "1.100.1"
+profile = "minimal"
+components = ["clippy", "rustfmt"]
+# Android: arm64-v8a, armeabi-v7a and x86_64 (the emulator).
+targets = ["aarch64-linux-android", "armv7-linux-androideabi", "x86_64-linux-android"]
