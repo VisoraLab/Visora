@@ -42,7 +42,9 @@ runs:
       shell: bash
       run: |
         ndk="$(env -u ANDROID_NDK_HOME just --evaluate android-ndk)"
-        yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$(basename "$ndk")" > /dev/null
+        # Fed by a process substitution: `shell: bash` sets pipefail, and `yes` dies of SIGPIPE
+        # when sdkmanager stops reading.
+        "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$(basename "$ndk")" < <(yes) > /dev/null
         echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
 
     - name: Cache key of FFmpeg
