@@ -1,4 +1,4 @@
-# Publishes a release for a tag vAA.MM: the Flatpak, in its repository (flatpak.yml), and a GitHub
+# Publishes a release for a tag vAA.MM or vAA.MM.N: the Flatpak, in its repository (flatpak.yml), and a GitHub
 # release with the Flatpak bundles, one signed APK for each processor (android.yml), their
 # checksums, and the section of the version in CHANGELOG.md as notes.
 name: Release
