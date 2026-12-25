@@ -1,21 +1,24 @@
-//! The root view: the library, the player over it or minimized below it, the
-//! settings over everything, and the popups over them. Follows the queue, and the buttons
-//! of the media session.
+//! The root view: the library, its drawer over it and the minimized player, the
+//! player over the whole screen, the settings over everything, and the popups over
+//! them. Follows the queue, and the buttons of the media session.
 
 use std::path::PathBuf;
 
 use gpui::{
-    AnyView, AppContext as _, Context, Entity, FocusHandle, IntoElement, Pixels, Point, Render,
-    Subscription, Task, Window, actions, div, prelude::*, rgb,
+    AnyView, AppContext as _, Context, DispatchPhase, Entity, FocusHandle, IntoElement, Pixels,
+    Point, Render, ScrollEvent, ScrollSource, Subscription, Task, TouchPhase, Window, actions,
+    canvas, div, prelude::*, rgb,
 };
 use log::warn;
 
 use crate::lists::{self, Opened};
 use crate::menu::{self, Item, Menu, MenuHost};
+use crate::mobile::drawer::{Destination, Drawer, Panel};
 use crate::mobile::java;
 use crate::mobile::library::{LibraryEvent, LibraryView};
 use crate::mobile::player::{Over, Placement, PlayerEvent, PlayerView};
 use crate::mobile::settings::{SettingsEvent, SettingsPage};
+use crate::mobile::touch::in_system_band;
 use crate::motion;
 use crate::online_subtitles::request_form::{RequestForm, RequestFormEvent};
 use crate::online_subtitles::sign_in::{SignIn, SignInEvent};
@@ -43,6 +46,8 @@ pub struct Shell {
     settings: Entity<Store<Settings>>,
     library: Entity<LibraryView>,
     player: Entity<PlayerView>,
+    /// Over the library and the minimized player.
+    drawer: Drawer,
     /// Over everything, once opened.
     settings_page: Option<(Entity<SettingsPage>, Subscription)>,
     /// Over the settings.
@@ -148,6 +153,7 @@ impl Shell {
             settings,
             library,
             player,
+            drawer: Drawer::new(),
             settings_page: None,
             popup: None,
             menu: None,
@@ -260,6 +266,10 @@ impl Shell {
         match event {
             LibraryEvent::Play(path) => self.play(path.clone(), window, cx),
             LibraryEvent::OpenSettings => self.open_settings(window, cx),
+            LibraryEvent::OpenDrawer => {
+                self.drawer.set_open(true);
+                cx.notify();
+            }
             LibraryEvent::Menu { items, at } => {
                 self.show_items(items.clone(), *at);
                 cx.notify();
@@ -358,11 +368,48 @@ impl Shell {
         cx.notify();
     }
 
+    /// Shows the page of `destination`, and closes the drawer.
+    fn choose(&mut self, destination: Destination, cx: &mut Context<Self>) {
+        self.drawer.set_open(false);
+        (self.library).update(cx, |library, cx| library.show(destination, cx));
+        cx.notify();
+    }
+
+    /// The drawer takes a finger sliding sideways over the library, but where the
+    /// system takes swipes and where the library scrolls that way. Returns whether it
+    /// took it.
+    fn slid(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if event.source != ScrollSource::Touch {
+            return false;
+        }
+        let player = self.player.read(cx);
+        let covered = (player.is_active() && player.placement() == Placement::Full)
+            || self.settings_page.is_some()
+            || self.popup.is_some()
+            || self.menu.is_some();
+        let library = self.library.read(cx);
+        let open = self.drawer.is_open();
+        let at = event.position;
+        let may_start =
+            || !covered && !in_system_band(at, window) && (open || library.lets_slide(at));
+        let delta = event.delta.pixel_delta(window.line_height());
+        let taken = (self.drawer).slid(event.touch_phase, delta.x, delta.y, window, may_start);
+        if taken {
+            cx.notify();
+        }
+        taken
+    }
+
     /// Closes what is on top, or goes up. When there is nothing to close, Android goes
     /// back, which leaves the app, still playing.
     fn back(&mut self, _: &Back, window: &mut Window, cx: &mut Context<Self>) {
         if self.popup.is_some() || self.menu.is_some() {
             self.dismiss_popup(window, cx);
+            return;
+        }
+        if self.drawer.is_open() {
+            self.drawer.set_open(false);
+            cx.notify();
             return;
         }
         if let Some((page, _)) = &self.settings_page {
@@ -456,6 +503,8 @@ impl Render for Shell {
         self.player.update(cx, |player, _| player.set_over(over));
         let player = self.player.read(cx);
         let placement = player.is_active().then(|| player.placement());
+        let destination = self.library.read(cx).destination();
+        let drawer_shown = self.drawer.shown(window, cx);
         let insets = window.insets();
         // Above the keyboard.
         let centered = |id, view: AnyView, cx: &mut Context<Self>| {
@@ -479,6 +528,47 @@ impl Render for Shell {
             .child(div().flex_1().min_h_0().child(self.library.clone()))
             .when(placement == Some(Placement::Mini), |shell| {
                 shell.child(self.player.clone())
+            })
+            .when(drawer_shown > 0.0, |shell| {
+                let shell_view = cx.entity().downgrade();
+                let on_choose = move |destination, _: &mut Window, cx: &mut gpui::App| {
+                    let _ = shell_view.update(cx, |shell, cx| shell.choose(destination, cx));
+                };
+                let shell_view = cx.entity().downgrade();
+                let on_close = move |_: &mut Window, cx: &mut gpui::App| {
+                    let _ = shell_view.update(cx, |shell, cx| {
+                        shell.drawer.set_open(false);
+                        cx.notify();
+                    });
+                };
+                shell.child(Panel::new(drawer_shown, destination, on_choose, on_close))
+            })
+            .child({
+                // Before the library and the lines of the drawer, which would scroll.
+                let shell_view = cx.entity().downgrade();
+                canvas(
+                    |_, _, _| {},
+                    move |_, _, window, _| {
+                        window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                            if phase != DispatchPhase::Capture {
+                                return;
+                            }
+                            let taken = shell_view
+                                .update(cx, |shell, cx| shell.slid(event, window, cx))
+                                .unwrap_or(false);
+                            if taken {
+                                cx.stop_propagation();
+                                // What the drawer took does not fling: the next touch
+                                // can be a tap.
+                                if event.touch_phase == TouchPhase::Ended {
+                                    window.prevent_default();
+                                }
+                            }
+                        });
+                    },
+                )
+                .absolute()
+                .inset_0()
             })
             .when(placement == Some(Placement::Full), |shell| {
                 shell.child(div().absolute().inset_0().child(self.player.clone()))

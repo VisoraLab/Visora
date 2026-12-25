@@ -19,6 +19,7 @@ the year and month of the release: `26.12` is December 2026.
 - Find the media played lately and the favorites as cards on the home page on Android, above the folders of the library.
 - See the path of a folder on Android, tap one of the folders that lead to it to go there, and go back to the folder seen before.
 - Hold a media or a folder on Android to add it to the favorites or the queue, remove it from the recent ones, or select others with it.
+- Open the drawer on Android with the menu button or by sliding toward the right, and go to the home page, the library or the whole history, as lists.
 
 ### Fixed
 
