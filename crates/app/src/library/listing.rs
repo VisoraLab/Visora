@@ -106,6 +106,45 @@ pub fn existing(videos: Vec<PathBuf>, query: &str, cancelled: &AtomicBool) -> Ve
         .collect()
 }
 
+/// Those of `paths` that are still there, folders included, in the same order.
+/// Blocks.
+#[cfg_attr(
+    not(target_os = "android"),
+    allow(dead_code, reason = "only android shows the favorites yet")
+)]
+pub fn still_there(paths: Vec<PathBuf>) -> Vec<Entry> {
+    (paths.into_iter())
+        .filter_map(|path| {
+            // Its extension may not say that it is one: it was played anyway.
+            let media = MediaKind::of(&path).unwrap_or(MediaKind::Video);
+            describe(path, Some(media))
+        })
+        .collect()
+}
+
+/// The media of `folder` and of those it holds, in the order the library shows
+/// them: those of a folder before those of the folders it holds. Blocks.
+#[cfg_attr(
+    not(target_os = "android"),
+    allow(dead_code, reason = "only android adds folders to the queue yet")
+)]
+pub fn media_below(folder: &Path, order: Sort) -> Vec<PathBuf> {
+    let Ok(mut entries) = read(folder) else {
+        return Vec::new();
+    };
+    sort(&mut entries, order);
+    let (folders, media): (Vec<_>, Vec<_>) =
+        (entries.into_iter()).partition(|entry| entry.kind == Kind::Folder);
+    let mut found: Vec<_> = media.into_iter().map(|entry| entry.path).collect();
+    for folder in folders {
+        // Links are not followed: they may lead back here.
+        if !(fs::symlink_metadata(&folder.path)).is_ok_and(|data| data.is_symlink()) {
+            found.extend(media_below(&folder.path, order));
+        }
+    }
+    found
+}
+
 /// `query` is in lowercase.
 fn has_words(name: &str, query: &str) -> bool {
     let name = name.to_lowercase();
@@ -318,5 +357,34 @@ mod tests {
         };
         assert_eq!(existing(""), ["b film.mkv", "a film", "other.mkv"]);
         assert_eq!(existing("FILM"), ["b film.mkv", "a film"]);
+    }
+
+    #[test]
+    fn queues_a_folder_before_those_it_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        for folder in ["Season 2", "Season 1"] {
+            fs::create_dir(dir.path().join(folder)).unwrap();
+        }
+        for file in [
+            "Season 2/E1.mkv",
+            "Season 1/E2.mkv",
+            "Season 1/E1.mkv",
+            "Pilot.mkv",
+        ] {
+            fs::write(dir.path().join(file), "").unwrap();
+        }
+        let found = media_below(dir.path(), Sort::default());
+        let names: Vec<_> = (found.iter())
+            .map(|path| path.strip_prefix(dir.path()).unwrap().to_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "Pilot.mkv",
+                "Season 1/E1.mkv",
+                "Season 1/E2.mkv",
+                "Season 2/E1.mkv"
+            ]
+        );
     }
 }

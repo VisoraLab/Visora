@@ -29,6 +29,7 @@ use crate::framing::{Framing, Placed};
 use crate::history::History;
 use crate::mobile::gesture::{self, DragKind, Gesture, Recognizer, Side};
 use crate::mobile::java::{self, Command};
+use crate::mobile::touch::touch_area;
 use crate::motion::Presence;
 use crate::settings::{Repeat, Settings};
 use crate::state::State as AppState;
@@ -2076,39 +2077,6 @@ impl Render for PlayerView {
             Placement::Mini => self.render_mini(full, window, cx).into_any_element(),
         }
     }
-}
-
-/// An area that takes the drags of a finger which comes down on it, before GPUI can
-/// make them a tap or a scroll. `owner` says whether it follows the finger: GPUI
-/// gives every drag to every area.
-pub fn touch_area(
-    owner: Rc<Cell<bool>>,
-    on_touch: impl Fn(&TouchDragEvent, Bounds<Pixels>, &mut Window, &mut gpui::App) + 'static,
-) -> gpui::Canvas<gpui::Hitbox> {
-    canvas(
-        |bounds, window, _| window.insert_hitbox(bounds, gpui::HitboxBehavior::BlockMouse),
-        move |bounds, hitbox, window, _| {
-            window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
-                if phase != gpui::DispatchPhase::Bubble {
-                    return;
-                }
-                if event.phase == TouchPhase::Started {
-                    if !hitbox.is_hovered(window) {
-                        return;
-                    }
-                    owner.set(true);
-                    window.prevent_default();
-                } else if !owner.get() {
-                    return;
-                }
-                if matches!(event.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
-                    owner.set(false);
-                }
-                cx.stop_propagation();
-                on_touch(event, bounds, window, cx);
-            });
-        },
-    )
 }
 
 /// Draws the picture in the space there is, as `framing` says.

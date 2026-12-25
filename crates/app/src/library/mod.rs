@@ -1,19 +1,25 @@
 //! The folders of the user, and what they hold.
 
+pub mod card;
+mod favorites;
 mod folders;
 pub mod listing;
-mod selection;
+pub mod selection;
 mod thumbnails;
 mod view;
 
+pub use favorites::Favorites;
+#[cfg(target_os = "android")]
+pub use folders::SHARED_STORAGE;
 pub use folders::{Folders, absolute};
 pub use listing::{media_in, natural};
+pub use thumbnails::Thumbnails;
 pub use view::{Display, Library, LibraryEvent, Place};
 
 use std::path::Path;
 use std::sync::Arc;
 
-use gpui::{RenderImage, SharedString};
+use gpui::{AppContext as _, Context, RenderImage, SharedString};
 
 use crate::paths;
 
@@ -27,4 +33,30 @@ pub fn thumbnail(media: &Path) -> Option<Arc<RenderImage>> {
 pub fn name(path: &Path) -> SharedString {
     let name = path.file_name().unwrap_or(path.as_os_str()); // `/` has none
     name.to_string_lossy().into_owned().into()
+}
+
+/// Makes the pictures that `thumbnails` wants, a few at a time, and redraws the view
+/// as each one arrives. To be called again once it wants others.
+pub fn make_thumbnails<V: 'static>(
+    view: &mut V,
+    thumbnails: fn(&mut V) -> &mut Thumbnails,
+    cx: &mut Context<V>,
+) {
+    while let Some(path) = thumbnails(view).start() {
+        let image = cx.background_spawn({
+            let path = path.clone();
+            async move { thumbnail(&path) }
+        });
+        cx.spawn(async move |view, cx| {
+            let image = image.await;
+            let _ = view.update(cx, |view, cx| {
+                for old in thumbnails(view).finish(path, image) {
+                    cx.drop_image(old, None);
+                }
+                make_thumbnails(view, thumbnails, cx);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
 }

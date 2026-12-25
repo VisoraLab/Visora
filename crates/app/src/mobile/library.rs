@@ -1,50 +1,116 @@
-//! The library, shown at launch: the folders the user added, and what they hold. A
-//! menu in the top right corner adds a folder or opens the settings.
+//! The library, shown at launch. The home page has the media played lately and the
+//! favorites as cards, then the folders the user added as lines; a folder shows what
+//! it holds, as lines too, under the path that leads to it. A finger
+//! held on an entry shows what can be done to it, such as adding it to the
+//! favorites or the queue, or selecting others with it. A menu in the
+//! top right corner adds a folder or opens the settings.
 
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use engine::MediaKind;
 use gpui::{
-    AnyElement, AppContext as _, Context, Entity, EventEmitter, IntoElement, ObjectFit, Render,
-    RenderImage, SharedString, Task, Window, div, img, prelude::*, px, relative, rgb,
+    AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter, IntoElement, ObjectFit,
+    Pixels, Point, Render, ScrollHandle, SharedString, Stateful, Task, Window, div, img,
+    prelude::*, px, rgb,
 };
 use log::{error, warn};
 
-use crate::controls::glyph;
+use crate::controls::{self, glyph};
+use crate::history::Progress;
 use crate::icons::icon;
+use crate::layout;
+use crate::library::card::{self, Card, Selected, kind_icon};
 use crate::library::listing::{self, Entry, Kind};
+use crate::library::{self, Thumbnails, selection::Selection};
+use crate::menu::Item;
 use crate::mobile::java::{self, Picked};
 use crate::mobile::size;
+use crate::mobile::touch::long_press_area;
 use crate::settings::Settings;
+use crate::shell::Command;
 use crate::state::State;
 use crate::store::{self, Store};
+
+/// The media played lately shown on the home page, at most.
+const RECENT_SHOWN: usize = 12;
+/// The smallest card, and the space between cards.
+const CARD_WIDTH: Pixels = px(150.0);
+const GAP: Pixels = px(12.0);
+/// The width of the picture of a line.
+const LINE_PICTURE: Pixels = px(96.0);
+/// Beside the cards.
+const MARGIN: Pixels = px(16.0);
 
 /// What the user asks of the library.
 pub enum LibraryEvent {
     /// Plays this media.
     Play(PathBuf),
     OpenSettings,
+    /// Shows these commands there.
+    Menu {
+        items: Vec<Item>,
+        at: Point<Pixels>,
+    },
+}
+
+/// A part of the screen with cards, which names their ids.
+#[derive(Debug, Clone, Copy)]
+enum Section {
+    Recent,
+    Favorites,
+    /// The folders of the user, or what a folder holds.
+    Entries,
+}
+
+impl Section {
+    fn id(self) -> &'static str {
+        match self {
+            Self::Recent => "recent",
+            Self::Favorites => "favorites",
+            Self::Entries => "entries",
+        }
+    }
+}
+
+/// The paths the sections of the home page are read from.
+#[derive(Debug, Default, PartialEq)]
+struct HomeSources {
+    recent: Vec<PathBuf>,
+    favorites: Vec<PathBuf>,
 }
 
 pub struct LibraryView {
     state: Entity<Store<State>>,
     settings: Entity<Store<Settings>>,
-    /// `None` for the folders of the user.
+    /// `None` for the home page.
     folder: Option<PathBuf>,
+    /// Where the user was before, to go back to: `None` for the home page.
+    previous: Vec<Option<PathBuf>>,
+    /// Shows the end of the path of `folder`.
+    crumbs_scroll: ScrollHandle,
     /// What `folder` holds, sorted.
     entries: Vec<Entry>,
     reading: Option<Task<()>>,
     /// Why `folder` cannot be read.
     error: Option<SharedString>,
+    /// Those of the home page that are still there.
+    recent: Vec<Entry>,
+    favorites: Vec<Entry>,
+    /// What they were read from: they are read again only when it changes.
+    home_sources: HomeSources,
+    reading_home: Option<Task<()>>,
     /// The app may read the media of the shared storage.
     can_read: bool,
     /// The question asked to the user: the permission, or the folder to add.
     asking: Option<Task<()>>,
     menu_open: bool,
-    thumbnails: HashMap<PathBuf, Arc<RenderImage>>,
-    thumbnailing: Option<Task<()>>,
+    thumbnails: Thumbnails,
+    /// While it has cards, a tap selects instead of opening.
+    selection: Selection,
+    /// The entry whose menu is open, alone.
+    held: Option<PathBuf>,
+    /// Reads the folders added to the queue.
+    enqueuing: Option<Task<()>>,
     /// The bottom of the screen is left to the minimized player.
     mini_below: bool,
 }
@@ -55,22 +121,36 @@ impl LibraryView {
         settings: Entity<Store<Settings>>,
         cx: &mut Context<Self>,
     ) -> Self {
-        // The progress of the media.
-        cx.observe(&state, |_, _, cx| cx.notify()).detach();
-        Self {
+        // The progress of the media, what was played and the favorites.
+        cx.observe(&state, |view, _, cx| {
+            view.read_home(cx);
+            cx.notify();
+        })
+        .detach();
+        let mut view = Self {
             state,
             settings,
             folder: None,
+            previous: Vec::new(),
+            crumbs_scroll: ScrollHandle::new(),
             entries: Vec::new(),
             reading: None,
             error: None,
+            recent: Vec::new(),
+            favorites: Vec::new(),
+            home_sources: HomeSources::default(),
+            reading_home: None,
             can_read: java::can_read_media(),
             asking: None,
             menu_open: false,
-            thumbnails: HashMap::new(),
-            thumbnailing: None,
+            thumbnails: Thumbnails::default(),
+            selection: Selection::default(),
+            held: None,
+            enqueuing: None,
             mini_below: false,
-        }
+        };
+        view.read_home(cx);
+        view
     }
 
     pub fn set_mini_below(&mut self, mini_below: bool, cx: &mut Context<Self>) {
@@ -80,32 +160,46 @@ impl LibraryView {
         }
     }
 
-    /// Goes to the parent folder. `false` at the top, where there is none.
+    /// Closes the menu or the selection, or goes to the parent folder. `false` on the
+    /// home page, where there is nothing to close.
     pub fn back(&mut self, cx: &mut Context<Self>) -> bool {
         if self.menu_open {
             self.menu_open = false;
             cx.notify();
             return true;
         }
-        let Some(folder) = &self.folder else {
+        if !self.selection.is_empty() {
+            self.selection.clear();
+            cx.notify();
+            return true;
+        }
+        if self.folder.is_none() {
             return false;
-        };
-        let added = self.state.read(cx).data().folders.contains(folder);
-        let parent = (!added)
-            .then(|| folder.parent().map(Path::to_owned))
-            .flatten();
-        self.go(parent, cx);
+        }
+        let previous = self.previous.pop().flatten();
+        self.go(previous, cx);
         true
     }
 
-    /// Shows what `folder` holds, or the folders of the user.
-    fn go(&mut self, folder: Option<PathBuf>, cx: &mut Context<Self>) {
-        for (_, image) in self.thumbnails.drain() {
-            cx.drop_image(image, None);
+    /// Shows what `folder` holds, and remembers where the user was to go back there.
+    fn open(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        if self.folder.as_ref() == Some(&folder) {
+            return;
         }
-        self.thumbnailing = None;
+        self.previous.push(self.folder.take());
+        self.go(Some(folder), cx);
+    }
+
+    /// Shows what `folder` holds, or the home page.
+    fn go(&mut self, folder: Option<PathBuf>, cx: &mut Context<Self>) {
+        self.selection.clear();
+        self.thumbnails.retry();
         self.entries.clear();
         self.error = None;
+        if let Some(folder) = &folder {
+            self.crumbs_scroll
+                .scroll_to_item(crumbs(folder).len().saturating_sub(1));
+        }
         self.folder = folder.clone();
         self.reading = folder.map(|folder| {
             let sort = self.settings.read(cx).data().library.sort;
@@ -123,10 +217,7 @@ impl LibraryView {
                 let _ = view.update(cx, |view, cx| {
                     view.reading = None;
                     match result {
-                        Ok(entries) => {
-                            view.entries = entries;
-                            view.load_thumbnails(cx);
-                        }
+                        Ok(entries) => view.entries = entries,
                         Err(e) => {
                             warn!("cannot read {}: {e}", folder.display());
                             view.error = Some(format!("cannot read this folder: {e}").into());
@@ -139,31 +230,38 @@ impl LibraryView {
         cx.notify();
     }
 
-    /// Makes the pictures of the media, one at a time.
-    fn load_thumbnails(&mut self, cx: &mut Context<Self>) {
-        let media: Vec<PathBuf> = (self.entries.iter())
-            .filter(|entry| matches!(entry.kind, Kind::Media(_)))
-            .map(|entry| entry.path.clone())
-            .collect();
-        self.thumbnailing = Some(cx.spawn(async move |view, cx| {
-            for path in media {
-                let image = cx
-                    .background_spawn({
-                        let path = path.clone();
-                        async move { crate::library::thumbnail(&path) }
-                    })
-                    .await;
-                let Some(image) = image else {
-                    continue;
-                };
-                let kept = view.update(cx, |view, cx| {
-                    view.thumbnails.insert(path, image);
-                    cx.notify();
-                });
-                if kept.is_err() {
-                    break;
-                }
+    /// Reads again the media played lately and the favorites, if they changed: the
+    /// files may be gone.
+    fn read_home(&mut self, cx: &mut Context<Self>) {
+        let data = self.state.read(cx).data();
+        let sources = HomeSources {
+            // Some of them may be gone.
+            recent: (data.history.recent().into_iter())
+                .take(RECENT_SHOWN * 2)
+                .map(Path::to_owned)
+                .collect(),
+            favorites: data.favorites.iter().map(Path::to_owned).collect(),
+        };
+        if sources == self.home_sources {
+            return;
+        }
+        let reading = cx.background_spawn({
+            let recent = sources.recent.clone();
+            let favorites = sources.favorites.clone();
+            async move {
+                let mut recent = listing::existing(recent, "", &Default::default());
+                recent.truncate(RECENT_SHOWN);
+                (recent, listing::still_there(favorites))
             }
+        });
+        self.home_sources = sources;
+        self.reading_home = Some(cx.spawn(async move |view, cx| {
+            let (recent, favorites) = reading.await;
+            let _ = view.update(cx, |view, cx| {
+                view.recent = recent;
+                view.favorites = favorites;
+                cx.notify();
+            });
         }));
     }
 
@@ -184,6 +282,8 @@ impl LibraryView {
             let _ = view.update(cx, |view, cx| {
                 view.asking = None;
                 view.can_read = granted;
+                view.home_sources = HomeSources::default();
+                view.read_home(cx);
                 let folder = view.folder.clone();
                 view.go(folder, cx);
             });
@@ -212,7 +312,7 @@ impl LibraryView {
                         if !view.can_read {
                             view.ask_permission(cx);
                         }
-                        view.go(Some(folder), cx);
+                        view.open(folder, cx);
                     }
                     Picked::Nothing => cx.notify(),
                     Picked::Elsewhere => {
@@ -226,82 +326,202 @@ impl LibraryView {
         cx.notify();
     }
 
-    fn open(&mut self, entry: &Entry, cx: &mut Context<Self>) {
+    /// Opens the entry, or changes the selection while there is one.
+    fn tapped(&mut self, entry: &Entry, cx: &mut Context<Self>) {
+        if !self.selection.is_empty() {
+            self.selection.toggle(&entry.path);
+            cx.notify();
+            return;
+        }
         match entry.kind {
-            Kind::Folder => self.go(Some(entry.path.clone()), cx),
+            Kind::Folder => self.open(entry.path.clone(), cx),
             Kind::Media(_) => cx.emit(LibraryEvent::Play(entry.path.clone())),
         }
     }
 
-    /// The folders of the user, or what the current folder holds.
-    fn rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        if self.folder.is_none() {
-            let folders: Vec<PathBuf> = self
-                .state
-                .read(cx)
-                .data()
-                .folders
-                .iter()
-                .map(Path::to_owned)
-                .collect();
-            return folders
-                .into_iter()
-                .enumerate()
-                .map(|(index, folder)| {
-                    let entry = Entry::folder(&folder);
-                    let detail: SharedString = folder.display().to_string().into();
-                    self.row(index, entry, Some(detail), cx)
-                })
-                .collect();
+    /// Shows what can be done to the entry, or selects it too while there is a
+    /// selection.
+    fn held(&mut self, path: &Path, window: &Window, cx: &mut Context<Self>) {
+        if self.selection.is_empty() {
+            self.held = Some(path.to_owned());
+            cx.notify();
+            let items = self.items(&[path.to_owned()], cx);
+            cx.emit(LibraryEvent::Menu {
+                items,
+                at: window.mouse_position(),
+            });
+        } else if self.selection.number(path).is_none() {
+            self.selection.toggle(path);
+            cx.notify();
         }
-        (self.entries.clone().into_iter().enumerate())
-            .map(|(index, entry)| self.row(index, entry, None, cx))
-            .collect()
     }
 
-    fn row(
+    /// To be called when the menu closes: the entry it was about is no longer
+    /// marked.
+    pub fn menu_closed(&mut self, cx: &mut Context<Self>) {
+        if self.held.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// How `path` shows that it was chosen.
+    fn selected(&self, path: &Path) -> Selected {
+        match self.selection.number(path) {
+            Some(number) => Selected::At(number),
+            None if self.held.as_deref() == Some(path) => Selected::Alone,
+            None => Selected::No,
+        }
+    }
+
+    // What is done to the entries.
+
+    /// What can be done to `paths`: one entry can also start a selection.
+    fn items(&self, paths: &[PathBuf], cx: &Context<Self>) -> Vec<Item> {
+        let favorites = &self.state.read(cx).data().favorites;
+        let all_favorites = paths.iter().all(|path| favorites.contains(path));
+        let all_recent =
+            (paths.iter()).all(|path| self.recent.iter().any(|entry| &entry.path == path));
+        let favorite = match all_favorites {
+            true => Item::new("Remove from Favorites", Command::Unfavorite(paths.to_vec())),
+            false => Item::new("Add to Favorites", Command::Favorite(paths.to_vec())),
+        };
+        let mut items = vec![
+            favorite.icon(icon!("favorite")),
+            Item::new("Add to Queue", Command::Enqueue(paths.to_vec())).icon(icon!("queue")),
+        ];
+        if all_recent {
+            let forget = Item::new("Remove from Recent", Command::Forget(paths.to_vec()));
+            items.push(forget.icon(icon!("remove")));
+        }
+        if let [path] = paths
+            && self.selection.is_empty()
+        {
+            let select = Item::new("Select More", Command::SelectMore(path.clone()));
+            items.push(select.icon(icon!("check-selected")).separated());
+        }
+        items
+    }
+
+    pub fn select_more(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.selection.clear();
+        self.selection.toggle(&path);
+        cx.notify();
+    }
+
+    /// The first one ends up first.
+    pub fn favorite(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+        let paths = paths.iter().rev().map(PathBuf::as_path);
+        store::update(&self.state, cx, |state| state.favorites.add(paths));
+        self.selection.clear();
+        cx.notify();
+    }
+
+    pub fn unfavorite(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+        let paths = paths.iter().map(PathBuf::as_path);
+        store::update(&self.state, cx, |state| state.favorites.remove(paths));
+        self.selection.clear();
+        cx.notify();
+    }
+
+    /// Adds the media at the end of the queue, with those of the folders, in that
+    /// order.
+    pub fn enqueue(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        self.selection.clear();
+        let sort = self.settings.read(cx).data().library.sort;
+        let reading = cx.background_spawn(async move {
+            (paths.into_iter())
+                .flat_map(|path| match path.is_dir() {
+                    true => listing::media_below(&path, sort),
+                    false => vec![path],
+                })
+                .collect::<Vec<_>>()
+        });
+        self.enqueuing = Some(cx.spawn(async move |view, cx| {
+            let media = reading.await;
+            let _ = view.update(cx, |view, cx| {
+                view.enqueuing = None;
+                store::update(&view.state, cx, |state| {
+                    media.into_iter().for_each(|path| state.queue.add(path));
+                });
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Forgets that the media were played, where the user stopped and what was
+    /// chosen for them. The files stay.
+    pub fn forget(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+        store::update(&self.state, cx, |state| {
+            paths.iter().for_each(|path| state.forget_played(path));
+        });
+        self.selection.clear();
+        cx.notify();
+    }
+
+    // What is shown.
+
+    fn card(
+        &self,
+        section: Section,
+        index: usize,
+        entry: &Entry,
+        width: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let done = (self.state.read(cx).data().history.get(&entry.path)).map(Progress::done);
+        self.pressable(section, index, entry, cx)
+            .flex_none()
+            .w(width)
+            .child(
+                Card::new(entry.kind, entry.name.clone(), width)
+                    .image(self.thumbnails.image(&entry.path))
+                    .done(done)
+                    .selected(self.selected(&entry.path)),
+            )
+            .child(self.hold_area(entry, cx))
+    }
+
+    /// An entry as a line, with what it is under its name, if anything.
+    fn line(
         &self,
         index: usize,
-        entry: Entry,
+        entry: &Entry,
         detail: Option<SharedString>,
         cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let history = &self.state.read(cx).data().history;
-        let done = history.get(&entry.path).map(|progress| progress.done());
-        let picture = match (self.thumbnails.get(&entry.path), entry.kind) {
-            (Some(image), kind) => img(image.clone())
+    ) -> Stateful<Div> {
+        let selected = self.selected(&entry.path);
+        let done = (self.state.read(cx).data().history.get(&entry.path)).map(Progress::done);
+        let picture = match self.thumbnails.image(&entry.path) {
+            Some(image) => img(image)
                 .size_full()
-                .object_fit(match kind {
+                .object_fit(match entry.kind {
                     Kind::Media(MediaKind::Audio) => ObjectFit::Contain,
                     Kind::Media(MediaKind::Video) | Kind::Folder => ObjectFit::Cover,
                 })
                 .into_any_element(),
-            (None, Kind::Folder) => glyph(icon!("folder"), theme::BRAND)
-                .size(px(32.0))
-                .into_any_element(),
-            (None, Kind::Media(MediaKind::Video)) => glyph(icon!("video"), theme::MUTED)
-                .size(px(32.0))
-                .into_any_element(),
-            (None, Kind::Media(MediaKind::Audio)) => glyph(icon!("music"), theme::MUTED)
-                .size(px(32.0))
-                .into_any_element(),
+            None => {
+                let color = match entry.kind {
+                    Kind::Folder => theme::BRAND,
+                    Kind::Media(_) => theme::MUTED,
+                };
+                (glyph(kind_icon(entry.kind), color).size(size::ICON)).into_any_element()
+            }
         };
-        let name = entry.name.clone();
-        div()
-            .id(("entry", index))
+        self.pressable(Section::Entries, index, entry, cx)
             .flex()
             .items_center()
             .gap_3()
-            .px_4()
+            .px_3()
             .py_2()
-            .active(|style| style.bg(rgb(theme::SURFACE_300)))
-            .on_click(cx.listener(move |view, _, _, cx| view.open(&entry, cx)))
+            .when(selected != Selected::No, |line| {
+                line.bg(rgb(theme::SURFACE_300))
+            })
             .child(
                 div()
                     .relative()
                     .flex_none()
-                    .w(px(128.0))
-                    .h(px(72.0))
+                    .w(LINE_PICTURE)
+                    .h(card::picture_height(LINE_PICTURE))
                     .rounded(px(6.0))
                     .overflow_hidden()
                     .bg(rgb(theme::SURFACE_200))
@@ -309,16 +529,12 @@ impl LibraryView {
                     .items_center()
                     .justify_center()
                     .child(picture)
-                    .when_some(done, |picture, done| {
-                        picture.child(
-                            div()
-                                .absolute()
-                                .bottom_0()
-                                .left_0()
-                                .h(px(3.0))
-                                .w(relative(done))
-                                .bg(rgb(theme::BRAND)),
-                        )
+                    .when_some(done, |area, done| {
+                        let bar = controls::progress(Some(done)).h(px(3.0));
+                        area.child(bar.absolute().bottom_0().left_0())
+                    })
+                    .when(selected != Selected::No, |area| {
+                        area.child(card::selection_mark(selected).rounded(px(6.0)))
                     }),
             )
             .child(
@@ -327,7 +543,7 @@ impl LibraryView {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .child(div().line_clamp(2).child(name))
+                    .child(div().line_clamp(2).child(entry.name.clone()))
                     .when_some(detail, |text, detail| {
                         text.child(
                             div()
@@ -338,7 +554,72 @@ impl LibraryView {
                         )
                     }),
             )
-            .into_any_element()
+            .child(self.hold_area(entry, cx))
+    }
+
+    /// What a tap on an entry does, and how it shows under the finger.
+    fn pressable(
+        &self,
+        section: Section,
+        index: usize,
+        entry: &Entry,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let tapped = entry.clone();
+        div()
+            .id((section.id(), index))
+            .relative()
+            .rounded(px(8.0))
+            .active(|style| style.bg(rgb(theme::SURFACE_300)))
+            .on_click(cx.listener(move |view, _, _, cx| view.tapped(&tapped, cx)))
+    }
+
+    /// Over the whole entry, last: a finger held there selects it.
+    fn hold_area(&self, entry: &Entry, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = cx.entity().downgrade();
+        let path = entry.path.clone();
+        long_press_area(move |window, cx| {
+            let _ = view.update(cx, |view, cx| view.held(&path, window, cx));
+        })
+        .absolute()
+        .inset_0()
+    }
+
+    /// Lines one above the other. Those of the home page say where each folder is.
+    fn list(&self, entries: &[Entry], cx: &mut Context<Self>) -> Div {
+        let at_home = self.folder.is_none();
+        let lines = (entries.iter().enumerate()).map(|(index, entry)| {
+            let detail = at_home.then(|| shown_path(&entry.path).into());
+            self.line(index, entry, detail, cx)
+        });
+        div()
+            .px(MARGIN - px(12.0))
+            .flex()
+            .flex_col()
+            .children(lines)
+    }
+
+    /// Cards side by side, that scroll sideways.
+    fn row(
+        &self,
+        section: Section,
+        title: &'static str,
+        entries: &[Entry],
+        width: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let cards = (entries.iter().enumerate())
+            .map(|(index, entry)| self.card(section, index, entry, width, cx));
+        div().child(section_title(title)).child(
+            div()
+                .id((section.id(), usize::MAX))
+                .overflow_x_scroll()
+                .restrict_scroll_to_axis()
+                .flex()
+                .gap(GAP)
+                .px(MARGIN)
+                .children(cards),
+        )
     }
 
     fn menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -380,42 +661,133 @@ impl LibraryView {
                 )),
             )
     }
+
+    /// The title and the menu, or what can be done to the selection.
+    fn header(&self, cx: &mut Context<Self>) -> Div {
+        let bar = div().flex().items_center().gap_1().h(size::BAR).px_1();
+        let count = self.selection.paths().len();
+        if count > 0 {
+            return bar
+                .child(icon_button("unselect", icon!("close"), cx, |view, cx| {
+                    view.selection.clear();
+                    cx.notify();
+                }))
+                .child(div().flex_1().truncate().text_xl().child(count.to_string()))
+                .child(
+                    div()
+                        .id("selection-more")
+                        .size(size::TOUCH)
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .active(|style| style.bg(rgb(theme::SURFACE_300)))
+                        .on_click(cx.listener(|view, event: &ClickEvent, _, cx| {
+                            let items = view.items(view.selection.paths(), cx);
+                            cx.emit(LibraryEvent::Menu {
+                                items,
+                                at: event.position(),
+                            });
+                        }))
+                        .child(glyph(icon!("more"), theme::INK).size(size::ICON)),
+                );
+        }
+        let Some(folder) = &self.folder else {
+            return bar
+                .child(div().w(px(16.0)))
+                .child(div().flex_1().truncate().text_xl().child("Visora"))
+                .child(icon_button(
+                    "library-more",
+                    icon!("more"),
+                    cx,
+                    |view, cx| {
+                        view.menu_open = !view.menu_open;
+                        cx.notify();
+                    },
+                ));
+        };
+        let crumbs = crumbs(folder);
+        let last = crumbs.len().saturating_sub(1);
+        let back = icon_button("back", icon!("arrow-left"), cx, |view, cx| {
+            view.back(cx);
+        });
+        let crumbs = crumbs.into_iter().enumerate().map(|(index, (name, path))| {
+            let crumb = div()
+                .id(("crumb", index))
+                .flex_none()
+                .flex()
+                .items_center()
+                .h(size::TOUCH)
+                .px_2()
+                .rounded(px(8.0))
+                .whitespace_nowrap();
+            let crumb = match index == last {
+                true => crumb.text_color(rgb(theme::INK)).child(name),
+                false => crumb
+                    .text_color(rgb(theme::MUTED))
+                    .active(|style| style.bg(rgb(theme::SURFACE_300)))
+                    .on_click(cx.listener(move |view, _, _, cx| view.open(path.clone(), cx)))
+                    .child(name),
+            };
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .when(index > 0, |crumb| {
+                    crumb.child(glyph(icon!("chevron-right"), theme::MUTED).size(size::ROW_ICON))
+                })
+                .child(crumb)
+        });
+        let crumbs: Vec<_> = crumbs.collect();
+        bar.child(back).child(
+            div()
+                .id("crumbs")
+                .flex_1()
+                .min_w_0()
+                .overflow_x_scroll()
+                .restrict_scroll_to_axis()
+                .track_scroll(&self.crumbs_scroll)
+                .flex()
+                .items_center()
+                .text_lg()
+                .children(crumbs),
+        )
+    }
+
+    /// Only the media shown get a picture.
+    fn want_thumbnails(&mut self, cx: &mut Context<Self>) {
+        let shown: Vec<&Entry> = match self.folder {
+            Some(_) => self.entries.iter().collect(),
+            None => self.recent.iter().chain(&self.favorites).collect(),
+        };
+        let media = (shown.into_iter())
+            .filter(|entry| entry.kind != Kind::Folder)
+            .map(|entry| entry.path.as_path());
+        self.thumbnails.want(media);
+        library::make_thumbnails(self, |view| &mut view.thumbnails, cx);
+    }
 }
 
 impl EventEmitter<LibraryEvent> for LibraryView {}
 
 impl Render for LibraryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.want_thumbnails(cx);
         let safe = window.insets().safe_area;
-        let title: SharedString = match &self.folder {
-            Some(folder) => crate::library::name(folder),
-            None => "Library".into(),
+        let width = window.viewport_size().width - safe.left - safe.right - MARGIN * 2.0;
+        let grid = layout::grid(width, CARD_WIDTH, GAP);
+        let at_home = self.folder.is_none();
+        let folders: Vec<Entry> = match at_home {
+            true => (self.state.read(cx).data().folders.iter())
+                .map(Entry::folder)
+                .collect(),
+            false => Vec::new(),
         };
-        let rows = self.rows(cx);
-        let empty = rows.is_empty() && self.reading.is_none();
-        let at_top = self.folder.is_none();
-        let header = div()
-            .flex()
-            .items_center()
-            .gap_1()
-            .h(size::BAR)
-            .px_1()
-            .when(!at_top, |header| {
-                header.child(icon_button("up", icon!("arrow-left"), cx, |view, cx| {
-                    view.back(cx);
-                }))
-            })
-            .when(at_top, |header| header.child(div().w(px(16.0))))
-            .child(div().flex_1().truncate().text_xl().child(title.clone()))
-            .child(icon_button(
-                "library-more",
-                icon!("more"),
-                cx,
-                |view, cx| {
-                    view.menu_open = !view.menu_open;
-                    cx.notify();
-                },
-            ));
+        let entries = match at_home {
+            true => &folders,
+            false => &self.entries,
+        };
+        let empty = entries.is_empty() && self.reading.is_none();
         let note = |text: SharedString, color: u32| {
             div()
                 .px_6()
@@ -424,21 +796,17 @@ impl Render for LibraryView {
                 .text_color(rgb(color))
                 .child(text)
         };
-        div()
-            .id("library")
-            .relative()
-            .size_full()
-            .flex()
-            .flex_col()
-            .pt(safe.top)
-            .pl(safe.left)
-            .pr(safe.right)
-            .when(!self.mini_below, |library| library.pb(safe.bottom))
-            .bg(rgb(theme::SURFACE_100))
-            .text_color(rgb(theme::INK))
-            .child(header)
-            .when(!self.can_read, |library| {
-                library.child(
+        let id: SharedString = match &self.folder {
+            Some(folder) => format!("entries-{}", folder.display()).into(),
+            None => "home".into(),
+        };
+        let content = div()
+            .id(id)
+            .flex_1()
+            .overflow_y_scroll()
+            .pb(MARGIN)
+            .when(!self.can_read, |content| {
+                content.child(
                     div()
                         .mx_4()
                         .my_2()
@@ -464,25 +832,47 @@ impl Render for LibraryView {
                         ),
                 )
             })
-            .when_some(self.error.clone(), |library, error| {
-                library.child(note(error, theme::DANGER))
+            .when_some(self.error.clone(), |content, error| {
+                content.child(note(error, theme::DANGER))
             })
-            .when(empty && self.error.is_none(), |library| {
-                library.child(note(
-                    match at_top {
+            .when(at_home && !self.recent.is_empty(), |content| {
+                content.child(self.row(Section::Recent, "Recent", &self.recent, grid.card, cx))
+            })
+            .when(at_home && !self.favorites.is_empty(), |content| {
+                let row = self.row(
+                    Section::Favorites,
+                    "Favorites",
+                    &self.favorites,
+                    grid.card,
+                    cx,
+                );
+                content.child(row)
+            })
+            .when(at_home, |content| content.child(section_title("Library")))
+            .when(empty && self.error.is_none(), |content| {
+                content.child(note(
+                    match at_home {
                         true => "Add a folder with the menu in the top right corner.".into(),
                         false => "Nothing to play here.".into(),
                     },
                     theme::MUTED,
                 ))
             })
-            .child(
-                div()
-                    .id(SharedString::from(format!("entries-{title}")))
-                    .flex_1()
-                    .overflow_y_scroll()
-                    .children(rows),
-            )
+            .child(self.list(entries, cx));
+        div()
+            .id("library")
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .pt(safe.top)
+            .pl(safe.left)
+            .pr(safe.right)
+            .when(!self.mini_below, |library| library.pb(safe.bottom))
+            .bg(rgb(theme::SURFACE_100))
+            .text_color(rgb(theme::INK))
+            .child(self.header(cx))
+            .child(content)
             .when(self.menu_open, |library| {
                 library
                     .child(
@@ -502,12 +892,45 @@ impl Render for LibraryView {
     }
 }
 
+/// How the user knows `path`: from the storage of the phone.
+fn shown_path(path: &Path) -> String {
+    match path.strip_prefix(library::SHARED_STORAGE) {
+        Ok(inside) => inside.display().to_string(),
+        Err(_) => path.display().to_string(),
+    }
+}
+
+/// The folders that lead to `folder`, itself included, with their names: from the
+/// storage of the phone, or else from the root.
+fn crumbs(folder: &Path) -> Vec<(SharedString, PathBuf)> {
+    let start = match folder.starts_with(library::SHARED_STORAGE) {
+        true => Path::new(library::SHARED_STORAGE),
+        false => Path::new("/"),
+    };
+    let mut crumbs: Vec<_> = (folder.ancestors())
+        .take_while(|path| *path != start && path.starts_with(start))
+        .map(|path| (library::name(path), path.to_owned()))
+        .collect();
+    crumbs.reverse();
+    crumbs
+}
+
+fn section_title(title: &'static str) -> Div {
+    div()
+        .px(MARGIN)
+        .pt_4()
+        .pb_2()
+        .text_lg()
+        .text_color(rgb(theme::MUTED))
+        .child(title)
+}
+
 fn icon_button(
     id: &'static str,
     icon: &'static [u8],
     cx: &mut Context<LibraryView>,
     action: impl Fn(&mut LibraryView, &mut Context<LibraryView>) + 'static,
-) -> impl IntoElement {
+) -> Stateful<Div> {
     div()
         .id(id)
         .size(size::TOUCH)
