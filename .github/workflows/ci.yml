@@ -98,49 +98,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # Rust, FFmpeg and the emulator do not fit in the free space of the runner.
-      - name: Free disk space
-        run: sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/.ghcup /usr/local/share/boost
-
-      - name: Install dependencies
-        run: sudo apt-get update && sudo apt-get install -y meson ninja-build nasm pkg-config
-
-      - uses: actions/setup-java@v5
+      - uses: ./.github/actions/setup-android
         with:
-          distribution: temurin
-          java-version: 21
-
-      - name: Install Rust
-        run: |
-          # The version of `rust-toolchain.toml`.
-          rustup toolchain install
-
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: just,cargo-ndk
-
-      # The runner has another NDK in ANDROID_NDK_HOME: install and use the one of the justfile.
-      - name: Install the NDK
-        run: |
-          ndk="$(env -u ANDROID_NDK_HOME just --evaluate android-ndk)"
-          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;$(basename "$ndk")" > /dev/null
-          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
-
-      - name: Cache key of FFmpeg
-        id: ffmpeg
-        env:
-          SCRIPT: ${{ hashFiles('packaging/android/ffmpeg/build.sh') }}
-        run: echo "key=android-ffmpeg-x86_64-$(basename "$ANDROID_NDK_HOME")-api$(just --evaluate android-min-api)-$SCRIPT" >> "$GITHUB_OUTPUT"
-
-      # Building FFmpeg and dav1d is the longest step: only when the script changes.
-      - uses: actions/cache@v6
-        with:
-          path: packaging/android/ffmpeg/x86_64
-          key: ${{ steps.ffmpeg.outputs.key }}
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: android
+          abi: x86_64
+          rust-cache: android
 
       # The Linux job does not see the code under `cfg(target_os = "android")`.
       - run: just android-abi=x86_64 android-clippy

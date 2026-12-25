@@ -7,6 +7,10 @@ the year and month of the release: `26.12` is December 2026.
 
 ## [Unreleased]
 
+### Added
+
+- Install Visora on Android from each release, with a signed APK for the processor of the phone.
+
 ### Changed
 
 - Press F on the small player card to watch its video in full screen, and leave the full screen to get the card back.

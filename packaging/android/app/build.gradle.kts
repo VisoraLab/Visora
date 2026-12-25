@@ -12,9 +12,24 @@ android {
         applicationId = "io.github.VisoraLab.Visora"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "dev"
+        // Given by the justfile, from its `version`. Android refuses to replace an app with a lower
+        // versionCode.
+        versionCode = providers.gradleProperty("versionCode").getOrElse("1").toInt()
+        versionName = providers.gradleProperty("versionName").getOrElse("dev")
         manifestPlaceholders["appName"] = "Visora"
+    }
+
+    signingConfigs {
+        // The key of the releases, given by the CI (android.yml): a PKCS12 keystore, whose key has
+        // the keystore's password. Without it, a release build fails; a debug build does not need it.
+        create("release") {
+            storeFile = providers.environmentVariable("VISORA_KEYSTORE").orNull?.let(::file)
+            storePassword = providers.environmentVariable("VISORA_KEYSTORE_PASSWORD").orNull
+            keyAlias = providers.environmentVariable("VISORA_KEY_ALIAS").orNull
+            keyPassword = storePassword
+            // Lets a later release move to a new key without breaking the updates.
+            enableV3Signing = true
+        }
     }
 
     buildTypes {
@@ -23,10 +38,8 @@ android {
             applicationIdSuffix = ".Debug"
             manifestPlaceholders["appName"] = "Visora Debug"
         }
-        // Signed with the debug key until releases are published, so that `just debug=0 android-app`
-        // can install it.
         release {
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 }

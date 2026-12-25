@@ -18,3 +18,38 @@ jobs:
     uses: ./.github/workflows/ci.yml
     # The OpenSubtitles key: the same build as in the pull requests, hence the same cache keys.
     secrets: inherit
+
+  # FFmpeg for the processors that only the releases build (android.yml): a tag sees the caches of
+  # main, not those of another tag. Built only when its cache is missing.
+  android-ffmpeg:
+    name: FFmpeg (${{ matrix.abi }})
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, armeabi-v7a]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+
+      # The runner has another NDK in ANDROID_NDK_HOME: the key names the one of the justfile.
+      - name: Cache key of FFmpeg
+        id: ffmpeg
+        run: echo "key=$(env -u ANDROID_NDK_HOME just android-ffmpeg-cache-key ${{ matrix.abi }})" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@v6
+        id: cache
+        with:
+          path: packaging/android/ffmpeg/${{ matrix.abi }}
+          key: ${{ steps.ffmpeg.outputs.key }}
+          lookup-only: true
+
+      # Builds FFmpeg and saves its cache.
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: ./.github/actions/setup-android
+        with:
+          abi: ${{ matrix.abi }}

@@ -1,6 +1,7 @@
 # Builds the Flatpak for x86_64 and aarch64. A pull request that touches the packaging only
-# builds it. A tag, or a run started by hand, also publishes it to the signed repository that
-# GitHub Pages serves from the flatpak-repo branch of VisoraLab/Visora-Flatpak.
+# builds it. A run started by hand, or by release.yml for a tag, also publishes it to the signed
+# repository that GitHub Pages serves from the flatpak-repo branch of VisoraLab/Visora-Flatpak, and
+# uploads the standalone bundles, which release.yml attaches to the GitHub release.
 name: Flatpak
 
 on:
@@ -8,8 +9,7 @@ on:
     paths:
       - packaging/flatpak/**
       - .github/workflows/flatpak.yml
-  push:
-    tags: ["v*"]
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -178,7 +178,7 @@ jobs:
         id: version
         run: |
           case "$GITHUB_REF" in
-            refs/tags/*) echo "version=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT" ;;
+            refs/tags/*) echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT" ;;
             *) echo "version=${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT" ;;
           esac
 
@@ -204,12 +204,3 @@ jobs:
             -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -q -m "chore(flatpak): publish $VERSION"
           git push --force "git@github.com:$SITE.git" flatpak-repo
-
-      - name: Attach the bundles to the release
-        if: startsWith(github.ref, 'refs/tags/')
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          gh release view "$TAG" > /dev/null 2>&1 || gh release create "$TAG" --verify-tag --generate-notes
-          gh release upload "$TAG" dist/*.flatpak --clobber

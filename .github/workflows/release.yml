@@ -1,0 +1,92 @@
+# Publishes a release for a tag vAA.MM: the Flatpak, in its repository (flatpak.yml), and a GitHub
+# release with the Flatpak bundles, one signed APK for each processor (android.yml), their
+# checksums, and the section of the version in CHANGELOG.md as notes.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  # Before the long builds: a tag that does not match the justfile, or a version missing from the
+  # changelog, would publish a wrong release.
+  check:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+
+      - name: Check the tag and the changelog
+        run: |
+          set -euo pipefail
+          version="$(just --evaluate version)"
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "error: the tag $GITHUB_REF_NAME is not the version of the justfile, v$version" >&2
+            exit 1
+          fi
+          ./.github/release-notes.sh "$version" > notes.md
+          cat notes.md
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-notes
+          path: notes.md
+          if-no-files-found: error
+
+  flatpak:
+    needs: check
+    uses: ./.github/workflows/flatpak.yml
+    # Its publish job pushes the repository to VisoraLab/Visora-Flatpak.
+    permissions:
+      contents: write
+    secrets: inherit
+
+  android:
+    needs: check
+    uses: ./.github/workflows/android.yml
+    secrets: inherit
+
+  release:
+    needs: [flatpak, android]
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-notes
+
+      # The bundles that add the signed repository once installed, not those of flatpak-builder.
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: visora-*-flatpak
+          path: dist
+          merge-multiple: true
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: android-*
+          path: dist
+          merge-multiple: true
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+          # A run started again finds the release it created.
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release edit "$TAG" --notes-file notes.md
+          else
+            gh release create "$TAG" --verify-tag --notes-file notes.md
+          fi
+          gh release upload "$TAG" dist/* --clobber
