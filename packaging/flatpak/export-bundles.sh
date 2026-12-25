@@ -3,16 +3,16 @@
 # adds the repository as a remote, so that the app then updates through `flatpak update`.
 set -euo pipefail
 
-if [ "$#" -ne 3 ]; then
-  echo "usage: $0 <ostree repo> <version> <out dir>" >&2
+if [ "$#" -ne 5 ]; then
+  echo "usage: $0 <ostree repo> <app id> <branch> <version> <out dir>" >&2
   exit 1
 fi
 
 REPO="$1"
-VERSION="$2"
-OUT="$3"
-APP=io.github.VisoraLab.Visora
-BRANCH=stable
+APP="$2"
+BRANCH="$3"
+VERSION="$4"
+OUT="$5"
 FLATPAKREPO="$(dirname "$(readlink -f "$0")")/pages/visora.flatpakrepo"
 
 URL="$(sed -n 's/^Url=//p' "$FLATPAKREPO")"

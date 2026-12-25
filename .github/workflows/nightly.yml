@@ -1,0 +1,90 @@
+# Publishes the nightly, started by hand: a second app built from the commit of the run, beside the
+# release. The Flatpak goes to the branch `nightly` of the repository (flatpak.yml), and the GitHub
+# prerelease `nightly`, whose tag moves to the commit, has its bundles and its APK, signed with the
+# key of the repository (android.yml), replaced. Its notes are those under [Unreleased] in
+# CHANGELOG.md.
+name: Nightly
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One at a time: each one moves the tag and replaces the files of the last one.
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  flatpak:
+    uses: ./.github/workflows/flatpak.yml
+    with:
+      variant: nightly
+    # Its publish job pushes the repository to VisoraLab/Visora-Flatpak.
+    permissions:
+      contents: write
+    secrets: inherit
+
+  android:
+    uses: ./.github/workflows/android.yml
+    with:
+      variant: nightly
+    secrets: inherit
+
+  release:
+    needs: [flatpak, android]
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+
+      # The bundles that add the signed repository once installed, not those of flatpak-builder.
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: visora-*-flatpak
+          path: dist
+          merge-multiple: true
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: android-*
+          path: dist
+          merge-multiple: true
+
+      - name: Write the notes
+        run: |
+          set -euo pipefail
+          version="$(just --evaluate variant=nightly android-version-name)"
+          {
+            echo "Built from $GITHUB_SHA, after $(just --evaluate version). Not a release: it may break."
+            echo
+            # Nothing may have changed since the last release.
+            ./.github/release-notes.sh Unreleased 2> /dev/null || true
+          } > notes.md
+          echo "version=$version" >> "$GITHUB_ENV"
+          cat notes.md
+
+      - name: Publish the prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+          # The tag of the last nightly moves to this commit. A tag pushed with this token starts
+          # no workflow.
+          git tag -f nightly "$GITHUB_SHA"
+          git push -f origin refs/tags/nightly
+          if gh release view nightly > /dev/null 2>&1; then
+            gh release edit nightly --prerelease --title "Nightly $version" --notes-file notes.md
+          else
+            gh release create nightly --verify-tag --prerelease --title "Nightly $version" --notes-file notes.md
+          fi
+          # The names stay the same from one nightly to the next: those of the last are replaced.
+          gh release upload nightly dist/* --clobber

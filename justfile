@@ -4,24 +4,31 @@ set lists
 
 rootdir := ''
 prefix := home_directory() / '.local'
-debug := '1'
+# What is built: `debug`, `release`, or `nightly`, a release build beside the stable one, with its own
+# name, icon and files.
+variant := 'debug'
 name := 'visora'
+# Also the package of the Java classes of the Android app, whatever the variant.
 appid := 'io.github.VisoraLab.Visora'
+desktop-app-id := appid + if variant == 'nightly' { '.Nightly' } else { '' }
+bin-name := if variant == 'nightly' { name + '-nightly' } else { name }
 # The release, `AA.MM` (year and month), then `.N` for the Nth release within the month, shown by
 # `visora --version` with the commit and the profile.
 version := '26.12.1'
 # The commit, 7 characters. Read from git unless given: the Flatpak has no `.git`.
 commit := `git rev-parse --short=7 HEAD`
 cargo-target-dir := env('CARGO_TARGET_DIR', 'target')
-profile-flag := if debug == '1' { '' } else { '--release' }
-bin-src := cargo-target-dir / if debug == '1' { 'debug' / name } else { 'release' / name }
+profile-flag := if variant == 'debug' { '' } else if variant =~ '^(release|nightly)$' { '--release' } else { error('the variant is not debug, release or nightly: ' + variant) }
+bin-src := cargo-target-dir / if variant == 'debug' { 'debug' / name } else { 'release' / name }
 base-dir := absolute_path(clean(rootdir / prefix))
 share-dst := base-dir / 'share'
-bin-dst := base-dir / 'bin' / name
-desktop-dst := share-dst / 'applications' / appid + '.desktop'
-metainfo-dst := share-dst / 'metainfo' / appid + '.metainfo.xml'
-icon-dst := share-dst / 'icons/hicolor/scalable/apps' / appid + '.svg'
-license-dst := share-dst / 'licenses' / appid / 'LICENSE'
+bin-dst := base-dir / 'bin' / bin-name
+desktop-dst := share-dst / 'applications' / desktop-app-id + '.desktop'
+metainfo-dst := share-dst / 'metainfo' / desktop-app-id + '.metainfo.xml'
+icon-dst := share-dst / 'icons/hicolor/scalable/apps' / desktop-app-id + '.svg'
+license-dst := share-dst / 'licenses' / desktop-app-id / 'LICENSE'
+# The launcher and the metainfo of the nightly are those of the release, renamed.
+linux-rename := if variant == 'nightly' { 'sed -f assets/linux/nightly.sed' } else { 'cat' }
 android-sdk := env('ANDROID_HOME', home_directory() / 'Android' / 'Sdk')
 # Also in `ndkVersion` of packaging/android/*/build.gradle.kts.
 android-ndk := env('ANDROID_NDK_HOME', android-sdk / 'ndk' / '30.0.16248370')
@@ -29,12 +36,17 @@ android-ndk := env('ANDROID_NDK_HOME', android-sdk / 'ndk' / '30.0.16248370')
 android-abi := 'arm64-v8a'
 # The `minSdk` of packaging/android/*/build.gradle.kts.
 android-min-api := '29'
-android-build-type := if debug == '1' { 'Debug' } else { 'Release' }
-android-app-id := appid + if debug == '1' { '.Debug' } else { '' }
+# The build type of packaging/android/app/build.gradle.kts.
+android-build-type := capitalize(variant)
+android-app-id := appid + if variant == 'debug' { '.Debug' } else if variant == 'nightly' { '.Nightly' } else { '' }
 android-app-log-tags := '-s visora android-activity RustStdoutStderr'
 # The `versionCode` of the APK, AAMMNN: 26.12 is 261200, 26.12.1 is 261201, so that each release,
 # the next month's included, is greater than the one before (at most 99 within a month).
-android-version-code := if version =~ '^\d{2}\.\d{2}(\.\d{1,2})?$' { replace(replace_regex(replace_regex(version, '^(\d+\.\d+)$', '${1}.0'), '\.(\d)$', '.0${1}'), '.', '') } else { error('the version is not AA.MM or AA.MM.N: ' + version) }
+android-release-version-code := if version =~ '^\d{2}\.\d{2}(\.\d{1,2})?$' { replace(replace_regex(replace_regex(version, '^(\d+\.\d+)$', '${1}.0'), '\.(\d)$', '.0${1}'), '.', '') } else { error('the version is not AA.MM or AA.MM.N: ' + version) }
+# A nightly is not a release: its own app, whose code is the time of its commit, in minutes, which
+# grows with each commit of main. Read by the recipe: the Flatpak, without git, evaluates the variables.
+android-version-code := if variant == 'nightly' { '"$(($(git show -s --format=%ct HEAD) / 60))"' } else { android-release-version-code }
+android-version-name := if variant == 'nightly' { version + '-' + commit + '-nightly' } else { version }
 android-app-apk := 'packaging/android/app/build/outputs/apk' / lowercase(android-build-type) / 'app-' + lowercase(android-build-type) + '.apk'
 
 default: build
@@ -42,6 +54,7 @@ default: build
 pull: fix test
 
 [env('VISORA_COMMIT', commit)]
+[env('VISORA_VARIANT', variant)]
 [env('VISORA_VERSION', version)]
 build *args:
     cargo build {{ profile-flag }} {{ args }}
@@ -51,9 +64,9 @@ run *args: build
 
 install:
     install -Dm0755 {{ bin-src }} {{ bin-dst }}
-    install -Dm0644 assets/linux/{{ appid }}.desktop {{ desktop-dst }}
-    install -Dm0644 assets/linux/{{ appid }}.metainfo.xml {{ metainfo-dst }}
-    install -Dm0644 assets/linux/{{ appid }}.svg {{ icon-dst }}
+    {{ linux-rename }} assets/linux/{{ appid }}.desktop | install -Dm0644 /dev/stdin {{ desktop-dst }}
+    {{ linux-rename }} assets/linux/{{ appid }}.metainfo.xml | install -Dm0644 /dev/stdin {{ metainfo-dst }}
+    install -Dm0644 assets/linux/{{ desktop-app-id }}.svg {{ icon-dst }}
     install -Dm0644 LICENSE {{ license-dst }}
 
 uninstall:
@@ -91,7 +104,7 @@ android-app: android-app-install
 # Build the Android APK, for every processor of `android-abi`.
 [env('ANDROID_HOME', android-sdk)]
 android-app-build: _android-app-clean *(_android-app-lib *split(android-abi))
-    cd packaging/android && ./gradlew :app:assemble{{ android-build-type }} -PversionName={{ version }} -PversionCode={{ android-version-code }}
+    cd packaging/android && ./gradlew :app:assemble{{ android-build-type }} -PversionName={{ android-version-name }} -PversionCode={{ android-version-code }}
 
 # Gradle would package the libraries of processors no longer built.
 _android-app-clean:
@@ -101,6 +114,7 @@ _android-app-clean:
 [env('ANDROID_HOME', android-sdk)]
 [env('ANDROID_NDK_HOME', android-ndk)]
 [env('VISORA_COMMIT', commit)]
+[env('VISORA_VARIANT', variant)]
 [env('VISORA_VERSION', version)]
 _android-app-lib abi: (_android-ffmpeg abi)
     {{ android-engine-env(abi) }} cargo ndk -t {{ abi }} -P {{ android-min-api }} -o packaging/android/app/src/main/jniLibs rustc -p app --lib --crate-type cdylib {{ profile-flag }}
@@ -137,14 +151,15 @@ android-clippy: *(_android-clippy *split(android-abi))
 _android-clippy abi: (_android-ffmpeg abi)
     {{ android-engine-env(abi) }} cargo ndk -t {{ abi }} -P {{ android-min-api }} clippy -p engine -p app --all-targets -- -D warnings
 
-# Build the Flatpak and install it for the current user.
+# Build the Flatpak and install it for the current user: the nightly with `variant=nightly`, else the release.
 flatpak:
-    packaging/flatpak/build.sh
+    packaging/flatpak/build.sh {{ if variant == 'nightly' { 'nightly' } else { 'release' } }}
 
 # Shrink a screenshot to 1920x1080 at most and compress it without loss, as a PNG, into `output`, or in place without it.
 compress_screenshot input output='':
     magick {{ quote(input) }} -resize '1920x1080>' {{ quote(if output == '' { input } else { output }) }}
     oxipng -o max --strip safe --alpha {{ quote(if output == '' { input } else { output }) }}
 
+# Validate the metainfo of the variant: the nightly's is written from the release's.
 metainfo-check:
-    appstreamcli validate --pedantic --explain --strict assets/linux/{{ appid }}.metainfo.xml
+    dir="$(mktemp -d)" && trap 'rm -rf "$dir"' EXIT && {{ linux-rename }} assets/linux/{{ appid }}.metainfo.xml > "$dir/{{ desktop-app-id }}.metainfo.xml" && appstreamcli validate --pedantic --explain --strict "$dir/{{ desktop-app-id }}.metainfo.xml"

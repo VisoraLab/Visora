@@ -11,12 +11,13 @@ use log::warn;
 use opensubtitles::{Rights, Session};
 
 use super::client;
+use crate::channel::CHANNEL;
 
 /// What an account changes, as OpenSubtitles counts.
 pub const LIMITS: &str = "5 downloads a day without an account, 20 with a free one";
 
-/// Names the passwords of Visora in the keychain.
-const SERVICE: &str = "io.github.VisoraLab.Visora.opensubtitles";
+/// Names the passwords of Visora in the keychain: the nightly has its own account.
+const SERVICE: &str = CHANNEL.keychain_service();
 
 /// Who is signed in, and their session once it is open.
 struct Account {

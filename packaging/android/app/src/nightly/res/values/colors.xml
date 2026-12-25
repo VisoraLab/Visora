@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The nightly's logo is yellow: assets/linux/io.github.VisoraLab.Visora.Nightly.svg. Replaces the
+         brand of src/main, and so the background of the launcher's icon. -->
+    <color name="brand">#FFE14D</color>
+</resources>

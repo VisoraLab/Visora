@@ -1,0 +1,10 @@
+[Flatpak Ref]
+Name=io.github.VisoraLab.Visora.Nightly
+Branch=nightly
+Title=Visora Nightly
+Url=https://visoralab.github.io/Visora-Flatpak/repo
+SuggestRemoteName=visora
+Homepage=https://github.com/VisoraLab/Visora
+RuntimeRepo=https://dl.flathub.org/repo/flathub.flatpakrepo
+IsRuntime=false
+GPGKey=mDMEaynpBRYJKwYBBAHaRw8BAQdAg1+bo9hNy/6qYYemx0oFU6bC/X2Im53Fo1JWro5ssfW0RFZpc29yYSBGbGF0cGFrIFJlcG9zaXRvcnkgKHNpZ25zIHZpc29yYWxhYi5naXRodWIuaW8vVmlzb3JhLUZsYXRwYWspiJMEExYKADsWIQSDRlN7bvkYa8wge85e3nAvewbfGwUCaynpBQIbAwULCQgHAgIiAgYVCgkICwIEFgIDAQIeBwIXgAAKCRBe3nAvewbfG5HhAPwMfSEh7G6rOBnFvmZCECdo0pa7HKukTgl643KTXZ6B8wEApy4gtayuu91JZqB2RTy8lvzGrMAAfXr+42uyzlZHbgg=

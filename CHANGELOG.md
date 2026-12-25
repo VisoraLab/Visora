@@ -10,6 +10,7 @@ that month.
 
 ### Added
 
+- Install Visora Nightly beside Visora, with a yellow icon, to try the latest changes from its own Flatpak branch and APK.
 - See the title of the media at the top of the player on Android, with its controls, and hold it to copy it.
 
 ### Changed

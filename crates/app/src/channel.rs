@@ -1,0 +1,60 @@
+//! Which app this is: the stable one, or the nightly, a second app beside it
+//! with its own name, icon and files.
+
+/// The app that was built. The `debug` and `release` variants of the justfile
+/// are both the stable one; `nightly` is the other (`build.rs`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Channel {
+    Stable,
+    Nightly,
+}
+
+pub const CHANNEL: Channel = if cfg!(visora_nightly) {
+    Channel::Nightly
+} else {
+    Channel::Stable
+};
+
+impl Channel {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Stable => "Visora",
+            Self::Nightly => "Visora Nightly",
+        }
+    }
+
+    /// Also names the launcher and the icon, in `assets/linux`.
+    pub const fn app_id(self) -> &'static str {
+        match self {
+            Self::Stable => "io.github.VisoraLab.Visora",
+            Self::Nightly => "io.github.VisoraLab.Visora.Nightly",
+        }
+    }
+
+    /// The logo, in SVG: the nightly's is yellow.
+    pub const fn icon(self) -> &'static [u8] {
+        match self {
+            Self::Stable => include_bytes!("../../../assets/linux/io.github.VisoraLab.Visora.svg"),
+            Self::Nightly => {
+                include_bytes!("../../../assets/linux/io.github.VisoraLab.Visora.Nightly.svg")
+            }
+        }
+    }
+
+    /// Names the folders of the app in those of the system, so that the two
+    /// apps never read each other's files.
+    pub const fn folder(self) -> &'static str {
+        match self {
+            Self::Stable => "visora",
+            Self::Nightly => "visora-nightly",
+        }
+    }
+
+    /// Names the passwords of the app in the keychain.
+    pub const fn keychain_service(self) -> &'static str {
+        match self {
+            Self::Stable => "io.github.VisoraLab.Visora.opensubtitles",
+            Self::Nightly => "io.github.VisoraLab.Visora.Nightly.opensubtitles",
+        }
+    }
+}
