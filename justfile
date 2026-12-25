@@ -7,8 +7,9 @@ prefix := home_directory() / '.local'
 debug := '1'
 name := 'visora'
 appid := 'io.github.VisoraLab.Visora'
-# The release, year and month, shown by `visora --version` with the commit and the profile.
-version := '26.12'
+# The release, `AA.MM` (year and month), then `.N` for the Nth release within the month, shown by
+# `visora --version` with the commit and the profile.
+version := '26.12.1'
 # The commit, 7 characters. Read from git unless given: the Flatpak has no `.git`.
 commit := `git rev-parse --short=7 HEAD`
 cargo-target-dir := env('CARGO_TARGET_DIR', 'target')
@@ -31,8 +32,9 @@ android-min-api := '29'
 android-build-type := if debug == '1' { 'Debug' } else { 'Release' }
 android-app-id := appid + if debug == '1' { '.Debug' } else { '' }
 android-app-log-tags := '-s visora android-activity RustStdoutStderr'
-# The `versionCode` of the APK: 26.12 is 261200, which leaves room for fixes within the month.
-android-version-code := replace(version, '.', '') + '00'
+# The `versionCode` of the APK, AAMMNN: 26.12 is 261200, 26.12.1 is 261201, so that each release,
+# the next month's included, is greater than the one before (at most 99 within a month).
+android-version-code := if version =~ '^\d{2}\.\d{2}(\.\d{1,2})?$' { replace(replace_regex(replace_regex(version, '^(\d+\.\d+)$', '${1}.0'), '\.(\d)$', '.0${1}'), '.', '') } else { error('the version is not AA.MM or AA.MM.N: ' + version) }
 android-app-apk := 'packaging/android/app/build/outputs/apk' / lowercase(android-build-type) / 'app-' + lowercase(android-build-type) + '.apk'
 
 default: build
