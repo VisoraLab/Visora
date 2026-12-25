@@ -11,6 +11,7 @@ use crate::icons::icon;
 use crate::mobile::{size, stepper::stepper};
 use crate::online_subtitles::account;
 use crate::settings::{AudioSettings, Settings};
+use crate::update::{Status, Updater};
 
 /// What a tap on − or + adds to the opacity behind the subtitles, in percent.
 const OPACITY_STEP: i32 = 10;
@@ -217,7 +218,11 @@ impl SettingsPage {
     }
 
     fn general(&mut self, settings: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        vec![
+        let updates = match self.updater.read(cx).is_supported() {
+            true => self.updates(settings, cx),
+            false => Vec::new(),
+        };
+        let rows = vec![
             heading("Diagnostics"),
             self.toggle(
                 Toggle {
@@ -239,6 +244,57 @@ impl SettingsPage {
                 "Reset",
                 cx,
             ),
+        ];
+        updates.into_iter().chain(rows).collect()
+    }
+
+    /// Whether to look for a newer build each day, and a line to look now, which
+    /// shows what was found.
+    fn updates(&mut self, settings: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let status = self.updater.read(cx).status().clone();
+        let (shown, error): (Option<SharedString>, Option<SharedString>) = match &status {
+            Status::Unknown => (None, None),
+            Status::Checking => (Some("Checking…".into()), None),
+            Status::UpToDate => (Some("Up to Date".into()), None),
+            Status::CheckFailed(error) => (Some("Failed".into()), Some(error.clone())),
+            Status::Available(update) | Status::InstallFailed { update, .. } => {
+                (Some(format!("{} Available", update.version).into()), None)
+            }
+            Status::Downloading { progress, .. } => (
+                Some(format!("Downloading {:.0} %", progress * 100.0).into()),
+                None,
+            ),
+            Status::Installing(_) => (Some("Installing…".into()), None),
+        };
+        let found = status.update().is_some();
+        let check = row("check-updates")
+            .on_click(cx.listener(move |page, _, _, cx| match found {
+                true => cx.emit(super::SettingsEvent::ShowUpdate),
+                false => page.updater.update(cx, Updater::check),
+            }))
+            .child(
+                named("Check for Updates", None).when_some(error, |named, error| {
+                    named.child(div().text_sm().text_color(rgb(theme::DANGER)).child(error))
+                }),
+            )
+            .when_some(shown, |row, shown| row.child(value(shown)))
+            .when(found, |row| {
+                row.child(glyph(icon!("chevron-right"), theme::MUTED).size(size::ROW_ICON))
+            })
+            .into_any_element();
+        vec![
+            heading("Updates"),
+            self.toggle(
+                Toggle {
+                    id: "updates-automatic",
+                    name: "Check Automatically",
+                    note: Some("Once a day, in the releases on GitHub"),
+                    on: settings.updates.automatic,
+                    change: |settings| settings.updates.automatic ^= true,
+                },
+                cx,
+            ),
+            check,
         ]
     }
 

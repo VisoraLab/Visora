@@ -3,15 +3,15 @@
 use gpui::{
     AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, Window, div, prelude::FluentBuilder as _, px, rems, rgb,
+    Subscription, Task, Window, div, rgb,
 };
 use opensubtitles::Rights;
 
 use super::account::{self, SignedIn};
-use crate::options;
 use crate::state::State;
 use crate::store::{self, Store};
 use crate::text_field::{FieldEvent, TextField};
+use crate::{options, popup};
 
 /// Where the user finds their username, which the API asks for rather than
 /// the email that the site also takes.
@@ -181,8 +181,8 @@ impl SignIn {
             _ => None,
         };
         let sign_in = match self.news {
-            News::SigningIn => wide_button("Signing In…", false),
-            _ => wide_button("Sign In", true)
+            News::SigningIn => popup::wide_button("Signing In…", false),
+            _ => popup::wide_button("Sign In", true)
                 .on_click(cx.listener(|view, _, _, cx| view.sign_in(cx))),
         };
         let profile = div()
@@ -236,8 +236,8 @@ impl SignIn {
             News::Failed(e) => Some(e.clone()),
             _ => None,
         };
-        let sign_out =
-            wide_button("Sign Out", true).on_click(cx.listener(|view, _, _, cx| view.sign_out(cx)));
+        let sign_out = popup::wide_button("Sign Out", true)
+            .on_click(cx.listener(|view, _, _, cx| view.sign_out(cx)));
         vec![
             div()
                 .child("Signed in as ")
@@ -265,7 +265,7 @@ impl Render for SignIn {
             Some(user) => self.signed_in(user, cx),
             None => self.signed_out(cx),
         };
-        super::popup("OpenSubtitles Account", cx, |_, _, cx| {
+        popup::card("OpenSubtitles Account", cx, |_, _, cx| {
             cx.emit(SignInEvent::Close);
         })
         .children(content)
@@ -290,24 +290,4 @@ fn quota(remaining: Option<u32>, rights: Option<Rights>) -> String {
 
 fn muted(text: impl Into<SharedString>) -> gpui::Div {
     div().text_color(rgb(theme::MUTED)).child(text.into())
-}
-
-fn wide_button(name: &'static str, enabled: bool) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(name)
-        // In rems: it grows with the text, larger on a phone.
-        .h(rems(2.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(6.0))
-        .bg(rgb(theme::BRAND))
-        .text_color(rgb(theme::ON_BRAND))
-        .when(enabled, |button| {
-            button
-                .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::BRAND_STRONG)))
-        })
-        .when(!enabled, |button| button.opacity(0.6))
-        .child(name)
 }

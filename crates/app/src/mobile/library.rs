@@ -32,6 +32,7 @@ use crate::settings::Settings;
 use crate::shell::Command;
 use crate::state::State;
 use crate::store::{self, Store};
+use crate::update::{Status, Updater};
 
 /// The media played lately shown on the home page, at most.
 const RECENT_SHOWN: usize = 12;
@@ -49,6 +50,8 @@ pub enum LibraryEvent {
     Play(PathBuf),
     OpenSettings,
     OpenDrawer,
+    /// What the update found changes, and its button to install it.
+    ShowUpdate,
     /// Shows these commands there.
     Menu {
         items: Vec<Item>,
@@ -122,6 +125,8 @@ pub struct LibraryView {
     /// Of what scrolls sideways, which takes a slide of the finger before the drawer.
     recent_scroll: ScrollHandle,
     favorites_scroll: ScrollHandle,
+    /// Announced at the top of the home page.
+    updater: Option<Entity<Updater>>,
 }
 
 impl LibraryView {
@@ -160,9 +165,77 @@ impl LibraryView {
             mini_below: false,
             recent_scroll: ScrollHandle::new(),
             favorites_scroll: ScrollHandle::new(),
+            updater: None,
         };
         view.read_home(cx);
         view
+    }
+
+    /// Announces the updates that `updater` finds.
+    pub fn follow_updates(&mut self, updater: Entity<Updater>, cx: &mut Context<Self>) {
+        cx.observe(&updater, |_, _, cx| cx.notify()).detach();
+        self.updater = Some(updater);
+        cx.notify();
+    }
+
+    /// The card at the top of the home page that tells of an update, if there is one.
+    fn update_banner(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let updater = self.updater.as_ref()?.read(cx);
+        let update = updater.announced(cx)?;
+        let name = crate::NAME;
+        let (text, action): (SharedString, _) = match updater.status() {
+            Status::Downloading { progress, .. } => (
+                format!(
+                    "Downloading {name} {}… {:.0} %",
+                    update.version,
+                    progress * 100.0
+                )
+                .into(),
+                None,
+            ),
+            Status::Installing(_) => (
+                format!("Installing {name} {}…", update.version).into(),
+                None,
+            ),
+            Status::InstallFailed { .. } => (
+                format!("{name} {} could not be installed.", update.version).into(),
+                Some("Try Again"),
+            ),
+            Status::Available(_)
+            | Status::Unknown
+            | Status::Checking
+            | Status::UpToDate
+            | Status::CheckFailed(_) => (
+                format!("{name} {} is available.", update.version).into(),
+                Some("See What's New"),
+            ),
+        };
+        let banner = div()
+            .id("update")
+            .mx_4()
+            .my_2()
+            .p_4()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .rounded(px(12.0))
+            .bg(rgb(theme::SURFACE_200))
+            .active(|style| style.bg(rgb(theme::SURFACE_300)))
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(LibraryEvent::ShowUpdate)))
+            .child(text)
+            .when_some(action, |banner, action| {
+                banner.child(
+                    div()
+                        .self_start()
+                        .px_5()
+                        .py_3()
+                        .rounded_full()
+                        .bg(rgb(theme::BRAND))
+                        .text_color(rgb(theme::ON_BRAND))
+                        .child(action),
+                )
+            });
+        Some(banner)
     }
 
     pub fn set_mini_below(&mut self, mini_below: bool, cx: &mut Context<Self>) {
@@ -872,11 +945,13 @@ impl Render for LibraryView {
             Some(folder) => format!("entries-{}", folder.display()).into(),
             None => self.destination.name().into(),
         };
+        let banner = at_home.then(|| self.update_banner(cx)).flatten();
         let content = div()
             .id(id)
             .flex_1()
             .overflow_y_scroll()
             .pb(MARGIN)
+            .children(banner)
             .when(!self.can_read, |content| {
                 content.child(
                     div()

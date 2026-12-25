@@ -12,6 +12,7 @@ that month.
 
 - Install Visora Nightly beside Visora, with a yellow icon, to try the latest changes from its own Flatpak branch and APK.
 - See the title of the media at the top of the player on Android, with its controls, and hold it to copy it.
+- Update Visora on Android from the app: it looks for a new release once a day, or a new nightly for Visora Nightly, shows what changed, and installs it with a tap. Turn the daily check off, or check now, in the general settings.
 
 ### Changed
 

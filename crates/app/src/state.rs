@@ -1,6 +1,7 @@
 //! What the application remembers on this machine, in a single file.
 
 use std::path::Path;
+use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
@@ -34,6 +35,19 @@ pub struct State {
     /// The OpenSubtitles account the user signed in to. Its password is in the
     /// keychain of the system.
     pub opensubtitles_user: Option<String>,
+    pub updates: UpdateMemory,
+}
+
+/// What the application remembers of its updates.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdateMemory {
+    /// When it last found out whether a newer build exists, so as to look once
+    /// a day.
+    pub checked: Option<SystemTime>,
+    /// The build the user put off with Later: no banner for it, only for a
+    /// newer one.
+    pub skipped: Option<updates::Build>,
 }
 
 impl State {

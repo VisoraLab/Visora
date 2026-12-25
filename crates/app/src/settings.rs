@@ -26,6 +26,7 @@ pub struct Settings {
     pub picture: PictureSettings,
     pub audio: AudioSettings,
     pub subtitles: SubtitleSettings,
+    pub updates: UpdateSettings,
 }
 
 /// Changes any of the [`Settings`].
@@ -551,6 +552,22 @@ impl Outline {
             Self::Normal => 0.06,
             Self::Thick => 0.1,
         }
+    }
+}
+
+/// Where the application finds its new builds, on the systems where it installs
+/// them itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UpdateSettings {
+    /// Looks for a newer build once a day, at launch. Without it, only the user
+    /// asks.
+    pub automatic: bool,
+}
+
+impl Default for UpdateSettings {
+    fn default() -> Self {
+        Self { automatic: true }
     }
 }
 

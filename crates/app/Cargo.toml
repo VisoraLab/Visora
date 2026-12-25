@@ -20,6 +20,7 @@ path = "src/main.rs"
 engine.workspace = true
 opensubtitles.workspace = true
 theme.workspace = true
+updates.workspace = true
 gpui.workspace = true
 gpui_platform.workspace = true
 anyhow.workspace = true

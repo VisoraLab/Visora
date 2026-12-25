@@ -380,6 +380,11 @@ impl PlayerView {
         java::end_session();
     }
 
+    /// Writes where the media is, before the system replaces the app with its update.
+    pub fn save_for_update(&mut self, cx: &mut Context<Self>) {
+        self.save_position(cx);
+    }
+
     /// The media that plays or is opening.
     pub fn media(&self) -> Option<&Path> {
         self.media.as_ref().map(|media| media.path.as_path())

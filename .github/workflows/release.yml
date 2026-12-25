@@ -1,6 +1,7 @@
 # Publishes a release for a tag vAA.MM or vAA.MM.N: the Flatpak, in its repository (flatpak.yml), and a GitHub
-# release with the Flatpak bundles, one signed APK for each processor (android.yml), their
-# checksums, and the section of the version in CHANGELOG.md as notes.
+# release with the Flatpak bundles, one signed APK for each processor (android.yml), the
+# update.json that the app reads to update itself, their checksums, and the section of the version
+# in CHANGELOG.md as notes.
 name: Release
 
 on:
@@ -58,6 +59,13 @@ jobs:
     permissions:
       contents: write
     steps:
+      # For update-manifest.sh and the versionCode of the justfile.
+      - uses: actions/checkout@v7
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: just
+
       - uses: actions/download-artifact@v8
         with:
           name: release-notes
@@ -74,6 +82,13 @@ jobs:
           pattern: android-*
           path: dist
           merge-multiple: true
+
+      # What the app reads to find out that this release is newer than itself.
+      - name: Write update.json
+        run: |
+          set -euo pipefail
+          ./.github/update-manifest.sh "$GITHUB_REF_NAME" "$(just --evaluate version)" \
+            "$(just --evaluate android-release-version-code)" notes.md dist
 
       - name: Create the release
         env:

@@ -1,6 +1,7 @@
 //! The root view: the library, its drawer over it and the minimized player, the
 //! player over the whole screen, the settings over everything, and the popups over
-//! them. Follows the queue, and the buttons of the media session.
+//! them. Follows the queue, the buttons of the media session, and installs the
+//! updates.
 
 use std::path::PathBuf;
 
@@ -19,6 +20,7 @@ use crate::mobile::library::{LibraryEvent, LibraryView};
 use crate::mobile::player::{Over, Placement, PlayerEvent, PlayerView};
 use crate::mobile::settings::{SettingsEvent, SettingsPage};
 use crate::mobile::touch::in_system_band;
+use crate::mobile::update::{UpdatePopup, UpdatePopupEvent};
 use crate::motion;
 use crate::online_subtitles::request_form::{RequestForm, RequestFormEvent};
 use crate::online_subtitles::sign_in::{SignIn, SignInEvent};
@@ -27,6 +29,7 @@ use crate::shell::Command;
 use crate::state::State;
 use crate::store::{self, Store};
 use crate::track_sources::{Input, TrackSources};
+use crate::update::{Updater, UpdaterEvent};
 
 /// The key context of the whole app, where the back button is handled.
 pub const KEY_CONTEXT: &str = "Shell";
@@ -38,6 +41,8 @@ enum Popup {
     SignIn,
     /// Changes the request of the subtitles searched on the internet.
     Request,
+    /// What a new build changes, and its button to install it.
+    Update,
 }
 
 pub struct Shell {
@@ -57,6 +62,10 @@ pub struct Shell {
     /// Kept while the app runs, so that closing it does not stop a sign in.
     sign_in: Entity<SignIn>,
     request_form: Entity<RequestForm>,
+    updater: Entity<Updater>,
+    update_popup: Entity<UpdatePopup>,
+    /// The permission to install the update, while the system asks for it.
+    installing: Option<Task<()>>,
     /// The series of the media being played, for the queue.
     finding: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -83,6 +92,8 @@ impl Shell {
         let player = cx.new(|cx| PlayerView::new(state.clone(), settings.clone(), window, cx));
         let sign_in = cx.new(|cx| SignIn::new(state.clone(), cx));
         let request_form = cx.new(|cx| RequestForm::new(settings.clone(), cx));
+        let updater = cx.new(|_| Updater::new(state.clone(), settings.clone()));
+        let update_popup = cx.new(|cx| UpdatePopup::new(updater.clone(), cx));
         let subscriptions = vec![
             cx.subscribe_in(&library, window, Self::library_event),
             cx.subscribe_in(&player, window, Self::player_event),
@@ -94,6 +105,15 @@ impl Shell {
                 },
             ),
             cx.subscribe_in(&request_form, window, Self::request_form_event),
+            cx.subscribe(&updater, Self::updater_event),
+            cx.subscribe_in(
+                &update_popup,
+                window,
+                |shell, _, event, window, cx| match event {
+                    UpdatePopupEvent::Close => shell.dismiss_popup(window, cx),
+                    UpdatePopupEvent::Install => shell.install_update(cx),
+                },
+            ),
             cx.observe(&settings, |_, settings, cx| {
                 crate::shell::apply_motion(&settings, cx)
             }),
@@ -147,6 +167,10 @@ impl Shell {
             });
             library.update(cx, |library, cx| library.set_mini_below(true, cx));
         }
+        updater.update(cx, Updater::check_if_due);
+        library.update(cx, |library, cx| {
+            library.follow_updates(updater.clone(), cx)
+        });
         Self {
             focus,
             state,
@@ -159,6 +183,9 @@ impl Shell {
             menu: None,
             sign_in,
             request_form,
+            updater,
+            update_popup,
+            installing: None,
             finding: None,
             _subscriptions: subscriptions,
             _commands: commands,
@@ -238,7 +265,12 @@ impl Shell {
     }
 
     fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let page = cx.new(|cx| SettingsPage::new(self.state.clone(), self.settings.clone(), cx));
+        let (state, settings, updater) = (
+            self.state.clone(),
+            self.settings.clone(),
+            self.updater.clone(),
+        );
+        let page = cx.new(|cx| SettingsPage::new(state, settings, updater, cx));
         let subscription =
             cx.subscribe_in(&page, window, |shell, _, event, window, cx| match event {
                 SettingsEvent::Closed => {
@@ -246,6 +278,7 @@ impl Shell {
                     cx.notify();
                 }
                 SettingsEvent::SignIn => shell.show_sign_in(window, cx),
+                SettingsEvent::ShowUpdate => shell.show_update(cx),
                 SettingsEvent::AddFolder => {
                     shell
                         .library
@@ -266,6 +299,7 @@ impl Shell {
         match event {
             LibraryEvent::Play(path) => self.play(path.clone(), window, cx),
             LibraryEvent::OpenSettings => self.open_settings(window, cx),
+            LibraryEvent::ShowUpdate => self.show_update(cx),
             LibraryEvent::OpenDrawer => {
                 self.drawer.set_open(true);
                 cx.notify();
@@ -347,7 +381,7 @@ impl Shell {
         match self.popup {
             Some(Popup::SignIn) => self.sign_in.read(cx).is_typing(window, cx),
             Some(Popup::Request) => self.request_form.read(cx).is_typing(window, cx),
-            None => false,
+            Some(Popup::Update) | None => false,
         }
     }
 
@@ -366,6 +400,75 @@ impl Shell {
         self.sign_in
             .update(cx, |sign_in, cx| sign_in.shown(window, cx));
         cx.notify();
+    }
+
+    fn show_update(&mut self, cx: &mut Context<Self>) {
+        self.popup = Some(Popup::Update);
+        cx.notify();
+    }
+
+    /// Downloads the update once the system lets the app install it, which the user
+    /// may have to allow first.
+    fn install_update(&mut self, cx: &mut Context<Self>) {
+        if java::can_install_packages() {
+            self.updater.update(cx, Updater::download);
+            return;
+        }
+        let answer = match java::request_install_permission() {
+            Ok(answer) => answer,
+            Err(e) => {
+                let error = format!("cannot ask to install the update: {e:#}");
+                self.updater.update(cx, |updater, cx| {
+                    updater.not_installed(Some(error.into()), cx)
+                });
+                return;
+            }
+        };
+        self.installing = Some(cx.spawn(async move |shell, cx| {
+            let granted = answer.recv().await.unwrap_or(false);
+            let _ = shell.update(cx, |shell, cx| {
+                shell.updater.update(cx, |updater, cx| match granted {
+                    true => updater.download(cx),
+                    false => updater.not_installed(
+                        Some("Allow Visora to install apps in the settings of the system.".into()),
+                        cx,
+                    ),
+                });
+            });
+        }));
+    }
+
+    /// Gives the update downloaded to the system, which ends the app to replace it:
+    /// the position of the media is written first.
+    fn updater_event(&mut self, _: Entity<Updater>, event: &UpdaterEvent, cx: &mut Context<Self>) {
+        let UpdaterEvent::Downloaded(path) = event;
+        self.player
+            .update(cx, |player, cx| player.save_for_update(cx));
+        let answer = match java::install_apk(path) {
+            Ok(answer) => answer,
+            Err(e) => {
+                let error = format!("cannot install the update: {e:#}");
+                self.updater.update(cx, |updater, cx| {
+                    updater.not_installed(Some(error.into()), cx)
+                });
+                return;
+            }
+        };
+        self.installing = Some(cx.spawn(async move |shell, cx| {
+            let Ok(installation) = answer.recv().await else {
+                return;
+            };
+            let _ = shell.update(cx, |shell, cx| {
+                shell.updater.update(cx, |updater, cx| match installation {
+                    java::Installation::Installed => {}
+                    java::Installation::Refused => updater.not_installed(None, cx),
+                    java::Installation::Failed(why) => updater.not_installed(
+                        Some(format!("cannot install the update: {why}").into()),
+                        cx,
+                    ),
+                });
+            });
+        }));
     }
 
     /// Shows the page of `destination`, and closes the drawer.
@@ -584,6 +687,11 @@ impl Render for Shell {
                 Some(Popup::Request) => shell.child(centered(
                     "request-rises",
                     self.request_form.clone().into(),
+                    cx,
+                )),
+                Some(Popup::Update) => shell.child(centered(
+                    "update-rises",
+                    self.update_popup.clone().into(),
                     cx,
                 )),
             })

@@ -39,6 +39,7 @@ mod panel;
 mod paths;
 mod pip;
 mod playback;
+mod popup;
 mod preferences;
 mod settings;
 mod shell;
@@ -56,6 +57,11 @@ mod track_choice;
 mod track_sources;
 mod tracks;
 mod trash;
+#[cfg_attr(
+    not(target_os = "android"),
+    allow(dead_code, reason = "only Android installs its updates so far")
+)]
+mod update;
 mod video_options;
 mod view;
 mod visualizer;

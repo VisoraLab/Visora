@@ -1,12 +1,13 @@
 //! What the application asks of Java: the system pickers and permissions, the window
-//! (system bars, brightness), the volume and the media session.
+//! (system bars, brightness), the volume, the media session and the installation of
+//! updates.
 //!
 //! All of it belongs to `MainActivity` (`packaging/android/app`): Rust calls its
 //! methods, and what comes later (the answer of a picker, a button of the
 //! notification) comes back through its native methods, exported here by
 //! `native_method!`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 
 use anyhow::{Context as _, Result};
@@ -26,6 +27,10 @@ static FOLDER_ANSWER: Mutex<Option<async_channel::Sender<Picked>>> = Mutex::new(
 static SUBTITLES_ANSWER: Mutex<Option<async_channel::Sender<Option<PathBuf>>>> = Mutex::new(None);
 /// Where the answer to the media permission goes, while it is asked.
 static PERMISSION_ANSWER: Mutex<Option<async_channel::Sender<bool>>> = Mutex::new(None);
+/// Where the answer to the permission to install packages goes, while it is asked.
+static INSTALL_PERMISSION_ANSWER: Mutex<Option<async_channel::Sender<bool>>> = Mutex::new(None);
+/// Where the answer of the package installer goes, while it installs an update.
+static INSTALL_ANSWER: Mutex<Option<async_channel::Sender<Installation>>> = Mutex::new(None);
 /// Whether the window is a small one over the other apps, for
 /// [`picture_in_picture_changes`].
 static PICTURE_IN_PICTURE: LazyLock<(async_channel::Sender<bool>, async_channel::Receiver<bool>)> =
@@ -60,6 +65,15 @@ const _: jni::NativeMethod = native_method! {
     extern fn on_picture_in_picture(shown: jboolean) -> void,
 };
 
+const _: jni::NativeMethod = native_method! {
+    java_type = "io.github.VisoraLab.Visora.MainActivity",
+    extern fn on_install_permission(granted: jboolean) -> void,
+};
+const _: jni::NativeMethod = native_method! {
+    java_type = "io.github.VisoraLab.Visora.MainActivity",
+    extern fn on_install_status(status: jint, message: JString) -> void,
+};
+
 /// What the user did in the folder picker.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Picked {
@@ -84,6 +98,17 @@ pub enum Command {
     Previous,
     /// The notification was tapped: the player comes over the whole window.
     Show,
+}
+
+/// What the package installer did with an update, when the app is still there to
+/// hear it: once installed, the process is gone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Installation {
+    Installed,
+    /// The user did not confirm it.
+    Refused,
+    /// Why, as the system tells it.
+    Failed(String),
 }
 
 /// What the media session shows.
@@ -156,6 +181,45 @@ pub fn request_media_permission() -> Result<async_channel::Receiver<bool>> {
         jni_sig!(() -> void),
         &[],
     )?;
+    Ok(receiver)
+}
+
+/// Whether the user lets the app install packages: its updates.
+pub fn can_install_packages() -> bool {
+    call(jni_str!("canInstallPackages"), jni_sig!(() -> boolean), &[])
+        .and_then(|value| Ok(value.z()?))
+        .inspect_err(|e| error!("cannot know whether packages can be installed: {e:#}"))
+        .unwrap_or(false)
+}
+
+/// Opens the page of the system settings where the user lets the app install
+/// packages. The receiver gets whether it now may.
+pub fn request_install_permission() -> Result<async_channel::Receiver<bool>> {
+    let (sender, receiver) = async_channel::bounded(1);
+    *lock(&INSTALL_PERMISSION_ANSWER) = Some(sender);
+    call(
+        jni_str!("requestInstallPermission"),
+        jni_sig!(() -> void),
+        &[],
+    )?;
+    Ok(receiver)
+}
+
+/// Gives the APK at `path` to the package installer, which replaces the app with it
+/// and ends the process. The receiver gets the answer if the process is still there.
+pub fn install_apk(path: &Path) -> Result<async_channel::Receiver<Installation>> {
+    let (sender, receiver) = async_channel::bounded(1);
+    *lock(&INSTALL_ANSWER) = Some(sender);
+    with_activity(|env, activity| {
+        let path = env.new_string(path.to_string_lossy())?;
+        env.call_method(
+            activity,
+            jni_str!("installApk"),
+            jni_sig!((java.lang.String) -> void),
+            &[JValue::Object(&path)],
+        )?;
+        Ok(())
+    })?;
     Ok(receiver)
 }
 
@@ -472,6 +536,39 @@ fn on_picture_in_picture<'local>(
     shown: bool,
 ) -> jni::errors::Result<()> {
     let _ = PICTURE_IN_PICTURE.0.try_send(shown);
+    Ok(())
+}
+
+/// The answer to the permission to install packages.
+fn on_install_permission<'local>(
+    _env: &mut Env<'local>,
+    _activity: JObject<'local>,
+    granted: bool,
+) -> jni::errors::Result<()> {
+    if let Some(answer) = lock(&INSTALL_PERMISSION_ANSWER).take() {
+        let _ = answer.try_send(granted);
+    }
+    Ok(())
+}
+
+/// The answer of the package installer: a `STATUS_` of `PackageInstaller`, and what it
+/// says of it, or null.
+fn on_install_status<'local>(
+    env: &mut Env<'local>,
+    _activity: JObject<'local>,
+    status: jint,
+    message: JString<'local>,
+) -> jni::errors::Result<()> {
+    // STATUS_SUCCESS and STATUS_FAILURE_ABORTED.
+    let installation = match status {
+        0 => Installation::Installed,
+        3 => Installation::Refused,
+        _ if message.is_null() => Installation::Failed(format!("status {status}")),
+        _ => Installation::Failed(message.try_to_string(env)?),
+    };
+    if let Some(answer) = lock(&INSTALL_ANSWER).take() {
+        let _ = answer.try_send(installation);
+    }
     Ok(())
 }
 

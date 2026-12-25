@@ -45,6 +45,7 @@ android-app-log-tags := '-s visora android-activity RustStdoutStderr'
 android-release-version-code := if version =~ '^\d{2}\.\d{2}(\.\d{1,2})?$' { replace(replace_regex(replace_regex(version, '^(\d+\.\d+)$', '${1}.0'), '\.(\d)$', '.0${1}'), '.', '') } else { error('the version is not AA.MM or AA.MM.N: ' + version) }
 # A nightly is not a release: its own app, whose code is the time of its commit, in minutes, which
 # grows with each commit of main. Read by the recipe: the Flatpak, without git, evaluates the variables.
+# Also given to the app (`VISORA_BUILD`), which compares it with that of update.json to update itself.
 android-version-code := if variant == 'nightly' { '"$(($(git show -s --format=%ct HEAD) / 60))"' } else { android-release-version-code }
 android-version-name := if variant == 'nightly' { version + '-' + commit + '-nightly' } else { version }
 android-app-apk := 'packaging/android/app/build/outputs/apk' / lowercase(android-build-type) / 'app-' + lowercase(android-build-type) + '.apk'
@@ -117,7 +118,7 @@ _android-app-clean:
 [env('VISORA_VARIANT', variant)]
 [env('VISORA_VERSION', version)]
 _android-app-lib abi: (_android-ffmpeg abi)
-    {{ android-engine-env(abi) }} cargo ndk -t {{ abi }} -P {{ android-min-api }} -o packaging/android/app/src/main/jniLibs rustc -p app --lib --crate-type cdylib {{ profile-flag }}
+    VISORA_BUILD={{ android-version-code }} {{ android-engine-env(abi) }} cargo ndk -t {{ abi }} -P {{ android-min-api }} -o packaging/android/app/src/main/jniLibs rustc -p app --lib --crate-type cdylib {{ profile-flag }}
 
 # Build the Android app and install it on the phone connected to adb.
 # Pushed compressed, then installed on the phone: `adb install` and Gradle stream the APK as it is,

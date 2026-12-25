@@ -13,6 +13,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.ActivityInfo;
+import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.media.AudioManager;
@@ -37,19 +38,25 @@ import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.content.IntentCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.media.app.NotificationCompat.MediaStyle;
 import com.google.androidgamesdk.GameActivity;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.Map;
 
 /**
  * The activity of the application. GameActivity loads libvisora.so (the android.app.lib_name
  * of the manifest), whose android_main runs GPUI; everything else is in Rust, apart from what
- * only Java can do: the pickers and the permissions, the window, the volume and the media
- * session. Every public method is called by Rust (app/src/mobile/java.rs), from any thread.
+ * only Java can do: the pickers and the permissions, the window, the volume, the media
+ * session and the installation of updates. Every public method is called by Rust (app/src/mobile/java.rs), from any thread.
  */
 public class MainActivity extends GameActivity {
     private static final String TAG = "visora";
@@ -61,6 +68,8 @@ public class MainActivity extends GameActivity {
     private static final String ACTION_CLOSE = "io.github.VisoraLab.Visora.CLOSE";
     /** Opens the activity from the notification, to show the player over the whole window. */
     private static final String ACTION_SHOW_PLAYER = "io.github.VisoraLab.Visora.SHOW_PLAYER";
+    /** Sent by the package installer once it has installed an update, or not. */
+    private static final String ACTION_INSTALLED = "io.github.VisoraLab.Visora.INSTALLED";
 
     /** What the media session tells Rust: see `Command` in java.rs. */
     private static final int COMMAND_PLAY = 0;
@@ -81,6 +90,11 @@ public class MainActivity extends GameActivity {
     private final ActivityResultLauncher<String[]> permissions =
             registerForActivityResult(
                     new ActivityResultContracts.RequestMultiplePermissions(), this::permitted);
+    /** The page of the system settings that lets the app install others: its updates. */
+    private final ActivityResultLauncher<Intent> installPermission =
+            registerForActivityResult(
+                    new ActivityResultContracts.StartActivityForResult(),
+                    result -> onInstallPermission(canInstallPackages()));
 
     /** The widest and the tallest shapes Android accepts for picture in picture. */
     private static final float WIDEST = 2.39f;
@@ -105,6 +119,31 @@ public class MainActivity extends GameActivity {
                     } else if (ACTION_CLOSE.equals(intent.getAction())) {
                         onSessionCommand(COMMAND_STOP, 0);
                     }
+                }
+            };
+    /**
+     * The answer of the package installer to installApk. It asks first for the user to confirm,
+     * unless the app is the one that installed itself (Android 12 and later).
+     */
+    private final BroadcastReceiver installs =
+            new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    int status =
+                            intent.getIntExtra(
+                                    PackageInstaller.EXTRA_STATUS,
+                                    PackageInstaller.STATUS_FAILURE);
+                    if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                        Intent confirm =
+                                IntentCompat.getParcelableExtra(
+                                        intent, Intent.EXTRA_INTENT, Intent.class);
+                        if (confirm != null) {
+                            startActivity(confirm);
+                            return;
+                        }
+                    }
+                    String message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+                    onInstallStatus(status, message);
                 }
             };
 
@@ -181,6 +220,12 @@ public class MainActivity extends GameActivity {
         filter.addAction(ACTION_TOGGLE);
         filter.addAction(ACTION_CLOSE);
         ContextCompat.registerReceiver(this, buttons, filter, ContextCompat.RECEIVER_NOT_EXPORTED);
+        // Sent by the system, through a PendingIntent of the app: an app's own broadcast.
+        ContextCompat.registerReceiver(
+                this,
+                installs,
+                new IntentFilter(ACTION_INSTALLED),
+                ContextCompat.RECEIVER_NOT_EXPORTED);
         receiving = true;
     }
 
@@ -188,6 +233,7 @@ public class MainActivity extends GameActivity {
     protected void onDestroy() {
         if (receiving) {
             unregisterReceiver(buttons);
+            unregisterReceiver(installs);
             receiving = false;
         }
         NotificationManagerCompat.from(this).cancel(NOTIFICATION);
@@ -231,6 +277,74 @@ public class MainActivity extends GameActivity {
             asked.add(Manifest.permission.POST_NOTIFICATIONS);
         }
         runOnUiThread(() -> permissions.launch(asked.toArray(new String[0])));
+    }
+
+    /** Whether the user lets the app install packages, its updates. */
+    public boolean canInstallPackages() {
+        return getPackageManager().canRequestPackageInstalls();
+    }
+
+    /**
+     * Opens the page of the system settings where the user lets the app install packages. The
+     * answer comes later, through onInstallPermission.
+     */
+    public void requestInstallPermission() {
+        Intent intent =
+                new Intent(
+                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.parse("package:" + getPackageName()));
+        runOnUiThread(() -> installPermission.launch(intent));
+    }
+
+    /**
+     * Gives the APK at path to the package installer, which replaces the app with it, killing
+     * the process; on a thread of its own, as it copies the file. The answer comes later,
+     * through onInstallStatus, if the process is still there.
+     */
+    public void installApk(String path) {
+        new Thread(
+                        () -> {
+                            try {
+                                install(new File(path));
+                            } catch (IOException | RuntimeException error) {
+                                Log.e(TAG, "cannot install " + path, error);
+                                onInstallStatus(
+                                        PackageInstaller.STATUS_FAILURE, error.getMessage());
+                            }
+                        })
+                .start();
+    }
+
+    private void install(File apk) throws IOException {
+        PackageInstaller installer = getPackageManager().getPackageInstaller();
+        PackageInstaller.SessionParams params =
+                new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+        params.setSize(apk.length());
+        if (Build.VERSION.SDK_INT >= 31) {
+            // Only granted to the app that installed it: the first update is confirmed.
+            params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED);
+        }
+        int id = installer.createSession(params);
+        try (PackageInstaller.Session session = installer.openSession(id)) {
+            try (InputStream in = new FileInputStream(apk);
+                    OutputStream out = session.openWrite("visora.apk", 0, apk.length())) {
+                byte[] buffer = new byte[64 * 1024];
+                int read;
+                while ((read = in.read(buffer)) >= 0) {
+                    out.write(buffer, 0, read);
+                }
+                session.fsync(out);
+            }
+            // Mutable: the installer adds its answer to it.
+            Intent answer = new Intent(ACTION_INSTALLED).setPackage(getPackageName());
+            PendingIntent pending =
+                    PendingIntent.getBroadcast(
+                            this,
+                            id,
+                            answer,
+                            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
+            session.commit(pending.getIntentSender());
+        }
     }
 
     /** Hides the system bars until they are swiped in, or shows them again. */
@@ -609,4 +723,10 @@ public class MainActivity extends GameActivity {
 
     /** Tells Rust whether the window is now a small one over the other apps. */
     private native void onPictureInPicture(boolean shown);
+
+    /** Tells Rust whether it may now install packages. */
+    private native void onInstallPermission(boolean granted);
+
+    /** Gives the answer of the package installer to Rust: a STATUS_ of PackageInstaller. */
+    private native void onInstallStatus(int status, String message);
 }

@@ -207,7 +207,7 @@ impl Render for RequestForm {
             options::switch_row("Search by File Hash", by_hash, true, cx, |view, _, cx| {
                 view.toggle_search_by_hash(cx);
             });
-        super::popup("OpenSubtitles Search", cx, |_, _, cx| {
+        crate::popup::card("OpenSubtitles Search", cx, |_, _, cx| {
             cx.emit(RequestFormEvent::Close);
         })
         .child(field("Title", "request-title", &self.title))

@@ -24,6 +24,7 @@ use crate::preferences::CONFIRM_WITHIN;
 use crate::settings::Settings;
 use crate::state::State;
 use crate::store::{self, Store};
+use crate::update::Updater;
 
 /// How far the page below moves to the left while another slides over it, as a
 /// share of the width.
@@ -36,6 +37,8 @@ pub enum SettingsEvent {
     SignIn,
     /// Asks the user for a folder to add to the library.
     AddFolder,
+    /// What the update found changes, and its button to install it.
+    ShowUpdate,
 }
 
 /// A page over the first one.
@@ -66,6 +69,7 @@ enum Reset {
 pub struct SettingsPage {
     state: Entity<Store<State>>,
     settings: Entity<Store<Settings>>,
+    updater: Entity<Updater>,
     /// Over the first page, the last on top.
     layers: Vec<Layer>,
     /// Where the first page is scrolled.
@@ -80,13 +84,16 @@ impl SettingsPage {
     pub fn new(
         state: Entity<Store<State>>,
         settings: Entity<Store<Settings>>,
+        updater: Entity<Updater>,
         cx: &mut Context<Self>,
     ) -> Self {
         cx.observe(&settings, |_, _, cx| cx.notify()).detach();
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
+        cx.observe(&updater, |_, _, cx| cx.notify()).detach();
         Self {
             state,
             settings,
+            updater,
             layers: Vec::new(),
             home_scroll: ScrollHandle::new(),
             confirming: None,

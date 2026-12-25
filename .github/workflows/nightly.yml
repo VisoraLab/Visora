@@ -1,8 +1,8 @@
 # Publishes the nightly, started by hand: a second app built from the commit of the run, beside the
 # release. The Flatpak goes to the branch `nightly` of the repository (flatpak.yml), and the GitHub
 # prerelease `nightly`, whose tag moves to the commit, has its bundles and its APK, signed with the
-# key of the repository (android.yml), replaced. Its notes are those under [Unreleased] in
-# CHANGELOG.md.
+# key of the repository (android.yml), and its update.json, replaced. Its notes are those under
+# [Unreleased] in CHANGELOG.md.
 name: Nightly
 
 on:
@@ -69,6 +69,14 @@ jobs:
           } > notes.md
           echo "version=$version" >> "$GITHUB_ENV"
           cat notes.md
+
+      # What a nightly reads to find out that this one is newer. Its build is the versionCode
+      # of the APKs, the time of the commit, which the justfile gives as a shell expression.
+      - name: Write update.json
+        run: |
+          set -euo pipefail
+          build="$(eval "echo $(just --evaluate variant=nightly android-version-code)")"
+          ./.github/update-manifest.sh nightly "$version" "$build" notes.md dist
 
       - name: Publish the prerelease
         env:
