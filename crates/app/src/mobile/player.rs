@@ -103,6 +103,8 @@ pub struct PlayerView {
     tracks_scroll: ScrollHandle,
     /// The end of the media was told, not to tell it twice.
     ended: bool,
+    /// What a video does the next time the app leaves the screen.
+    away: Away,
     /// The position saved last in the history, in seconds.
     saved: f64,
     controls: Controls,
@@ -186,6 +188,16 @@ pub enum Over {
     Keyboard,
     /// The page of the settings, an ordinary page of the app.
     Settings,
+}
+
+/// What a video does when the app leaves the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+enum Away {
+    /// It cannot be watched from there.
+    #[default]
+    Pause,
+    /// The user left with the back button, as one closes a player and keeps the sound.
+    KeepPlaying,
 }
 
 /// Where the player is.
@@ -320,6 +332,7 @@ impl PlayerView {
             sources,
             tracks_scroll,
             ended: false,
+            away: Away::default(),
             saved: 0.0,
             controls: Controls::default(),
             locked: false,
@@ -510,7 +523,17 @@ impl PlayerView {
             Command::Stop => self.close(window, cx),
             Command::Next => cx.emit(PlayerEvent::Next),
             Command::Previous => cx.emit(PlayerEvent::Previous),
+            Command::Show => {
+                if self.is_active() {
+                    self.place(Placement::Full, window, cx);
+                }
+            }
         }
+    }
+
+    /// Keeps a video playing when the app leaves the screen next, as the back button does.
+    pub fn keep_playing_away(&mut self) {
+        self.away = Away::KeepPlaying;
     }
 
     /// The window became a small one over the other apps, or came back.
@@ -903,9 +926,12 @@ impl PlayerView {
             self.panel_shown.release(self.panel.is_some(), shown);
         }
         cx.notify();
-        // A video cannot be watched from there; music can still be heard.
+        // A video cannot be watched from there, unless the user wants to hear it; music can
+        // still be heard.
+        let away = std::mem::take(&mut self.away);
         if let Some(media) = &mut self.media
             && media.player.has_motion()
+            && away == Away::Pause
         {
             media.player.pause();
             self.session = None;

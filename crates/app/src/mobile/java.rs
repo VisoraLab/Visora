@@ -82,6 +82,8 @@ pub enum Command {
     Stop,
     Next,
     Previous,
+    /// The notification was tapped: the player comes over the whole window.
+    Show,
 }
 
 /// What the media session shows.
@@ -252,8 +254,8 @@ pub fn copy_text(text: &str) {
     }));
 }
 
-/// Goes back as Android would without the app, which leaves it: GameActivity takes the back
-/// key from the system, whatever GPUI does with it.
+/// Goes back to what was on screen before the app, which keeps running: GameActivity takes
+/// the back key from the system, whatever GPUI does with it.
 pub fn go_back() {
     log_error(with_activity(|env, activity| {
         env.call_method(activity, jni_str!("goBack"), jni_sig!(() -> void), &[])?;
@@ -453,6 +455,7 @@ fn on_session_command<'local>(
         3 => Command::Stop,
         4 => Command::Next,
         5 => Command::Previous,
+        6 => Command::Show,
         _ => {
             error!("unknown command of the media session: {command}");
             return Ok(());
