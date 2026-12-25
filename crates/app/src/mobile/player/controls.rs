@@ -26,6 +26,8 @@ const ABOVE_BOTTOM: Pixels = px(20.0);
 /// Over the whole video, under the safe area of the screen.
 pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>) -> Div {
     let safe = window.insets().safe_area;
+    let viewport = window.viewport_size();
+    let landscape = viewport.width > viewport.height;
     let lock = round_button(
         "lock",
         match view.locked {
@@ -168,9 +170,12 @@ pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>)
                             .child(
                                 round_button(
                                     "rotation",
-                                    match view.rotation_locked {
-                                        true => icon!("rotation-locked"),
-                                        false => icon!("rotation"),
+                                    // The phone of the icon lies as the screen does.
+                                    match (landscape, view.rotation_locked) {
+                                        (false, false) => icon!("rotation"),
+                                        (true, false) => icon!("rotation-landscape"),
+                                        (false, true) => icon!("rotation-locked"),
+                                        (true, true) => icon!("rotation-locked-landscape"),
                                     },
                                     BUTTON,
                                     cx,
