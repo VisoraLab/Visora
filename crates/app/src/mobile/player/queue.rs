@@ -154,6 +154,8 @@ fn card(
         .flex()
         .flex_col()
         .gap_2()
+        // Its picture covers any background.
+        .active(|style| style.opacity(0.7))
         .on_click(play(path, cx))
         .child(
             div()

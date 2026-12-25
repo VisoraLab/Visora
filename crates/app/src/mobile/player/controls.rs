@@ -122,6 +122,7 @@ pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>)
                             .py_1()
                             .rounded(px(8.0))
                             .bg(rgba(theme::SCRIM))
+                            .active(|style| style.bg(rgb(theme::SURFACE_300)))
                             .child(time),
                     )
                     .child(
