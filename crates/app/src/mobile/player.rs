@@ -74,7 +74,7 @@ const PANEL_CLOSE_AT: f32 = 0.7;
 /// How far from minimized the bar of the minimized player is gone, from 0 to 1.
 const MINI_FADE: f32 = 0.15;
 /// The same for the controls of the player, from over the whole window.
-const FULL_FADE: f32 = 0.4;
+const FULL_FADE: f32 = 0.3;
 /// What the minimized player has above its row: its border and its progress line.
 const MINI_TOP: Pixels = px(3.0);
 /// How often playback is looked at while the picture loads, paused.
@@ -1849,7 +1849,8 @@ impl PlayerView {
             .id("player")
             .size_full()
             .relative()
-            .bg(rgb(theme::VIDEO_BACKDROP))
+            // While gliding, over the video, whose background is drawn under it.
+            .when(!gliding, |this| this.bg(rgb(theme::VIDEO_BACKDROP)))
             .flex()
             .map(|this| match landscape {
                 true => this.flex_row(),
@@ -1907,8 +1908,9 @@ impl PlayerView {
                     .bg(rgb(theme::VIDEO_BACKDROP))
                     .opacity(full),
             )
-            .child(player.opacity(((full - (1.0 - FULL_FADE)) / FULL_FADE).clamp(0.0, 1.0)))
             .child(self.gliding_video(full, panel_shown, window))
+            // The controls stay over the video while they fade.
+            .child(player.opacity(((full - (1.0 - FULL_FADE)) / FULL_FADE).clamp(0.0, 1.0)))
     }
 
     /// `full`, from 0 to 1: the video still goes down to it.
