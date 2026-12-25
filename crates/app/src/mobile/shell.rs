@@ -341,8 +341,8 @@ impl Shell {
         cx.notify();
     }
 
-    /// Closes what is on top, or goes up. Left to Android, which leaves the app, when
-    /// there is nothing to close.
+    /// Closes what is on top, or goes up. When there is nothing to close, Android goes
+    /// back, which leaves the app.
     fn back(&mut self, _: &Back, window: &mut Window, cx: &mut Context<Self>) {
         if self.popup.is_some() || self.menu.is_some() {
             self.dismiss_popup(window, cx);
@@ -365,7 +365,7 @@ impl Shell {
             return;
         }
         if !self.library.update(cx, |library, cx| library.back(cx)) {
-            cx.propagate();
+            java::go_back();
         }
     }
 }
