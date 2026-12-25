@@ -1,7 +1,9 @@
-# Builds the Flatpak for x86_64 and aarch64. A pull request that touches the packaging only
-# builds it. A run started by hand, or by release.yml for a tag, also publishes it to the signed
-# repository that GitHub Pages serves from the flatpak-repo branch of VisoraLab/Visora-Flatpak, and
-# uploads the standalone bundles, which release.yml attaches to the GitHub release.
+# Builds the Flatpak for x86_64 and aarch64: the release, or the nightly, a second app on the
+# branch `nightly` of the same repository. A pull request that touches the packaging only builds
+# the release. A run started by hand, by release.yml for a tag or by nightly.yml, also publishes it
+# to the signed repository that GitHub Pages serves from the flatpak-repo branch of
+# VisoraLab/Visora-Flatpak, and uploads the standalone bundles, which they attach to the GitHub
+# release.
 name: Flatpak
 
 on:
@@ -10,17 +12,29 @@ on:
       - packaging/flatpak/**
       - .github/workflows/flatpak.yml
   workflow_call:
+    inputs:
+      variant:
+        description: release or nightly
+        type: string
+        default: release
   workflow_dispatch:
+    inputs:
+      variant:
+        type: choice
+        options: [release, nightly]
+        default: release
 
 permissions:
   contents: read
 
 concurrency:
-  group: flatpak-${{ github.ref }}
+  group: flatpak-${{ inputs.variant || 'release' }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  APP: io.github.VisoraLab.Visora
+  # A pull request has no inputs: the release.
+  APP: ${{ inputs.variant == 'nightly' && 'io.github.VisoraLab.Visora.Nightly' || 'io.github.VisoraLab.Visora' }}
+  BRANCH: ${{ inputs.variant == 'nightly' && 'nightly' || 'stable' }}
   # The repository that holds the published OSTree repo, written with FLATPAK_DEPLOY_KEY.
   SITE: VisoraLab/Visora-Flatpak
 
@@ -54,6 +68,7 @@ jobs:
             packaging/flatpak/Cargo.lock
             packaging/flatpak/cargo-sources.json
             packaging/flatpak/commit
+            packaging/flatpak/io.github.VisoraLab.Visora.Nightly.yaml
           if-no-files-found: error
 
   build:
@@ -94,7 +109,7 @@ jobs:
 
       - uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6.8
         with:
-          manifest-path: packaging/flatpak/io.github.VisoraLab.Visora.yaml
+          manifest-path: packaging/flatpak/${{ env.APP }}.yaml
           bundle: visora-${{ matrix.arch }}.flatpak
           arch: ${{ matrix.arch }}
           upload-artifact: true
@@ -177,6 +192,10 @@ jobs:
       - name: Name the version
         id: version
         run: |
+          if [ "$BRANCH" = nightly ]; then
+            echo "version=nightly" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           case "$GITHUB_REF" in
             refs/tags/*) echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT" ;;
             *) echo "version=${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT" ;;
@@ -184,7 +203,7 @@ jobs:
 
       # Standalone bundles that add the repository as a remote once installed.
       - name: Export the bundles
-        run: ./packaging/flatpak/export-bundles.sh site/repo "${{ steps.version.outputs.version }}" dist
+        run: ./packaging/flatpak/export-bundles.sh site/repo "$APP" "$BRANCH" "${{ steps.version.outputs.version }}" dist
 
       - uses: actions/upload-artifact@v7
         with:

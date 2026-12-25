@@ -7,6 +7,8 @@ use std::path::PathBuf;
 #[cfg(target_os = "android")]
 use std::sync::OnceLock;
 
+use crate::channel::CHANNEL;
+
 /// The private folder of the app, given by Android at launch.
 #[cfg(target_os = "android")]
 static ANDROID_FOLDER: OnceLock<PathBuf> = OnceLock::new();
@@ -44,5 +46,7 @@ fn place(name: &str, system: impl FnOnce() -> Option<PathBuf>) -> PathBuf {
             .iter()
             .collect();
     }
-    system().unwrap_or_else(env::temp_dir).join("visora")
+    system()
+        .unwrap_or_else(env::temp_dir)
+        .join(CHANNEL.folder())
 }

@@ -5,6 +5,8 @@
 # - cargo-sources.json, every crate of that lock, for a build without network.
 # - opensubtitles-key, from $VISORA_OPENSUBTITLES_KEY, empty without it.
 # - commit, the commit built, for `visora --version`: the sandbox has no .git.
+# - io.github.VisoraLab.Visora.Nightly.yaml, the manifest of the nightly: the release's, with the
+#   id, branch, program and variant of the nightly.
 set -euo pipefail
 
 HERE="$(dirname "$(readlink -f "$0")")"
@@ -34,3 +36,9 @@ read -r -a python <<< "$(sed -n '1s/^#!//p' "$(command -v flatpak-cargo-generato
 
 printf '%s' "${VISORA_OPENSUBTITLES_KEY:-}" > "$HERE/opensubtitles-key"
 git -C "$ROOT" rev-parse --short=7 HEAD > "$HERE/commit"
+
+sed -e 's/^id: io\.github\.VisoraLab\.Visora$/id: io.github.VisoraLab.Visora.Nightly/' \
+  -e 's/^branch: stable$/branch: nightly/' \
+  -e 's/^command: visora$/command: visora-nightly/' \
+  -e 's/variant=release/variant=nightly/g' \
+  "$HERE/io.github.VisoraLab.Visora.yaml" > "$HERE/io.github.VisoraLab.Visora.Nightly.yaml"

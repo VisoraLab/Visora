@@ -1,17 +1,28 @@
-//! Names the build for `visora --version`, and puts the icon in the Windows
-//! executable.
+//! Names the build for `visora --version`, tells the code whether it is the
+//! nightly, and puts the icon in the Windows executable.
 
 use std::env;
 
 fn main() {
-    // `26.12-1a2b3c4-release`: the release, the commit and the profile. The
+    // `debug`, `release` or `nightly`, given by the justfile; without it, the
+    // profile. Read here only: the code sees `cfg(visora_nightly)`.
+    println!("cargo:rerun-if-env-changed=VISORA_VARIANT");
+    println!("cargo::rustc-check-cfg=cfg(visora_nightly)");
+    let profile = env::var("PROFILE").unwrap_or_else(|_| "unknown".to_owned());
+    let variant = env::var("VISORA_VARIANT").unwrap_or_else(|_| profile.clone());
+    match variant.as_str() {
+        "debug" | "release" => {}
+        "nightly" => println!("cargo::rustc-cfg=visora_nightly"),
+        other => panic!("the variant is not debug, release or nightly: {other}"),
+    }
+
+    // `26.12-1a2b3c4-release`: the release, the commit and the variant. The
     // justfile gives the first two; a build without it says `unknown`.
     println!("cargo:rerun-if-env-changed=VISORA_VERSION");
     println!("cargo:rerun-if-env-changed=VISORA_COMMIT");
     let given = |name| env::var(name).unwrap_or_else(|_| "unknown".to_owned());
-    let profile = env::var("PROFILE").unwrap_or_else(|_| "unknown".to_owned());
     println!(
-        "cargo:rustc-env=VISORA_FULL_VERSION={}-{}-{profile}",
+        "cargo:rustc-env=VISORA_FULL_VERSION={}-{}-{variant}",
         given("VISORA_VERSION"),
         given("VISORA_COMMIT"),
     );

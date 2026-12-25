@@ -30,6 +30,15 @@ android {
             // Lets a later release move to a new key without breaking the updates.
             enableV3Signing = true
         }
+        // The key of the nightly, kept in the repository with its password, so that anyone can
+        // build it: only the link it is downloaded from says who made it.
+        create("nightly") {
+            storeFile = file("nightly.p12")
+            storePassword = "visora-nightly"
+            keyAlias = "nightly"
+            keyPassword = storePassword
+            enableV3Signing = true
+        }
     }
 
     buildTypes {
@@ -40,6 +49,15 @@ android {
         }
         release {
             signingConfig = signingConfigs.getByName("release")
+        }
+        // A release build of the latest changes, as a third app with its own key and its yellow
+        // icon (src/nightly). The justfile gives its versionCode, the time of its commit.
+        create("nightly") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".Nightly"
+            manifestPlaceholders["appName"] = "Visora Nightly"
+            signingConfig = signingConfigs.getByName("nightly")
+            matchingFallbacks += listOf("release")
         }
     }
 }

@@ -1,3 +1,5 @@
+# generate-sources.sh writes the nightly's manifest from this one, by replacing `id`, `branch`,
+# `command` and `variant=release`: keep them as they are.
 id: io.github.VisoraLab.Visora
 branch: stable
 
@@ -131,6 +133,7 @@ modules:
           - packaging/flatpak/cargo-sources.json
           - packaging/flatpak/opensubtitles-key
           - packaging/flatpak/commit
+          - packaging/flatpak/io.github.VisoraLab.Visora.Nightly.yaml
       # The next four are written by generate-sources.sh. This Cargo.lock, resolved without the
       # local [patch], replaces the one at the root.
       - type: file
@@ -169,7 +172,7 @@ modules:
         if [ -s opensubtitles-key ]; then export VISORA_OPENSUBTITLES_KEY="$(cat opensubtitles-key)"; fi
         # The justfile reads the commit from git, which the sandbox does not have. Just evaluates
         # it for every recipe, even one that does not use it.
-        just debug=0 commit="$(cat commit)" build --offline --locked --package app
+        just variant=release commit="$(cat commit)" build --offline --locked --package app
         ldd "${CARGO_TARGET_DIR:-target}/release/visora" | grep libavcodec | grep -q ' /app/lib/' \
           || { echo 'error: visora is not linked to the FFmpeg of /app' >&2; exit 1; }
-        just debug=0 commit="$(cat commit)" prefix=/app install
+        just variant=release commit="$(cat commit)" prefix=/app install

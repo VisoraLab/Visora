@@ -240,7 +240,7 @@ impl RenderOnce for Panel {
                             .h(size::BAR)
                             .px_6()
                             .text_xl()
-                            .child("Visora"),
+                            .child(crate::NAME),
                     )
                     .children(items),
             )

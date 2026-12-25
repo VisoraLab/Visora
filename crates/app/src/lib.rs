@@ -7,6 +7,7 @@
 mod about;
 mod audio_options;
 mod awake;
+mod channel;
 mod choices;
 mod controls;
 mod dialog;
@@ -64,6 +65,7 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use channel::CHANNEL;
 use clap::Parser;
 use gpui::TaskExt as _;
 #[cfg(target_os = "linux")]
@@ -73,12 +75,12 @@ use instance::{Request, Role};
 use shell::{Shell, Target};
 use store::Access;
 
-const NAME: &str = "Visora";
-/// `26.12-1a2b3c4-release`: the release, the commit and the profile (`build.rs`).
+const NAME: &str = CHANNEL.name();
+/// `26.12-1a2b3c4-release`: the release, the commit and the variant (`build.rs`).
 const VERSION: &str = env!("VISORA_FULL_VERSION");
 /// Also names the launcher and the icon, in `assets/linux`.
-const APP_ID: &str = "io.github.VisoraLab.Visora";
-const ICON: &[u8] = include_bytes!("../../../assets/linux/io.github.VisoraLab.Visora.svg");
+const APP_ID: &str = CHANNEL.app_id();
+const ICON: &[u8] = CHANNEL.icon();
 
 /// A media player.
 #[derive(Debug, Parser)]

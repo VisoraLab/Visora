@@ -1,29 +1,35 @@
-# Builds the release APK of the Android app, one for each processor, signed with the release key
+# Builds the APK of the Android app, one for each processor. The release is signed with the key
 # kept in the secrets ANDROID_KEYSTORE (the PKCS12 file, in base64), ANDROID_KEYSTORE_PASSWORD and
-# ANDROID_KEY_ALIAS. A pull request that touches the Android packaging only builds them; one from a
-# fork, without the secrets, fails. Called by release.yml for a tag.
+# ANDROID_KEY_ALIAS; the nightly with the key of the repository. Called by release.yml for a tag
+# and by nightly.yml. Pull requests do not run it: ci.yml already builds and tests the APK.
 name: Android
 
 on:
-  pull_request:
-    paths:
-      - packaging/android/**
-      - .github/actions/setup-android/**
-      - .github/workflows/android.yml
   workflow_call:
+    inputs:
+      variant:
+        description: release or nightly
+        type: string
+        default: release
   workflow_dispatch:
+    inputs:
+      variant:
+        type: choice
+        options: [release, nightly]
+        default: release
 
 permissions:
   contents: read
 
 concurrency:
-  group: android-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: android-${{ inputs.variant }}-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
   # Compiled into the application, to search subtitles on OpenSubtitles.com.
   VISORA_OPENSUBTITLES_KEY: ${{ secrets.VISORA_OPENSUBTITLES_KEY }}
+  VARIANT: ${{ inputs.variant }}
 
 jobs:
   build:
@@ -44,11 +50,13 @@ jobs:
 
       # Gradle reads the keystore from a file. Written in the job, never uploaded as an artifact.
       - name: Write the release key
+        if: inputs.variant == 'release'
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
         run: printf '%s' "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.p12"
 
-      - run: just debug=0 android-abi=${{ matrix.abi }} android-app-build
+      # Gradle reads the release key only for the release: the nightly's is in the repository.
+      - run: just variant="$VARIANT" android-abi=${{ matrix.abi }} android-app-build
         env:
           VISORA_KEYSTORE: ${{ runner.temp }}/release.p12
           VISORA_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -59,9 +67,13 @@ jobs:
           ABI: ${{ matrix.abi }}
         run: |
           set -euo pipefail
-          variant="$(just --evaluate debug=0 android-build-type)"
           mkdir dist
-          cp "$(just --evaluate debug=0 android-app-apk)" "dist/visora-$(just --evaluate version)-$ABI-${variant,,}.apk"
+          # The nightly's names stay the same from one to the next, for links to the latest.
+          case "$VARIANT" in
+            nightly) name="visora-nightly-$ABI.apk" ;;
+            *) name="visora-$(just --evaluate version)-$ABI-$VARIANT.apk" ;;
+          esac
+          cp "$(just --evaluate variant="$VARIANT" android-app-apk)" "dist/$name"
 
       - uses: actions/upload-artifact@v7
         with:
