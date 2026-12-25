@@ -503,10 +503,8 @@ public class MainActivity extends GameActivity {
                         this, 2, new Intent(ACTION_CLOSE).setPackage(getPackageName()), flags);
         NotificationCompat.Builder builder =
                 new NotificationCompat.Builder(this, CHANNEL)
-                        .setSmallIcon(
-                                playing
-                                        ? android.R.drawable.ic_media_play
-                                        : android.R.drawable.ic_media_pause)
+                        .setSmallIcon(R.drawable.ic_notification)
+                        .setColor(getColor(R.color.brand))
                         .setContentTitle(title)
                         .setContentText(artist)
                         .setContentIntent(open)

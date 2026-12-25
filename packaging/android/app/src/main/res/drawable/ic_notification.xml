@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The ring and the triangle of the logo (ic_launcher_foreground.xml), for the status bar and the
+     notification. Android only keeps the opacity of a small icon and paints it in its own color:
+     white on transparent, cropped to the 48 middle units of the 64 of the logo, which the ring fills. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <group
+        android:translateX="-8"
+        android:translateY="-8">
+        <path
+            android:pathData="M32,11 A21,21 0 1,1 32,53 A21,21 0 1,1 32,11 Z"
+            android:strokeWidth="4"
+            android:strokeColor="#FFFFFFFF" />
+        <path
+            android:pathData="M27,22.5 L43,32 L27,41.5 Z"
+            android:fillColor="#FFFFFFFF"
+            android:strokeWidth="2"
+            android:strokeColor="#FFFFFFFF"
+            android:strokeLineJoin="round" />
+    </group>
+</vector>

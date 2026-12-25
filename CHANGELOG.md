@@ -12,6 +12,10 @@ that month.
 
 - See the title of the media at the top of the player on Android, with its controls.
 
+### Changed
+
+- Recognize Visora by its logo in the Android notification and status bar.
+
 ## [26.12.1] - 2026-12-25
 
 ### Added
