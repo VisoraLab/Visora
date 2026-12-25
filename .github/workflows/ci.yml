@@ -32,14 +32,14 @@ jobs:
       matrix:
         include:
           - name: Linux
-            os: ubuntu-latest
+            os: ubuntu-26.04
             container: fedora:45
           # Off for now: the Flatpak comes first (see CLAUDE.md). Their steps
           # below are kept, to turn them back on by uncommenting these lines.
           # - name: macOS
-          #   os: macos-latest
+          #   os: macos-15
           # - name: Windows
-          #   os: windows-latest
+          #   os: windows-2025
     defaults:
       run:
         shell: bash
@@ -93,7 +93,7 @@ jobs:
   # engine's unit tests. ARM is checked on a phone, with `just android-test`.
   android:
     name: Android
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7

@@ -27,7 +27,7 @@ env:
 jobs:
   # Cargo resolves the lock and the generator lists the crates here, where the network is.
   sources:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
 
@@ -108,7 +108,7 @@ jobs:
   publish:
     needs: build
     if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     # One publication at a time: each one starts from the repository the last one pushed.
     concurrency:
       group: flatpak-publish
