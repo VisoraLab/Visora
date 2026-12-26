@@ -30,7 +30,7 @@ const LONGEST_FRAME: Duration = Duration::from_millis(50);
 /// A page of the drawer: where the user starts browsing from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Destination {
-    /// The media played lately, the favorites and the folders.
+    /// The media played lately and the folders.
     Home,
     /// The folders added by the user.
     Library,

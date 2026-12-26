@@ -106,22 +106,6 @@ pub fn existing(videos: Vec<PathBuf>, query: &str, cancelled: &AtomicBool) -> Ve
         .collect()
 }
 
-/// Those of `paths` that are still there, folders included, in the same order.
-/// Blocks.
-#[cfg_attr(
-    not(target_os = "android"),
-    allow(dead_code, reason = "only android shows the favorites yet")
-)]
-pub fn still_there(paths: Vec<PathBuf>) -> Vec<Entry> {
-    (paths.into_iter())
-        .filter_map(|path| {
-            // Its extension may not say that it is one: it was played anyway.
-            let media = MediaKind::of(&path).unwrap_or(MediaKind::Video);
-            describe(path, Some(media))
-        })
-        .collect()
-}
-
 /// The media of `folder` and of those it holds, in the order the library shows
 /// them: those of a folder before those of the folders it holds. Blocks.
 #[cfg_attr(

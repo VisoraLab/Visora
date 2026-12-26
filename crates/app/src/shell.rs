@@ -93,17 +93,6 @@ pub enum Command {
     PlayNext(Vec<PathBuf>),
     /// Plays them after the whole queue.
     Enqueue(Vec<PathBuf>),
-    /// Adds folders or media to the favorites.
-    #[cfg_attr(
-        not(target_os = "android"),
-        allow(dead_code, reason = "only on android yet")
-    )]
-    Favorite(Vec<PathBuf>),
-    #[cfg_attr(
-        not(target_os = "android"),
-        allow(dead_code, reason = "only on android yet")
-    )]
-    Unfavorite(Vec<PathBuf>),
     /// Starts a selection with this folder or media, to select others.
     #[cfg_attr(
         not(target_os = "android"),
@@ -953,7 +942,7 @@ impl Shell {
                 });
                 self.offer_queue(cx);
             }
-            command @ (Command::Favorite(_) | Command::Unfavorite(_) | Command::SelectMore(_)) => {
+            command @ Command::SelectMore(_) => {
                 warn!("{command:?} is not available on the desktop");
             }
             Command::Reveal(path) => cx.reveal_path(&path),
