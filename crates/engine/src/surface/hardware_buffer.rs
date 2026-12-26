@@ -30,9 +30,11 @@ use crate::look::{ColorChange, Look};
 use crate::mediacodec;
 
 /// Pictures that can be held at once: waiting to be shown (about 7, see
-/// `FRAME_QUEUE`), on screen, and still being converted by the GPU. MediaCodec
-/// waits when they are all held.
-const HELD_IMAGES: i32 = 12;
+/// `FRAME_QUEUE`), on screen, still being converted by the GPU, or kept by the
+/// compositor until it shows the next one, and by the last scene that GPUI drew,
+/// which it does not draw again for each picture shown by the compositor alone.
+/// MediaCodec waits when they are all held.
+const HELD_IMAGES: i32 = 14;
 /// How long a picture may take to reach the reader once MediaCodec is told to
 /// draw it, or to be released when all are held. It usually takes 2 ms.
 const IMAGE_TIMEOUT: Duration = Duration::from_millis(500);
