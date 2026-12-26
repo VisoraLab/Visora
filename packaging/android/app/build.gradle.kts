@@ -42,7 +42,8 @@ android {
     }
 
     buildTypes {
-        // A second app beside the release, so that both can stay on the phone.
+        // A second app beside the release, so that both can stay on the phone, with a purple icon
+        // (src/debug).
         debug {
             applicationIdSuffix = ".Debug"
             manifestPlaceholders["appName"] = "Visora Debug"
