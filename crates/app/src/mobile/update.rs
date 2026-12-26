@@ -34,11 +34,13 @@ impl EventEmitter<UpdatePopupEvent> for UpdatePopup {}
 impl Render for UpdatePopup {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let status = self.updater.read(cx).status().clone();
-        // Within the screen: the notes take what is left, and scroll.
+        // Within the screen, all of it scrolls.
         let card = popup::card(CHANNEL.name(), cx, |_, _, cx| {
             cx.emit(UpdatePopupEvent::Close)
         })
-        .min_h_0();
+        .id("update-popup")
+        .min_h_0()
+        .overflow_y_scroll();
         let Some(update) = status.update().cloned() else {
             return card.child(muted("No update for now."));
         };
@@ -74,7 +76,13 @@ impl Render for UpdatePopup {
                             .flex()
                             .gap_2()
                             .child(div().flex_none().child("•"))
-                            .child(div().flex_1().child(SharedString::from(item.clone())))
+                            // Shrinks, for its text to wrap.
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(SharedString::from(item.clone())),
+                            )
                     }))
             });
         let has_notes = update.notes.iter().any(|notes| !notes.items.is_empty());
@@ -119,16 +127,7 @@ impl Render for UpdatePopup {
         card.child(div().child(about))
             .when(has_notes, |card| {
                 card.child(div().pt_2().text_base().child(notes_title))
-                    .child(
-                        div()
-                            .id("update-notes")
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .flex()
-                            .flex_col()
-                            .gap_3()
-                            .children(notes),
-                    )
+                    .child(div().flex().flex_col().gap_3().children(notes))
             })
             .when_some(
                 match &status {
