@@ -231,6 +231,18 @@ impl Library {
         }
     }
 
+    /// Goes to the page of a section, Videos or Recent, from which the user browses
+    /// again: each has its own history, as the drawer of Android.
+    fn enter(&mut self, section: Place, cx: &mut Context<Self>) {
+        self.back.clear();
+        self.forward.clear();
+        if section != self.place || !self.query(cx).is_empty() {
+            self.move_to(section, cx);
+        } else {
+            cx.notify(); // the arrows
+        }
+    }
+
     pub fn back(&mut self, cx: &mut Context<Self>) {
         if let Some(place) = self.back.pop() {
             self.forward.push(self.place.clone());
@@ -512,7 +524,7 @@ impl Library {
             let result = choice.await;
             let _ = library.update(cx, |library, cx| match result {
                 Ok(Some(path)) => {
-                    library.go(Place::Root, cx); // where it is listed
+                    library.enter(Place::Root, cx); // where it is listed
                     library.add(path, cx);
                 }
                 Ok(None) => {}
@@ -688,7 +700,7 @@ impl Library {
                 .id(id)
                 .cursor_pointer()
                 .hover(|style| style.bg(rgb(theme::SURFACE_300)))
-                .on_click(cx.listener(move |library, _, _, cx| library.go(place.clone(), cx)))
+                .on_click(cx.listener(move |library, _, _, cx| library.enter(place.clone(), cx)))
         };
         let videos_icon = if shows_recent {
             icon!("videos")
