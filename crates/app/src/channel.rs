@@ -9,7 +9,7 @@ pub enum Channel {
     Nightly,
 }
 
-pub const CHANNEL: Channel = if cfg!(visora_nightly) {
+pub const CHANNEL: Channel = if cfg!(visora_variant = "nightly") {
     Channel::Nightly
 } else {
     Channel::Stable

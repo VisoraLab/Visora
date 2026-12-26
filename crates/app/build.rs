@@ -1,18 +1,21 @@
-//! Names the build for `visora --version`, tells the code whether it is the
-//! nightly, and puts the icon in the Windows executable.
+//! Names the build for `visora --version`, tells the code which variant it is,
+//! and puts the icon in the Windows executable.
 
 use std::env;
 
 fn main() {
     // `debug`, `release` or `nightly`, given by the justfile; without it, the
-    // profile. Read here only: the code sees `cfg(visora_nightly)`.
+    // profile. Read here only: the code sees `cfg(visora_variant = "...")`.
     println!("cargo:rerun-if-env-changed=VISORA_VARIANT");
-    println!("cargo::rustc-check-cfg=cfg(visora_nightly)");
+    println!(
+        r#"cargo::rustc-check-cfg=cfg(visora_variant, values("debug", "release", "nightly"))"#
+    );
     let profile = env::var("PROFILE").unwrap_or_else(|_| "unknown".to_owned());
     let variant = env::var("VISORA_VARIANT").unwrap_or_else(|_| profile.clone());
     match variant.as_str() {
-        "debug" | "release" => {}
-        "nightly" => println!("cargo::rustc-cfg=visora_nightly"),
+        "debug" | "release" | "nightly" => {
+            println!(r#"cargo::rustc-cfg=visora_variant="{variant}""#);
+        }
         other => panic!("the variant is not debug, release or nightly: {other}"),
     }
 

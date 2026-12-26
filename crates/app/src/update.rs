@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime};
 
 use gpui::{AppContext as _, Context, Entity, EventEmitter, SharedString, Task};
 use log::{info, warn};
-use updates::{Arch, Build, Check, Client, Installed, Platform, Progress, Update};
+use updates::{Arch, Build, Check, Client, Installed, Manifest, Platform, Progress, Update};
 
 use crate::channel::{CHANNEL, Channel};
 use crate::settings::Settings;
@@ -20,6 +20,13 @@ use crate::store::{self, Store};
 
 /// How long a check is trusted before the next launch looks again.
 const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+/// What the feature `fake-update` reads instead of the releases, to show its
+/// popup: written by `just fake-update`, whose files cannot be downloaded.
+#[cfg(feature = "fake-update")]
+const FAKE_MANIFEST: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../debug/update.json"
+));
 
 /// What the application knows of a newer build.
 #[derive(Debug, Clone)]
@@ -54,8 +61,8 @@ pub enum UpdaterEvent {
 pub struct Updater {
     state: Entity<Store<State>>,
     settings: Entity<Store<Settings>>,
-    /// `None` for a build that does not update itself: a debug build, or a system
-    /// whose packages update it.
+    /// `None` for a build that does not update itself: a debug build without the
+    /// fake update, or a system whose packages update it.
     installed: Option<Installed>,
     client: Option<Arc<Client>>,
     status: Status,
@@ -144,7 +151,7 @@ impl Updater {
         self.status = Status::Checking;
         cx.notify();
         let checking = cx.background_spawn(async move {
-            let checked = client.check(&installed);
+            let checked = manifest(&client).and_then(|manifest| manifest.compare(&installed));
             // What was downloaded before is now installed.
             if let Ok(Check::UpToDate) = checked {
                 let _ = std::fs::remove_dir_all(folder());
@@ -288,14 +295,34 @@ impl Updater {
 
 impl EventEmitter<UpdaterEvent> for Updater {}
 
-/// What runs, if it updates itself.
+/// What runs, if it updates itself: a release or a nightly, whose build the
+/// justfile gives, or any build with the fake update.
 fn installed() -> Option<Installed> {
-    let build = option_env!("VISORA_BUILD")?.parse().ok()?;
+    let build = if cfg!(feature = "fake-update") {
+        // Older than the fake update.
+        0
+    } else if cfg!(visora_variant = "debug") {
+        // The justfile gives it a build too, that of the release.
+        return None;
+    } else {
+        option_env!("VISORA_BUILD")?.parse().ok()?
+    };
     Some(Installed {
         build: Build(build),
         platform: Platform::CURRENT?,
         arch: Arch::CURRENT,
     })
+}
+
+/// The manifest of the latest build of the channel, or the fake one. Blocks.
+fn manifest(client: &Client) -> Result<Manifest, updates::Error> {
+    #[cfg(feature = "fake-update")]
+    {
+        let _ = client;
+        Ok(serde_json::from_str(FAKE_MANIFEST)?)
+    }
+    #[cfg(not(feature = "fake-update"))]
+    client.manifest()
 }
 
 /// Where the updates are downloaded, emptied at each launch.
