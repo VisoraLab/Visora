@@ -18,6 +18,7 @@ that month.
 
 - Recognize Visora by its logo in the Android notification and status bar.
 - Read larger subtitles on Android with the phone upright, just under the video rather than at the bottom of the screen.
+- Play videos on Android with less work for the phone: the screen shows the decoder's pictures itself, as other video players do.
 
 ## [26.12.1] - 2026-12-25
 

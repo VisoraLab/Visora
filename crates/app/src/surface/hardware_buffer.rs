@@ -16,6 +16,7 @@ pub fn share(surface: &Arc<GpuSurface>) -> engine::Result<Arc<HardwareBufferFram
         color_matrix: surface.yuv_to_rgb(),
         chroma_offset: surface.chroma_offset(),
         position_matrix: surface.position_matrix(),
+        data_space: surface.data_space(),
         owner: Box::new(surface.clone()),
     }))
 }
