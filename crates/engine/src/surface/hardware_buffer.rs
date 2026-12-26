@@ -11,15 +11,22 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex, Once};
 use std::time::{Duration, Instant};
 
-use ffmpeg_next::{self as ffmpeg, Rational, util::frame};
+use ffmpeg_next::{
+    self as ffmpeg, Rational,
+    util::{
+        color::{Primaries, Range, Space, TransferCharacteristic},
+        frame,
+    },
+};
 use log::debug;
+use ndk::data_space::{DataSpace, DataSpaceRange, DataSpaceStandard, DataSpaceTransfer};
 use ndk::hardware_buffer::{HardwareBufferRef, HardwareBufferUsage};
 use ndk::media::image_reader::{AcquireResult, Image, ImageFormat, ImageReader};
 use ndk::media_error::MediaError;
 use ndk::native_window::NativeWindow;
 
 use super::{GpuSurface, Sampling};
-use crate::look::Look;
+use crate::look::{ColorChange, Look};
 use crate::mediacodec;
 
 /// Pictures that can be held at once: waiting to be shown (about 7, see
@@ -53,6 +60,8 @@ pub(super) struct Memory {
     image: SharedImage,
     _images: Arc<Images>,
     bits: u32,
+    /// How Android's compositor reads its colors, if it can.
+    data_space: Option<DataSpace>,
 }
 
 /// An `AImageReader`.
@@ -144,6 +153,7 @@ impl Images {
             image: SharedImage(image),
             _images: Arc::clone(self),
             bits: self.bits,
+            data_space: data_space(decoded),
         };
         Ok(GpuSurface::new(memory, decoded, look))
     }
@@ -212,6 +222,7 @@ impl fmt::Debug for Memory {
         f.debug_struct("Memory")
             .field("image", &self.image.0)
             .field("bits", &self.bits)
+            .field("data_space", &self.data_space)
             .finish_non_exhaustive()
     }
 }
@@ -225,4 +236,52 @@ impl GpuSurface {
             (self.memory.image.0.hardware_buffer()).map_err(crate::Error::HardwareBuffer)?;
         Ok(buffer.acquire())
     }
+
+    /// How Android's compositor reads the colors of the picture, for it to show the
+    /// picture itself, without the front-end's shader. `None` when only the shader
+    /// can, as when the user changes the colors.
+    pub fn data_space(&self) -> Option<DataSpace> {
+        if self.look.colors != ColorChange::default() {
+            return None;
+        }
+        self.memory.data_space
+    }
+}
+
+/// The colors of `decoded` as Android names them, if it can: its primaries and
+/// matrix (the standard), its transfer function and its range.
+fn data_space(decoded: &frame::Video) -> Option<DataSpace> {
+    let standard = match decoded.color_space() {
+        Space::BT709 => DataSpaceStandard::Bt709,
+        Space::BT470BG => DataSpaceStandard::Bt601_625,
+        Space::SMPTE170M => DataSpaceStandard::Bt601_525,
+        Space::BT2020NCL => DataSpaceStandard::Bt2020,
+        Space::BT2020CL => DataSpaceStandard::Bt2020ConstantLuminance,
+        // Not specified: as `Colors::of` does, HD is BT.709 and SD is BT.601,
+        // whose primaries tell which.
+        Space::Unspecified if decoded.width() >= 1280 || decoded.height() > 576 => {
+            DataSpaceStandard::Bt709
+        }
+        Space::Unspecified => match decoded.color_primaries() {
+            Primaries::BT470BG => DataSpaceStandard::Bt601_625,
+            _ => DataSpaceStandard::Bt601_525,
+        },
+        // Android has no name for the others: the shader converts them.
+        _ => return None,
+    };
+    let transfer = match decoded.color_transfer_characteristic() {
+        TransferCharacteristic::SMPTE2084 => DataSpaceTransfer::St2084,
+        TransferCharacteristic::ARIB_STD_B67 => DataSpaceTransfer::HLG,
+        TransferCharacteristic::Linear => DataSpaceTransfer::Linear,
+        TransferCharacteristic::IEC61966_2_1 => DataSpaceTransfer::Srgb,
+        TransferCharacteristic::GAMMA22 => DataSpaceTransfer::Gamma2_2,
+        TransferCharacteristic::GAMMA28 => DataSpaceTransfer::Gamma2_8,
+        // That of SDR video: BT.709, BT.601 and BT.2020 share it.
+        _ => DataSpaceTransfer::Smpte170M,
+    };
+    let range = match decoded.color_range() {
+        Range::JPEG => DataSpaceRange::Full,
+        _ => DataSpaceRange::Limited,
+    };
+    Some(DataSpace::from_parts(standard, transfer, range))
 }

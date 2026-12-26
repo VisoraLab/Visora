@@ -16,6 +16,7 @@ import android.content.pm.ActivityInfo;
 import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.graphics.PixelFormat;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
@@ -155,6 +156,17 @@ public class MainActivity extends GameActivity {
     protected void onSetUpWindow() {
         super.onSetUpWindow();
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
+    }
+
+    /**
+     * The surface GPUI draws on lets what is beneath it show through where it is transparent:
+     * the layer where Android's compositor shows the video's frames itself, under the window.
+     */
+    @Override
+    protected InputEnabledSurfaceView createSurfaceView() {
+        InputEnabledSurfaceView view = super.createSurfaceView();
+        view.getHolder().setFormat(PixelFormat.TRANSLUCENT);
+        return view;
     }
 
     /**
