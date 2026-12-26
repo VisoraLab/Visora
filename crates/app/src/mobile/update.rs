@@ -34,9 +34,11 @@ impl EventEmitter<UpdatePopupEvent> for UpdatePopup {}
 impl Render for UpdatePopup {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let status = self.updater.read(cx).status().clone();
+        // Within the screen: the notes take what is left, and scroll.
         let card = popup::card(CHANNEL.name(), cx, |_, _, cx| {
             cx.emit(UpdatePopupEvent::Close)
-        });
+        })
+        .min_h_0();
         let Some(update) = status.update().cloned() else {
             return card.child(muted("No update for now."));
         };
@@ -120,7 +122,7 @@ impl Render for UpdatePopup {
                     .child(
                         div()
                             .id("update-notes")
-                            .max_h(px(320.0))
+                            .min_h_0()
                             .overflow_y_scroll()
                             .flex()
                             .flex_col()
