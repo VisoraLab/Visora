@@ -183,6 +183,7 @@ impl LibraryView {
         let updater = self.updater.as_ref()?.read(cx);
         let update = updater.announced(cx)?;
         let name = crate::NAME;
+        let failed = matches!(updater.status(), Status::InstallFailed { .. });
         let (text, action): (SharedString, _) = match updater.status() {
             Status::Downloading { progress, .. } => (
                 format!(
@@ -222,7 +223,28 @@ impl LibraryView {
             .bg(rgb(theme::SURFACE_200))
             .active(|style| style.bg(rgb(theme::SURFACE_300)))
             .on_click(cx.listener(|_, _, _, cx| cx.emit(LibraryEvent::ShowUpdate)))
-            .child(text)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().child(text))
+                    // Puts the update off, as Later does in its popup.
+                    .when(failed, |row| {
+                        row.child(
+                            icon_button("update-close", icon!("close"), cx, |view, cx| {
+                                // Not the click of the banner, which opens the popup.
+                                cx.stop_propagation();
+                                if let Some(updater) = &view.updater {
+                                    updater.update(cx, Updater::skip);
+                                }
+                            })
+                            // Its icon in line with the text, not its touch area.
+                            .my(-px(14.0))
+                            .mr(-px(14.0)),
+                        )
+                    }),
+            )
             .when_some(action, |banner, action| {
                 banner.child(
                     div()
