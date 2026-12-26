@@ -15,7 +15,7 @@ pub struct Build(pub u64);
 /// What a release says of itself.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Manifest {
-    /// As the user reads it: `26.12.2`, or `26.12.1-1a2b3c4-nightly`.
+    /// As the user reads it: `26.12.2`, or `26.12.1-nightly-1a2b3c4`.
     pub version: String,
     pub build: Build,
     /// What changed, in the order of the changelog.

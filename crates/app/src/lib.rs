@@ -82,7 +82,7 @@ use shell::{Shell, Target};
 use store::Access;
 
 const NAME: &str = CHANNEL.name();
-/// `26.12-1a2b3c4-release`: the release, the commit and the variant (`build.rs`).
+/// `26.12-release-1a2b3c4`: the release, the variant and the commit (`build.rs`).
 const VERSION: &str = env!("VISORA_FULL_VERSION");
 /// Also names the launcher and the icon, in `assets/linux`.
 const APP_ID: &str = CHANNEL.app_id();

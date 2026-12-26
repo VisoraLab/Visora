@@ -47,7 +47,7 @@ android-release-version-code := if version =~ '^\d{2}\.\d{2}(\.\d{1,2})?$' { rep
 # grows with each commit of main. Read by the recipe: the Flatpak, without git, evaluates the variables.
 # Also given to the app (`VISORA_BUILD`), which compares it with that of update.json to update itself.
 android-version-code := if variant == 'nightly' { '"$(($(git show -s --format=%ct HEAD) / 60))"' } else { android-release-version-code }
-android-version-name := if variant == 'nightly' { version + '-' + commit + '-nightly' } else { version }
+android-version-name := if variant == 'nightly' { version + '-nightly-' + commit } else { version }
 android-app-apk := 'packaging/android/app/build/outputs/apk' / lowercase(android-build-type) / 'app-' + lowercase(android-build-type) + '.apk'
 
 default: build
