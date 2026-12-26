@@ -11,7 +11,7 @@ use std::time::{Duration, SystemTime};
 
 use gpui::{AppContext as _, Context, Entity, EventEmitter, SharedString, Task};
 use log::{info, warn};
-use updates::{Arch, Build, Check, Client, Installed, Manifest, Platform, Progress, Update};
+use updates::{Arch, Build, Check, Client, Installed, Platform, Progress, Update};
 
 use crate::channel::{CHANNEL, Channel};
 use crate::settings::Settings;
@@ -20,13 +20,10 @@ use crate::store::{self, Store};
 
 /// How long a check is trusted before the next launch looks again.
 const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
-/// What the feature `fake-update` reads instead of the releases, to show its
-/// popup: written by `just fake-update`, whose files cannot be downloaded.
-#[cfg(feature = "fake-update")]
-const FAKE_MANIFEST: &str = include_str!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../debug/update.json"
-));
+/// What the feature `fake-update` reads instead of the releases: the server of
+/// `just fake-update` on the computer, which `adb reverse` brings to the phone.
+/// Its port is also `fake-update-port` of the justfile.
+const FAKE_MANIFEST: &str = "http://127.0.0.1:8899/update.json";
 
 /// What the application knows of a newer build.
 #[derive(Debug, Clone)]
@@ -90,6 +87,9 @@ impl Updater {
         let installed = installed();
         let client = installed.map(|_| {
             let application = format!("{}/{}", crate::NAME, crate::VERSION);
+            if cfg!(feature = "fake-update") {
+                return Arc::new(Client::with_manifest(FAKE_MANIFEST.into(), &application));
+            }
             let channel = match CHANNEL {
                 Channel::Stable => updates::Channel::Stable,
                 Channel::Nightly => updates::Channel::Nightly,
@@ -131,7 +131,8 @@ impl Updater {
     }
 
     /// Looks for an update if the user lets it, at most once a day. The fake
-    /// update is found and told at each launch, even put off by the last one.
+    /// update is found, told and downloaded again at each launch, even put off
+    /// by the last one.
     pub fn check_if_due(&mut self, cx: &mut Context<Self>) {
         if cfg!(feature = "fake-update") {
             store::update(&self.state, cx, |state| state.updates.skipped = None);
@@ -162,9 +163,10 @@ impl Updater {
         self.status = Status::Checking;
         cx.notify();
         let checking = cx.background_spawn(async move {
-            let checked = manifest(&client).and_then(|manifest| manifest.compare(&installed));
-            // What was downloaded before is now installed.
-            if let Ok(Check::UpToDate) = checked {
+            let checked = client.check(&installed);
+            // What was downloaded before is now installed, or the fake update,
+            // to be downloaded again.
+            if cfg!(feature = "fake-update") || matches!(checked, Ok(Check::UpToDate)) {
                 let _ = std::fs::remove_dir_all(folder());
             }
             checked
@@ -323,17 +325,6 @@ fn installed() -> Option<Installed> {
         platform: Platform::CURRENT?,
         arch: Arch::CURRENT,
     })
-}
-
-/// The manifest of the latest build of the channel, or the fake one. Blocks.
-fn manifest(client: &Client) -> Result<Manifest, updates::Error> {
-    #[cfg(feature = "fake-update")]
-    {
-        let _ = client;
-        Ok(serde_json::from_str(FAKE_MANIFEST)?)
-    }
-    #[cfg(not(feature = "fake-update"))]
-    client.manifest()
 }
 
 /// Where the updates are downloaded, emptied at each launch.

@@ -17,8 +17,8 @@ name = "visora"
 path = "src/main.rs"
 
 [features]
-# Shows the update of `debug/update.json`, written by `just fake-update`, instead of
-# looking for one: to try its popup. The build fails without the file.
+# Reads the update served by `just fake-update` on the computer instead of the releases,
+# to try its popup and its download.
 fake-update = []
 
 [dependencies]
