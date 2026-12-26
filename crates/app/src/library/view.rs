@@ -82,7 +82,7 @@ pub enum Place {
 impl Place {
     fn name(&self) -> SharedString {
         match self {
-            Self::Root => "Videos".into(),
+            Self::Root => "Library".into(),
             Self::Recent => "Recent".into(),
             Self::Folder(path) => super::name(path),
         }
@@ -231,7 +231,7 @@ impl Library {
         }
     }
 
-    /// Goes to the page of a section, Videos or Recent, from which the user browses
+    /// Goes to the page of a section, Library or Recent, from which the user browses
     /// again: each has its own history, as the drawer of Android.
     fn enter(&mut self, section: Place, cx: &mut Context<Self>) {
         self.back.clear();
