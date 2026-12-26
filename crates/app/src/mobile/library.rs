@@ -815,7 +815,7 @@ impl LibraryView {
         }
         let Some(folder) = &self.folder else {
             let title = match self.destination {
-                Destination::Home => "Visora",
+                Destination::Home => crate::NAME,
                 destination => destination.name(),
             };
             return bar
