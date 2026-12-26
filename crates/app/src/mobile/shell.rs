@@ -554,11 +554,11 @@ impl MenuHost for Shell {
                 });
             }
             Command::SignIn => self.show_sign_in(window, cx),
-            Command::Favorite(paths) => {
-                (self.library).update(cx, |library, cx| library.favorite(&paths, cx));
+            Command::AddThisFolder(folder) => {
+                (self.library).update(cx, |library, cx| library.add(folder, cx));
             }
-            Command::Unfavorite(paths) => {
-                (self.library).update(cx, |library, cx| library.unfavorite(&paths, cx));
+            Command::RemoveFolder(folder) => {
+                (self.library).update(cx, |library, cx| library.remove(&folder, cx));
             }
             Command::Enqueue(paths) => {
                 (self.library).update(cx, |library, cx| library.enqueue(paths, cx));

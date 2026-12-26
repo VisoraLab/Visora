@@ -1,14 +1,12 @@
 //! The folders of the user, and what they hold.
 
 pub mod card;
-mod favorites;
 mod folders;
 pub mod listing;
 pub mod selection;
 mod thumbnails;
 mod view;
 
-pub use favorites::Favorites;
 #[cfg(target_os = "android")]
 pub use folders::SHARED_STORAGE;
 pub use folders::{Folders, absolute};

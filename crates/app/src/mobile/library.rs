@@ -1,9 +1,9 @@
 //! The library, shown at launch, with a page for each destination of the drawer. The
-//! home page has the media played lately and the favorites as cards, then the folders
-//! the user added as lines; the library has only the folders, and the history every
+//! home page has the media played lately as cards, then the folders the user added as
+//! lines; the library has only the folders, and the history every
 //! media played, as lines. A folder shows what it holds, as lines too, under the path
 //! that leads to it. A finger held on an entry shows what can be done to it, such as
-//! adding it to the favorites or the queue, or selecting others with it. A menu in the
+//! adding it to the library or the queue, or selecting others with it. A menu in the
 //! top right corner adds a folder or opens the settings.
 
 use std::path::{Path, PathBuf};
@@ -63,7 +63,6 @@ pub enum LibraryEvent {
 #[derive(Debug, Clone, Copy)]
 enum Section {
     Recent,
-    Favorites,
     /// The folders of the user, what a folder holds, or the history.
     Entries,
 }
@@ -72,17 +71,9 @@ impl Section {
     fn id(self) -> &'static str {
         match self {
             Self::Recent => "recent",
-            Self::Favorites => "favorites",
             Self::Entries => "entries",
         }
     }
-}
-
-/// The paths the home page and the history are read from.
-#[derive(Debug, Default, PartialEq)]
-struct HomeSources {
-    recent: Vec<PathBuf>,
-    favorites: Vec<PathBuf>,
 }
 
 pub struct LibraryView {
@@ -104,9 +95,8 @@ pub struct LibraryView {
     /// The media played that are still there, the last one first: the home page shows
     /// the first ones.
     history: Vec<Entry>,
-    favorites: Vec<Entry>,
-    /// What they were read from: they are read again only when it changes.
-    home_sources: HomeSources,
+    /// What it was read from: it is read again only when it changes.
+    history_sources: Vec<PathBuf>,
     reading_home: Option<Task<()>>,
     /// The app may read the media of the shared storage.
     can_read: bool,
@@ -124,7 +114,6 @@ pub struct LibraryView {
     mini_below: bool,
     /// Of what scrolls sideways, which takes a slide of the finger before the drawer.
     recent_scroll: ScrollHandle,
-    favorites_scroll: ScrollHandle,
     /// Announced at the top of the home page.
     updater: Option<Entity<Updater>>,
 }
@@ -135,7 +124,7 @@ impl LibraryView {
         settings: Entity<Store<Settings>>,
         cx: &mut Context<Self>,
     ) -> Self {
-        // The progress of the media, what was played and the favorites.
+        // The progress of the media, what was played and the folders.
         cx.observe(&state, |view, _, cx| {
             view.read_home(cx);
             cx.notify();
@@ -152,8 +141,7 @@ impl LibraryView {
             reading: None,
             error: None,
             history: Vec::new(),
-            favorites: Vec::new(),
-            home_sources: HomeSources::default(),
+            history_sources: Vec::new(),
             reading_home: None,
             can_read: java::can_read_media(),
             asking: None,
@@ -164,7 +152,6 @@ impl LibraryView {
             enqueuing: None,
             mini_below: false,
             recent_scroll: ScrollHandle::new(),
-            favorites_scroll: ScrollHandle::new(),
             updater: None,
         };
         view.read_home(cx);
@@ -286,7 +273,7 @@ impl LibraryView {
         }
         let scrolls = match (&self.folder, self.destination) {
             (Some(_), _) => vec![&self.crumbs_scroll],
-            (None, Destination::Home) => vec![&self.recent_scroll, &self.favorites_scroll],
+            (None, Destination::Home) => vec![&self.recent_scroll],
             (None, Destination::Library | Destination::History) => Vec::new(),
         };
         !(scrolls.into_iter())
@@ -363,33 +350,23 @@ impl LibraryView {
         cx.notify();
     }
 
-    /// Reads again the media played and the favorites, if they changed: the files may
-    /// be gone.
+    /// Reads again the media played, if they changed: the files may be gone.
     fn read_home(&mut self, cx: &mut Context<Self>) {
-        let data = self.state.read(cx).data();
-        let sources = HomeSources {
-            recent: (data.history.recent().into_iter())
-                .map(Path::to_owned)
-                .collect(),
-            favorites: data.favorites.iter().map(Path::to_owned).collect(),
-        };
-        if sources == self.home_sources {
+        let sources: Vec<PathBuf> = (self.state.read(cx).data().history.recent().into_iter())
+            .map(Path::to_owned)
+            .collect();
+        if sources == self.history_sources {
             return;
         }
         let reading = cx.background_spawn({
-            let recent = sources.recent.clone();
-            let favorites = sources.favorites.clone();
-            async move {
-                let history = listing::existing(recent, "", &Default::default());
-                (history, listing::still_there(favorites))
-            }
+            let recent = sources.clone();
+            async move { listing::existing(recent, "", &Default::default()) }
         });
-        self.home_sources = sources;
+        self.history_sources = sources;
         self.reading_home = Some(cx.spawn(async move |view, cx| {
-            let (history, favorites) = reading.await;
+            let history = reading.await;
             let _ = view.update(cx, |view, cx| {
                 view.history = history;
-                view.favorites = favorites;
                 cx.notify();
             });
         }));
@@ -412,7 +389,7 @@ impl LibraryView {
             let _ = view.update(cx, |view, cx| {
                 view.asking = None;
                 view.can_read = granted;
-                view.home_sources = HomeSources::default();
+                view.history_sources = Vec::new();
                 view.read_home(cx);
                 let folder = view.folder.clone();
                 view.go(folder, cx);
@@ -471,11 +448,13 @@ impl LibraryView {
 
     /// Shows what can be done to the entry, or selects it too while there is a
     /// selection.
-    fn held(&mut self, path: &Path, window: &Window, cx: &mut Context<Self>) {
+    fn held(&mut self, entry: &Entry, window: &Window, cx: &mut Context<Self>) {
+        let path = entry.path.as_path();
         if self.selection.is_empty() {
             self.held = Some(path.to_owned());
             cx.notify();
-            let items = self.items(&[path.to_owned()], cx);
+            let folder = (entry.kind == Kind::Folder).then_some(path);
+            let items = self.items(&[path.to_owned()], folder, cx);
             cx.emit(LibraryEvent::Menu {
                 items,
                 at: window.mouse_position(),
@@ -505,20 +484,24 @@ impl LibraryView {
 
     // What is done to the entries.
 
-    /// What can be done to `paths`: one entry can also start a selection.
-    fn items(&self, paths: &[PathBuf], cx: &Context<Self>) -> Vec<Item> {
-        let favorites = &self.state.read(cx).data().favorites;
-        let all_favorites = paths.iter().all(|path| favorites.contains(path));
+    /// What can be done to `paths`: one entry can also start a selection, and `folder`,
+    /// held alone, be added to the library or removed from it.
+    fn items(&self, paths: &[PathBuf], folder: Option<&Path>, cx: &Context<Self>) -> Vec<Item> {
         let all_recent =
             (paths.iter()).all(|path| self.history.iter().any(|entry| &entry.path == path));
-        let favorite = match all_favorites {
-            true => Item::new("Remove from Favorites", Command::Unfavorite(paths.to_vec())),
-            false => Item::new("Add to Favorites", Command::Favorite(paths.to_vec())),
-        };
-        let mut items = vec![
-            favorite.icon(icon!("favorite")),
-            Item::new("Add to Queue", Command::Enqueue(paths.to_vec())).icon(icon!("queue")),
-        ];
+        let mut items = Vec::new();
+        if let Some(folder) = folder {
+            let library = match self.state.read(cx).data().folders.contains(folder) {
+                true => Item::new(
+                    "Remove from Library",
+                    Command::RemoveFolder(folder.to_owned()),
+                ),
+                false => Item::new("Add to Library", Command::AddThisFolder(folder.to_owned())),
+            };
+            items.push(library.icon(icon!("folder")));
+        }
+        items
+            .push(Item::new("Add to Queue", Command::Enqueue(paths.to_vec())).icon(icon!("queue")));
         if all_recent {
             let forget = Item::new("Remove from Recent", Command::Forget(paths.to_vec()));
             items.push(forget.icon(icon!("remove")));
@@ -538,18 +521,15 @@ impl LibraryView {
         cx.notify();
     }
 
-    /// The first one ends up first.
-    pub fn favorite(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
-        let paths = paths.iter().rev().map(PathBuf::as_path);
-        store::update(&self.state, cx, |state| state.favorites.add(paths));
-        self.selection.clear();
+    /// Adds `folder` to the library. The disk is not touched.
+    pub fn add(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        store::update(&self.state, cx, |state| state.folders.add(folder));
         cx.notify();
     }
 
-    pub fn unfavorite(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
-        let paths = paths.iter().map(PathBuf::as_path);
-        store::update(&self.state, cx, |state| state.favorites.remove(paths));
-        self.selection.clear();
+    /// Forgets `folder`. The disk is not touched.
+    pub fn remove(&mut self, folder: &Path, cx: &mut Context<Self>) {
+        store::update(&self.state, cx, |state| state.folders.remove(folder));
         cx.notify();
     }
 
@@ -707,9 +687,9 @@ impl LibraryView {
     /// Over the whole entry, last: a finger held there selects it.
     fn hold_area(&self, entry: &Entry, cx: &mut Context<Self>) -> impl IntoElement {
         let view = cx.entity().downgrade();
-        let path = entry.path.clone();
+        let entry = entry.clone();
         long_press_area(move |window, cx| {
-            let _ = view.update(cx, |view, cx| view.held(&path, window, cx));
+            let _ = view.update(cx, |view, cx| view.held(&entry, window, cx));
         })
         .absolute()
         .inset_0()
@@ -824,7 +804,7 @@ impl LibraryView {
                         .justify_center()
                         .active(|style| style.bg(rgb(theme::SURFACE_300)))
                         .on_click(cx.listener(|view, event: &ClickEvent, _, cx| {
-                            let items = view.items(view.selection.paths(), cx);
+                            let items = view.items(view.selection.paths(), None, cx);
                             cx.emit(LibraryEvent::Menu {
                                 items,
                                 at: event.position(),
@@ -912,7 +892,7 @@ impl LibraryView {
             (Some(_), _) => self.entries.iter().collect(),
             (None, Destination::Home) => {
                 let recent = &self.history[..self.history.len().min(RECENT_SHOWN)];
-                recent.iter().chain(&self.favorites).collect()
+                recent.iter().collect()
             }
             (None, Destination::Library) => Vec::new(),
             (None, Destination::History) => self.history.iter().collect(),
@@ -1010,17 +990,6 @@ impl Render for LibraryView {
                     "Recent",
                     self.recent(),
                     &self.recent_scroll,
-                    grid.card,
-                    cx,
-                );
-                content.child(row)
-            })
-            .when(at_home && !self.favorites.is_empty(), |content| {
-                let row = self.row(
-                    Section::Favorites,
-                    "Favorites",
-                    &self.favorites,
-                    &self.favorites_scroll,
                     grid.card,
                     cx,
                 );

@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::choices::Choices;
 use crate::history::History;
-use crate::library::{Favorites, Folders};
+use crate::library::Folders;
 use crate::lists::{Bookmarks, Queue};
 use crate::paths;
 use crate::store::{Access, Store};
@@ -21,7 +21,6 @@ use crate::window_bounds::SavedBounds;
 #[serde(default)]
 pub struct State {
     pub folders: Folders,
-    pub favorites: Favorites,
     pub history: History,
     pub choices: Choices,
     pub queue: Queue,
