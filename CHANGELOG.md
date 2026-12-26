@@ -19,6 +19,8 @@ that month.
 - Recognize Visora by its logo in the Android notification and status bar.
 - Read larger subtitles on Android with the phone upright, just under the video rather than at the bottom of the screen.
 - Play videos on Android with less work for the phone: the screen shows the decoder's pictures itself, as other video players do.
+- Go back and forward within the Library or Recent on the desktop: choosing one of them starts a new history, as on Android.
+- Add a folder from the menu of the library on the desktop, with a right click, rather than from the sidebar.
 
 ## [26.12.1] - 2026-12-25
 

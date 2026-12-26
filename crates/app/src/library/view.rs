@@ -35,7 +35,6 @@ use crate::shell::Command;
 use crate::state::State;
 use crate::store::{self, Store};
 use crate::text_field::{FieldEvent, TextField};
-use crate::tooltip::tooltip;
 use crate::view;
 use crate::view::Position;
 
@@ -661,7 +660,10 @@ impl Library {
         let mut items =
             vec![Item::new("Refresh", Command::Refresh).icon(icon!("refresh-two-tone"))];
         match &self.place {
-            Place::Root => {}
+            Place::Root => items.push(
+                Item::new("Add Folder to Library…", Command::AddFolder)
+                    .icon(icon!("new-folder-two-tone")),
+            ),
             // Where it can be cleared, with a confirmation.
             Place::Recent => items.push(
                 Item::new("History Settings", Command::Settings(Some(Page::Privacy)))
@@ -717,13 +719,6 @@ impl Library {
         };
         let videos = place("videos", Place::Root, videos_icon, !shows_recent, cx);
         let recent = place("recent", Place::Recent, icon!("recent"), shows_recent, cx);
-        let add = section(expanded, icon!("add"), theme::INK, "Add folder")
-            .id("add-section")
-            // The rail only shows the icon.
-            .when(expanded == 0.0, |add| add.tooltip(tooltip("Add Folder")))
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::SURFACE_300)))
-            .on_click(cx.listener(|library, _, _, cx| library.ask_folder(cx)));
         div()
             .flex_none()
             .h_full()
@@ -735,7 +730,6 @@ impl Library {
             .overflow_hidden()
             .child(videos)
             .child(recent)
-            .child(add)
     }
 
     fn history(&self, cx: &mut Context<Self>) -> Div {
@@ -981,7 +975,10 @@ impl Library {
             }))
             .on_mouse_down(
                 MouseButton::Right,
-                cx.listener(move |library, _, _, cx| library.show_entry_menu(index, cx)),
+                cx.listener(move |library, _, _, cx| {
+                    cx.stop_propagation(); // not the menu of the place
+                    library.show_entry_menu(index, cx);
+                }),
             )
     }
 
@@ -1216,6 +1213,13 @@ impl Render for Library {
                                         Display::Panel => px(8.0),
                                         Display::Full => GAP,
                                     })
+                                    // Around the entries, the menu of the place.
+                                    .on_mouse_down(
+                                        MouseButton::Right,
+                                        cx.listener(|library, _, _, cx| {
+                                            library.show_place_menu(cx);
+                                        }),
+                                    )
                                     .child(self.entries(window, cx)),
                             ),
                     )),
