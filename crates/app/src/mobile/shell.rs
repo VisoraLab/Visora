@@ -609,7 +609,8 @@ impl Render for Shell {
         let destination = self.library.read(cx).destination();
         let drawer_shown = self.drawer.shown(window, cx);
         let insets = window.insets();
-        // Above the keyboard.
+        // Above the keyboard. A popup that lets itself shrink (`min_h_0`) is held
+        // within the screen.
         let centered = |id, view: AnyView, cx: &mut Context<Self>| {
             menu::backdrop(cx)
                 .flex()
@@ -617,7 +618,10 @@ impl Render for Shell {
                 .justify_center()
                 .pt(insets.safe_area.top)
                 .pb(insets.ime.bottom.max(insets.safe_area.bottom))
-                .child(motion::rise(id, div().child(view)))
+                .child(motion::rise(
+                    id,
+                    div().max_h_full().flex().flex_col().child(view),
+                ))
         };
         div()
             .key_context(KEY_CONTEXT)
