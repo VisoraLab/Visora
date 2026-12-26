@@ -130,8 +130,14 @@ impl Updater {
         }
     }
 
-    /// Looks for an update if the user lets it, at most once a day.
+    /// Looks for an update if the user lets it, at most once a day. The fake
+    /// update is found and told at each launch, even put off by the last one.
     pub fn check_if_due(&mut self, cx: &mut Context<Self>) {
+        if cfg!(feature = "fake-update") {
+            store::update(&self.state, cx, |state| state.updates.skipped = None);
+            self.check(cx);
+            return;
+        }
         if !self.settings.read(cx).data().updates.automatic {
             return;
         }
