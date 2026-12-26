@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The debug app's logo is purple, to tell it from the release and the yellow nightly beside it.
+         Replaces the brand of src/main, and so the background of the launcher's icon. -->
+    <color name="brand">#B388FF</color>
+</resources>
