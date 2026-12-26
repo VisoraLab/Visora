@@ -16,6 +16,16 @@ flatpak install --user https://visoralab.github.io/Visora-Flatpak/visora.flatpak
 
 Updates then come through `flatpak update`. Each [release](https://github.com/VisoraLab/Visora/releases) also has a `.flatpak` bundle per architecture, which adds the same repository once installed.
 
+### Nightly
+
+The nightly is built from the latest changes, and may break. It installs beside the stable app, as a second app with a yellow icon and its own files:
+
+```sh
+flatpak install --user https://visoralab.github.io/Visora-Flatpak/visora-nightly.flatpakref
+```
+
+It updates through `flatpak update` too. Its bundles and Android APKs are in the [nightly prerelease](https://github.com/VisoraLab/Visora/releases/tag/nightly).
+
 To build it yourself, see [BUILD.md](BUILD.md).
 
 ## Features
