@@ -16,6 +16,11 @@ path = "src/lib.rs"
 name = "visora"
 path = "src/main.rs"
 
+[features]
+# Shows the update of `debug/update.json`, written by `just fake-update`, instead of
+# looking for one: to try its popup. The build fails without the file.
+fake-update = []
+
 [dependencies]
 engine.workspace = true
 opensubtitles.workspace = true

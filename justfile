@@ -7,6 +7,8 @@ prefix := home_directory() / '.local'
 # What is built: `debug`, `release`, or `nightly`, a release build beside the stable one, with its own
 # name, icon and files.
 variant := 'debug'
+# Cargo features of the app for Android, such as `fake-update`.
+features := ''
 name := 'visora'
 # Also the package of the Java classes of the Android app, whatever the variant.
 appid := 'io.github.VisoraLab.Visora'
@@ -78,10 +80,10 @@ uninstall:
     rm -f {{ license-dst }}
 
 test:
-    cargo test --workspace --all-features
+    cargo test --workspace
 
 fix: fmt fmt-just
-    cargo clippy --workspace --all-targets --all-features --fix --allow-dirty --allow-staged
+    cargo clippy --workspace --all-targets --fix --allow-dirty --allow-staged
 
 fmt:
     cargo fmt --all
@@ -118,7 +120,7 @@ _android-app-clean:
 [env('VISORA_VARIANT', variant)]
 [env('VISORA_VERSION', version)]
 _android-app-lib abi: (_android-ffmpeg abi)
-    VISORA_BUILD={{ android-version-code }} {{ android-engine-env(abi) }} cargo ndk -t {{ abi }} -P {{ android-min-api }} -o packaging/android/app/src/main/jniLibs rustc -p app --lib --crate-type cdylib {{ profile-flag }}
+    VISORA_BUILD={{ android-version-code }} {{ android-engine-env(abi) }} cargo ndk -t {{ abi }} -P {{ android-min-api }} -o packaging/android/app/src/main/jniLibs rustc -p app --lib --crate-type cdylib {{ profile-flag }} --features '{{ features }}'
 
 # Build the Android app and install it on the phone connected to adb.
 # Pushed compressed, then installed on the phone: `adb install` and Gradle stream the APK as it is,
@@ -151,6 +153,21 @@ android-clippy: *(_android-clippy *split(android-abi))
 [env('ANDROID_NDK_HOME', android-ndk)]
 _android-clippy abi: (_android-ffmpeg abi)
     {{ android-engine-env(abi) }} cargo ndk -t {{ abi }} -P {{ android-min-api }} clippy -p engine -p app --all-targets -- -D warnings
+
+# Write `debug/update.json`, the update that the app shows instead of looking for one when built with
+# the feature of the same name (`just features=fake-update android-app`), to try its popup: its notes
+# are the section of `version` in CHANGELOG.md. It has no file to download.
+fake-update version='Unreleased':
+    #!/usr/bin/env bash
+    set -euo pipefail
+    folder="$(mktemp -d)"
+    trap 'rm -rf "$folder"' EXIT
+    .github/release-notes.sh {{ quote(version) }} > "$folder/notes.md"
+    # An empty file for each processor, as the manifest has one for each.
+    touch "$folder"/visora-{arm64-v8a,armeabi-v7a,x86_64}.apk
+    GITHUB_REPOSITORY=VisoraLab/Visora .github/update-manifest.sh fake 99.99 999999 "$folder/notes.md" "$folder"
+    mkdir -p debug
+    mv "$folder/update.json" debug/update.json
 
 # Build the Flatpak and install it for the current user: the nightly with `variant=nightly`, else the release.
 flatpak:
