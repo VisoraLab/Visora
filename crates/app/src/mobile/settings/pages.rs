@@ -257,8 +257,9 @@ impl SettingsPage {
             Status::Checking => (Some("Checking…".into()), None),
             Status::UpToDate => (Some("Up to Date".into()), None),
             Status::CheckFailed(error) => (Some("Failed".into()), Some(error.clone())),
-            Status::Available(update) | Status::InstallFailed { update, .. } => {
-                (Some(format!("{} Available", update.version).into()), None)
+            Status::Available(_) | Status::InstallFailed { .. } => {
+                // Without its version: that of a nightly is too long for the row.
+                (Some("Available".into()), None)
             }
             Status::Downloading { progress, .. } => (
                 Some(format!("Downloading {:.0} %", progress * 100.0).into()),
