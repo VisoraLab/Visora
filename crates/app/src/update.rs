@@ -116,11 +116,16 @@ impl Updater {
         &self.status
     }
 
-    /// The update to tell the user about, unless they put it off.
+    /// The update to tell the user about, unless they put it off, even after it
+    /// failed to install.
     pub fn announced(&self, cx: &gpui::App) -> Option<&Rc<Update>> {
         let skipped = self.state.read(cx).data().updates.skipped;
         match &self.status {
-            Status::Available(update) if Some(update.build) == skipped => None,
+            Status::Available(update) | Status::InstallFailed { update, .. }
+                if Some(update.build) == skipped =>
+            {
+                None
+            }
             status => status.update(),
         }
     }
