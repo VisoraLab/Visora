@@ -131,6 +131,8 @@ pub struct Library {
     search_open: bool,
     /// How much of it is shown there.
     search_shown: Presence,
+    /// The dialog to choose a folder to add, while it is open: one at a time.
+    asking: Option<Task<()>>,
     _events: [Subscription; 2],
 }
 
@@ -163,6 +165,7 @@ impl Library {
             search,
             search_open: false,
             search_shown: Presence::new(false),
+            asking: None,
             _events: [
                 search_events,
                 // Whoever changed how to show what it holds.
@@ -517,21 +520,26 @@ impl Library {
 
     // The folders of the user.
 
-    /// Lets the user choose a folder to add.
+    /// Lets the user choose a folder to add, unless the dialog is already open.
     pub fn ask_folder(&mut self, cx: &mut Context<Self>) {
+        if self.asking.is_some() {
+            return;
+        }
         let choice = dialog::ask(Wanted::Folder, cx);
-        cx.spawn(async move |library, cx| {
+        self.asking = Some(cx.spawn(async move |library, cx| {
             let result = choice.await;
-            let _ = library.update(cx, |library, cx| match result {
-                Ok(Some(path)) => {
-                    library.enter(Place::Root, cx); // where it is listed
-                    library.add(path, cx);
+            let _ = library.update(cx, |library, cx| {
+                library.asking = None;
+                match result {
+                    Ok(Some(path)) => {
+                        library.enter(Place::Root, cx); // where it is listed
+                        library.add(path, cx);
+                    }
+                    Ok(None) => {}
+                    Err(message) => library.show_error(message, cx),
                 }
-                Ok(None) => {}
-                Err(message) => library.show_error(message, cx),
             });
-        })
-        .detach();
+        }));
     }
 
     pub fn add(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
