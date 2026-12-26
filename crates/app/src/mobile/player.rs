@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 use engine::subtitles::{self as engine_subtitles, SubtitleFile, TrackId};
 use engine::{AudioTrackId, HwMode, Look, Options, Player, State, VideoFrame};
 use gpui::{
-    AppContext as _, AppLifecyclePhase, Bounds, ContentMask, Context, Corners, Entity,
+    App, AppContext as _, AppLifecyclePhase, Bounds, ContentMask, Context, Corners, Entity,
     EventEmitter, HardwareBufferFrame, ImageFrame, IntoElement, Pixels, Point, Render, RenderImage,
     ScrollAnchor, ScrollHandle, SharedString, Size, Subscription, Task, TouchDragEvent, TouchPhase,
     Window, canvas, div, prelude::*, px, rgb, size,
@@ -1013,8 +1013,11 @@ impl PlayerView {
         }
         if changed && let Some(frame) = media.player.take_frame() {
             let picture = self.picture(frame, window);
+            let presented = self.present_alone(picture.as_ref(), window, cx);
             self.show_picture(picture, window, cx);
-            cx.notify();
+            if !presented {
+                cx.notify();
+            }
         }
         if subtitles_changed {
             cx.notify();
@@ -1112,6 +1115,28 @@ impl PlayerView {
             self.awake = wanted;
             java::set_keep_screen_on(wanted);
         }
+    }
+
+    /// Shows `picture` without drawing the window again, when the compositor shows the
+    /// video itself and nothing else on screen follows the picture or the position:
+    /// most of the time while watching. Returns whether it did.
+    fn present_alone(&self, picture: Option<&Picture>, window: &Window, cx: &App) -> bool {
+        let Some(Picture {
+            source: Source::Surface(frame),
+            size,
+        }) = picture
+        else {
+            return false;
+        };
+        // Of another size, the picture takes another place.
+        let same_size = matches!(
+            &self.picture,
+            Some(Picture { source: Source::Surface(_), size: shown }) if shown == size
+        );
+        let shows_progress = self.placement == Placement::Mini
+            || self.controls.shown
+            || self.settings.read(cx).data().playback.statistics;
+        same_size && !shows_progress && window.present_surface_frame(frame)
     }
 
     /// Replaces the picture on screen, and frees the memory of the old one.
