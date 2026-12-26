@@ -50,9 +50,13 @@ impl Channel {
         }
     }
 
-    /// Names the passwords of the app in the keychain.
+    /// Names the passwords of the app in the keychain. A debug build has its own,
+    /// so as never to touch those of the installed app.
     pub const fn keychain_service(self) -> &'static str {
         match self {
+            Self::Stable if cfg!(visora_variant = "debug") => {
+                "io.github.VisoraLab.Visora.Debug.opensubtitles"
+            }
             Self::Stable => "io.github.VisoraLab.Visora.opensubtitles",
             Self::Nightly => "io.github.VisoraLab.Visora.Nightly.opensubtitles",
         }
