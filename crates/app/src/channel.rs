@@ -16,8 +16,10 @@ pub const CHANNEL: Channel = if cfg!(visora_variant = "nightly") {
 };
 
 impl Channel {
+    /// As the launcher of Android names it: a debug build says so.
     pub const fn name(self) -> &'static str {
         match self {
+            Self::Stable if cfg!(visora_variant = "debug") => "Visora Debug",
             Self::Stable => "Visora",
             Self::Nightly => "Visora Nightly",
         }
