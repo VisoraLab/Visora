@@ -135,11 +135,12 @@ impl Client {
     /// `application` names it and its version, such as `Visora/26.12.1`, for
     /// GitHub.
     pub fn new(repository: &str, channel: Channel, application: &str) -> Self {
-        Self::at(channel.manifest_url(repository), application)
+        Self::with_manifest(channel.manifest_url(repository), application)
     }
 
-    /// Reads the manifest from `manifest_url`.
-    fn at(manifest_url: String, application: &str) -> Self {
+    /// Reads the manifest from `manifest_url` instead of a release, such as that
+    /// of a server on the machine of the developer, to try a fake update.
+    pub fn with_manifest(manifest_url: String, application: &str) -> Self {
         // `ring`, as for OpenSubtitles: it builds anywhere without CMake.
         #[allow(deprecated)]
         let crypto = Arc::new(rustls::crypto::ring::default_provider());
@@ -344,7 +345,7 @@ mod tests {
         let json = br#"{"version": "26.12.2", "build": 261202,
             "notes": [{"section": "Added", "items": ["install updates"]}],
             "assets": []}"#;
-        let client = Client::at(serve(vec![json.to_vec()]), "test");
+        let client = Client::with_manifest(serve(vec![json.to_vec()]), "test");
         let manifest = client.manifest().unwrap();
         assert_eq!(manifest.build, Build(261202));
         assert_eq!(manifest.notes[0].items, ["install updates"]);
@@ -356,7 +357,7 @@ mod tests {
         let to = folder.path().join("visora.apk");
         let bytes = b"the new build".to_vec();
 
-        let client = Client::at(String::new(), "test");
+        let client = Client::with_manifest(String::new(), "test");
         let mut damaged = update(serve(vec![b"the new bui1d".to_vec()]), &bytes);
         let found = client.download(&damaged, &to, |_| ControlFlow::Continue(()));
         assert!(matches!(found, Err(Error::Damaged)));

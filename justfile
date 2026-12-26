@@ -51,6 +51,8 @@ android-release-version-code := if version =~ '^\d{2}\.\d{2}(\.\d{1,2})?$' { rep
 android-version-code := if variant == 'nightly' { '"$(($(git show -s --format=%ct HEAD) / 60))"' } else { android-release-version-code }
 android-version-name := if variant == 'nightly' { version + '-nightly-' + commit } else { version }
 android-app-apk := 'packaging/android/app/build/outputs/apk' / lowercase(android-build-type) / 'app-' + lowercase(android-build-type) + '.apk'
+# The port of the server of `just fake-update`, also in `FAKE_MANIFEST` of crates/app/src/update.rs.
+fake-update-port := '8899'
 
 default: build
 
@@ -154,20 +156,30 @@ android-clippy: *(_android-clippy *split(android-abi))
 _android-clippy abi: (_android-ffmpeg abi)
     {{ android-engine-env(abi) }} cargo ndk -t {{ abi }} -P {{ android-min-api }} clippy -p engine -p app --all-targets -- -D warnings
 
-# Write `debug/update.json`, the update that the app shows instead of looking for one when built with
-# the feature of the same name (`just features=fake-update android-app`), to try its popup: its notes
-# are the section of `version` in CHANGELOG.md. It has no file to download.
-fake-update version='Unreleased':
+# Serve a fake update to the app built with the feature of the same name (`just features=fake-update
+# android-app`), to try its popup and its download, until stopped. Its notes are the section of
+# `version` in CHANGELOG.md, its file the APK last built, which installs over itself. It is sent at
+# `rate` bytes per second (`500K`, `2M`), with its last byte changed if `damaged=true`, which the app
+# must refuse. `adb reverse` brings the server to the phone.
+fake-update version='Unreleased' rate='1000M' damaged='false':
     #!/usr/bin/env bash
     set -euo pipefail
-    folder="$(mktemp -d)"
-    trap 'rm -rf "$folder"' EXIT
+    if [[ ! -f {{ quote(android-app-apk) }} ]]; then
+        echo "error: no APK, build it first: just features=fake-update android-app" >&2
+        exit 1
+    fi
+    folder=debug/fake-update
+    rm -rf "$folder"
+    mkdir -p "$folder"
     .github/release-notes.sh {{ quote(version) }} > "$folder/notes.md"
-    # An empty file for each processor, as the manifest has one for each.
-    touch "$folder"/visora-{arm64-v8a,armeabi-v7a,x86_64}.apk
-    GITHUB_REPOSITORY=VisoraLab/Visora .github/update-manifest.sh fake 99.99 999999 "$folder/notes.md" "$folder"
-    mkdir -p debug
-    mv "$folder/update.json" debug/update.json
+    # The APK has every processor of `android-abi`, the manifest a file for each.
+    for abi in {{ android-abi }}; do ln {{ quote(android-app-apk) }} "$folder/visora-$abi.apk"; done
+    GITHUB_REPOSITORY=VisoraLab/Visora .github/update-manifest.sh fake 99.99 999999 "$folder/notes.md" "$folder" > /dev/null
+    jq --arg server "http://127.0.0.1:{{ fake-update-port }}/" '.assets[].url |= $server + (split("/") | last)' "$folder/update.json" > "$folder/update.json.new"
+    mv "$folder/update.json.new" "$folder/update.json"
+    cat "$folder/update.json"
+    adb reverse tcp:{{ fake-update-port }} tcp:{{ fake-update-port }}
+    cargo run -p updates --example serve -- "$folder" {{ fake-update-port }} {{ quote(rate) }} {{ if damaged == 'true' { '--damaged' } else { '' } }}
 
 # Build the Flatpak and install it for the current user: the nightly with `variant=nightly`, else the release.
 flatpak:
