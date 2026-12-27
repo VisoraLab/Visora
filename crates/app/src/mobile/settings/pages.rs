@@ -257,15 +257,18 @@ impl SettingsPage {
             Status::Checking => (Some("Checking…".into()), None),
             Status::UpToDate => (Some("Up to Date".into()), None),
             Status::CheckFailed(error) => (Some("Failed".into()), Some(error.clone())),
-            Status::Available(_) | Status::InstallFailed { .. } => {
+            Status::Available(_) | Status::DownloadFailed { .. } => {
                 // Without its version: that of a nightly is too long for the row.
                 (Some("Available".into()), None)
+            }
+            Status::Ready { .. } | Status::InstallFailed { .. } => {
+                (Some("Ready to Install".into()), None)
             }
             Status::Downloading { progress, .. } => (
                 Some(format!("Downloading {:.0} %", progress * 100.0).into()),
                 None,
             ),
-            Status::Installing(_) => (Some("Installing…".into()), None),
+            Status::Installing { .. } => (Some("Installing…".into()), None),
         };
         let found = status.update().is_some();
         let check = row("check-updates")

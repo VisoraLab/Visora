@@ -1,6 +1,7 @@
 //! The new builds of the application, from its GitHub releases: looked for once a
-//! day at launch, or when the user asks, then downloaded. Installing one is left to
-//! each system, which [`UpdaterEvent::Downloaded`] tells.
+//! day at launch, or when the user asks, then downloaded, by itself if the system
+//! lets it ([`UpdaterEvent::Found`]). Installing one waits for the user, and is
+//! left to each system ([`Updater::install`]).
 
 use std::ops::ControlFlow;
 use std::path::PathBuf;
@@ -34,24 +35,40 @@ pub enum Status {
     UpToDate,
     /// Why it could not find out.
     CheckFailed(SharedString),
+    /// Found, not downloaded yet.
     Available(Rc<Update>),
     /// From 0 to 1.
     Downloading {
         update: Rc<Update>,
         progress: f32,
     },
+    /// It can be tried again.
+    DownloadFailed {
+        update: Rc<Update>,
+        error: SharedString,
+    },
+    /// Its file is whole and checked, for the user to install.
+    Ready {
+        update: Rc<Update>,
+        path: PathBuf,
+    },
     /// Given to the system, which replaces the application.
-    Installing(Rc<Update>),
-    /// The download or the installation failed: it can be tried again.
+    Installing {
+        update: Rc<Update>,
+        path: PathBuf,
+    },
+    /// The file is kept, to try again.
     InstallFailed {
         update: Rc<Update>,
+        path: PathBuf,
         error: SharedString,
     },
 }
 
 pub enum UpdaterEvent {
-    /// The file of the update, whole and checked, for the system to install.
-    Downloaded(PathBuf),
+    /// An update was found and not downloaded before: the system says whether to
+    /// download it now ([`Updater::download`]), or to wait for the user.
+    Found,
 }
 
 /// Finds and downloads the updates. Kept for as long as the app runs.
@@ -75,7 +92,9 @@ impl Status {
         match self {
             Self::Available(update)
             | Self::Downloading { update, .. }
-            | Self::Installing(update)
+            | Self::DownloadFailed { update, .. }
+            | Self::Ready { update, .. }
+            | Self::Installing { update, .. }
             | Self::InstallFailed { update, .. } => Some(update),
             Self::Unknown | Self::Checking | Self::UpToDate | Self::CheckFailed(_) => None,
         }
@@ -117,11 +136,14 @@ impl Updater {
     }
 
     /// The update to tell the user about, unless they put it off, even after it
-    /// failed to install.
+    /// failed. One being downloaded or installed is always told.
     pub fn announced(&self, cx: &gpui::App) -> Option<&Rc<Update>> {
         let skipped = self.state.read(cx).data().updates.skipped;
         match &self.status {
-            Status::Available(update) | Status::InstallFailed { update, .. }
+            Status::Available(update)
+            | Status::DownloadFailed { update, .. }
+            | Status::Ready { update, .. }
+            | Status::InstallFailed { update, .. }
                 if Some(update.build) == skipped =>
             {
                 None
@@ -157,7 +179,9 @@ impl Updater {
         let (Some(client), Some(installed)) = (self.client.clone(), self.installed) else {
             return;
         };
-        if let Status::Checking | Status::Downloading { .. } | Status::Installing(_) = self.status {
+        if let Status::Checking | Status::Downloading { .. } | Status::Installing { .. } =
+            self.status
+        {
             return;
         }
         self.status = Status::Checking;
@@ -169,15 +193,31 @@ impl Updater {
             if cfg!(feature = "fake-update") || matches!(checked, Ok(Check::UpToDate)) {
                 let _ = std::fs::remove_dir_all(folder());
             }
-            checked
+            // A file there was checked by a download before.
+            checked.map(|check| match check {
+                Check::Available(update) => {
+                    let path = file(&update);
+                    let downloaded = path.exists();
+                    (Check::Available(update), downloaded.then_some(path))
+                }
+                Check::UpToDate => (Check::UpToDate, None),
+            })
         });
         self.task = Some(cx.spawn(async move |updater, cx| {
             let checked = checking.await;
             let _ = updater.update(cx, |updater, cx| {
                 updater.status = match checked {
-                    Ok(Check::UpToDate) => Status::UpToDate,
-                    Ok(Check::Available(update)) => {
+                    Ok((Check::UpToDate, _)) => Status::UpToDate,
+                    Ok((Check::Available(update), Some(path))) => {
+                        info!("update {} already downloaded", update.version);
+                        Status::Ready {
+                            update: Rc::new(update),
+                            path,
+                        }
+                    }
+                    Ok((Check::Available(update), None)) => {
                         info!("update {} available", update.version);
+                        cx.emit(UpdaterEvent::Found);
                         Status::Available(Rc::new(update))
                     }
                     Err(e) => {
@@ -195,21 +235,23 @@ impl Updater {
         }));
     }
 
-    /// Downloads the update found, then tells the system to install it.
+    /// Downloads the update found, which is then ready to install.
     pub fn download(&mut self, cx: &mut Context<Self>) {
         let Some(client) = self.client.clone() else {
             return;
         };
         let update = match &self.status {
-            Status::Available(update) | Status::InstallFailed { update, .. } => update.clone(),
+            Status::Available(update) | Status::DownloadFailed { update, .. } => update.clone(),
             Status::Unknown
             | Status::Checking
             | Status::UpToDate
             | Status::CheckFailed(_)
             | Status::Downloading { .. }
-            | Status::Installing(_) => return,
+            | Status::Ready { .. }
+            | Status::Installing { .. }
+            | Status::InstallFailed { .. } => return,
         };
-        let path = folder().join(format!("visora-{}.{}", update.build.0, extension()));
+        let path = file(&update);
         self.status = Status::Downloading {
             update: update.clone(),
             progress: 0.0,
@@ -222,10 +264,6 @@ impl Updater {
             let update = Update::clone(&update);
             let path = path.clone();
             async move {
-                // A file there was checked by a download before.
-                if path.exists() {
-                    return Ok(());
-                }
                 // Only the last update is kept.
                 let _ = std::fs::remove_dir_all(folder());
                 let mut shown = 0;
@@ -260,13 +298,13 @@ impl Updater {
             let _ = updater.update(cx, |updater, cx| {
                 match downloaded {
                     Ok(()) => {
-                        updater.status = Status::Installing(update);
-                        cx.emit(UpdaterEvent::Downloaded(path));
+                        info!("update {} downloaded", update.version);
+                        updater.status = Status::Ready { update, path };
                     }
                     Err(updates::Error::Stopped) => updater.status = Status::Available(update),
                     Err(e) => {
                         warn!("{e}");
-                        updater.status = Status::InstallFailed {
+                        updater.status = Status::DownloadFailed {
                             update,
                             error: e.to_string().into(),
                         };
@@ -282,15 +320,40 @@ impl Updater {
         self.stop.store(true, Ordering::Relaxed);
     }
 
+    /// The file of the update downloaded, for the system to install, which is then
+    /// told as being installed. `None` if it is not ready.
+    pub fn install(&mut self, cx: &mut Context<Self>) -> Option<PathBuf> {
+        let (Status::Ready { update, path } | Status::InstallFailed { update, path, .. }) =
+            &self.status
+        else {
+            return None;
+        };
+        let (update, path) = (update.clone(), path.clone());
+        self.status = Status::Installing {
+            update,
+            path: path.clone(),
+        };
+        cx.notify();
+        Some(path)
+    }
+
     /// The system did not install the update: `error` says why, `None` if the user
     /// refused it, which leaves it to install later.
     pub fn not_installed(&mut self, error: Option<SharedString>, cx: &mut Context<Self>) {
-        let Some(update) = self.status.update().cloned() else {
+        let (Status::Ready { update, path }
+        | Status::Installing { update, path }
+        | Status::InstallFailed { update, path, .. }) = &self.status
+        else {
             return;
         };
+        let (update, path) = (update.clone(), path.clone());
         self.status = match error {
-            None => Status::Available(update),
-            Some(error) => Status::InstallFailed { update, error },
+            None => Status::Ready { update, path },
+            Some(error) => Status::InstallFailed {
+                update,
+                path,
+                error,
+            },
         };
         cx.notify();
     }
@@ -327,9 +390,15 @@ fn installed() -> Option<Installed> {
     })
 }
 
-/// Where the updates are downloaded, emptied at each launch.
+/// Where the updates are downloaded: only the last one is kept, until it is
+/// installed.
 fn folder() -> PathBuf {
     crate::paths::cache().join("updates")
+}
+
+/// Where `update` is downloaded.
+fn file(update: &Update) -> PathBuf {
+    folder().join(format!("visora-{}.{}", update.build.0, extension()))
 }
 
 /// That of the files the system installs.

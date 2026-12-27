@@ -192,6 +192,19 @@ pub fn can_install_packages() -> bool {
         .unwrap_or(false)
 }
 
+/// Whether an update may be downloaded without asking the user: on Wi-Fi or
+/// another network that is not metered, without battery saver nor a low battery.
+pub fn can_download_in_background() -> bool {
+    call(
+        jni_str!("canDownloadInBackground"),
+        jni_sig!(() -> boolean),
+        &[],
+    )
+    .and_then(|value| Ok(value.z()?))
+    .inspect_err(|e| error!("cannot know whether to download the update: {e:#}"))
+    .unwrap_or(false)
+}
+
 /// Opens the page of the system settings where the user lets the app install
 /// packages. The receiver gets whether it now may.
 pub fn request_install_permission() -> Result<async_channel::Receiver<bool>> {

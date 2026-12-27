@@ -1,4 +1,5 @@
-//! The popup of an update: what changed, then the button that installs it.
+//! The popup of an update: what changed, then the button that downloads it, or
+//! installs it once downloaded.
 
 use gpui::{
     Context, Entity, EventEmitter, IntoElement, Render, SharedString, Window, div, prelude::*, px,
@@ -13,8 +14,8 @@ use crate::update::{Status, Updater};
 /// Sent to the shell, which shows the popup.
 pub enum UpdatePopupEvent {
     Close,
-    /// The user wants it: the shell asks the system for the permission, then
-    /// downloads it.
+    /// The user wants the update downloaded: the shell asks the system for the
+    /// permission, then installs it.
     Install,
 }
 
@@ -86,44 +87,43 @@ impl Render for UpdatePopup {
                     }))
             });
         let has_notes = update.notes.iter().any(|notes| !notes.items.is_empty());
-        let actions =
-            match &status {
-                Status::Downloading { progress: done, .. } => div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(muted(format!("Downloading… {:.0} %", done * 100.0)))
-                    .child(progress(Some(*done)).h(px(4.0)))
-                    .child(popup::wide_button("Stop", true).on_click(cx.listener(
-                        |popup, _, _, cx| {
-                            popup.updater.update(cx, |updater, _| updater.stop());
-                        },
-                    ))),
-                Status::Installing(_) => div().child(popup::wide_button("Installing…", false)),
-                Status::Available(_)
-                | Status::InstallFailed { .. }
-                | Status::Unknown
-                | Status::Checking
-                | Status::UpToDate
-                | Status::CheckFailed(_) => div()
-                    .flex()
-                    .gap_3()
-                    .child(
-                        div()
-                            .flex_1()
-                            .child(popup::wide_button("Later", true).on_click(cx.listener(
-                                |popup, _, _, cx| {
-                                    popup.updater.update(cx, Updater::skip);
-                                    cx.emit(UpdatePopupEvent::Close);
-                                },
-                            ))),
-                    )
-                    .child(div().flex_1().child(
-                        popup::wide_button("Install", true).on_click(
-                            cx.listener(|_, _, _, cx| cx.emit(UpdatePopupEvent::Install)),
-                        ),
-                    )),
-            };
+        let later = popup::wide_button("Later", true).on_click(cx.listener(|popup, _, _, cx| {
+            popup.updater.update(cx, Updater::skip);
+            cx.emit(UpdatePopupEvent::Close);
+        }));
+        let actions = match &status {
+            Status::Downloading { progress: done, .. } => div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .child(muted(format!("Downloading… {:.0} %", done * 100.0)))
+                .child(progress(Some(*done)).h(px(4.0)))
+                .child(pair(
+                    popup::wide_button("Stop", true).on_click(cx.listener(|popup, _, _, cx| {
+                        popup.updater.update(cx, |updater, _| updater.stop());
+                    })),
+                    // The download goes on: the home tells when it is ready.
+                    popup::wide_button("In Background", true)
+                        .on_click(cx.listener(|_, _, _, cx| cx.emit(UpdatePopupEvent::Close))),
+                )),
+            Status::Installing { .. } => div().child(popup::wide_button("Installing…", false)),
+            Status::Ready { .. } | Status::InstallFailed { .. } => pair(
+                later,
+                popup::wide_button("Install", true)
+                    .on_click(cx.listener(|_, _, _, cx| cx.emit(UpdatePopupEvent::Install))),
+            ),
+            Status::Available(_)
+            | Status::DownloadFailed { .. }
+            | Status::Unknown
+            | Status::Checking
+            | Status::UpToDate
+            | Status::CheckFailed(_) => pair(
+                later,
+                popup::wide_button("Download", true).on_click(cx.listener(|popup, _, _, cx| {
+                    popup.updater.update(cx, Updater::download);
+                })),
+            ),
+        };
         card.child(div().child(about))
             .when(has_notes, |card| {
                 card.child(div().pt_2().text_base().child(notes_title))
@@ -131,13 +131,24 @@ impl Render for UpdatePopup {
             })
             .when_some(
                 match &status {
-                    Status::InstallFailed { error, .. } => Some(error.clone()),
+                    Status::DownloadFailed { error, .. } | Status::InstallFailed { error, .. } => {
+                        Some(error.clone())
+                    }
                     _ => None,
                 },
                 |card, error| card.child(div().text_color(rgb(theme::DANGER)).child(error)),
             )
             .child(div().pt_2().child(actions))
     }
+}
+
+/// Two buttons side by side, sharing the width.
+fn pair(left: impl IntoElement, right: impl IntoElement) -> gpui::Div {
+    div()
+        .flex()
+        .gap_3()
+        .child(div().flex_1().child(left))
+        .child(div().flex_1().child(right))
 }
 
 fn muted(text: impl Into<SharedString>) -> gpui::Div {

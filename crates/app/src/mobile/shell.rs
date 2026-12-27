@@ -407,11 +407,11 @@ impl Shell {
         cx.notify();
     }
 
-    /// Downloads the update once the system lets the app install it, which the user
-    /// may have to allow first.
+    /// Installs the update downloaded once the system lets the app install it,
+    /// which the user may have to allow first.
     fn install_update(&mut self, cx: &mut Context<Self>) {
         if java::can_install_packages() {
-            self.updater.update(cx, Updater::download);
+            self.install_downloaded(cx);
             return;
         }
         let answer = match java::request_install_permission() {
@@ -426,25 +426,27 @@ impl Shell {
         };
         self.installing = Some(cx.spawn(async move |shell, cx| {
             let granted = answer.recv().await.unwrap_or(false);
-            let _ = shell.update(cx, |shell, cx| {
-                shell.updater.update(cx, |updater, cx| match granted {
-                    true => updater.download(cx),
-                    false => updater.not_installed(
+            let _ = shell.update(cx, |shell, cx| match granted {
+                true => shell.install_downloaded(cx),
+                false => shell.updater.update(cx, |updater, cx| {
+                    updater.not_installed(
                         Some("Allow Visora to install apps in the settings of the system.".into()),
                         cx,
-                    ),
-                });
+                    )
+                }),
             });
         }));
     }
 
     /// Gives the update downloaded to the system, which ends the app to replace it:
     /// the position of the media is written first.
-    fn updater_event(&mut self, _: Entity<Updater>, event: &UpdaterEvent, cx: &mut Context<Self>) {
-        let UpdaterEvent::Downloaded(path) = event;
+    fn install_downloaded(&mut self, cx: &mut Context<Self>) {
+        let Some(path) = self.updater.update(cx, Updater::install) else {
+            return;
+        };
         self.player
             .update(cx, |player, cx| player.save_for_update(cx));
-        let answer = match java::install_apk(path) {
+        let answer = match java::install_apk(&path) {
             Ok(answer) => answer,
             Err(e) => {
                 let error = format!("cannot install the update: {e:#}");
@@ -469,6 +471,20 @@ impl Shell {
                 });
             });
         }));
+    }
+
+    /// Downloads an update found by itself, unless the user put it off, or it
+    /// would cost them: on mobile data, with battery saver or a low battery.
+    fn updater_event(
+        &mut self,
+        updater: Entity<Updater>,
+        event: &UpdaterEvent,
+        cx: &mut Context<Self>,
+    ) {
+        let UpdaterEvent::Found = event;
+        if updater.read(cx).announced(cx).is_some() && java::can_download_in_background() {
+            updater.update(cx, Updater::download);
+        }
     }
 
     /// Shows the page of `destination`, and closes the drawer.
