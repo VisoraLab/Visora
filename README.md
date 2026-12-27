@@ -40,6 +40,10 @@ To build it yourself, see [BUILD.md](BUILD.md).
 
 Default tracks follow your system languages: the original audio, with subtitles in your language when you don't speak it.
 
+## Community
+
+Join the [Discord server](https://discord.gg/EaXGxeW4cr) to ask questions, share ideas or follow the development.
+
 ## Reporting a problem
 
 Open an [issue](https://github.com/VisoraLab/Visora/issues/new/choose). For playback problems, the output of this command helps a lot:
