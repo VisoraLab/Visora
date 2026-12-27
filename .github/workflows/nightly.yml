@@ -96,3 +96,8 @@ jobs:
           fi
           # The names stay the same from one nightly to the next: those of the last are replaced.
           gh release upload nightly dist/* --clobber
+          # An edit keeps the date of the first nightly, which GitHub shows: only publishing a
+          # draft gives it the date of this one. It is a draft for an instant, once its files
+          # are there.
+          gh release edit nightly --draft
+          gh release edit nightly --draft=false
