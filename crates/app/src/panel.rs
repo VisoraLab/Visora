@@ -216,7 +216,7 @@ pub fn panel(
     let rows = match content {
         Content::Playback(playback) => playback.rows(sleep, cx),
         Content::Video(info) => tracks::video(info.as_ref(), Input::KeyboardAndMouse),
-        Content::Tracks(tracks, sources) => tracks.rows(sources, cx),
+        Content::Tracks(tracks, sources) => tracks.rows(sources, cx).rows,
         Content::VideoOptions(options) => options.rows(cx),
         Content::AudioOptions(options) => options.rows(cx),
         Content::SubtitleOptions(options) => options.rows(cx),

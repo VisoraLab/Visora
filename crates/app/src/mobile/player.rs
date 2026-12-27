@@ -102,6 +102,8 @@ pub struct PlayerView {
     sources: Entity<TrackSources>,
     /// The list of the panel of the tracks, which scrolls to the search on the internet.
     tracks_scroll: ScrollHandle,
+    /// The title of the online tracks, kept in place in that list.
+    kept_row: tracks::KeptRow,
     /// The end of the media was told, not to tell it twice.
     ended: bool,
     /// What a video does the next time the app leaves the screen.
@@ -332,6 +334,7 @@ impl PlayerView {
             reading: None,
             sources,
             tracks_scroll,
+            kept_row: tracks::KeptRow::default(),
             ended: false,
             away: Away::default(),
             saved: 0.0,
