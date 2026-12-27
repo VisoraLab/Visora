@@ -19,6 +19,17 @@ use crate::shell::Command;
 use crate::tooltip::tooltip;
 use crate::track_sources::{Input, SourcesEvent, TrackSources};
 
+/// The rows of the panel, one by child of the list.
+pub struct TrackRows {
+    pub rows: Vec<AnyElement>,
+    /// The first of the online tracks, whose title it is.
+    #[cfg_attr(
+        not(target_os = "android"),
+        allow(dead_code, reason = "only the android app keeps it in place")
+    )]
+    pub online: Option<usize>,
+}
+
 /// The tracks of a kind, and the one being played.
 pub enum Tracks {
     Audio {
@@ -100,18 +111,21 @@ impl Tracks {
 
     /// The rows of the panel. Their clicks go to `sources`, which tells the
     /// player.
-    pub fn rows(&self, sources: &Entity<TrackSources>, cx: &mut App) -> Vec<AnyElement> {
+    pub fn rows(&self, sources: &Entity<TrackSources>, cx: &mut App) -> TrackRows {
         sources.update(cx, |sources, cx| self.rows_in(sources.input(), cx))
     }
 
-    fn rows_in(&self, input: Input, cx: &mut Context<TrackSources>) -> Vec<AnyElement> {
+    fn rows_in(&self, input: Input, cx: &mut Context<TrackSources>) -> TrackRows {
         match self {
             Self::Audio {
                 list,
                 selected,
                 can_play,
                 can_disable,
-            } => audio(list, *selected, *can_play, *can_disable, input, cx),
+            } => TrackRows {
+                rows: audio(list, *selected, *can_play, *can_disable, input, cx),
+                online: None,
+            },
             Self::Subtitles {
                 list,
                 selected,
@@ -195,7 +209,7 @@ fn subtitles(
     online: Option<&Rows>,
     input: Input,
     cx: &mut Context<TrackSources>,
-) -> Vec<AnyElement> {
+) -> TrackRows {
     let none = choice(
         ("no-track", 0),
         "None".into(),
@@ -277,10 +291,15 @@ fn subtitles(
     content.append(&mut embedded);
     content.push(external.into_any_element());
     content.append(&mut files);
-    if let Some(online) = online {
+    let start = content.len();
+    let online = online.map(|online| {
         content.extend(online.rows(cx));
+        start
+    });
+    TrackRows {
+        rows: content,
+        online,
     }
-    content
 }
 
 pub fn heading(text: &'static str) -> Div {

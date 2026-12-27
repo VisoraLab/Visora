@@ -22,6 +22,11 @@ that month.
 - Go back and forward within the Library or Recent on the desktop: choosing one of them starts a new history, as on Android.
 - Add a folder from the menu of the library on the desktop, with a right click, rather than from the sidebar.
 
+### Fixed
+
+- Tap a list on Android as soon as it is scrolled to its end, such as a subtitle found online: the tap is no longer lost while the list seems to be still.
+- Keep your place in the tracks on Android when a subtitle download ends, rather than seeing the list move down by a row.
+
 ## [26.12.1] - 2026-12-25
 
 ### Added
