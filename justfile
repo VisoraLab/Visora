@@ -162,7 +162,7 @@ _android-clippy abi: (_android-ffmpeg abi)
 # installs over itself. It is sent at
 # `rate` bytes per second (`500K`, `2M`), with its last byte changed if `damaged=true`, which the app
 # must refuse. `adb reverse` brings the server to the phone.
-fake-update version='Unreleased' rate='15M' damaged='false':
+fake-update version='Unreleased' rate='100M' damaged='false':
     #!/usr/bin/env bash
     set -euo pipefail
     if [[ ! -f {{ quote(android-app-apk) }} ]]; then
