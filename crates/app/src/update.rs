@@ -4,7 +4,7 @@
 //! left to each system ([`Updater::install`]).
 
 use std::ops::ControlFlow;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -264,8 +264,8 @@ impl Updater {
             let update = Update::clone(&update);
             let path = path.clone();
             async move {
-                // Only the last update is kept.
-                let _ = std::fs::remove_dir_all(folder());
+                // Only the last update is kept, with what a download of it left.
+                keep_only(&path);
                 let mut shown = 0;
                 client.download(&update, &path, |Progress { received, total }| {
                     // In percent, not to redraw for each piece.
@@ -394,6 +394,20 @@ fn installed() -> Option<Installed> {
 /// installed.
 fn folder() -> PathBuf {
     crate::paths::cache().join("updates")
+}
+
+/// Removes from [`folder`] all but `path` and what a download of it left.
+fn keep_only(path: &Path) {
+    let partial = path.with_extension("part");
+    let Ok(entries) = std::fs::read_dir(folder()) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let other = entry.path();
+        if other != path && other != partial {
+            let _ = std::fs::remove_file(&other).or_else(|_| std::fs::remove_dir_all(&other));
+        }
+    }
 }
 
 /// Where `update` is downloaded.
