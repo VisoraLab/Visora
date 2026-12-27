@@ -128,7 +128,7 @@ just android-app                         # compiler l'application pour Android, 
 just android-app-build                   # seulement compiler l'APK, pour chaque processeur de `android-abi`
 just android-test                        # lancer les tests unitaires du moteur sur le téléphone, compilés pour son processeur
 just android-clippy                      # clippy sur le code compilé pour Android, pour chaque processeur de `android-abi`
-just fake-update                         # servir une fausse mise à jour (notes de `[Unreleased]`, fichier : le dernier APK compilé, qui se réinstalle) à l'app compilée avec la feature `fake-update` (`just features=fake-update android-app`), lentement (`rate=1M` par défaut, en octets par seconde), abîmée avec `damaged=true` (`crates/updates/examples/serve.rs`)
+just fake-update                         # servir une fausse mise à jour (notes de `[Unreleased]`, fichier : le dernier APK compilé, qui se réinstalle) à l'app compilée avec la feature `fake-update` (`just features=fake-update android-app`), au débit de `--rate` (`100M` par défaut, en octets par seconde), abîmée avec `--damaged` (`crates/updates/examples/serve.rs`)
 ```
 
 Avant de considérer une tâche finie : `cargo build`, `cargo clippy --all-targets -- -D warnings` et `cargo test` passent.
