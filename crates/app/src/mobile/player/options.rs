@@ -3,8 +3,8 @@
 //! opens a page of its own, with a way back.
 
 use gpui::{
-    AnyElement, Context, Div, ElementId, IntoElement, SharedString, Stateful, Window, div,
-    prelude::*, px, rgb,
+    AnyElement, Context, Div, ElementId, IntoElement, Pixels, SharedString, Stateful, Window,
+    div, prelude::*, px, rgb,
 };
 
 use super::{PlayerEvent, PlayerView};
@@ -20,6 +20,10 @@ use crate::store;
 const AUDIO_DELAY_STEP: f64 = 0.05;
 /// What a tap on − or + adds to the delay of the subtitles, in seconds.
 const SUBTITLE_DELAY_STEP: f64 = 0.1;
+/// The width of the menu, wide enough for a delay and its − and + beside its name.
+const WIDTH: Pixels = px(400.0);
+/// The space kept between the menu and each side of the screen.
+const MARGIN: Pixels = px(8.0);
 
 /// A page of the menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,14 +46,16 @@ pub fn menu(
         Page::Speed => speeds(view, cx),
         Page::Zoom => zooms(view, cx),
     };
+    // A narrow screen gets a narrower menu, whose names then wrap.
+    let room = window.viewport_size().width - safe.left - safe.right - MARGIN * 2.0;
     div()
         .id("options")
         .occlude()
         .absolute()
-        .right(safe.right + px(8.0))
+        .right(safe.right + MARGIN)
         // Above the button that opens it, with a gap.
         .bottom(safe.bottom + super::controls::above_buttons() + px(12.0))
-        .w(px(340.0))
+        .w(WIDTH.min(room))
         .max_h(window.viewport_size().height * 0.7)
         .overflow_y_scroll()
         .py_1()
@@ -268,7 +274,8 @@ fn stepper(
     line(id)
         .when(!enabled, |line| line.opacity(0.5))
         .child(glyph(icon, theme::MUTED).size(size::ROW_ICON))
-        .child(div().flex_1().child(name))
+        // Wraps rather than pushing the buttons out of the menu.
+        .child(div().flex_1().min_w_0().child(name))
         .child(stepper::stepper(
             id,
             format!("{:+.2} s", value),
