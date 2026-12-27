@@ -158,10 +158,11 @@ _android-clippy abi: (_android-ffmpeg abi)
 
 # Serve a fake update to the app built with the feature of the same name (`just features=fake-update
 # android-app`), to try its popup and its download, until stopped. Its notes are the section of
-# `version` in CHANGELOG.md, its file the APK last built, which installs over itself. It is sent at
+# `version` in CHANGELOG.md, its file the APK last built, even after the server started, which
+# installs over itself. It is sent at
 # `rate` bytes per second (`500K`, `2M`), with its last byte changed if `damaged=true`, which the app
 # must refuse. `adb reverse` brings the server to the phone.
-fake-update version='Unreleased' rate='1000M' damaged='false':
+fake-update version='Unreleased' rate='15M' damaged='false':
     #!/usr/bin/env bash
     set -euo pipefail
     if [[ ! -f {{ quote(android-app-apk) }} ]]; then
@@ -172,14 +173,15 @@ fake-update version='Unreleased' rate='1000M' damaged='false':
     rm -rf "$folder"
     mkdir -p "$folder"
     .github/release-notes.sh {{ quote(version) }} > "$folder/notes.md"
-    # The APK has every processor of `android-abi`, the manifest a file for each.
-    for abi in {{ android-abi }}; do ln {{ quote(android-app-apk) }} "$folder/visora-$abi.apk"; done
+    # The APK has every processor of `android-abi`, the manifest a file for each. The server gives
+    # their size and digest from the APK when asked: they are only here to write it.
+    for abi in {{ android-abi }}; do ln -s "$PWD"/{{ quote(android-app-apk) }} "$folder/visora-$abi.apk"; done
     GITHUB_REPOSITORY=VisoraLab/Visora .github/update-manifest.sh fake 99.99 999999 "$folder/notes.md" "$folder" > /dev/null
+    rm "$folder"/*.apk
     jq --arg server "http://127.0.0.1:{{ fake-update-port }}/" '.assets[].url |= $server + (split("/") | last)' "$folder/update.json" > "$folder/update.json.new"
     mv "$folder/update.json.new" "$folder/update.json"
-    cat "$folder/update.json"
     adb reverse tcp:{{ fake-update-port }} tcp:{{ fake-update-port }}
-    cargo run -p updates --example serve -- "$folder" {{ fake-update-port }} {{ quote(rate) }} {{ if damaged == 'true' { '--damaged' } else { '' } }}
+    cargo run -p updates --example serve -- "$folder" {{ quote(android-app-apk) }} {{ fake-update-port }} {{ quote(rate) }} {{ if damaged == 'true' { '--damaged' } else { '' } }}
 
 # Build the Flatpak and install it for the current user: the nightly with `variant=nightly`, else the release.
 flatpak:
