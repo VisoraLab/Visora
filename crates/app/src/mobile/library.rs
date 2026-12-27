@@ -166,30 +166,29 @@ impl LibraryView {
     }
 
     /// The card at the top of the home page that tells of an update, if there is one.
+    /// Its download is not told: it goes on in the background, or in its popup,
+    /// which also tells why it failed.
     fn update_banner(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let updater = self.updater.as_ref()?.read(cx);
         let update = updater.announced(cx)?;
         let name = crate::NAME;
         let failed = matches!(updater.status(), Status::InstallFailed { .. });
         let (text, action): (SharedString, _) = match updater.status() {
-            Status::Downloading { progress, .. } => (
-                format!(
-                    "Downloading {name} {}… {:.0} %",
-                    update.version,
-                    progress * 100.0
-                )
-                .into(),
-                None,
-            ),
-            Status::Installing(_) => (
+            Status::Downloading { .. } => return None,
+            Status::Installing { .. } => (
                 format!("Installing {name} {}…", update.version).into(),
                 None,
+            ),
+            Status::Ready { .. } => (
+                format!("{name} {} is ready to install.", update.version).into(),
+                Some("See What's New"),
             ),
             Status::InstallFailed { .. } => (
                 format!("{name} {} could not be installed.", update.version).into(),
                 Some("Try Again"),
             ),
             Status::Available(_)
+            | Status::DownloadFailed { .. }
             | Status::Unknown
             | Status::Checking
             | Status::UpToDate

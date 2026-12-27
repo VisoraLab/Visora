@@ -18,10 +18,13 @@ import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.PixelFormat;
 import android.media.AudioManager;
+import android.net.ConnectivityManager;
 import android.net.Uri;
+import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.os.PowerManager;
 import android.provider.DocumentsContract;
 import android.provider.Settings;
 import android.support.v4.media.MediaMetadataCompat;
@@ -289,6 +292,31 @@ public class MainActivity extends GameActivity {
             asked.add(Manifest.permission.POST_NOTIFICATIONS);
         }
         runOnUiThread(() -> permissions.launch(asked.toArray(new String[0])));
+    }
+
+    /**
+     * Whether the app may download an update without asking: on a network that is not metered,
+     * such as Wi-Fi, without battery saver, and with a battery that is not low.
+     */
+    public boolean canDownloadInBackground() {
+        ConnectivityManager connectivity = getSystemService(ConnectivityManager.class);
+        // Also metered without a network.
+        if (connectivity == null || connectivity.isActiveNetworkMetered()) {
+            Log.i(TAG, "not downloading the update by itself: the network is metered");
+            return false;
+        }
+        PowerManager power = getSystemService(PowerManager.class);
+        if (power != null && power.isPowerSaveMode()) {
+            Log.i(TAG, "not downloading the update by itself: battery saver is on");
+            return false;
+        }
+        // The last state of the battery, which the system keeps: no receiver is registered.
+        Intent battery = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+        if (battery != null && battery.getBooleanExtra(BatteryManager.EXTRA_BATTERY_LOW, false)) {
+            Log.i(TAG, "not downloading the update by itself: the battery is low");
+            return false;
+        }
+        return true;
     }
 
     /** Whether the user lets the app install packages, its updates. */
