@@ -159,9 +159,11 @@ _android-clippy abi: (_android-ffmpeg abi)
 # Serve a fake update to the app built with the feature of the same name (`just features=fake-update
 # android-app`), to try its popup and its download, until stopped. Its notes are the section of
 # `version` in CHANGELOG.md, its file the APK last built, even after the server started, which
-# installs over itself. It is sent at
-# `rate` bytes per second (`500K`, `2M`), with its last byte changed if `damaged=true`, which the app
-# must refuse. `adb reverse` brings the server to the phone.
+# installs over itself. It is sent at `--rate` bytes per second (`--rate 500K`, `--rate 2M`), with its
+# last byte changed with `--damaged`, which the app must refuse. `adb reverse` brings the server to
+# the phone.
+[arg('damaged', long, value='true')]
+[arg('rate', long)]
 fake-update version='Unreleased' rate='100M' damaged='false':
     #!/usr/bin/env bash
     set -euo pipefail
