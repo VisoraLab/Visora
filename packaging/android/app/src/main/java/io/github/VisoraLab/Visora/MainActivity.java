@@ -35,6 +35,8 @@ import android.util.Rational;
 import android.view.Display;
 import android.view.KeyEvent;
 import android.view.Surface;
+import android.view.View;
+import android.view.ViewTreeObserver;
 import android.view.WindowManager;
 import android.widget.Toast;
 import androidx.activity.result.ActivityResultLauncher;
@@ -103,8 +105,19 @@ public class MainActivity extends GameActivity {
     /** The widest and the tallest shapes Android accepts for picture in picture. */
     private static final float WIDEST = 2.39f;
 
+    /** How long to wait for the window to be laid out again before turning the screen anyway. */
+    private static final long LAYOUT_TIMEOUT_MS = 250;
+
     /** The orientation the screen keeps while locked, or unspecified when it is not. */
     private int lockedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+    /**
+     * Waits for the window to be laid out with its new attributes, while it is not yet: see
+     * {@link #changeAttributes}. Null otherwise.
+     */
+    private ViewTreeObserver.OnPreDrawListener layingOut;
+    /** What waits for the window to be laid out with its new attributes. */
+    private final ArrayList<Runnable> afterLayout = new ArrayList<>();
+    private final Runnable laidOut = this::laidOut;
 
     private MediaSessionCompat session;
     /** Whether leaving the app shrinks it into a window over the others, a video playing. */
@@ -434,8 +447,56 @@ public class MainActivity extends GameActivity {
                         default:
                             orientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
                     }
-                    setRequestedOrientation(orientation);
+                    int requested = orientation;
+                    afterLayout(() -> setRequestedOrientation(requested));
                 });
+    }
+
+    /**
+     * Changes the window's attributes with {@code change}, which lays the window out again.
+     * Android crops the window's layers to the size it is laid out at, in a transaction that can
+     * be applied after those of a rotation that started meanwhile: the window would stay cropped
+     * to its old size. The screen turns only once that layout is done ({@link #afterLayout}).
+     */
+    private void changeAttributes(Runnable change) {
+        change.run();
+        if (layingOut != null) {
+            return;
+        }
+        View decor = getWindow().getDecorView();
+        // Before drawing, once laid out. A hidden window does not draw: the timeout goes on.
+        layingOut =
+                () -> {
+                    decor.post(laidOut);
+                    return true;
+                };
+        decor.getViewTreeObserver().addOnPreDrawListener(layingOut);
+        decor.postDelayed(laidOut, LAYOUT_TIMEOUT_MS);
+    }
+
+    /** Runs {@code then} once the window is laid out with its new attributes, or now if it is. */
+    private void afterLayout(Runnable then) {
+        if (layingOut == null) {
+            then.run();
+        } else {
+            afterLayout.add(then);
+        }
+    }
+
+    /** The window is laid out with its new attributes: runs what waited for it. */
+    private void laidOut() {
+        if (layingOut == null) {
+            return;
+        }
+        View decor = getWindow().getDecorView();
+        decor.getViewTreeObserver().removeOnPreDrawListener(layingOut);
+        decor.removeCallbacks(laidOut);
+        layingOut = null;
+        ArrayList<Runnable> waiting = new ArrayList<>(afterLayout);
+        afterLayout.clear();
+        for (Runnable then : waiting) {
+            then.run();
+        }
     }
 
     /** The orientation the screen has, for a phone whose natural one is portrait. */
@@ -504,11 +565,27 @@ public class MainActivity extends GameActivity {
     public void setKeepScreenOn(boolean on) {
         runOnUiThread(
                 () -> {
-                    if (on) {
-                        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                    } else {
-                        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    boolean kept =
+                            (getWindow().getAttributes().flags
+                                            & WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                                    != 0;
+                    if (kept == on) {
+                        return;
                     }
+                    changeAttributes(
+                            () -> {
+                                if (on) {
+                                    getWindow()
+                                            .addFlags(
+                                                    WindowManager.LayoutParams
+                                                            .FLAG_KEEP_SCREEN_ON);
+                                } else {
+                                    getWindow()
+                                            .clearFlags(
+                                                    WindowManager.LayoutParams
+                                                            .FLAG_KEEP_SCREEN_ON);
+                                }
+                            });
                 });
     }
 
@@ -526,16 +603,23 @@ public class MainActivity extends GameActivity {
         }
     }
 
-    /** Sets the brightness of the window, from 0 to 1, or gives it back to the system if < 0. */
+    /**
+     * Sets the brightness of the window, from 0 to 1, or gives it back to the system if < 0.
+     * The attributes are only changed when the brightness does: see {@link #changeAttributes}.
+     */
     public void setBrightness(float brightness) {
         runOnUiThread(
                 () -> {
                     WindowManager.LayoutParams attributes = getWindow().getAttributes();
-                    attributes.screenBrightness =
+                    float wanted =
                             brightness < 0
                                     ? WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
                                     : Math.max(0.01f, Math.min(1f, brightness));
-                    getWindow().setAttributes(attributes);
+                    if (attributes.screenBrightness == wanted) {
+                        return;
+                    }
+                    attributes.screenBrightness = wanted;
+                    changeAttributes(() -> getWindow().setAttributes(attributes));
                 });
     }
 

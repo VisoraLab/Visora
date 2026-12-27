@@ -27,6 +27,7 @@ that month.
 - Tap a list on Android as soon as it is scrolled to its end, such as a subtitle found online: the tap is no longer lost while the list seems to be still.
 - Keep your place in the tracks on Android when a subtitle download ends, rather than seeing the list move down by a row.
 - Watch the video on Android without it shaking for a moment after the tracks panel closes or opens, while the controls are hidden.
+- See the whole screen on Android after minimizing a video quickly turns the screen, rather than only its top, the rest staying black.
 
 ## [26.12.1] - 2026-12-25
 
