@@ -7,7 +7,7 @@
 
 mod manifest;
 
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read as _, Write as _};
 use std::ops::ControlFlow;
 use std::path::Path;
@@ -181,8 +181,9 @@ impl Client {
     }
 
     /// Downloads the file of `update` to `to`, which only exists once the file
-    /// is whole and is the one the manifest describes. `progress` is called as
-    /// it comes, and stops it with [`ControlFlow::Break`]. Blocks.
+    /// is whole and is the one the manifest describes. What an earlier download
+    /// left, stopped or cut, is kept beside it and resumed. `progress` is called
+    /// as it comes, and stops it with [`ControlFlow::Break`]. Blocks.
     pub fn download(
         &self,
         update: &Update,
@@ -190,54 +191,106 @@ impl Client {
         mut progress: impl FnMut(Progress) -> ControlFlow<()>,
     ) -> Result<(), Error> {
         let asset = &update.asset;
-        debug!("downloading {}", asset.url);
-        let mut response = self.agent.get(&asset.url).call()?;
-        let status = response.status().as_u16();
-        if status != 200 {
-            return Err(Error::Refused(status));
-        }
         let partial = to.with_extension("part");
         if let Some(folder) = to.parent() {
             fs::create_dir_all(folder)?;
         }
         let written = (|| {
-            let mut file = File::create(&partial)?;
-            let mut reader = (response.body_mut().with_config())
-                // A little more, to find out that it is too long.
-                .limit(asset.size + 1)
-                .reader();
             let mut hasher = Hasher::new();
-            let mut buffer = vec![0; 64 * 1024];
-            let mut received = 0;
-            loop {
-                let read = reader.read(&mut buffer)?;
-                if read == 0 {
-                    break;
+            let mut received = resume(&partial, asset.size, &mut hasher)?;
+            if received < asset.size {
+                debug!("downloading {} from byte {received}", asset.url);
+                // Decompressing would turn a range of the file into nonsense.
+                let mut request = self
+                    .agent
+                    .get(&asset.url)
+                    .header("Accept-Encoding", "identity");
+                if received > 0 {
+                    request = request.header("Range", format!("bytes={received}-"));
                 }
-                received += read as u64;
-                if received > asset.size {
-                    return Err(Error::Damaged);
+                let mut response = request.call()?;
+                let mut file = match response.status().as_u16() {
+                    206 if received > 0 => {
+                        let range = (response.headers().get("Content-Range"))
+                            .and_then(|range| range.to_str().ok());
+                        let from = format!("bytes {received}-");
+                        if !range.is_some_and(|range| range.starts_with(&from)) {
+                            return Err(Error::Damaged);
+                        }
+                        OpenOptions::new().append(true).open(&partial)?
+                    }
+                    // The whole file: the server cannot send a part of it.
+                    200 => {
+                        hasher = Hasher::new();
+                        received = 0;
+                        File::create(&partial)?
+                    }
+                    status => return Err(Error::Refused(status)),
+                };
+                let mut reader = (response.body_mut().with_config())
+                    // A little more, to find out that it is too long.
+                    .limit(asset.size - received + 1)
+                    .reader();
+                let mut buffer = vec![0; 64 * 1024];
+                loop {
+                    let read = reader.read(&mut buffer)?;
+                    if read == 0 {
+                        break;
+                    }
+                    received += read as u64;
+                    if received > asset.size {
+                        return Err(Error::Damaged);
+                    }
+                    hasher.update(&buffer[..read]);
+                    file.write_all(&buffer[..read])?;
+                    let total = asset.size;
+                    if progress(Progress { received, total }).is_break() {
+                        return Err(Error::Stopped);
+                    }
                 }
-                hasher.update(&buffer[..read]);
-                file.write_all(&buffer[..read])?;
-                let total = asset.size;
-                if progress(Progress { received, total }).is_break() {
-                    return Err(Error::Stopped);
-                }
+                file.sync_all()?;
             }
             if received != asset.size || hasher.finalize().as_slice() != asset.sha256.0 {
                 return Err(Error::Damaged);
             }
-            file.sync_all()?;
             Ok(())
         })();
         match written {
             Ok(()) => Ok(fs::rename(&partial, to)?),
-            Err(e) => {
+            // Resumed, it would be as damaged.
+            Err(Error::Damaged) => {
                 let _ = fs::remove_file(&partial);
-                Err(e)
+                Err(Error::Damaged)
             }
+            // Kept, to resume from there.
+            Err(e) => Err(e),
         }
+    }
+}
+
+/// How many bytes of a file of `size` are already in `partial`, which are
+/// given to `hasher`. A file longer than `size` is not the one asked for, and
+/// is removed.
+fn resume(partial: &Path, size: u64, hasher: &mut Hasher) -> Result<u64, Error> {
+    let mut file = match File::open(partial) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => return Err(e.into()),
+    };
+    if file.metadata()?.len() > size {
+        drop(file);
+        fs::remove_file(partial)?;
+        return Ok(0);
+    }
+    let mut buffer = vec![0; 64 * 1024];
+    let mut kept = 0;
+    loop {
+        let read = file.read(&mut buffer)?;
+        if read == 0 {
+            return Ok(kept);
+        }
+        kept += read as u64;
+        hasher.update(&buffer[..read]);
     }
 }
 
@@ -245,6 +298,7 @@ impl Client {
 mod tests {
     use std::io::{BufRead as _, BufReader};
     use std::net::TcpListener;
+    use std::sync::mpsc;
     use std::thread;
 
     use super::*;
@@ -271,6 +325,62 @@ mod tests {
             }
         });
         address
+    }
+
+    /// Whether [`serve_file`] sends the part of the file asked for.
+    #[derive(Clone, Copy)]
+    enum Ranges {
+        Sent,
+        Ignored,
+    }
+
+    /// Answers `requests` requests with `body`, or the part of it asked for by
+    /// a `Range` header if `ranges` says so. Returns its address, and the first
+    /// byte asked for by each request.
+    fn serve_file(
+        body: Vec<u8>,
+        ranges: Ranges,
+        requests: usize,
+    ) -> (String, mpsc::Receiver<Option<u64>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let (sender, asked) = mpsc::channel();
+        thread::spawn(move || {
+            for stream in listener.incoming().take(requests) {
+                let mut stream = stream.unwrap();
+                let mut reader = BufReader::new(&stream);
+                let mut line = String::new();
+                let mut from = None;
+                while reader.read_line(&mut line).unwrap() > 2 {
+                    let header = line.to_ascii_lowercase();
+                    if let Some(range) = header.trim().strip_prefix("range: bytes=") {
+                        from = range.trim_end_matches('-').parse::<u64>().ok();
+                    }
+                    line.clear();
+                }
+                let _ = sender.send(from);
+                let head = match (ranges, from) {
+                    (Ranges::Sent, Some(from)) => format!(
+                        "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {from}-{}/{}\r\n",
+                        body.len() - 1,
+                        body.len()
+                    ),
+                    (Ranges::Sent, None) | (Ranges::Ignored, _) => "HTTP/1.1 200 OK\r\n".into(),
+                };
+                let sent = match (ranges, from) {
+                    (Ranges::Sent, Some(from)) => &body[from as usize..],
+                    (Ranges::Sent, None) | (Ranges::Ignored, _) => &body[..],
+                };
+                let head = format!(
+                    "{head}Content-Length: {}\r\nConnection: close\r\n\r\n",
+                    sent.len()
+                );
+                // The client may have stopped reading.
+                let _ = stream.write_all(head.as_bytes());
+                let _ = stream.write_all(sent);
+            }
+        });
+        (address, asked)
     }
 
     fn installed(build: u64) -> Installed {
@@ -381,5 +491,49 @@ mod tests {
         found.unwrap();
         assert_eq!(fs::read(&to).unwrap(), bytes);
         assert_eq!(last.map(|progress| progress.received), Some(13));
+    }
+
+    #[test]
+    fn a_stopped_download_resumes_from_what_it_kept() {
+        let folder = tempfile::tempdir().unwrap();
+        let to = folder.path().join("visora.apk");
+        let partial = to.with_extension("part");
+        // Several reads long, to stop before the end.
+        let bytes: Vec<u8> = (0..256 * 1024).map(|i| (i % 251) as u8).collect();
+        let client = Client::with_manifest(String::new(), "test");
+
+        let (address, _) = serve_file(bytes.clone(), Ranges::Sent, 1);
+        let stopped = client.download(&update(address, &bytes), &to, |_| ControlFlow::Break(()));
+        assert!(matches!(stopped, Err(Error::Stopped)));
+        let kept = fs::metadata(&partial).unwrap().len();
+        assert!(0 < kept && kept < bytes.len() as u64);
+
+        let (address, asked) = serve_file(bytes.clone(), Ranges::Sent, 1);
+        let mut first = None;
+        let found = client.download(&update(address, &bytes), &to, |progress| {
+            first.get_or_insert(progress.received);
+            ControlFlow::Continue(())
+        });
+        found.unwrap();
+        assert_eq!(asked.recv().unwrap(), Some(kept));
+        assert!(first.unwrap() > kept, "counted from what was kept");
+        assert_eq!(fs::read(&to).unwrap(), bytes);
+        assert!(!partial.exists());
+    }
+
+    #[test]
+    fn a_server_that_cannot_send_a_part_sends_the_whole_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let to = folder.path().join("visora.apk");
+        let bytes = b"the new build".to_vec();
+        // Not even the start of the file: only the digest finds that out.
+        fs::write(to.with_extension("part"), b"other").unwrap();
+        let client = Client::with_manifest(String::new(), "test");
+
+        let (address, asked) = serve_file(bytes.clone(), Ranges::Ignored, 1);
+        let found = client.download(&update(address, &bytes), &to, |_| ControlFlow::Continue(()));
+        found.unwrap();
+        assert_eq!(asked.recv().unwrap(), Some(5));
+        assert_eq!(fs::read(&to).unwrap(), bytes);
     }
 }

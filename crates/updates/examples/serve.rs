@@ -6,7 +6,8 @@
 //! for, and any APK asked for is `apk`: rebuilding the app while this runs
 //! serves the new build. The rate is in bytes per second, such as `500K` or
 //! `2M`. `--damaged` changes the last byte of the APK, which the app must
-//! refuse.
+//! refuse. A `Range` header is answered with the part asked for, as GitHub
+//! does, for a stopped download to resume.
 
 use std::error::Error;
 use std::fs;
@@ -119,9 +120,14 @@ fn answer(
     let mut reader = BufReader::new(&stream);
     let mut request = String::new();
     reader.read_line(&mut request)?;
-    // The headers, which say nothing that matters here.
+    // Of the headers, only the first byte asked for matters.
     let mut line = String::new();
+    let mut from = None;
     while reader.read_line(&mut line)? > 2 {
+        let header = line.to_ascii_lowercase();
+        if let Some(range) = header.trim().strip_prefix("range: bytes=") {
+            from = range.trim_end_matches('-').parse::<usize>().ok();
+        }
         line.clear();
     }
     let mut words = request.split_whitespace();
@@ -143,17 +149,28 @@ fn answer(
             return stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
         }
     };
-    println!("200 {}", request.trim_end());
+    let (status, sent) = match from {
+        Some(from) if rate.is_some() && from < body.len() => (
+            format!(
+                "206 Partial Content\r\nContent-Range: bytes {from}-{}/{}",
+                body.len() - 1,
+                body.len()
+            ),
+            &body[from..],
+        ),
+        Some(_) | None => ("200 OK".to_owned(), &body[..]),
+    };
+    println!("{} {}", &status[..3], request.trim_end());
     let head = format!(
-        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-        body.len()
+        "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        sent.len()
     );
     stream.write_all(head.as_bytes())?;
     let Some(rate) = rate else {
-        return stream.write_all(&body);
+        return stream.write_all(sent);
     };
     let piece = (rate / TICKS_PER_SECOND).max(1) as usize;
-    for chunk in body.chunks(piece) {
+    for chunk in sent.chunks(piece) {
         stream.write_all(chunk)?;
         thread::sleep(TICK);
     }
