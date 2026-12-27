@@ -146,6 +146,9 @@ public class MainActivity extends GameActivity {
                             return;
                         }
                     }
+                    if (status != PackageInstaller.STATUS_SUCCESS) {
+                        UpdatedReceiver.forget(MainActivity.this);
+                    }
                     String message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
                     onInstallStatus(status, message);
                 }
@@ -195,6 +198,8 @@ public class MainActivity extends GameActivity {
         // Draw behind the system bars, as Android 15 does by default: GPUI gets their insets.
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         super.onCreate(savedInstanceState);
+        // Open again after the update the app installed: what told it is no longer needed.
+        NotificationManagerCompat.from(this).cancel(UpdatedReceiver.NOTIFICATION);
         session = new MediaSessionCompat(this, TAG);
         session.setCallback(
                 new MediaSessionCompat.Callback() {
@@ -348,6 +353,7 @@ public class MainActivity extends GameActivity {
                                 install(new File(path));
                             } catch (IOException | RuntimeException error) {
                                 Log.e(TAG, "cannot install " + path, error);
+                                UpdatedReceiver.forget(this);
                                 onInstallStatus(
                                         PackageInstaller.STATUS_FAILURE, error.getMessage());
                             }
@@ -383,6 +389,8 @@ public class MainActivity extends GameActivity {
                             id,
                             answer,
                             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
+            // Opens the app again once replaced, which ends it.
+            UpdatedReceiver.expect(this);
             session.commit(pending.getIntentSender());
         }
     }
