@@ -34,6 +34,8 @@ pub struct Device {
 pub struct SharingMemory {
     /// The clients let in, which are not asked about again.
     pub clients: Vec<Device>,
+    /// The devices whose library the user added, to read it.
+    pub servers: Vec<Device>,
 }
 
 /// This device on the network, and the clients of its library.
@@ -46,6 +48,8 @@ pub struct Sharing {
     asking: Vec<Device>,
     /// The clients in now, with the names they gave.
     connected: HashMap<EndpointId, String>,
+    /// Those that wait for the network to start.
+    waiting: Vec<async_channel::Sender<Result<Arc<Node>, SharedString>>>,
     _folders: Subscription,
 }
 
@@ -53,8 +57,13 @@ pub struct Sharing {
 enum Network {
     Off,
     /// Kept to finish: dropping it would cancel the start.
-    Starting { _started: Task<()> },
-    On { node: Arc<Node>, _events: Task<()> },
+    Starting {
+        _started: Task<()>,
+    },
+    On {
+        node: Arc<Node>,
+        _events: Task<()>,
+    },
     Failed(SharedString),
 }
 
@@ -89,6 +98,7 @@ impl Sharing {
             serving: false,
             asking: Vec::new(),
             connected: HashMap::new(),
+            waiting: Vec::new(),
             _folders: folders,
         }
     }
@@ -112,6 +122,26 @@ impl Sharing {
         clients
             .iter()
             .map(|client| (client, self.connected.contains_key(&client.id)))
+    }
+
+    /// The network, once it is on: started now if it is not. Awaited on any
+    /// executor.
+    pub fn node(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> async_channel::Receiver<Result<Arc<Node>, SharedString>> {
+        let (send, receive) = async_channel::bounded(1);
+        match &self.network {
+            Network::On { node, .. } => {
+                let _ = send.try_send(Ok(node.clone()));
+            }
+            Network::Starting { .. } => self.waiting.push(send),
+            Network::Off | Network::Failed(_) => {
+                self.waiting.push(send);
+                self.start(cx);
+            }
+        }
+        receive
     }
 
     /// Shares the library, starting the network if needed.
@@ -205,13 +235,20 @@ impl Sharing {
         let node = match started {
             Ok(node) => Arc::new(node),
             Err(e) => {
-                warn!("cannot share the library: {e:#}");
-                self.network = Network::Failed(format!("{e:#}").into());
+                warn!("cannot start the network: {e:#}");
+                let error: SharedString = format!("{e:#}").into();
+                for waiting in self.waiting.drain(..) {
+                    let _ = waiting.try_send(Err(error.clone()));
+                }
+                self.network = Network::Failed(error);
                 self.serving = false;
                 cx.notify();
                 return;
             }
         };
+        for waiting in self.waiting.drain(..) {
+            let _ = waiting.try_send(Ok(node.clone()));
+        }
         let events = node.events();
         let events = cx.spawn(async move |sharing, cx| {
             while let Ok(event) = events.recv().await {

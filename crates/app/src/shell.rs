@@ -18,7 +18,7 @@ use crate::framing::FramingChange;
 use crate::icons::icon;
 use crate::instance::{Received, Requests};
 use crate::language::Language;
-use crate::library::{self, Display, Library, LibraryEvent, Move, Place};
+use crate::library::{self, Display, Library, LibraryEvent, Move, Place, RemoteMedia};
 use crate::lists::{self, Lists, ListsEvent, Opened};
 use crate::menu::{self, Item, Menu, Shortcut};
 use crate::motion::{self, Presence};
@@ -261,13 +261,14 @@ impl Shell {
         let state = cx.new(|_| state);
         let settings = cx.new(|_| settings);
         let player = cx.new(|cx| PlayerView::new(settings.clone(), window, cx));
-        let library = cx.new(|cx| Library::new(state.clone(), settings.clone(), cx));
+        let sharing = cx.new(|cx| Sharing::new(state.clone(), cx));
+        let library =
+            cx.new(|cx| Library::new(state.clone(), settings.clone(), sharing.clone(), cx));
         let lists = cx.new(|cx| Lists::new(state.clone(), settings.clone(), cx));
         let preferences =
             cx.new(|cx| Preferences::new(state.clone(), settings.clone(), window, cx));
         let sign_in = cx.new(|cx| SignIn::new(state.clone(), cx));
         let request_form = cx.new(|cx| RequestForm::new(settings.clone(), cx));
-        let sharing = cx.new(|cx| Sharing::new(state.clone(), cx));
         let volume = (state.read(cx).data().volume)
             .filter(|_| settings.read(cx).data().audio.remember_volume);
         if let Some(volume) = volume {
@@ -517,7 +518,7 @@ impl Shell {
     fn open(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
         match target {
             Target::Media(path) => {
-                let has_media = self.player.read(cx).media().is_some();
+                let has_media = self.player.read(cx).has_media();
                 if has_media && is_subtitle_file(&path) {
                     self.player.update(cx, |player, cx| {
                         player.open_subtitles(path, cx);
@@ -670,7 +671,7 @@ impl Shell {
 
     /// Without a media, shows what the queue would play.
     fn offer_queue(&mut self, cx: &mut Context<Self>) {
-        if self.player.read(cx).media().is_some() {
+        if self.player.read(cx).has_media() {
             return;
         }
         let queue = &self.state.read(cx).data().queue;
@@ -751,7 +752,7 @@ impl Shell {
         let around = self.around(cx);
         let player = self.player.read(cx);
         let status = player.status(cx);
-        let has_media = player.media().is_some();
+        let has_media = player.has_media();
         let hides_ui = player.hides_ui();
         let repeat = self.repeat(cx);
 
@@ -1314,6 +1315,7 @@ impl Shell {
             LibraryEvent::Play(path) => {
                 self.play_from_library(path.clone(), window, cx);
             }
+            LibraryEvent::Stream(media) => self.stream(media.clone(), window, cx),
             LibraryEvent::Typed => window.focus(&self.focus, cx),
             LibraryEvent::Expand => self.show(Screen::Library, window, cx),
             LibraryEvent::Menu(items) => {
@@ -1341,6 +1343,17 @@ impl Shell {
             return;
         }
         self.play_only(media, window, cx);
+    }
+
+    /// Plays a media of another device, alone: the queue is about this machine.
+    fn stream(&mut self, media: RemoteMedia, window: &mut Window, cx: &mut Context<Self>) {
+        self.finding = None;
+        self.stepping = None;
+        if self.screen == Screen::Library {
+            self.show(Screen::Player { panel: false }, window, cx);
+        }
+        self.player
+            .update(cx, |player, cx| player.stream(media, window, cx));
     }
 
     fn play_from_library(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
