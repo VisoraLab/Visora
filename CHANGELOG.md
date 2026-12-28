@@ -13,7 +13,7 @@ that month.
 - Install Visora Nightly beside Visora, with a yellow icon, to try the latest changes from its own Flatpak branch and APK.
 - See the title of the media at the top of the player on Android, with its controls, and hold it to copy it.
 - Update Visora on Android from the app: it looks for a new release once a day, or a new nightly for Visora Nightly, shows what changed, downloads it in the background on Wi-Fi when the battery is neither low nor saving, going on from where a stopped or cut download left off, and installs it with a tap once downloaded, then tells you it is installed to go back to Visora. Turn the daily check off, or check now, in the general settings.
-- Use new shortcuts on the desktop: Ctrl + H for Recent, B for the library beside the video, L for the queue, A for the audio tracks and C for the subtitle tracks, also shown in the menu of the video.
+- Use new shortcuts on the desktop: Ctrl + H for Recent, B for the library beside the video, L for the queue, A for the audio tracks and S for the subtitle tracks, also shown in the menu of the video.
 - Go back and forward in the library with Alt + ← and Alt + →, or the side buttons of the mouse.
 - Go through the library, the panel over the video, its menus, its popups and the settings with the keyboard on the desktop: Tab and Shift + Tab move from one thing to the next, the arrows move in the grid of the library and in a menu, and Enter opens or chooses what is outlined, or the first result of a search in the library.
 - Hold Space, or the button over the video, to play at 2x until you let go, or hold a finger on the video on Android; choose the speed, or turn it off, in the settings.
