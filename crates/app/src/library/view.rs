@@ -22,6 +22,7 @@ use super::card::{self, Card, badge, kind_icon};
 use super::folders::Folders;
 use super::listing::{self, Entry, Kind};
 use super::selection::Selection;
+use super::stream::{RemoteMedia, Stream, StreamEvent};
 use crate::choices::Chosen;
 use crate::controls::{button, colored_button, glyph, unavailable};
 use crate::dialog::{self, Wanted};
@@ -32,6 +33,7 @@ use crate::menu::Item;
 use crate::motion::{self, Presence};
 use crate::preferences::Page;
 use crate::settings::{Arrangement, LibrarySettings, Settings, Sort, SortBy};
+use crate::sharing::Sharing;
 use crate::shell::Command;
 use crate::state::State;
 use crate::store::{self, Store};
@@ -48,7 +50,7 @@ const SIDEBAR_WIDTH: Pixels = px(160.0);
 const CARD_WIDTH: Pixels = px(200.0);
 const GAP: Pixels = px(16.0);
 /// Height of a line of the panel, and of the name of a card.
-const LINE: Pixels = px(32.0);
+pub(super) const LINE: Pixels = px(32.0);
 /// Space beside the entries of the panel.
 const PANEL_MARGIN: Pixels = px(8.0);
 /// Height of the search field, and the space above it in the panel.
@@ -77,6 +79,8 @@ pub enum Place {
     Recent,
     /// Any folder of the disk, even out of the library.
     Folder(PathBuf),
+    /// The libraries that other devices share.
+    Stream,
 }
 
 impl Place {
@@ -85,6 +89,7 @@ impl Place {
             Self::Root => "Library".into(),
             Self::Recent => "Recent".into(),
             Self::Folder(path) => super::name(path),
+            Self::Stream => "Stream".into(),
         }
     }
 }
@@ -114,6 +119,8 @@ struct Cursor {
 pub enum LibraryEvent {
     /// The user chose a file.
     Play(PathBuf),
+    /// The user chose a media of another device.
+    Stream(RemoteMedia),
     /// The user wants [`Display::Full`].
     Expand,
     /// Show these commands under the mouse.
@@ -158,7 +165,9 @@ pub struct Library {
     search_shown: Presence,
     /// The dialog to choose a folder to add, while it is open: one at a time.
     asking: Option<Task<()>>,
-    _events: [Subscription; 2],
+    /// Shown instead of the entries in [`Place::Stream`].
+    stream: Entity<Stream>,
+    _events: [Subscription; 3],
 }
 
 impl EventEmitter<LibraryEvent> for Library {}
@@ -167,10 +176,16 @@ impl Library {
     pub fn new(
         state: Entity<Store<State>>,
         settings: Entity<Store<Settings>>,
+        sharing: Entity<Sharing>,
         cx: &mut Context<Self>,
     ) -> Self {
         let search = cx.new(|cx| TextField::new("Search", cx));
         let search_events = cx.subscribe(&search, Self::search_event);
+        let stream = cx.new(|cx| Stream::new(sharing, state.clone(), cx));
+        let stream_events = cx.subscribe(&stream, |_, _, event, cx| match event {
+            StreamEvent::Play(media) => cx.emit(LibraryEvent::Stream(media.clone())),
+            StreamEvent::Typed => cx.emit(LibraryEvent::Typed),
+        });
         let mut library = Self {
             state,
             display: Display::Full,
@@ -193,8 +208,10 @@ impl Library {
             search_open: false,
             search_shown: Presence::new(false),
             asking: None,
+            stream,
             _events: [
                 search_events,
+                stream_events,
                 // Whoever changed how to show what it holds.
                 cx.observe(&settings, |_, _, cx| cx.notify()),
             ],
@@ -266,6 +283,9 @@ impl Library {
     pub fn enter(&mut self, section: Place, cx: &mut Context<Self>) {
         self.back.clear();
         self.forward.clear();
+        if section == Place::Stream {
+            self.stream.update(cx, Stream::reset);
+        }
         if section != self.place || !self.query(cx).is_empty() {
             self.move_to(section, cx);
         } else {
@@ -322,6 +342,13 @@ impl Library {
         let folders = &self.state.read(cx).data().folders;
         let query = self.query(cx);
         let source = match &self.place {
+            Place::Stream => {
+                self.entries.clear();
+                self.reading = None;
+                self.arrived();
+                self.stream.update(cx, Stream::refresh);
+                return;
+            }
             Place::Root if query.is_empty() => {
                 self.entries = folders.iter().map(Entry::folder).collect();
                 listing::sort(&mut self.entries, sort);
@@ -761,6 +788,10 @@ impl Library {
                 }
                 items.push(self.toggle_command(path, cx));
             }
+            Place::Stream => items.push(
+                Item::new("Share This Library…", Command::Sharing)
+                    .icon(icon!("streaming-two-tone")),
+            ),
         }
         cx.emit(LibraryEvent::Menu(items));
     }
@@ -782,6 +813,7 @@ impl Library {
     fn sections(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
         let expanded = self.expanded(window, cx);
         let shows_recent = self.place == Place::Recent;
+        let shows_stream = self.place == Place::Stream;
         let place = |id, place: Place, icon, is_current, cx: &mut Context<Self>| {
             let color = if is_current {
                 theme::BRAND
@@ -794,13 +826,20 @@ impl Library {
                 .hover(|style| style.bg(rgb(theme::SURFACE_300)))
                 .on_click(cx.listener(move |library, _, _, cx| library.enter(place.clone(), cx)))
         };
-        let videos_icon = if shows_recent {
-            icon!("videos")
-        } else {
+        let shows_videos = !shows_recent && !shows_stream;
+        let videos_icon = if shows_videos {
             icon!("videos-active")
+        } else {
+            icon!("videos")
         };
-        let videos = place("videos", Place::Root, videos_icon, !shows_recent, cx);
+        let stream_icon = if shows_stream {
+            icon!("streaming-active")
+        } else {
+            icon!("streaming")
+        };
+        let videos = place("videos", Place::Root, videos_icon, shows_videos, cx);
         let recent = place("recent", Place::Recent, icon!("recent"), shows_recent, cx);
+        let stream = place("stream", Place::Stream, stream_icon, shows_stream, cx);
         div()
             .flex_none()
             .h_full()
@@ -812,6 +851,7 @@ impl Library {
             .overflow_hidden()
             .child(videos)
             .child(recent)
+            .child(stream)
     }
 
     fn history(&self, cx: &mut Context<Self>) -> Div {
@@ -850,7 +890,7 @@ impl Library {
     fn crumbs(&self, cx: &App) -> Vec<Place> {
         let mut crumbs = vec![];
         match &self.place {
-            Place::Root | Place::Recent => crumbs.push(self.place.clone()),
+            Place::Root | Place::Recent | Place::Stream => crumbs.push(self.place.clone()),
             Place::Folder(path) => {
                 let known = self.state.read(cx).data().folders.trail(path);
                 if known.is_some() {
@@ -921,7 +961,7 @@ impl Library {
 
     /// None for what was played, which has its own order.
     fn sort_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        if self.place == Place::Recent {
+        if matches!(self.place, Place::Recent | Place::Stream) {
             return None;
         }
         let color = if self.settings.read(cx).data().library.sort == Sort::default() {
@@ -1205,8 +1245,12 @@ fn arrangement_of<'a>(
     match (place, display) {
         (Place::Recent, Display::Full) => &mut settings.recent.full,
         (Place::Recent, Display::Panel) => &mut settings.recent.panel,
-        (Place::Root | Place::Folder(_), Display::Full) => &mut settings.folders_full,
-        (Place::Root | Place::Folder(_), Display::Panel) => &mut settings.folders_panel,
+        (Place::Root | Place::Folder(_) | Place::Stream, Display::Full) => {
+            &mut settings.folders_full
+        }
+        (Place::Root | Place::Folder(_) | Place::Stream, Display::Panel) => {
+            &mut settings.folders_panel
+        }
     }
 }
 
@@ -1285,7 +1329,9 @@ impl Render for Library {
             }
             (None, Place::Recent) => Some(("Nothing played yet".into(), theme::MUTED)),
             (None, Place::Folder(_)) => Some(("Nothing to play here".into(), theme::MUTED)),
+            (None, Place::Stream) => None,
         };
+        let streams = self.place == Place::Stream;
         let navigate = |direction| MouseButton::Navigate(direction);
         div()
             .size_full()
@@ -1326,29 +1372,32 @@ impl Render for Library {
                                 Display::Panel => content.px(PANEL_MARGIN),
                                 Display::Full => content.px(GAP),
                             })
-                            .child(self.header(window, cx))
-                            .when_some(note, |content, (note, color)| {
+                            .when(streams, |content| content.child(self.stream.clone()))
+                            .when(!streams, |content| content.child(self.header(window, cx)))
+                            .when_some(note.filter(|_| !streams), |content, (note, color)| {
                                 content.child(
                                     div().flex_none().py_3().text_color(rgb(color)).child(note),
                                 )
                             })
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_h_0()
-                                    .pt(match self.display {
-                                        Display::Panel => px(8.0),
-                                        Display::Full => GAP,
-                                    })
-                                    // Around the entries, the menu of the place.
-                                    .on_mouse_down(
-                                        MouseButton::Right,
-                                        cx.listener(|library, _, _, cx| {
-                                            library.show_place_menu(cx);
-                                        }),
-                                    )
-                                    .child(self.entries(window, cx)),
-                            ),
+                            .when(!streams, |content| {
+                                content.child(
+                                    div()
+                                        .flex_1()
+                                        .min_h_0()
+                                        .pt(match self.display {
+                                            Display::Panel => px(8.0),
+                                            Display::Full => GAP,
+                                        })
+                                        // Around the entries, the menu of the place.
+                                        .on_mouse_down(
+                                            MouseButton::Right,
+                                            cx.listener(|library, _, _, cx| {
+                                                library.show_place_menu(cx);
+                                            }),
+                                        )
+                                        .child(self.entries(window, cx)),
+                                )
+                            }),
                     )),
             )
     }

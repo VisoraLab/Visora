@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use engine::subtitles::{self as engine_subtitles, SubtitleFile, Timing, TrackId};
-use engine::{Chapter, HwMode, Look, Options, Player, State, VideoFrame};
+use engine::{Chapter, HwMode, Location, Look, Options, Player, State, VideoFrame};
 use gpui::{
     AnyElement, App, AppContext as _, ContentMask, Context, Corners, Entity, EventEmitter,
     FocusHandle, HoverListenerMode, ImageFrame, InteractiveElement as _, IntoElement, KeyDownEvent,
@@ -25,6 +25,7 @@ use crate::choices::{AudioChoice, Chosen, SubtitleChoice};
 use crate::controls::{self, Drags, Slider, Status, glyph};
 use crate::framing::{Framing, FramingChange, Placed, Zoom};
 use crate::icons::icon;
+use crate::library::RemoteMedia;
 use crate::menu::Item;
 use crate::motion::{self, Glide, Presence};
 use crate::on_screen;
@@ -87,6 +88,13 @@ enum Source {
     /// Decoded by the GPU, and never copied.
     #[cfg(any(target_os = "linux", target_os = "android"))]
     Surface(Arc<crate::surface::Frame>),
+}
+
+/// What was asked to be opened.
+enum Opened {
+    File(PathBuf),
+    /// A media of another device.
+    Remote(RemoteMedia),
 }
 
 /// How the player is displayed.
@@ -354,8 +362,14 @@ impl PlayerView {
         ]
     }
 
+    /// The file played, `None` for a media of another device.
     pub fn media(&self) -> Option<&Path> {
         self.media.as_deref()
+    }
+
+    /// Something is open, from this machine or another.
+    pub fn has_media(&self) -> bool {
+        self.player.is_some()
     }
 
     pub fn title(&self) -> SharedString {
@@ -579,6 +593,28 @@ impl PlayerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let location = Location::File(path.clone());
+        self.open_at(location, Opened::File(path), position, chosen, window, cx);
+    }
+
+    /// Plays a media of another device, from its start: nothing is remembered
+    /// of it yet.
+    pub fn stream(&mut self, media: RemoteMedia, window: &mut Window, cx: &mut Context<Self>) {
+        let remote = (media.peer).file(media.root, media.path.clone(), media.size);
+        let location = Location::Remote(remote);
+        let opened = Opened::Remote(media);
+        self.open_at(location, opened, None, Chosen::default(), window, cx);
+    }
+
+    fn open_at(
+        &mut self,
+        location: Location,
+        opened: Opened,
+        position: Option<f64>,
+        chosen: Chosen,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.message = None;
         self.can_resume = false;
         self.drop_cover(cx);
@@ -587,14 +623,14 @@ impl PlayerView {
             false => HwMode::Disabled,
         };
         let opening = cx.background_spawn({
-            let path = path.clone();
+            let location = location.clone();
             async move {
                 let options = Options {
                     hw,
                     gpu_pictures: true,
                     ..Options::default()
                 };
-                Player::open_with(&path, options)
+                Player::open_with(location, options)
             }
         });
         self.opening = Some(cx.spawn_in(window, async move |view, cx| {
@@ -605,10 +641,10 @@ impl PlayerView {
                         if let Some(position) = position {
                             player.seek(position);
                         }
-                        view.start(player, &path, chosen, window, cx);
+                        view.start(player, opened, chosen, window, cx);
                     }
                     Err(e) => {
-                        error!("cannot open {}: {e}", path.display());
+                        error!("cannot open {location}: {e}");
                         view.message = Some(e.to_string().into());
                     }
                 }
@@ -622,7 +658,7 @@ impl PlayerView {
     fn start(
         &mut self,
         mut player: Player,
-        path: &Path,
+        opened: Opened,
         chosen: Chosen,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -665,12 +701,23 @@ impl PlayerView {
         self.scrub = None;
         self.dragged = None;
         self.audio_delay = None;
-        let media = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
         self.reading.clear(); // meant for the previous media
-        (self.sources).update(cx, |sources, cx| sources.media_changed(Some(&media), cx));
-        self.choose_subtitles(&media, window, cx);
-        self.set_names(&media);
-        self.media = Some(media);
+        match opened {
+            Opened::File(path) => {
+                let media = std::path::absolute(&path).unwrap_or(path);
+                (self.sources).update(cx, |sources, cx| sources.media_changed(Some(&media), cx));
+                self.choose_subtitles(&media, window, cx);
+                self.set_names(&media);
+                self.media = Some(media);
+            }
+            // Nothing lies beside it on this machine.
+            Opened::Remote(remote) => {
+                (self.sources).update(cx, |sources, cx| sources.media_changed(None, cx));
+                self.title = remote.path.name().unwrap_or_default().to_owned().into();
+                self.folder = Some(remote.peer.name().to_owned().into());
+                self.media = None;
+            }
+        }
         cx.emit(PlayerEvent::MediaChanged);
         window.set_window_title(&format!("{} - {}", self.title, crate::window_title()));
         self.show_bars(window, cx);

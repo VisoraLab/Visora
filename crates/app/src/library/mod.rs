@@ -4,6 +4,7 @@ pub mod card;
 mod folders;
 pub mod listing;
 pub mod selection;
+mod stream;
 mod thumbnails;
 mod view;
 
@@ -11,6 +12,7 @@ mod view;
 pub use folders::SHARED_STORAGE;
 pub use folders::{Folders, absolute};
 pub use listing::{media_in, natural};
+pub use stream::RemoteMedia;
 pub use thumbnails::Thumbnails;
 pub use view::{Display, Library, LibraryEvent, Move, Place};
 

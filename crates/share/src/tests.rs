@@ -186,3 +186,52 @@ fn a_file_reads_the_same_after_any_seek() {
         assert!(read_at(offset, len) == expected, "at {offset}");
     }
 }
+
+#[test]
+fn a_video_of_another_device_plays_and_seeks() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("film.mkv");
+    let generated = std::process::Command::new("ffmpeg")
+        .args(["-loglevel", "error", "-f", "lavfi"])
+        .args(["-i", "testsrc=size=160x120:rate=10:duration=4"])
+        .args(["-pix_fmt", "yuv420p", "-c:v", "libvpx-vp9", "-g", "20"])
+        .args(["-deadline", "realtime"])
+        .arg(&path)
+        .status();
+    match generated {
+        Ok(status) => assert!(status.success()),
+        Err(e) => {
+            eprintln!("skipping: cannot run ffmpeg ({e})");
+            return;
+        }
+    }
+    let (server, client) = (node(), node());
+    serve(&server, folder.path());
+    let peer = let_in(&server, &client);
+    let root = wait(peer.roots()).unwrap()[0].id;
+    let len = fs::metadata(&path).unwrap().len();
+    let remote = peer.file(root, names(&["film.mkv"]), len);
+    let options = engine::Options {
+        audio: engine::AudioMode::Disabled,
+        hw: engine::HwMode::Disabled,
+        gpu_pictures: false,
+    };
+    let mut player = engine::Player::open_with(engine::Location::Remote(remote), options).unwrap();
+
+    // Plays from the start, then from near the end.
+    let shown = |player: &mut engine::Player| {
+        let give_up = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            assert!(std::time::Instant::now() < give_up, "no picture");
+            let poll = player.poll(std::time::Instant::now());
+            if let Some(frame) = poll.frame.filter(|_| poll.changed) {
+                return frame.pts;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    assert!(shown(&mut player) < 0.5);
+    player.seek(3.5);
+    let after_seek = shown(&mut player);
+    assert!(after_seek >= 3.4, "{after_seek}");
+}
