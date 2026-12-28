@@ -8,6 +8,7 @@ use gpui::{
 use opensubtitles::Rights;
 
 use super::account::{self, SignedIn};
+use crate::controls::Reachable as _;
 use crate::state::State;
 use crate::store::{self, Store};
 use crate::text_field::{FieldEvent, TextField};
@@ -22,7 +23,8 @@ const SIGN_UP: &str = "https://www.opensubtitles.com/users/sign_up";
 pub enum SignInEvent {
     /// The user is done with it.
     Close,
-    /// The user left a field: keys are shortcuts again, Escape closes it.
+    /// The user left a field with Escape: the desktop closes the popup, Android
+    /// only hides the keyboard.
     Typed,
 }
 
@@ -99,11 +101,7 @@ impl SignIn {
         }
     }
 
-    /// A field has the keys, for the soft keyboard.
-    #[cfg_attr(
-        not(target_os = "android"),
-        allow(dead_code, reason = "only Android has a soft keyboard")
-    )]
+    /// A field has the keys: for the soft keyboard, and letters are not shortcuts.
     pub fn is_typing(&self, window: &Window, cx: &gpui::App) -> bool {
         [&self.username, &self.password]
             .iter()
@@ -192,6 +190,7 @@ impl SignIn {
             .text_color(rgb(theme::MUTED))
             .cursor_pointer()
             .hover(|style| style.text_color(rgb(theme::INK)))
+            .reachable()
             .on_click(|_, _, cx| cx.open_url(PROFILE))
             .child("Find Your Username on OpenSubtitles.com");
         let sign_up = div()
@@ -199,6 +198,7 @@ impl SignIn {
             .text_color(rgb(theme::MUTED))
             .cursor_pointer()
             .hover(|style| style.text_color(rgb(theme::INK)))
+            .reachable()
             .on_click(|_, _, cx| cx.open_url(SIGN_UP))
             .child("Create an Account on OpenSubtitles.com");
         vec![

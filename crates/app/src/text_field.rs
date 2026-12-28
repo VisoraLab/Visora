@@ -120,7 +120,7 @@ impl EventEmitter<FieldEvent> for TextField {}
 impl TextField {
     pub fn new(placeholder: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
         Self {
-            focus: cx.focus_handle(),
+            focus: cx.focus_handle().tab_stop(true),
             text: SharedString::default(),
             placeholder: placeholder.into(),
             selected: 0..0,
@@ -140,7 +140,7 @@ impl TextField {
         self
     }
 
-    /// For a field followed by `next`, where Enter and Tab go: the soft
+    /// For a field followed by `next`, where Enter goes: the soft
     /// keyboard shows Enter as a key to go on.
     pub fn followed_by(mut self, next: Entity<TextField>) -> Self {
         self.next = Some(next);
@@ -325,7 +325,7 @@ impl TextField {
                 self.insert("", window, cx);
             }
             "escape" => cx.emit(FieldEvent::Left),
-            "enter" | "tab" if let Some(next) = self.next.clone() => {
+            "enter" if let Some(next) = self.next.clone() => {
                 next.update(cx, |next, cx| next.focus(window, cx));
             }
             "enter" => cx.emit(FieldEvent::Confirmed),

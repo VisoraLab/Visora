@@ -1,5 +1,6 @@
 //! The library: beside the video, or in the whole window.
 
+use std::cell::Cell;
 use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -10,9 +11,9 @@ use std::time::Duration;
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter,
     InteractiveElement as _, Interpolate as _, IntoElement, MouseButton, ParentElement as _,
-    Pixels, Render, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, UniformListScrollHandle, Window, div, prelude::FluentBuilder as _, px, rgb,
-    uniform_list,
+    Pixels, Render, ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Task, UniformListScrollHandle, Window, div,
+    prelude::FluentBuilder as _, px, rgb, uniform_list,
 };
 use log::warn;
 
@@ -88,6 +89,24 @@ impl Place {
     }
 }
 
+/// Where the keyboard moves the cursor among the entries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Move {
+    Next,
+    Previous,
+    /// To the row above, in a grid.
+    Up,
+    Down,
+}
+
+/// The entry that the keyboard moved to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Cursor {
+    index: usize,
+    /// Moved there by the keyboard, rather than clicked: it is then outlined.
+    shown: bool,
+}
+
 pub enum LibraryEvent {
     /// The user chose a file.
     Play(PathBuf),
@@ -112,6 +131,9 @@ pub struct Library {
     entries: Vec<Entry>,
     /// Some of the media among the entries.
     selection: Selection,
+    cursor: Option<Cursor>,
+    /// Entries in a row, as last drawn: 1 in a list.
+    columns: Cell<usize>,
     /// Reads the current place. Going elsewhere cancels it.
     reading: Option<Task<()>>,
     /// The entries of the current place are not there yet.
@@ -154,6 +176,8 @@ impl Library {
             forward: Vec::new(),
             entries: Vec::new(),
             selection: Selection::default(),
+            cursor: None,
+            columns: Cell::new(1),
             reading: None,
             arriving: true,
             arrivals: 0,
@@ -273,6 +297,7 @@ impl Library {
         self.entries.clear();
         self.arriving = true;
         self.selection.clear();
+        self.cursor = None;
         self.message = None;
         self.scroll = UniformListScrollHandle::default();
         self.search_open = false;
@@ -377,9 +402,17 @@ impl Library {
         match event {
             FieldEvent::Changed => {
                 self.scroll = UniformListScrollHandle::default();
+                self.cursor = None; // on the first result again
                 self.read(TYPING, cx);
             }
-            FieldEvent::Confirmed => {} // the results are already there
+            // The entry of the cursor, or the first result.
+            FieldEvent::Confirmed => {
+                if !self.has_cursor() {
+                    self.cursor = None;
+                    self.move_cursor(Move::Next, cx);
+                }
+                self.open_cursor(cx);
+            }
             FieldEvent::Left => cx.emit(LibraryEvent::Typed),
         }
     }
@@ -509,6 +542,40 @@ impl Library {
         self.clear_selection(cx);
     }
 
+    // The cursor of the keyboard.
+
+    pub fn move_cursor(&mut self, by: Move, cx: &mut Context<Self>) {
+        // From the last entry clicked, too.
+        let from = self.cursor.map(|cursor| cursor.index);
+        let columns = self.columns.get();
+        let Some(index) = moved(from, by, self.entries.len(), columns) else {
+            return;
+        };
+        self.cursor = Some(Cursor { index, shown: true });
+        self.scroll
+            .scroll_to_item(index / columns, ScrollStrategy::Nearest);
+        cx.notify();
+    }
+
+    /// The keyboard moved to an entry, which Enter and Escape act on.
+    pub fn has_cursor(&self) -> bool {
+        self.cursor.is_some_and(|cursor| cursor.shown)
+    }
+
+    pub fn hide_cursor(&mut self, cx: &mut Context<Self>) {
+        if let Some(cursor) = &mut self.cursor {
+            cursor.shown = false;
+            cx.notify();
+        }
+    }
+
+    /// Does what a click on the entry of the cursor does.
+    pub fn open_cursor(&mut self, cx: &mut Context<Self>) {
+        if let Some(cursor) = self.cursor.filter(|cursor| cursor.shown) {
+            self.clicked(cursor.index, &ClickEvent::default(), cx);
+        }
+    }
+
     // The selection.
 
     pub fn has_selection(&self) -> bool {
@@ -580,6 +647,8 @@ impl Library {
         let Some(entry) = self.entries.get(index) else {
             return;
         };
+        let shown = event.is_keyboard();
+        self.cursor = Some(Cursor { index, shown });
         let modifiers = event.modifiers();
         if modifiers.shift || modifiers.secondary(cx) {
             if entry.kind == Kind::Folder {
@@ -965,6 +1034,10 @@ impl Library {
         }
     }
 
+    fn cursor_on(&self, index: usize) -> bool {
+        self.cursor == Some(Cursor { index, shown: true })
+    }
+
     /// Common to cards and lines: what a click does.
     fn entry(&self, index: usize, entry: &Entry, cx: &mut Context<Self>) -> Stateful<Div> {
         let is_playing = self.playing.as_ref() == Some(&entry.path);
@@ -1008,6 +1081,7 @@ impl Library {
                 .rounded(px(6.0))
                 .hover(|style| style.bg(rgb(theme::SURFACE_300)))
                 .when(number.is_some(), |line| line.bg(rgb(theme::SURFACE_300)))
+                .when(self.cursor_on(index), |line| line.bg(rgb(theme::BRAND_DIM)))
                 .child(match number {
                     Some(number) => badge(number).into_any_element(),
                     None => glyph(kind_icon(entry.kind), theme::MUTED).into_any_element(),
@@ -1042,6 +1116,7 @@ impl Library {
                         .image(self.thumbnails.image(&entry.path))
                         .done(done)
                         .selected(number.into())
+                        .outlined(self.cursor_on(index))
                         .hover_group("card"),
                 );
             Some(card)
@@ -1068,17 +1143,21 @@ impl Library {
             Pixels::ZERO
         };
         let list = match self.arrangement(cx) {
-            Arrangement::List => uniform_list(
-                "lines",
-                count + (covered / LINE).ceil() as usize,
-                cx.processor(|library, range, _, cx| library.lines(range, cx)),
-            ),
+            Arrangement::List => {
+                self.columns.set(1);
+                uniform_list(
+                    "lines",
+                    count + (covered / LINE).ceil() as usize,
+                    cx.processor(|library, range, _, cx| library.lines(range, cx)),
+                )
+            }
             Arrangement::Grid => {
                 let width = match self.display {
                     Display::Panel => PANEL_WIDTH - RAIL_WIDTH - PANEL_MARGIN * 2.0,
                     Display::Full => window.viewport_size().width - SIDEBAR_WIDTH - GAP * 2.0,
                 };
                 let grid = layout::grid(width, CARD_WIDTH, GAP);
+                self.columns.set(grid.columns.max(1));
                 uniform_list(
                     "rows",
                     count.div_ceil(grid.columns) + (covered / row_height(grid)).ceil() as usize,
@@ -1123,6 +1202,23 @@ fn arrangement_of<'a>(
         (Place::Root | Place::Folder(_), Display::Full) => &mut settings.folders_full,
         (Place::Root | Place::Folder(_), Display::Panel) => &mut settings.folders_panel,
     }
+}
+
+/// Where the cursor goes from `from` among `count` entries, in rows of `columns`:
+/// it stays at the ends. `None` without any entry.
+fn moved(from: Option<usize>, by: Move, count: usize, columns: usize) -> Option<usize> {
+    let last = count.checked_sub(1)?;
+    let Some(from) = from.filter(|from| *from <= last) else {
+        return Some(if by == Move::Previous { last } else { 0 });
+    };
+    Some(match by {
+        Move::Next => (from + 1).min(last),
+        Move::Previous => from.saturating_sub(1),
+        Move::Up => from.checked_sub(columns).unwrap_or(from),
+        // Into the last row, even if it is shorter.
+        Move::Down if from / columns < last / columns => (from + columns).min(last),
+        Move::Down => from,
+    })
 }
 
 fn row_height(grid: Grid) -> Pixels {
@@ -1233,5 +1329,31 @@ impl Render for Library {
                             ),
                     )),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_cursor_moves_in_the_grid_and_stops_at_its_ends() {
+        // 3 columns, 8 entries: the last row has 2.
+        let at = |from, by| moved(Some(from), by, 8, 3);
+        assert_eq!(moved(None, Move::Next, 8, 3), Some(0));
+        assert_eq!(
+            moved(None, Move::Previous, 8, 3),
+            Some(7),
+            "Shift+Tab from the end"
+        );
+        assert_eq!(moved(None, Move::Next, 0, 3), None);
+        assert_eq!(at(7, Move::Next), Some(7));
+        assert_eq!(at(0, Move::Previous), Some(0));
+        assert_eq!(at(1, Move::Up), Some(1), "first row");
+        assert_eq!(at(4, Move::Up), Some(1));
+        assert_eq!(at(4, Move::Down), Some(7));
+        assert_eq!(at(5, Move::Down), Some(7), "into the shorter last row");
+        assert_eq!(at(6, Move::Down), Some(6), "last row");
+        assert_eq!(moved(Some(9), Move::Next, 8, 3), Some(0), "entries changed");
     }
 }

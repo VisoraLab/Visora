@@ -10,6 +10,7 @@ use super::quantity::Quantity;
 use super::{Erase, Page, Preferences, PreferencesEvent, Slider, Typed};
 use crate::audio_options::audio_language;
 use crate::controls;
+use crate::controls::Reachable as _;
 use crate::equalizer::Preset;
 use crate::library::Folders;
 use crate::menu::{Item, Shortcut};
@@ -452,6 +453,11 @@ impl Builder<'_, '_> {
                     self.shortcut("Audio Tracks", &[Shortcut::Key("A")]),
                     self.shortcut("Subtitle Tracks", &[Shortcut::Key("C")]),
                     self.shortcut("Recent", &[Shortcut::Secondary("H")]),
+                    self.shortcut(
+                        "Move Through the Library, the Panel or the Settings",
+                        &[Shortcut::Key("Tab"), Shortcut::Shift("Tab")],
+                    ),
+                    self.shortcut("Open or Choose", &[Shortcut::Key("Enter")]),
                     self.shortcut("Open Files", &[Shortcut::Secondary("O")]),
                     self.shortcut("Open Folder", &[Shortcut::SecondaryShift("O")]),
                     self.shortcut("Search", &[Shortcut::Secondary("F")]),
@@ -628,9 +634,11 @@ impl Builder<'_, '_> {
     }
 
     fn runs(&mut self, name: &'static str, command: Command) -> Stateful<Div> {
-        push_button(name).on_click((self.cx).listener(move |_, _, _, cx| {
-            cx.emit(PreferencesEvent::Run(command.clone()));
-        }))
+        push_button(name)
+            .reachable()
+            .on_click((self.cx).listener(move |_, _, _, cx| {
+                cx.emit(PreferencesEvent::Run(command.clone()));
+            }))
     }
 
     fn erases(&mut self, name: &'static str, what: Erase) -> Stateful<Div> {
@@ -681,7 +689,9 @@ pub fn erase_button(
     } else {
         push_button(name)
     };
-    button.on_click(cx.listener(move |view, _, _, cx| view.erase(what, cx)))
+    button
+        .reachable()
+        .on_click(cx.listener(move |view, _, _, cx| view.erase(what, cx)))
 }
 
 fn push_button(name: &'static str) -> Stateful<Div> {

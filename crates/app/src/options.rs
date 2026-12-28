@@ -9,6 +9,7 @@ use gpui::{
     prelude::FluentBuilder as _, px, rgb,
 };
 
+use crate::controls::Reachable as _;
 use crate::controls::{self, Drags, Slider, glyph};
 use crate::icons::icon;
 use crate::language::Language;
@@ -135,6 +136,7 @@ pub fn switch_row<V: 'static>(
         .map(|row| match enabled {
             true => row
                 .cursor_pointer()
+                .reachable()
                 .on_click(cx.listener(move |view, _, window, cx| toggle(view, window, cx))),
             false => row.opacity(0.5),
         })
@@ -169,6 +171,7 @@ pub fn segments<V: 'static, T: Copy + 'static, const N: usize>(
                         .border_color(rgb(theme::BORDER))
                         .cursor_pointer()
                         .hover(|style| style.bg(rgb(theme::SURFACE_300)))
+                        .reachable()
                         .on_click(
                             cx.listener(move |view, _, window, cx| choose(view, value, window, cx)),
                         ),
@@ -206,6 +209,7 @@ pub fn typed_field<V: Form>(
         Some(typing) => field.child(typing.field.clone()),
         None => field
             .cursor_text()
+            .reachable()
             .on_click(cx.listener(move |view, _, window, cx| view.type_value(typed, window, cx)))
             .child(value),
     })
@@ -302,6 +306,7 @@ fn opens_menu<V: Form>(
     element
         .relative()
         .cursor_pointer()
+        .reachable()
         .on_click(cx.listener(move |view, _, _, cx| {
             view.choose(items(cx), bounds.get().bottom_left(), cx);
         }))

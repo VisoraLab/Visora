@@ -10,6 +10,7 @@ use gpui::{
     prelude::FluentBuilder as _, px, rgb, rgba, size,
 };
 
+use crate::controls::Reachable as _;
 use crate::controls::glyph;
 use crate::icons::{icon, two_tone};
 use crate::motion;
@@ -33,7 +34,7 @@ pub trait MenuHost: Sized + 'static {
     fn menu(&mut self) -> Option<&mut Menu>;
     fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>);
     /// Closes the menu once an item is chosen.
-    fn close_popup(&mut self, cx: &mut Context<Self>);
+    fn close_popup(&mut self, window: &mut Window, cx: &mut Context<Self>);
     /// Closes the menu, chosen nothing.
     fn dismiss_popup(&mut self, window: &mut Window, cx: &mut Context<Self>);
 }
@@ -311,8 +312,9 @@ fn row<V: MenuHost>(
                 let command = command.clone();
                 row.cursor_pointer()
                     .hover(|style| style.bg(rgb(theme::SURFACE_300)))
+                    .reachable()
                     .on_click(cx.listener(move |shell, _, window, cx| {
-                        shell.close_popup(cx);
+                        shell.close_popup(window, cx);
                         shell.run(command.clone(), window, cx);
                     }))
             }
@@ -320,6 +322,7 @@ fn row<V: MenuHost>(
                 let command = command.clone();
                 row.cursor_pointer()
                     .hover(|style| style.bg(rgb(theme::SURFACE_300)))
+                    .reachable()
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         shell.run(command.clone(), window, cx);
                         if let Some(menu) = shell.menu() {
@@ -330,6 +333,7 @@ fn row<V: MenuHost>(
             Action::Open(_) => row
                 .cursor_pointer()
                 .hover(|style| style.bg(rgb(theme::SURFACE_300)))
+                .reachable()
                 .on_click(cx.listener(move |shell, _, _, cx| {
                     if let Some(menu) = shell.menu() {
                         menu.open(index, cx);

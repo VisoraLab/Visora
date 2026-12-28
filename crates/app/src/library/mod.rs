@@ -12,7 +12,7 @@ pub use folders::SHARED_STORAGE;
 pub use folders::{Folders, absolute};
 pub use listing::{media_in, natural};
 pub use thumbnails::Thumbnails;
-pub use view::{Display, Library, LibraryEvent, Place};
+pub use view::{Display, Library, LibraryEvent, Move, Place};
 
 use std::path::Path;
 use std::sync::Arc;

@@ -10,6 +10,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px, rems, rgb,
 };
 
+use crate::controls::Reachable as _;
 use crate::controls::{button, glyph, turning_button, unavailable};
 use crate::icons::icon;
 use crate::language::Language;
@@ -345,6 +346,7 @@ fn choice(
         Some(selection) => row
             .cursor_pointer()
             .hover(|style| style.bg(rgb(theme::SURFACE_300)))
+            .reachable()
             .on_click(cx.listener(move |_, _, _, cx| {
                 cx.emit(SourcesEvent::Select(selection));
             })),

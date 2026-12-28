@@ -592,7 +592,7 @@ impl MenuHost for Shell {
     }
 
     /// Closes the menu, once an item is chosen.
-    fn close_popup(&mut self, cx: &mut Context<Self>) {
+    fn close_popup(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
         self.library.update(cx, LibraryView::menu_closed);
         cx.notify();
