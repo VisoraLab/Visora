@@ -38,6 +38,7 @@ use crate::preferences::Page;
 use crate::settings::{PlaybackSettings, Settings, Visualizer, Wheel};
 use crate::shell::Command;
 use crate::store::{self, Store};
+use crate::subtitle_files;
 use crate::subtitle_options::{Edit, SubtitleOptions};
 use crate::subtitles::Subtitles;
 use crate::text_field::{FieldEvent, TextField};
@@ -735,7 +736,7 @@ impl PlayerView {
                         .ok()
                 };
                 let mut found = match load_files {
-                    true => engine_subtitles::beside(&media),
+                    true => subtitle_files::found_with(&media, &subtitle_files::cache()),
                     false => Vec::new(),
                 };
                 // The user may have found it anywhere.
@@ -930,9 +931,8 @@ impl PlayerView {
             }
             Tab::Tracks(TracksTab::Audio) => Content::Tracks(self.audio(), self.sources.clone()),
             Tab::Tracks(TracksTab::Subtitles) => {
-                let known = Known {
-                    downloaded: self.chosen.downloaded.clone(),
-                };
+                let tracks = track_sources::file_paths(player);
+                let known = Known::new(&self.chosen.downloaded, &tracks);
                 let sources = self.sources.read(cx);
                 let online = Rows::new(sources, known, cx).map(Box::new);
                 let tracks = Tracks::subtitles(player, sources.refreshes(), online);

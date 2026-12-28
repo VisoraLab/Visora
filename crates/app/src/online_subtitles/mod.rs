@@ -9,7 +9,6 @@ pub mod request_form;
 mod rows;
 pub mod sign_in;
 
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -218,10 +217,7 @@ pub fn download(
         ) => format!("{e} ({})", account::LIMITS).into(),
         (e, _) => SharedString::from(e.to_string()),
     })?;
-    let cache = crate::paths::cache()
-        .join("subtitles")
-        .join(file.to_string());
-    let path = save(&downloaded, language, media, &cache)
+    let path = save(&downloaded, language, media, &subtitle_files::cache())
         .map_err(|e| format!("cannot write the subtitles: {e}"))?;
     // As the tracks are known, to tell whether it is one of them.
     Ok((crate::library::absolute(&path), downloaded.remaining))
@@ -288,10 +284,9 @@ fn codes(language: Language) -> Vec<&'static str> {
     }
 }
 
-/// Where subtitles of `media` are kept (see [`subtitle_files::folder_for`]),
+/// Where subtitles of `media` are kept (see [`subtitle_files::write_for`]),
 /// named like it with the language, as `Subs/movie.fr.srt`, so that it is found
-/// again with it. In `cache` if that folder cannot be written. Never replaces a
-/// file, but keeps one that is the same.
+/// again with it. Never replaces a file, but keeps one that is the same.
 pub(crate) fn save(
     downloaded: &Downloaded,
     language: Option<&str>,
@@ -321,19 +316,13 @@ pub(crate) fn save(
         }
         format!("{name}.{extension}")
     };
-    let folder = subtitle_files::folder_for(media);
-    match subtitle_files::write_new(&folder, name, &downloaded.bytes) {
-        Ok(path) => return Ok(path),
-        Err(e) => warn!("cannot write beside {}: {e}", media.display()),
-    }
-    fs::create_dir_all(cache)?;
-    let path = cache.join(name(1));
-    fs::write(&path, &downloaded.bytes)?;
-    Ok(path)
+    subtitle_files::write_for(media, cache, name, &downloaded.bytes)
 }
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     #[test]
@@ -459,6 +448,8 @@ mod tests {
             &cache,
         );
         fs::set_permissions(&videos, fs::Permissions::from_mode(0o755)).unwrap();
-        assert_eq!(saved.unwrap(), cache.join("Film.fr.srt"));
+        let saved = saved.unwrap();
+        assert!(saved.starts_with(&cache), "{}", saved.display());
+        assert_eq!(saved.file_name(), Some("Film.fr.srt".as_ref()));
     }
 }

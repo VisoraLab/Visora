@@ -168,7 +168,7 @@ impl TrackSources {
             let Some(media) = media else {
                 return Ok::<_, engine::Error>(file);
             };
-            match subtitle_files::keep_with(&path, &media) {
+            match subtitle_files::keep_with(&path, &media, &subtitle_files::cache()) {
                 Ok(copy) if copy != path => Ok(SubtitleFile::open(&copy)
                     .inspect_err(|e| warn!("cannot read the copy: {e}"))
                     .unwrap_or(file)),
@@ -223,7 +223,7 @@ impl TrackSources {
             return;
         };
         let files = cx.background_spawn(async move {
-            (to_read_again(&media, files).into_iter())
+            (to_read_again(&media, &subtitle_files::cache(), files).into_iter())
                 .filter_map(|path| {
                     SubtitleFile::open(&path)
                         .inspect_err(|e| warn!("ignoring subtitles: {e}"))
@@ -400,6 +400,16 @@ pub fn add_files(player: &mut Player, read: Read) -> Option<TrackId> {
     shown
 }
 
+/// The files of the subtitle tracks of `player`, read from files.
+pub fn file_paths(player: Option<&Player>) -> Vec<PathBuf> {
+    let tracks = player.into_iter().flat_map(Player::subtitle_tracks);
+    (tracks.filter_map(|track| match &track.origin {
+        engine_subtitles::Origin::File(path) => Some(path.clone()),
+        engine_subtitles::Origin::Embedded(_) => None,
+    }))
+    .collect()
+}
+
 /// The track of the subtitles of this file, if it is one.
 pub fn file_track(player: &Player, path: &Path) -> Option<TrackId> {
     let mut tracks = player.subtitle_tracks();
@@ -410,10 +420,11 @@ pub fn file_track(player: &Player, path: &Path) -> Option<TrackId> {
     track.map(|track| track.id)
 }
 
-/// The subtitle files to read again for `media`: those found beside it, then
-/// those of its `tracks` that are still there, wherever they are. Blocks.
-fn to_read_again(media: &Path, tracks: Vec<PathBuf>) -> Vec<PathBuf> {
-    let mut paths = engine_subtitles::beside(media);
+/// The subtitle files to read again for `media`: those found with it (see
+/// [`subtitle_files::found_with`]), then those of its `tracks` that are still
+/// there, wherever they are. Blocks.
+fn to_read_again(media: &Path, cache: &Path, tracks: Vec<PathBuf>) -> Vec<PathBuf> {
+    let mut paths = subtitle_files::found_with(media, cache);
     for path in tracks {
         if !paths.contains(&path) && path.exists() {
             paths.push(path);
@@ -458,31 +469,40 @@ mod tests {
         let cache = dir.path().join("cache");
         let path = online_subtitles::save(&downloaded, Some("en"), &media, &cache).unwrap();
         let tracks = vec![path.clone()];
-        assert_eq!(to_read_again(&media, tracks.clone()), tracks);
+        assert_eq!(
+            to_read_again(&media, &dir.path().join("cache"), tracks.clone()),
+            tracks
+        );
         fs::remove_file(&path).unwrap();
-        assert!(to_read_again(&media, tracks).is_empty());
+        assert!(to_read_again(&media, &dir.path().join("cache"), tracks).is_empty());
     }
 
     #[test]
     fn a_file_kept_elsewhere_stays_until_deleted() {
-        // Added from a folder that cannot be written, or downloaded to the cache.
+        // Downloaded to the cache before it had a folder for each video.
         let (dir, media) = film();
-        let elsewhere = write(dir.path(), "cache/Film.en.srt", "a");
+        let elsewhere = write(dir.path(), "cache/12345/Film.en.srt", "a");
         let tracks = vec![elsewhere.clone()];
-        assert_eq!(to_read_again(&media, tracks.clone()), tracks);
+        assert_eq!(
+            to_read_again(&media, &dir.path().join("cache"), tracks.clone()),
+            tracks
+        );
         fs::remove_file(&elsewhere).unwrap();
-        assert!(to_read_again(&media, tracks).is_empty());
+        assert!(to_read_again(&media, &dir.path().join("cache"), tracks).is_empty());
     }
 
     #[test]
     fn a_file_added_by_hand_stays_until_deleted() {
         let (dir, media) = film();
         let chosen = write(dir.path(), "elsewhere/English.srt", "a");
-        let copy = subtitle_files::keep_with(&chosen, &media).unwrap();
+        let copy = subtitle_files::keep_with(&chosen, &media, &dir.path().join("cache")).unwrap();
         let tracks = vec![copy.clone()];
-        assert_eq!(to_read_again(&media, tracks.clone()), tracks);
+        assert_eq!(
+            to_read_again(&media, &dir.path().join("cache"), tracks.clone()),
+            tracks
+        );
         fs::remove_file(&copy).unwrap();
-        assert!(to_read_again(&media, tracks).is_empty());
+        assert!(to_read_again(&media, &dir.path().join("cache"), tracks).is_empty());
     }
 
     #[test]
@@ -490,6 +510,9 @@ mod tests {
         let (dir, media) = film();
         let known = write(dir.path(), "Film.fr.srt", "a");
         let new = write(dir.path(), "Film.en.srt", "b");
-        assert_eq!(to_read_again(&media, vec![known.clone()]), [new, known]);
+        assert_eq!(
+            to_read_again(&media, &dir.path().join("cache"), vec![known.clone()]),
+            [new, known]
+        );
     }
 }

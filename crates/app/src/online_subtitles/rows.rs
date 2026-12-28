@@ -40,8 +40,24 @@ pub struct Rows {
 /// What the player adds to the search: what it knows of the media.
 #[derive(Clone, Default)]
 pub struct Known {
-    /// Those downloaded for it before.
-    pub downloaded: Vec<DownloadedFile>,
+    /// Those downloaded for it before that are still tracks.
+    downloaded: Vec<DownloadedFile>,
+}
+
+impl Known {
+    /// Of the files `downloaded` for the media, those that are still among the
+    /// files of its tracks, `tracks`: one deleted is no longer shown as
+    /// downloaded once the tracks are refreshed.
+    pub fn new<'a>(
+        downloaded: impl IntoIterator<Item = &'a DownloadedFile>,
+        tracks: &[PathBuf],
+    ) -> Self {
+        let downloaded = (downloaded.into_iter())
+            .filter(|downloaded| tracks.contains(&downloaded.path))
+            .cloned()
+            .collect();
+        Self { downloaded }
+    }
 }
 
 impl Rows {
@@ -312,4 +328,24 @@ fn remark(text: SharedString) -> Div {
         .text_xs()
         .text_color(rgb(theme::MUTED))
         .child(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_deleted_file_is_no_longer_downloaded() {
+        let downloaded = |file: &str, path: &str| DownloadedFile {
+            file: serde_json::from_str(file).unwrap(),
+            path: PathBuf::from(path),
+        };
+        let all = [
+            downloaded("1", "Subs/Film.fr.srt"),
+            downloaded("2", "Subs/Film.en.srt"),
+        ];
+        let tracks = [PathBuf::from("Subs/Film.en.srt")];
+        let Known { downloaded } = Known::new(&all, &tracks);
+        assert_eq!(downloaded, [all[1].clone()]);
+    }
 }
