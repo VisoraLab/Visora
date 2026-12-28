@@ -8,12 +8,13 @@ mod undo;
 use std::time::Duration;
 
 use gpui::{
-    AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString, Stateful,
+    AppContext as _, Context, Entity, EventEmitter, FocusHandle, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
     prelude::FluentBuilder as _, px, relative, rgb,
 };
 
+use crate::controls::Reachable as _;
 use crate::controls::{Drags, button, glyph};
 use crate::icons::icon;
 use crate::menu::Item;
@@ -176,6 +177,8 @@ pub enum PreferencesEvent {
 }
 
 pub struct Preferences {
+    /// Around all of it: what Tab goes through while it is shown.
+    area: FocusHandle,
     settings: Entity<Store<Settings>>,
     state: Entity<Store<State>>,
     page: Page,
@@ -216,6 +219,7 @@ impl Preferences {
         ];
         let equalizer = Undo::new(settings.read(cx).data().audio.equalizer);
         Self {
+            area: cx.focus_handle(),
             settings,
             state,
             page: Page::General,
@@ -248,6 +252,10 @@ impl Preferences {
     /// Letters are not shortcuts.
     pub fn is_typing(&self, window: &Window, cx: &gpui::App) -> bool {
         self.search.read(cx).is_focused(window) || self.field.read(cx).is_focused(window)
+    }
+
+    pub fn area(&self) -> &FocusHandle {
+        &self.area
     }
 
     pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -491,6 +499,7 @@ impl Preferences {
                         .cursor_pointer()
                         .hover(|style| style.bg(rgb(theme::SURFACE_300)))
                         .when(is_active, |row| row.bg(rgb(theme::SURFACE_300)))
+                        .reachable()
                         .on_click(cx.listener(move |view, _, _, cx| {
                             view.show(page, cx);
                             cx.emit(PreferencesEvent::Typed);
@@ -512,6 +521,7 @@ impl Preferences {
             .rounded(px(6.0))
             .cursor_pointer()
             .hover(|style| style.bg(rgb(theme::SURFACE_300)))
+            .reachable()
             .on_click(cx.listener(|_, _, _, cx| cx.emit(PreferencesEvent::Run(Command::About))))
             .child(glyph(icon!("info"), theme::MUTED))
             .child(format!("About {}", crate::NAME));
@@ -575,6 +585,7 @@ impl Preferences {
             ),
             Control::Switch { on, place } => row
                 .cursor_pointer()
+                .reachable()
                 .on_click(cx.listener(move |view, _, _, cx| {
                     view.change(cx, |settings| {
                         let value = place(settings);
@@ -657,6 +668,7 @@ impl Render for Preferences {
         });
         let title = active.map_or("Search Results", Page::name);
         div()
+            .track_focus(&self.area)
             .size_full()
             .flex()
             .flex_col()

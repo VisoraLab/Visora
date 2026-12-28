@@ -4,11 +4,11 @@ use std::ops::Range;
 
 use gpui::{
     AnimationExt as _, AnimationPhase, AnyElement, App, Bounds, Canvas, Context, DispatchPhase,
-    Div, ElementId, Entity, Hitbox, HitboxBehavior, InteractiveElement as _, IntoElement,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, PathBuilder,
-    Pixels, Point, SpringAnimation, Stateful, StatefulInteractiveElement as _, Styled as _, Svg,
-    Window, canvas, div, fill, linear_color_stop, linear_gradient, point,
-    prelude::FluentBuilder as _, px, relative, rgb, rgba, size, svg,
+    Div, ElementId, Entity, Hitbox, HitboxBehavior, InteractiveElement, IntoElement, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, PathBuilder, Pixels, Point,
+    SpringAnimation, Stateful, StatefulInteractiveElement, Styled, Svg, Window, canvas, div, fill,
+    linear_color_stop, linear_gradient, point, prelude::FluentBuilder as _, px, relative, rgb,
+    rgba, size, svg,
 };
 
 use crate::icons::icon;
@@ -25,6 +25,18 @@ pub const BUTTON: Pixels = px(24.0);
 pub const BAR_OVER_VIDEO: Pixels = px(46.0);
 /// Width of the mark at the current position of the timeline.
 const HANDLE: Pixels = px(5.0);
+
+/// Lets the keyboard reach an element: Tab stops there, Enter clicks it, and it
+/// is tinted while it has the focus from the keyboard. Within an area that the
+/// shell gives Tab to (see `Shell::front`).
+pub trait Reachable: InteractiveElement + StatefulInteractiveElement + Styled + Sized {
+    fn reachable(self) -> Self {
+        self.tab_index(0)
+            .focus_visible(|style| style.bg(rgb(theme::BRAND_DIM)))
+    }
+}
+
+impl<E: InteractiveElement + StatefulInteractiveElement + Styled> Reachable for E {}
 
 /// What the mouse can drag in the player.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,6 +134,7 @@ fn clickable<V: 'static>(
     button
         .cursor_pointer()
         .hover(|style| style.bg(rgb(theme::SURFACE_300)))
+        .reachable()
         .on_click(cx.listener(move |view, _, window, cx| action(view, window, cx)))
 }
 
@@ -214,6 +227,9 @@ pub fn tab<V: 'static>(
             tab.text_color(rgb(theme::MUTED))
                 .cursor_pointer()
                 .hover(|style| style.bg(rgb(theme::SURFACE_300)))
+                .reachable()
+                // After the rows of the panel (a tab group), which Tab reaches first.
+                .tab_index(1)
                 .on_click(cx.listener(move |view, _, window, cx| show(view, window, cx)))
         })
         .child(glyph(icon, color))

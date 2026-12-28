@@ -11,10 +11,11 @@ use engine::subtitles::{self as engine_subtitles, SubtitleFile, Timing, TrackId}
 use engine::{Chapter, HwMode, Look, Options, Player, State, VideoFrame};
 use gpui::{
     AnyElement, App, AppContext as _, ContentMask, Context, Corners, Entity, EventEmitter,
-    ImageFrame, InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Point, Render, RenderImage,
-    ScrollDelta, ScrollEvent, SharedString, Size, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, Window, canvas, div, prelude::FluentBuilder as _, px, rgb, rgba, size,
+    FocusHandle, ImageFrame, InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Point, Render,
+    RenderImage, ScrollDelta, ScrollEvent, SharedString, Size, StatefulInteractiveElement as _,
+    Styled as _, Subscription, Task, Window, canvas, div, prelude::FluentBuilder as _, px, rgb,
+    rgba, size,
 };
 use log::{error, info, warn};
 
@@ -196,6 +197,8 @@ pub struct PlayerView {
     opening: Option<Task<()>>,
     /// Subtitle files being read for the current media.
     reading: Vec<Task<()>>,
+    /// Around the panel: what Tab goes through while it is open.
+    panel_area: FocusHandle,
     /// Subtitles read from other files, or found on the internet.
     sources: Entity<TrackSources>,
     /// What the panel over the video shows, if it is open.
@@ -302,6 +305,7 @@ impl PlayerView {
             reading: Vec::new(),
             sources,
             panel_open: None,
+            panel_area: cx.focus_handle(),
             panel_memory,
             message: None,
             volume: 1.0,
@@ -967,6 +971,8 @@ impl PlayerView {
     pub fn show_panel(&mut self, tab: Option<Tab>, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(tab) = tab {
             self.panel_memory.opened(tab);
+        } else if self.panel_area.contains_focused(window, cx) {
+            cx.emit(PlayerEvent::Typed); // what has the keys disappears
         }
         self.panel_open = tab;
         self.stop_typing(window, cx);
@@ -1455,6 +1461,11 @@ impl PlayerView {
                 }
             }
         }
+    }
+
+    /// What Tab goes through, if the panel is open.
+    pub fn panel_area(&self) -> Option<&FocusHandle> {
+        self.panel_open.map(|_| &self.panel_area)
     }
 
     /// A message or the panel is over the video: Escape closes it first.
@@ -1978,12 +1989,14 @@ impl PlayerView {
                         .when(fullscreen, |area| {
                             area.pb(controls::BAR_OVER_VIDEO + px(12.0))
                         })
-                        .child(panel::panel(
-                            tab,
-                            &content,
-                            &self.panel_memory,
-                            self.sleep.as_ref(),
-                            cx,
+                        .child(div().track_focus(&self.panel_area).tab_group().child(
+                            panel::panel(
+                                tab,
+                                &content,
+                                &self.panel_memory,
+                                self.sleep.as_ref(),
+                                cx,
+                            ),
                         )),
                 )
             })

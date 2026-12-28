@@ -50,6 +50,8 @@ pub struct Card {
     selected: Selected,
     /// The group whose hover lightens the picture.
     hover_group: Option<SharedString>,
+    /// The keyboard is on it.
+    outlined: bool,
 }
 
 impl Card {
@@ -63,6 +65,7 @@ impl Card {
             done: None,
             selected: Selected::No,
             hover_group: None,
+            outlined: false,
         }
     }
 
@@ -78,6 +81,11 @@ impl Card {
 
     pub fn selected(mut self, selected: Selected) -> Self {
         self.selected = selected;
+        self
+    }
+
+    pub fn outlined(mut self, outlined: bool) -> Self {
+        self.outlined = outlined;
         self
     }
 
@@ -124,6 +132,10 @@ impl RenderOnce for Card {
                     })
                     .when(self.selected != Selected::No, |area| {
                         area.child(selection_mark(self.selected).rounded(px(8.0)))
+                    })
+                    .when(self.outlined, |area| {
+                        let outline = div().absolute().inset_0().rounded(px(8.0)).border_2();
+                        area.child(outline.border_color(rgb(theme::BRAND)))
                     }),
             )
             .child(

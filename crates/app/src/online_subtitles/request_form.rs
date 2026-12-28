@@ -22,7 +22,8 @@ pub enum RequestFormEvent {
     /// The user is done with it: the shell closes it, then calls
     /// [`RequestForm::closed`].
     Close,
-    /// The user left a field: keys are shortcuts again, Escape closes it.
+    /// The user left a field with Escape: the desktop closes the popup, Android
+    /// only hides the keyboard.
     Typed,
     /// Opens a menu with its corner there, above the popup.
     Choose { items: Vec<Item>, at: Point<Pixels> },
@@ -121,11 +122,7 @@ impl RequestForm {
         self.shown_with = None;
     }
 
-    /// A field has the keys, for the soft keyboard.
-    #[cfg_attr(
-        not(target_os = "android"),
-        allow(dead_code, reason = "only Android has a soft keyboard")
-    )]
+    /// A field has the keys: for the soft keyboard, and letters are not shortcuts.
     pub fn is_typing(&self, window: &Window, cx: &App) -> bool {
         (self.fields()).any(|(field, _)| field.read(cx).is_focused(window))
     }

@@ -18,7 +18,7 @@ use crate::framing::FramingChange;
 use crate::icons::icon;
 use crate::instance::{Received, Requests};
 use crate::language::Language;
-use crate::library::{self, Display, Library, LibraryEvent, Place};
+use crate::library::{self, Display, Library, LibraryEvent, Move, Place};
 use crate::lists::{self, Lists, ListsEvent, Opened};
 use crate::menu::{self, Item, Menu, Shortcut};
 use crate::motion::{self, Presence};
@@ -156,6 +156,14 @@ impl Command {
     }
 }
 
+/// The area in front, which the keyboard goes through with Tab.
+enum Front {
+    /// Its elements are tab stops, inside this handle.
+    Area(FocusHandle),
+    /// It has its own cursor: see [`Library::move_cursor`].
+    Library,
+}
+
 /// What is above everything else but a menu, until a click elsewhere.
 enum Popup {
     About,
@@ -207,6 +215,12 @@ pub struct Shell {
     popup: Option<Popup>,
     /// Above everything, a popup too.
     menu: Option<Menu>,
+    /// Around the menu: what Tab and the arrows go through while it is open.
+    menu_area: FocusHandle,
+    /// Around the popup: what Tab goes through while it is open.
+    popup_area: FocusHandle,
+    /// What had the focus when the menu opened, which gets it back.
+    menu_opener: Option<FocusHandle>,
     /// Where the menu of the title bar opens.
     menu_corner: Point<Pixels>,
     /// Looks at what to open. Asking for something else cancels it.
@@ -284,6 +298,9 @@ impl Shell {
             followed: None,
             popup: None,
             menu: None,
+            menu_area: cx.focus_handle(),
+            popup_area: cx.focus_handle(),
+            menu_opener: None,
             menu_corner: Point::default(),
             looking: None,
             finding: None,
@@ -336,6 +353,12 @@ impl Shell {
             cx.subscribe_in(&self.preferences, window, Self::preferences_event),
             cx.subscribe_in(&self.sign_in, window, Self::sign_in_event),
             cx.subscribe_in(&self.request_form, window, Self::request_form_event),
+            // What had the focus is gone (a tab once chosen, the search once
+            // closed): without this, the keys would not reach the shell anymore.
+            cx.on_focus_lost(window, |shell, window, cx| {
+                let target = window.focus_lost_restore_target(cx);
+                window.focus(target.as_ref().unwrap_or(&shell.focus), cx);
+            }),
         ];
         if self.pip.is_none() {
             attached.push(cx.observe_window_bounds(window, |shell, window, cx| {
@@ -821,7 +844,20 @@ impl Shell {
     }
 
     /// Opens a menu with its corner at `position`.
+    /// The same, for a menu opened from what has the focus, which gets it back.
+    fn show_items_from(
+        &mut self,
+        items: Vec<Item>,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_items(items, position, cx);
+        self.menu_opener = window.focused(cx);
+    }
+
     fn show_items(&mut self, items: Vec<Item>, position: Point<Pixels>, cx: &mut Context<Self>) {
+        self.menu_opener = None;
         self.menu = Some(Menu::new(position, items, Input::KeyboardAndMouse));
         cx.notify();
     }
@@ -847,7 +883,8 @@ impl Shell {
     ) {
         match event {
             SignInEvent::Close => self.dismiss_popup(window, cx),
-            SignInEvent::Typed => window.focus(&self.focus, cx),
+            // Escape: with a keyboard, nothing is left to do in the popup.
+            SignInEvent::Typed => self.dismiss_popup(window, cx),
         }
     }
 
@@ -874,8 +911,10 @@ impl Shell {
                 self.menu = None;
                 self.dismiss_popup(window, cx);
             }
-            RequestFormEvent::Typed => window.focus(&self.focus, cx),
-            RequestFormEvent::Choose { items, at } => self.show_items(items.clone(), *at, cx),
+            RequestFormEvent::Typed => self.dismiss_popup(window, cx),
+            RequestFormEvent::Choose { items, at } => {
+                self.show_items_from(items.clone(), *at, window, cx)
+            }
         }
     }
 
@@ -901,8 +940,13 @@ impl Shell {
     pub fn dismiss_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let menu = self.menu.take();
         cx.notify();
-        if menu.is_some() && self.popup.is_some() {
-            return;
+        if menu.is_some() {
+            if let Some(opener) = self.menu_opener.take() {
+                return window.focus(&opener, cx);
+            }
+            if self.popup.is_some() {
+                return;
+            }
         }
         if let Some(Popup::Request) = self.popup.take() {
             (self.request_form).update(cx, |form, cx| form.closed(window, cx));
@@ -911,8 +955,11 @@ impl Shell {
     }
 
     /// Closes the menu, once an item is chosen.
-    pub fn close_popup(&mut self, cx: &mut Context<Self>) {
+    pub fn close_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
+        if let Some(opener) = self.menu_opener.take() {
+            window.focus(&opener, cx);
+        }
         cx.notify();
     }
 
@@ -1159,7 +1206,9 @@ impl Shell {
             PlayerEvent::ToggleLists => self.toggle_lists(cx),
             PlayerEvent::Menu => self.show_player_menu(window, cx),
             PlayerEvent::LeavePip => self.leave_pip(cx),
-            PlayerEvent::Choose { items, at } => self.show_items(items.clone(), *at, cx),
+            PlayerEvent::Choose { items, at } => {
+                self.show_items_from(items.clone(), *at, window, cx)
+            }
             PlayerEvent::Typed => window.focus(&self.focus, cx),
             PlayerEvent::MoreSettings(page) => self.show_preferences(Some(*page), window, cx),
             PlayerEvent::SignIn => self.show_sign_in(window, cx),
@@ -1177,7 +1226,9 @@ impl Shell {
         match event {
             PreferencesEvent::Close => self.hide_preferences(window, cx),
             PreferencesEvent::Run(command) => self.run(command.clone(), window, cx),
-            PreferencesEvent::Choose { items, at } => self.show_items(items.clone(), *at, cx),
+            PreferencesEvent::Choose { items, at } => {
+                self.show_items_from(items.clone(), *at, window, cx)
+            }
             PreferencesEvent::Typed => window.focus(&self.focus, cx),
         }
     }
@@ -1298,11 +1349,29 @@ impl Shell {
             self.key_in_pip(event, window, cx);
             return;
         }
+        let back = match key {
+            "tab" => Some(keystroke.modifiers.shift),
+            "up" | "down" if self.menu.is_some() => Some(key == "up"),
+            _ => None,
+        };
+        if let Some(back) = back {
+            let area = match (&self.menu, &self.popup) {
+                (Some(_), _) => Some(self.menu_area.clone()),
+                (None, Some(_)) => Some(self.popup_area.clone()),
+                (None, None) => None,
+            };
+            if let Some(area) = area {
+                return self.go_through(&area, back, window, cx);
+            }
+        }
         if self.popup.is_some() || self.menu.is_some() {
             if key == "escape" {
                 self.dismiss_popup(window, cx);
             }
             return;
+        }
+        if key == "tab" && !keystroke.modifiers.secondary(cx) && !keystroke.modifiers.alt {
+            return self.tab(keystroke.modifiers.shift, window, cx);
         }
         if self.shows_preferences {
             self.key_in_preferences(event, window, cx);
@@ -1336,10 +1405,17 @@ impl Shell {
             self.show_about(cx);
             return;
         }
+        // From the search, as in a list of results.
+        if let ("up" | "down", false) = (key, keystroke.modifiers.modified())
+            && self.library.read(cx).is_searching(window, cx)
+        {
+            let by = if key == "up" { Move::Up } else { Move::Down };
+            return self
+                .library
+                .update(cx, |library, cx| library.move_cursor(by, cx));
+        }
         // Letters are for the field in which the user is typing.
-        let is_typing = self.library.read(cx).is_searching(window, cx)
-            || self.player.read(cx).is_typing(window, cx);
-        if keystroke.modifiers.modified() || is_typing {
+        if keystroke.modifiers.modified() || self.is_typing(window, cx) {
             return;
         }
         match key {
@@ -1349,6 +1425,12 @@ impl Shell {
             "n" => return self.next(window, cx),
             "p" => return self.previous(window, cx),
             "s" if self.player.read(cx).media().is_some() => return self.stop(window, cx),
+            "escape" if shows_library && self.library.read(cx).has_cursor() => {
+                return self.library.update(cx, Library::hide_cursor);
+            }
+            "enter" if matches!(self.front(cx), Some(Front::Library)) => {
+                return self.library.update(cx, Library::open_cursor);
+            }
             "escape" if shows_library && self.library.read(cx).has_selection() => {
                 return self.library.update(cx, Library::clear_selection);
             }
@@ -1372,6 +1454,16 @@ impl Shell {
                 self.player
                     .update(cx, |player, cx| player.key_pressed(event, window, cx));
             }
+            (Screen::Library, "left" | "right" | "up" | "down") => {
+                let by = match key {
+                    "left" => Move::Previous,
+                    "right" => Move::Next,
+                    "up" => Move::Up,
+                    _ => Move::Down,
+                };
+                self.library
+                    .update(cx, |library, cx| library.move_cursor(by, cx));
+            }
             (Screen::Library, _) if event.is_held => {}
             // The small card grows into the full screen video.
             (Screen::Library, "f") if self.player.read(cx).is_active() => {
@@ -1389,6 +1481,56 @@ impl Shell {
             }
             (Screen::Library, _) => {}
         }
+    }
+
+    /// The area in front, if the keyboard can go through it.
+    fn front(&self, cx: &App) -> Option<Front> {
+        if self.shows_preferences {
+            return Some(Front::Area(self.preferences.read(cx).area().clone()));
+        }
+        if let Some(area) = self.player.read(cx).panel_area() {
+            return Some(Front::Area(area.clone()));
+        }
+        (self.screen != Screen::Player { panel: false }).then_some(Front::Library)
+    }
+
+    /// Goes to the next element of the area in front, or the previous one.
+    fn tab(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
+        match self.front(cx) {
+            None => {}
+            Some(Front::Library) => self.library.update(cx, |library, cx| {
+                library.move_cursor(if back { Move::Previous } else { Move::Next }, cx);
+            }),
+            Some(Front::Area(area)) => self.go_through(&area, back, window, cx),
+        }
+    }
+
+    /// Focuses the next tab stop inside `area`, or the previous one. GPUI goes
+    /// through every tab stop of the window: those elsewhere are skipped.
+    fn go_through(&self, area: &FocusHandle, back: bool, window: &mut Window, cx: &mut App) {
+        let start = window.focused(cx);
+        loop {
+            match back {
+                true => window.focus_prev(cx),
+                false => window.focus_next(cx),
+            }
+            let focused = window.focused(cx);
+            if area.contains_focused(window, cx) && focused.as_ref() != Some(area) {
+                return;
+            }
+            if focused.is_none() || focused == start {
+                return window.focus(&self.focus, cx); // nothing to reach there
+            }
+        }
+    }
+
+    /// A text field has the keys: letters are not shortcuts.
+    fn is_typing(&self, window: &Window, cx: &App) -> bool {
+        self.library.read(cx).is_searching(window, cx)
+            || self.player.read(cx).is_typing(window, cx)
+            || self.preferences.read(cx).is_typing(window, cx)
+            || self.sign_in.read(cx).is_typing(window, cx)
+            || self.request_form.read(cx).is_typing(window, cx)
     }
 
     /// Lets the player know that Space is not held anymore.
@@ -1490,8 +1632,8 @@ impl menu::MenuHost for Shell {
         Shell::run(self, command, window, cx);
     }
 
-    fn close_popup(&mut self, cx: &mut Context<Self>) {
-        Shell::close_popup(self, cx);
+    fn close_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        Shell::close_popup(self, window, cx);
     }
 
     fn dismiss_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1618,6 +1760,16 @@ impl Render for Shell {
             .flex()
             .flex_col()
             .bg(rgb(theme::SURFACE_200))
+            // Space plays or pauses: only Enter clicks what has the focus.
+            .capture_key_down(cx.listener(|shell, event: &KeyDownEvent, window, cx| {
+                let keystroke = &event.keystroke;
+                if keystroke.key == "space"
+                    && !keystroke.modifiers.modified()
+                    && !shell.is_typing(window, cx)
+                {
+                    window.prevent_default();
+                }
+            }))
             .on_key_down(cx.listener(Self::key_pressed))
             .on_key_up(cx.listener(Self::key_released))
             .on_mouse_move(cx.listener(|shell, event, window, cx| {
@@ -1684,8 +1836,10 @@ impl Render for Shell {
                 )
             })
             .when_some(self.popup.as_ref(), |root, popup| {
+                let area = &self.popup_area;
                 let centered = |id, view: AnyView, cx: &mut Context<Self>| {
                     menu::backdrop(cx)
+                        .track_focus(area)
                         .flex()
                         .items_center()
                         .justify_center()
@@ -1704,7 +1858,8 @@ impl Render for Shell {
                 }
             })
             .when_some(self.menu.as_ref(), |root, menu| {
-                root.child(menu::overlay(menu, window, cx))
+                let overlay = menu::overlay(menu, window, cx);
+                root.child(div().track_focus(&self.menu_area).child(overlay))
             })
             .when(
                 title_bar::owns_frame(window) && !window.is_maximized(),

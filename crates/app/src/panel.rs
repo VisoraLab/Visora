@@ -9,6 +9,7 @@ use gpui::{
 };
 
 use crate::audio_options::AudioOptions;
+use crate::controls::Reachable as _;
 use crate::icons::icon;
 use crate::playback::{Playback, Sleep};
 use crate::preferences::Page;
@@ -294,11 +295,11 @@ fn footer(active: Tab, cx: &mut Context<PlayerView>) -> Div {
         Tab::Tracks(tab) => {
             let (settings, name) = tab.settings();
             footer.child(
-                footer_button("track-settings", icon!("playback-settings"), name).on_click(
-                    cx.listener(move |view, _, window, cx| {
+                footer_button("track-settings", icon!("playback-settings"), name)
+                    .reachable()
+                    .on_click(cx.listener(move |view, _, window, cx| {
                         view.show_panel(Some(Tab::Settings(settings)), window, cx);
-                    }),
-                ),
+                    })),
             )
         }
         Tab::Settings(tab) => {
@@ -308,12 +309,14 @@ fn footer(active: Tab, cx: &mut Context<PlayerView>) -> Div {
                     footer_button("reset-settings", icon!("replay"), "Reset to Default")
                         .border_r_1()
                         .border_color(rgb(theme::BORDER))
+                        .reachable()
                         .on_click(cx.listener(move |view, _, window, cx| {
                             view.reset(tab, window, cx);
                         })),
                 )
                 .child(
                     footer_button("more-settings", icon!("settings"), "Open Advanced Settings")
+                        .reachable()
                         .on_click(cx.listener(move |_, _, _, cx| {
                             cx.emit(PlayerEvent::MoreSettings(page));
                         })),

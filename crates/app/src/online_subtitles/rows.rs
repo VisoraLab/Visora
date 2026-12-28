@@ -11,6 +11,7 @@ use opensubtitles::{FileId, Found};
 
 use super::{Answer, Online, Request, language_name, languages_name};
 use crate::choices::DownloadedFile;
+use crate::controls::Reachable as _;
 use crate::controls::{button, colored_button, glyph};
 use crate::icons::icon;
 use crate::language::Language;
@@ -165,6 +166,7 @@ impl Rows {
             .gap_1()
             .text_xs()
             .cursor_pointer()
+            .reachable()
             .on_click(cx.listener(|_, _, _, cx| cx.emit(SourcesEvent::EditRequest)))
             .child(title.pl_1().flex_1().min_w_0().truncate())
             .children(episode.map(|episode| tag(episode.into()).text_color(rgb(theme::ACCENT))))
@@ -257,6 +259,7 @@ fn result(
             None => row
                 .cursor_pointer()
                 .hover(|style| style.bg(rgb(theme::SURFACE_300)))
+                .reachable()
                 .on_click(cx.listener(move |view, _, _, cx| {
                     view.download(file, language.clone(), downloaded.clone(), cx);
                 })),

@@ -2,7 +2,7 @@
 
 use gpui::{Context, Div, SharedString, Stateful, Window, div, prelude::*, px, rems, rgb};
 
-use crate::controls::button;
+use crate::controls::{Reachable as _, button};
 use crate::icons::icon;
 
 /// The card of a popup, with its title and a button that calls `close`.
@@ -48,6 +48,7 @@ pub fn wide_button(name: &'static str, enabled: bool) -> Stateful<Div> {
         .text_color(rgb(theme::ON_BRAND))
         .when(enabled, |button| {
             button
+                .reachable()
                 .cursor_pointer()
                 .hover(|style| style.bg(rgb(theme::BRAND_STRONG)))
                 .active(|style| style.bg(rgb(theme::BRAND_STRONG)))
