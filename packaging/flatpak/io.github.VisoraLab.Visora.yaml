@@ -150,15 +150,17 @@ modules:
         set -eu
         # With --ccache (the CI), flatpak-builder mounts its ccache folder, kept between runs, on
         # /run/ccache. Cargo keeps its compiled crates there too, and only recompiles Visora. A
-        # new Rust compiler cannot reuse them, so they are deleted when it changes.
+        # new Rust compiler cannot reuse them, so they are deleted when it changes. So they are
+        # when a git dependency (GPUI) moves to another commit: Cargo knows a vendored crate by
+        # its version alone, which stays the same, and would reuse the crate compiled before.
         if [ "${CCACHE_DIR:-}" = /run/ccache ]; then
           export CARGO_TARGET_DIR=/run/ccache/cargo-target
           mkdir -p "$CARGO_TARGET_DIR"
-          rustc -vV > rustc-version
-          if ! cmp -s rustc-version "$CARGO_TARGET_DIR/rustc-version"; then
+          { rustc -vV; grep '^source = "git+' Cargo.lock | sort -u; } > build-inputs
+          if ! cmp -s build-inputs "$CARGO_TARGET_DIR/build-inputs"; then
             rm -rf "$CARGO_TARGET_DIR"
             mkdir -p "$CARGO_TARGET_DIR"
-            mv rustc-version "$CARGO_TARGET_DIR/rustc-version"
+            mv build-inputs "$CARGO_TARGET_DIR/build-inputs"
           fi
           # The crates' sources are written again for each build, with a new date. Build scripts
           # that watch their files (rerun-if-changed) would then run again, and every crate that
