@@ -157,6 +157,8 @@ pub fn run() {
     let settings = settings::open(access);
 
     gpui_platform::application().run(move |cx: &mut App| {
+        // Letters are shortcuts: the player hides the cursor with its bars.
+        cx.set_cursor_hide_mode(gpui::CursorHideMode::Never);
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();

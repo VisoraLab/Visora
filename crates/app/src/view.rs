@@ -11,11 +11,11 @@ use engine::subtitles::{self as engine_subtitles, SubtitleFile, Timing, TrackId}
 use engine::{Chapter, HwMode, Look, Options, Player, State, VideoFrame};
 use gpui::{
     AnyElement, App, AppContext as _, ContentMask, Context, Corners, Entity, EventEmitter,
-    FocusHandle, ImageFrame, InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Point, Render,
-    RenderImage, ScrollDelta, ScrollEvent, SharedString, Size, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Task, Window, canvas, div, prelude::FluentBuilder as _, px, rgb,
-    rgba, size,
+    FocusHandle, HoverListenerMode, ImageFrame, InteractiveElement as _, IntoElement, KeyDownEvent,
+    KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Point,
+    Render, RenderImage, ScrollDelta, ScrollEvent, SharedString, Size,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, canvas, div,
+    prelude::FluentBuilder as _, px, rgb, rgba, size,
 };
 use log::{error, info, warn};
 
@@ -495,6 +495,10 @@ impl PlayerView {
             self.drawn.set(Some(seen)); // where a change of placement starts too
             self.glide = Some(Glide::new(seen));
             cx.notify();
+        }
+        // Without a move of the mouse, nothing would hide the bars.
+        if fullscreen && !self.was_fullscreen {
+            self.show_bars(window, cx);
         }
         self.was_fullscreen = fullscreen;
         self.content_origin = origin;
@@ -1920,6 +1924,8 @@ impl PlayerView {
             .id("video")
             .relative()
             .size_full()
+            // A key, such as the one that enters full screen, keeps the mouse there.
+            .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
             .on_hover(cx.listener(|view, over: &bool, _, _| view.over_video = *over))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::clicked))
             .on_mouse_up(
@@ -2043,6 +2049,8 @@ impl PlayerView {
             .size_full()
             .overflow_hidden()
             .bg(rgb(theme::SURFACE_100))
+            // A key, such as the one that enters full screen, keeps the mouse there.
+            .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
             .on_hover(cx.listener(|view, over: &bool, _, _| view.over_video = *over))
             .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
             // Where the system offers to keep it above the others, on Wayland.
