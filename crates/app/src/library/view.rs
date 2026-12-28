@@ -37,6 +37,7 @@ use crate::shell::Command;
 use crate::state::State;
 use crate::store::{self, Store};
 use crate::text_field::{FieldEvent, TextField};
+use crate::tooltip::tooltip;
 use crate::view;
 use crate::view::Position;
 
@@ -856,20 +857,26 @@ impl Library {
         let mut items =
             vec![Item::new("Refresh", Command::Refresh).icon(icon!("refresh-two-tone"))];
         match &self.place {
-            Place::Root => items.push(
+            // Where the button is not.
+            Place::Root if self.add_button(cx).is_none() => items.push(
                 Item::new("Add Folder to Library…", Command::AddFolder)
                     .icon(icon!("new-folder-two-tone")),
             ),
+            Place::Root => {}
             // Where it can be cleared, with a confirmation.
             Place::Recent => items.push(
                 Item::new("History Settings", Command::Settings(Some(Page::Privacy)))
                     .icon(icon!("settings-two-tone")),
             ),
-            Place::Devices => items.extend([
-                Item::new("Add a Device…", Command::AddDevice).icon(icon!("add")),
-                Item::new("Share This Library…", Command::Sharing)
-                    .icon(icon!("streaming-two-tone")),
-            ]),
+            Place::Devices => {
+                if self.add_button(cx).is_none() {
+                    items.push(Item::new("Add a Device…", Command::AddDevice).icon(icon!("add")));
+                }
+                items.push(
+                    Item::new("Share This Library…", Command::Sharing)
+                        .icon(icon!("streaming-two-tone")),
+                );
+            }
             Place::Folder(address) => {
                 if let Some(parent) = self.place.parent() {
                     items.push(
@@ -941,6 +948,27 @@ impl Library {
             .child(videos)
             .child(recent)
             .child(stream)
+    }
+
+    /// Adds what the page of a section lists: a folder to the library, or a
+    /// device to Stream. Only on that page, which shows what was added, and
+    /// in the whole window, where there is room.
+    fn add_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let name = match self.place {
+            Place::Root => "Add Folder to Library…",
+            Place::Devices => "Add a Device…",
+            Place::Recent | Place::Folder(_) => return None,
+        };
+        if self.display != Display::Full {
+            return None;
+        }
+        let button = button("add", icon!("add"), cx, |library, _, cx| {
+            match library.place {
+                Place::Devices => cx.emit(LibraryEvent::AddDevice),
+                Place::Root | Place::Recent | Place::Folder(_) => library.ask_folder(cx),
+            }
+        });
+        Some(button.tooltip(tooltip(name)))
     }
 
     /// Folders can be opened from there: Recent holds only media.
@@ -1124,17 +1152,7 @@ impl Library {
                 .when(self.can_search(), |header| {
                     header.child(self.search_box().flex_none().w(px(200.0)))
                 })
-                .when(self.browses(), |header| {
-                    header.child(button(
-                        "add",
-                        icon!("add"),
-                        cx,
-                        |library, _, cx| match library.place.is_remote() {
-                            true => cx.emit(LibraryEvent::AddDevice),
-                            false => library.ask_folder(cx),
-                        },
-                    ))
-                })
+                .children(self.add_button(cx))
                 .child(self.place_menu(cx)),
             Display::Panel => header
                 .child(
