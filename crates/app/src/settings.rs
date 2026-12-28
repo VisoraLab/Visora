@@ -122,8 +122,8 @@ impl Default for ControlSettings {
             double_click_fullscreen: true,
             wheel: Wheel::Volume,
             wheel_reversed: false,
-            short_skip: 10,
-            long_skip: 60,
+            short_skip: 5,
+            long_skip: 30,
             hold_faster: true,
             hold_speed: 2.0,
         }
