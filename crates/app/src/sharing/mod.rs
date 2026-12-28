@@ -2,8 +2,11 @@
 //!
 //! The network starts the first time it is needed, with the key of this device
 //! from the keychain. Serving is the user's choice, in [`ServerWindow`], and
-//! lasts while the app runs. The clients let in are remembered in the state.
+//! lasts while the app runs. The clients let in are remembered in the state,
+//! as the devices whose library the user added, which it connects to once
+//! the library or the player needs them.
 
+mod add_device;
 mod key;
 mod window;
 
@@ -13,8 +16,9 @@ use std::sync::Arc;
 use gpui::{AppContext as _, Context, Entity, SharedString, Subscription, Task};
 use log::warn;
 use serde::{Deserialize, Serialize};
-use share::{Decision, EndpointId, Library, Node, ServerEvent};
+use share::{ClientError, Connecting, Decision, EndpointId, Library, Node, Peer, ServerEvent};
 
+pub use add_device::{AddDevice, AddDeviceEvent};
 pub use window::ServerWindow;
 
 use crate::state::State;
@@ -50,7 +54,29 @@ pub struct Sharing {
     connected: HashMap<EndpointId, String>,
     /// Those that wait for the network to start.
     waiting: Vec<async_channel::Sender<Result<Arc<Node>, SharedString>>>,
+    /// The connections to the devices whose library is read.
+    links: HashMap<EndpointId, Link>,
     _folders: Subscription,
+}
+
+/// The connection to a device whose library is read.
+struct Link {
+    status: LinkStatus,
+    /// Those that wait for it to be connected.
+    waiting: Vec<async_channel::Sender<Result<Peer, SharedString>>>,
+    /// Kept to finish while it connects.
+    _connecting: Option<Task<()>>,
+}
+
+/// Where the connection to a device is, for the library to say it.
+#[derive(Debug, Clone)]
+pub enum LinkStatus {
+    Connecting,
+    /// Its user is asked to let this device in.
+    Waiting,
+    Connected(Peer),
+    /// Its reason was said to those that waited.
+    Failed,
 }
 
 /// Where the network is.
@@ -99,6 +125,7 @@ impl Sharing {
             asking: Vec::new(),
             connected: HashMap::new(),
             waiting: Vec::new(),
+            links: HashMap::new(),
             _folders: folders,
         }
     }
@@ -142,6 +169,145 @@ impl Sharing {
             }
         }
         receive
+    }
+
+    /// The devices whose library the user added.
+    pub fn devices<'a>(&self, cx: &'a gpui::App) -> &'a [Device] {
+        &self.state.read(cx).data().sharing.servers
+    }
+
+    /// What a device calls itself, or the start of its id before it said it.
+    pub fn device_name(&self, server: EndpointId, cx: &gpui::App) -> SharedString {
+        match self.devices(cx).iter().find(|known| known.id == server) {
+            Some(known) => known.name.clone().into(),
+            None => server.fmt_short().to_string().into(),
+        }
+    }
+
+    /// Adds a device to read its library, under the start of its id until it
+    /// tells its name.
+    pub fn add_device(&mut self, server: EndpointId, cx: &mut Context<Self>) {
+        store::update(&self.state, cx, |state| {
+            let servers = &mut state.sharing.servers;
+            if !servers.iter().any(|known| known.id == server) {
+                let name = server.fmt_short().to_string();
+                servers.push(Device { id: server, name });
+            }
+        });
+        cx.notify();
+    }
+
+    /// Forgets a device, and closes the connection to it.
+    pub fn remove_device(&mut self, server: EndpointId, cx: &mut Context<Self>) {
+        store::update(&self.state, cx, |state| {
+            state.sharing.servers.retain(|known| known.id != server);
+        });
+        self.links.remove(&server);
+        cx.notify();
+    }
+
+    pub fn link(&self, server: EndpointId) -> Option<&LinkStatus> {
+        self.links.get(&server).map(|link| &link.status)
+    }
+
+    /// The connection to `server`, opened if there is none, or if it failed or
+    /// closed. Awaited on any executor; the error is said to the user.
+    pub fn peer(
+        &mut self,
+        server: EndpointId,
+        cx: &mut Context<Self>,
+    ) -> async_channel::Receiver<Result<Peer, SharedString>> {
+        let (send, receive) = async_channel::bounded(1);
+        match self.links.get_mut(&server) {
+            Some(Link {
+                status: LinkStatus::Connected(peer),
+                ..
+            }) if !peer.is_closed() => {
+                let _ = send.try_send(Ok(peer.clone()));
+            }
+            Some(Link {
+                status: LinkStatus::Connecting | LinkStatus::Waiting,
+                waiting,
+                ..
+            }) => waiting.push(send),
+            _ => self.connect(server, send, cx),
+        }
+        receive
+    }
+
+    fn connect(
+        &mut self,
+        server: EndpointId,
+        waiting: async_channel::Sender<Result<Peer, SharedString>>,
+        cx: &mut Context<Self>,
+    ) {
+        let node = self.node(cx);
+        let connecting = cx.spawn(async move |sharing, cx| {
+            let node = match node.recv().await {
+                Ok(Ok(node)) => node,
+                Ok(Err(error)) => {
+                    let failed = Err(ClientError::Connect(error.to_string()));
+                    let _ = sharing.update(cx, |sharing, cx| sharing.connected(server, failed, cx));
+                    return;
+                }
+                Err(_) => return,
+            };
+            let Connecting { waiting, peer } = node.connect(server, device_name());
+            let told = cx.spawn({
+                let sharing = sharing.clone();
+                async move |cx| {
+                    if waiting.recv().await.is_ok() {
+                        let _ = sharing.update(cx, |sharing, cx| {
+                            if let Some(link) = sharing.links.get_mut(&server) {
+                                link.status = LinkStatus::Waiting;
+                                cx.notify();
+                            }
+                        });
+                    }
+                }
+            });
+            let connected = peer.await;
+            drop(told);
+            let _ = sharing.update(cx, |sharing, cx| sharing.connected(server, connected, cx));
+        });
+        let link = Link {
+            status: LinkStatus::Connecting,
+            waiting: vec![waiting],
+            _connecting: Some(connecting),
+        };
+        self.links.insert(server, link);
+        cx.notify();
+    }
+
+    /// The device answered: its name is kept, for the library to show it.
+    fn connected(
+        &mut self,
+        server: EndpointId,
+        connected: Result<Peer, ClientError>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(link) = self.links.get_mut(&server) else {
+            return; // removed meanwhile
+        };
+        let answer = connected.map_err(|e| SharedString::from(capitalized(&e.to_string())));
+        for waiting in link.waiting.drain(..) {
+            let _ = waiting.try_send(answer.clone());
+        }
+        link._connecting = None;
+        link.status = match answer {
+            Ok(peer) => {
+                let name = peer.name().to_owned();
+                store::update(&self.state, cx, |state| {
+                    let servers = &mut state.sharing.servers;
+                    if let Some(known) = servers.iter_mut().find(|known| known.id == server) {
+                        known.name = name;
+                    }
+                });
+                LinkStatus::Connected(peer)
+            }
+            Err(_) => LinkStatus::Failed,
+        };
+        cx.notify();
     }
 
     /// Shares the library, starting the network if needed.
@@ -286,6 +452,15 @@ impl Sharing {
             }
         }
         cx.notify();
+    }
+}
+
+/// Errors are written as `cannot …`, sentences start with a capital.
+fn capitalized(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
     }
 }
 

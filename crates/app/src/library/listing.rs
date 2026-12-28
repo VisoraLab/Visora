@@ -5,11 +5,12 @@ use std::fs::{self, DirEntry};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use engine::MediaKind;
 use gpui::SharedString;
 
+use super::address::{Address, RemotePath};
 use crate::settings::{Sort, SortBy};
 
 /// A search stops there: nobody reads that many results.
@@ -19,11 +20,23 @@ const MAX_FOUND: usize = 1000;
 pub enum Kind {
     Folder,
     Media(MediaKind),
+    /// Another device, which opens on the folders it shares.
+    Device,
+}
+
+impl Kind {
+    /// What a click opens in the library, rather than plays.
+    pub fn is_folder(self) -> bool {
+        match self {
+            Self::Folder | Self::Device => true,
+            Self::Media(_) => false,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
 pub struct Entry {
-    pub path: PathBuf,
+    pub address: Address,
     pub name: SharedString,
     pub kind: Kind,
     pub modified: Option<SystemTime>,
@@ -36,11 +49,51 @@ impl Entry {
     pub fn folder(path: &Path) -> Self {
         Self {
             name: super::name(path),
-            path: path.to_owned(),
+            address: Address::Local(path.to_owned()),
             kind: Kind::Folder,
             modified: None,
             size: 0,
         }
+    }
+
+    /// A device that shares its library.
+    pub fn device(server: share::EndpointId, name: SharedString) -> Self {
+        Self {
+            address: Address::Device(server),
+            name,
+            kind: Kind::Device,
+            modified: None,
+            size: 0,
+        }
+    }
+
+    /// A folder that a device shares.
+    pub fn shared_root(server: share::EndpointId, root: share::Root) -> Self {
+        Self {
+            name: root.name.clone().into(),
+            address: Address::Remote(RemotePath::root(server, root)),
+            kind: Kind::Folder,
+            modified: None,
+            size: 0,
+        }
+    }
+
+    /// What a folder of a device holds, as `folder` lists it. `None` for what
+    /// the library does not show, such as subtitles.
+    pub fn shared(folder: &Address, entry: share::Entry) -> Option<Self> {
+        let kind = match entry.kind {
+            share::Kind::Folder => Kind::Folder,
+            share::Kind::Video => Kind::Media(MediaKind::Video),
+            share::Kind::Audio => Kind::Media(MediaKind::Audio),
+            share::Kind::Subtitles => return None,
+        };
+        Some(Self {
+            address: folder.join(&entry.name)?,
+            name: entry.name.into(),
+            kind,
+            modified: (entry.modified).map(|seconds| UNIX_EPOCH + Duration::from_secs(seconds)),
+            size: entry.size,
+        })
     }
 }
 
@@ -56,7 +109,10 @@ pub fn read(folder: &Path) -> io::Result<Vec<Entry>> {
 pub fn media_in(folder: &Path, kind: MediaKind) -> io::Result<Vec<PathBuf>> {
     let mut entries = read(folder)?;
     entries.retain(|entry| entry.kind == Kind::Media(kind));
-    Ok(entries.into_iter().map(|entry| entry.path).collect())
+    Ok(entries
+        .into_iter()
+        .filter_map(|entry| entry.address.into_local())
+        .collect())
 }
 
 /// The folders and the media below `roots` whose name has every word of
@@ -83,7 +139,7 @@ pub fn search(roots: &[PathBuf], query: &str, cancelled: &AtomicBool) -> Vec<Ent
             // Links are not followed: they may lead back here.
             let is_link = file.file_type().is_ok_and(|kind| kind.is_symlink());
             if entry.kind == Kind::Folder && !is_link {
-                to_read.push(entry.path.clone());
+                to_read.push(file.path());
             }
             if has_words(&entry.name, &query) {
                 found.push(entry);
@@ -119,11 +175,16 @@ pub fn media_below(folder: &Path, order: Sort) -> Vec<PathBuf> {
     sort(&mut entries, order);
     let (folders, media): (Vec<_>, Vec<_>) =
         (entries.into_iter()).partition(|entry| entry.kind == Kind::Folder);
-    let mut found: Vec<_> = media.into_iter().map(|entry| entry.path).collect();
-    for folder in folders {
+    let mut found: Vec<_> = (media.into_iter())
+        .filter_map(|entry| entry.address.into_local())
+        .collect();
+    for folder in folders
+        .into_iter()
+        .filter_map(|entry| entry.address.into_local())
+    {
         // Links are not followed: they may lead back here.
-        if !(fs::symlink_metadata(&folder.path)).is_ok_and(|data| data.is_symlink()) {
-            found.extend(media_below(&folder.path, order));
+        if !(fs::symlink_metadata(&folder)).is_ok_and(|data| data.is_symlink()) {
+            found.extend(media_below(&folder, order));
         }
     }
     found
@@ -138,7 +199,7 @@ fn has_words(name: &str, query: &str) -> bool {
 /// Folders first, then by `sort`, then by name.
 pub fn sort(entries: &mut [Entry], sort: Sort) {
     entries.sort_by(|a, b| {
-        let is_media = |entry: &Entry| entry.kind != Kind::Folder;
+        let is_media = |entry: &Entry| !entry.kind.is_folder();
         let by_name = || natural(&a.name, &b.name);
         let order = match sort.by {
             SortBy::Name => by_name(),
@@ -154,7 +215,7 @@ pub fn sort(entries: &mut [Entry], sort: Sort) {
             .cmp(&is_media(b))
             .then(order)
             .then_with(by_name)
-            .then_with(|| a.path.cmp(&b.path))
+            .then_with(|| a.address.local().cmp(&b.address.local()))
     });
 }
 
@@ -182,7 +243,7 @@ fn describe(path: PathBuf, media: Option<MediaKind>) -> Option<Entry> {
     };
     Some(Entry {
         name: super::name(&path),
-        path,
+        address: Address::Local(path),
         modified: data.modified().ok(),
         // That of a folder says nothing of what it holds.
         size: if kind == Kind::Folder { 0 } else { data.len() },

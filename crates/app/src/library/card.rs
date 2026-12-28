@@ -103,7 +103,7 @@ impl RenderOnce for Card {
                 .rounded(px(8.0))
                 .object_fit(match self.kind {
                     Kind::Media(MediaKind::Audio) => ObjectFit::Contain, // a square cover
-                    Kind::Media(MediaKind::Video) | Kind::Folder => ObjectFit::Cover,
+                    Kind::Media(MediaKind::Video) | Kind::Folder | Kind::Device => ObjectFit::Cover,
                 })
                 .into_any_element(),
             None => glyph(kind_icon(self.kind), theme::MUTED)
@@ -192,5 +192,6 @@ pub fn kind_icon(kind: Kind) -> &'static [u8] {
         Kind::Folder => icon!("folder"),
         Kind::Media(MediaKind::Video) => icon!("video"),
         Kind::Media(MediaKind::Audio) => icon!("music"),
+        Kind::Device => icon!("streaming"),
     }
 }

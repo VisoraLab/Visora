@@ -3,7 +3,7 @@
 use std::future::Future;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -49,6 +49,14 @@ pub struct Peer {
     name: String,
 }
 
+/// A connection on its way, from [`crate::Node::connect`].
+pub struct Connecting {
+    /// Receives once if the user of the server is asked to let this device in,
+    /// and closes without it otherwise.
+    pub waiting: async_channel::Receiver<()>,
+    pub peer: Pending<Peer>,
+}
+
 /// The answer of a request, which comes later. Awaited on any executor;
 /// dropping it cancels the request.
 #[must_use]
@@ -62,6 +70,8 @@ struct File {
     root: RootId,
     path: RelPath,
     len: u64,
+    /// The bytes from the start, asked by [`Peer::open`], for the first reader.
+    first: Arc<Mutex<Option<RecvStream>>>,
 }
 
 /// A position of its own in a [`File`]. Keeps reading the stream of its last
@@ -88,21 +98,34 @@ enum Incoming {
 
 impl Peer {
     /// Connects to `server` and introduces this device as `device`. Waits until
-    /// the user of the server decides, the first time.
+    /// the user of the server decides, the first time, which `waiting` tells.
     pub(crate) async fn connect(
         endpoint: iroh::Endpoint,
         server: iroh::EndpointAddr,
         device: String,
+        waiting: async_channel::Sender<()>,
     ) -> Result<Self, ClientError> {
         let connection = (endpoint.connect(server, protocol::ALPN).await)
             .map_err(|e| ClientError::Connect(e.to_string()))?;
-        match exchange(&connection, &Request::Hello { device }).await? {
-            Access::Granted { server } => Ok(Self {
-                connection,
-                runtime: Handle::current(),
-                name: server,
-            }),
-            Access::Refused => Err(ClientError::Refused),
+        let (mut send, mut recv) = connection.open_bi().await.map_err(lost)?;
+        protocol::send(&mut send, &Request::Hello { device })
+            .await
+            .map_err(lost)?;
+        let _ = send.finish();
+        loop {
+            match protocol::receive(&mut recv).await.map_err(lost)? {
+                Access::Waiting => {
+                    let _ = waiting.try_send(());
+                }
+                Access::Granted { server } => {
+                    return Ok(Self {
+                        connection,
+                        runtime: Handle::current(),
+                        name: server,
+                    });
+                }
+                Access::Refused => return Err(ClientError::Refused),
+            }
         }
     }
 
@@ -127,23 +150,29 @@ impl Peer {
         self.spawn(async move { ask(&connection, &Request::List { root, path }).await })
     }
 
-    /// A file of `len` bytes, for the engine to play. `name` is shown in
-    /// messages, and its extension helps FFmpeg.
-    pub fn file(&self, root: RootId, path: RelPath, len: u64) -> Remote {
-        let id = format!("{}/{}{path}", self.id(), root.0);
-        let name = path.name().unwrap_or_default().to_owned();
-        let file = File {
-            connection: self.connection.clone(),
-            runtime: self.runtime.clone(),
-            root,
-            path,
-            len,
-        };
-        Remote {
-            id,
-            name,
-            file: Arc::new(file),
-        }
+    /// A file, for the engine to play. Asks for its first bytes, which tell
+    /// its length and are kept for the first reader.
+    pub fn open(&self, root: RootId, path: RelPath) -> Pending<Remote> {
+        let (connection, runtime) = (self.connection.clone(), self.runtime.clone());
+        self.spawn(async move {
+            let (len, stream) = read_from(&connection, root, &path, 0).await?;
+            let id = format!("{}/{}{path}", connection.remote_id(), root.0);
+            // Shown in messages, and its extension helps FFmpeg.
+            let name = path.name().unwrap_or_default().to_owned();
+            let file = File {
+                connection,
+                runtime,
+                root,
+                path,
+                len,
+                first: Arc::new(Mutex::new(Some(stream))),
+            };
+            Ok(Remote {
+                id,
+                name,
+                file: Arc::new(file),
+            })
+        })
     }
 
     /// The connection was closed, by either side or the network.
@@ -183,10 +212,19 @@ impl<T> Drop for Pending<T> {
 
 impl RemoteFile for File {
     fn reader(&self) -> Box<dyn RemoteReader> {
+        let first = self
+            .first
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        let incoming = match first {
+            Some(stream) => Incoming::Flowing { at: 0, stream },
+            None => Incoming::None,
+        };
         Box::new(Reader {
             file: self.clone(),
             position: 0,
-            incoming: Incoming::None,
+            incoming,
         })
     }
 }
@@ -265,17 +303,8 @@ impl Reader {
         let file = self.file.clone();
         let at = self.position;
         let answer = self.file.runtime.spawn(async move {
-            let request = Request::Read {
-                root: file.root,
-                path: file.path.clone(),
-                offset: at,
-            };
-            let (mut send, mut recv) = (file.connection.open_bi().await).map_err(lost)?;
-            protocol::send(&mut send, &request).await.map_err(lost)?;
-            let _ = send.finish();
-            let answer: Response<u64> = protocol::receive(&mut recv).await.map_err(lost)?;
-            answer?;
-            Ok(recv)
+            let (_, stream) = read_from(&file.connection, file.root, &file.path, at).await?;
+            Ok(stream)
         });
         Incoming::Asked { at, answer }
     }
@@ -302,6 +331,23 @@ impl Drop for Reader {
             answer.abort();
         }
     }
+}
+
+/// Asks for the bytes of a file from `offset`: its length, then the stream
+/// they arrive on.
+async fn read_from(
+    connection: &Connection,
+    root: RootId,
+    path: &RelPath,
+    offset: u64,
+) -> Result<(u64, RecvStream), ClientError> {
+    let path = path.clone();
+    let request = Request::Read { root, path, offset };
+    let (mut send, mut recv) = connection.open_bi().await.map_err(lost)?;
+    protocol::send(&mut send, &request).await.map_err(lost)?;
+    let _ = send.finish();
+    let answer: Response<u64> = protocol::receive(&mut recv).await.map_err(lost)?;
+    Ok((answer?, recv))
 }
 
 /// Sends `request` and reads its answer.

@@ -434,25 +434,30 @@ impl LibraryView {
 
     /// Opens the entry, or changes the selection while there is one.
     fn tapped(&mut self, entry: &Entry, cx: &mut Context<Self>) {
+        let Some(path) = entry.address.local() else {
+            return; // the phone does not read other devices yet
+        };
         if !self.selection.is_empty() {
-            self.selection.toggle(&entry.path);
+            self.selection.toggle(path);
             cx.notify();
             return;
         }
-        match entry.kind {
-            Kind::Folder => self.open(entry.path.clone(), cx),
-            Kind::Media(_) => cx.emit(LibraryEvent::Play(entry.path.clone())),
+        match entry.kind.is_folder() {
+            true => self.open(path.to_owned(), cx),
+            false => cx.emit(LibraryEvent::Play(path.to_owned())),
         }
     }
 
     /// Shows what can be done to the entry, or selects it too while there is a
     /// selection.
     fn held(&mut self, entry: &Entry, window: &Window, cx: &mut Context<Self>) {
-        let path = entry.path.as_path();
+        let Some(path) = entry.address.local() else {
+            return;
+        };
         if self.selection.is_empty() {
             self.held = Some(path.to_owned());
             cx.notify();
-            let folder = (entry.kind == Kind::Folder).then_some(path);
+            let folder = entry.kind.is_folder().then_some(path);
             let items = self.items(&[path.to_owned()], folder, cx);
             cx.emit(LibraryEvent::Menu {
                 items,
@@ -472,8 +477,11 @@ impl LibraryView {
         }
     }
 
-    /// How `path` shows that it was chosen.
-    fn selected(&self, path: &Path) -> Selected {
+    /// How `path` shows that it was chosen. Only a file of the phone can be.
+    fn selected(&self, path: Option<&Path>) -> Selected {
+        let Some(path) = path else {
+            return Selected::No;
+        };
         match self.selection.number(path) {
             Some(number) => Selected::At(number),
             None if self.held.as_deref() == Some(path) => Selected::Alone,
@@ -486,8 +494,9 @@ impl LibraryView {
     /// What can be done to `paths`: one entry can also start a selection, and `folder`,
     /// held alone, be added to the library or removed from it.
     fn items(&self, paths: &[PathBuf], folder: Option<&Path>, cx: &Context<Self>) -> Vec<Item> {
-        let all_recent =
-            (paths.iter()).all(|path| self.history.iter().any(|entry| &entry.path == path));
+        let all_recent = (paths.iter()).all(|path| {
+            (self.history.iter()).any(|entry| entry.address.local() == Some(path.as_path()))
+        });
         let mut items = Vec::new();
         if let Some(folder) = folder {
             let library = match self.state.read(cx).data().folders.contains(folder) {
@@ -577,15 +586,17 @@ impl LibraryView {
         width: Pixels,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let done = (self.state.read(cx).data().history.get(&entry.path)).map(Progress::done);
+        let path = entry.address.local();
+        let history = &self.state.read(cx).data().history;
+        let done = path.and_then(|path| history.get(path)).map(Progress::done);
         self.pressable(section, index, entry, cx)
             .flex_none()
             .w(width)
             .child(
                 Card::new(entry.kind, entry.name.clone(), width)
-                    .image(self.thumbnails.image(&entry.path))
+                    .image(path.and_then(|path| self.thumbnails.image(path)))
                     .done(done)
-                    .selected(self.selected(&entry.path)),
+                    .selected(self.selected(path)),
             )
             .child(self.hold_area(entry, cx))
     }
@@ -598,19 +609,21 @@ impl LibraryView {
         detail: Option<SharedString>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let selected = self.selected(&entry.path);
-        let done = (self.state.read(cx).data().history.get(&entry.path)).map(Progress::done);
-        let picture = match self.thumbnails.image(&entry.path) {
+        let path = entry.address.local();
+        let selected = self.selected(path);
+        let history = &self.state.read(cx).data().history;
+        let done = path.and_then(|path| history.get(path)).map(Progress::done);
+        let picture = match path.and_then(|path| self.thumbnails.image(path)) {
             Some(image) => img(image)
                 .size_full()
                 .object_fit(match entry.kind {
                     Kind::Media(MediaKind::Audio) => ObjectFit::Contain,
-                    Kind::Media(MediaKind::Video) | Kind::Folder => ObjectFit::Cover,
+                    Kind::Media(MediaKind::Video) | Kind::Folder | Kind::Device => ObjectFit::Cover,
                 })
                 .into_any_element(),
             None => {
                 let color = match entry.kind {
-                    Kind::Folder => theme::BRAND,
+                    Kind::Folder | Kind::Device => theme::BRAND,
                     Kind::Media(_) => theme::MUTED,
                 };
                 (glyph(kind_icon(entry.kind), color).size(size::ICON)).into_any_element()
@@ -699,9 +712,10 @@ impl LibraryView {
     fn list(&self, entries: &[Entry], cx: &mut Context<Self>) -> Div {
         let in_folder = self.folder.is_some();
         let lines = (entries.iter().enumerate()).map(|(index, entry)| {
-            let place = match entry.kind {
-                Kind::Folder => Some(entry.path.as_path()),
-                Kind::Media(_) => entry.path.parent(),
+            let path = entry.address.local();
+            let place = match entry.kind.is_folder() {
+                true => path,
+                false => path.and_then(Path::parent),
             };
             let detail = place
                 .filter(|_| !in_folder)
@@ -897,8 +911,8 @@ impl LibraryView {
             (None, Destination::History) => self.history.iter().collect(),
         };
         let media = (shown.into_iter())
-            .filter(|entry| entry.kind != Kind::Folder)
-            .map(|entry| entry.path.as_path());
+            .filter(|entry| !entry.kind.is_folder())
+            .filter_map(|entry| entry.address.local());
         self.thumbnails.want(media);
         library::make_thumbnails(self, |view| &mut view.thumbnails, cx);
     }
