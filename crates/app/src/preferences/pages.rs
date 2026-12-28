@@ -453,6 +453,8 @@ impl Builder<'_, '_> {
                     self.shortcut("Audio Tracks", &[Shortcut::Key("A")]),
                     self.shortcut("Subtitle Tracks", &[Shortcut::Key("C")]),
                     self.shortcut("Recent", &[Shortcut::Secondary("H")]),
+                    self.shortcut("Back in the Library", &[Shortcut::Alt("←")]),
+                    self.shortcut("Forward in the Library", &[Shortcut::Alt("→")]),
                     self.shortcut(
                         "Move Through the Library, the Panel or the Settings",
                         &[Shortcut::Key("Tab"), Shortcut::Shift("Tab")],

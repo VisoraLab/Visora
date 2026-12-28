@@ -10,10 +10,10 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter,
-    InteractiveElement as _, Interpolate as _, IntoElement, MouseButton, ParentElement as _,
-    Pixels, Render, ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Subscription, Task, UniformListScrollHandle, Window, div,
-    prelude::FluentBuilder as _, px, rgb, uniform_list,
+    InteractiveElement as _, Interpolate as _, IntoElement, MouseButton, NavigationDirection,
+    ParentElement as _, Pixels, Render, ScrollStrategy, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, UniformListScrollHandle,
+    Window, div, prelude::FluentBuilder as _, px, rgb, rgba, uniform_list,
 };
 use log::warn;
 
@@ -94,6 +94,10 @@ impl Place {
 pub enum Move {
     Next,
     Previous,
+    /// Tab: from the last entry to the first.
+    NextAround,
+    /// Shift + Tab: from the first entry to the last.
+    PreviousAround,
     /// To the row above, in a grid.
     Up,
     Down,
@@ -285,7 +289,7 @@ impl Library {
         }
     }
 
-    fn forward(&mut self, cx: &mut Context<Self>) {
+    pub fn forward(&mut self, cx: &mut Context<Self>) {
         if let Some(place) = self.forward.pop() {
             self.back.push(self.place.clone());
             self.move_to(place, cx);
@@ -1081,7 +1085,9 @@ impl Library {
                 .rounded(px(6.0))
                 .hover(|style| style.bg(rgb(theme::SURFACE_300)))
                 .when(number.is_some(), |line| line.bg(rgb(theme::SURFACE_300)))
-                .when(self.cursor_on(index), |line| line.bg(rgb(theme::BRAND_DIM)))
+                .when(self.cursor_on(index), |line| {
+                    line.bg(rgba(theme::BRAND_DIM))
+                })
                 .child(match number {
                     Some(number) => badge(number).into_any_element(),
                     None => glyph(kind_icon(entry.kind), theme::MUTED).into_any_element(),
@@ -1209,11 +1215,17 @@ fn arrangement_of<'a>(
 fn moved(from: Option<usize>, by: Move, count: usize, columns: usize) -> Option<usize> {
     let last = count.checked_sub(1)?;
     let Some(from) = from.filter(|from| *from <= last) else {
-        return Some(if by == Move::Previous { last } else { 0 });
+        return Some(match by {
+            Move::Previous | Move::PreviousAround => last,
+            Move::Next | Move::NextAround | Move::Up | Move::Down => 0,
+        });
     };
     Some(match by {
         Move::Next => (from + 1).min(last),
         Move::Previous => from.saturating_sub(1),
+        Move::NextAround if from == last => 0,
+        Move::NextAround => from + 1,
+        Move::PreviousAround => from.checked_sub(1).unwrap_or(last),
         Move::Up => from.checked_sub(columns).unwrap_or(from),
         // Into the last row, even if it is shorter.
         Move::Down if from / columns < last / columns => (from + columns).min(last),
@@ -1274,6 +1286,7 @@ impl Render for Library {
             (None, Place::Recent) => Some(("Nothing played yet".into(), theme::MUTED)),
             (None, Place::Folder(_)) => Some(("Nothing to play here".into(), theme::MUTED)),
         };
+        let navigate = |direction| MouseButton::Navigate(direction);
         div()
             .size_full()
             .flex()
@@ -1281,6 +1294,15 @@ impl Render for Library {
             .text_color(rgb(theme::INK))
             .text_sm()
             .overflow_hidden()
+            // The side buttons of a mouse, as in a file manager.
+            .on_mouse_down(
+                navigate(NavigationDirection::Back),
+                cx.listener(|library, _, _, cx| library.back(cx)),
+            )
+            .on_mouse_down(
+                navigate(NavigationDirection::Forward),
+                cx.listener(|library, _, _, cx| library.forward(cx)),
+            )
             .child(self.sections(window, cx))
             .child(
                 div()
@@ -1355,5 +1377,10 @@ mod tests {
         assert_eq!(at(5, Move::Down), Some(7), "into the shorter last row");
         assert_eq!(at(6, Move::Down), Some(6), "last row");
         assert_eq!(moved(Some(9), Move::Next, 8, 3), Some(0), "entries changed");
+        // Tab goes around.
+        assert_eq!(at(7, Move::NextAround), Some(0));
+        assert_eq!(at(0, Move::PreviousAround), Some(7));
+        assert_eq!(at(3, Move::NextAround), Some(4));
+        assert_eq!(moved(None, Move::PreviousAround, 8, 3), Some(7));
     }
 }

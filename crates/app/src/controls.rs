@@ -32,7 +32,7 @@ const HANDLE: Pixels = px(5.0);
 pub trait Reachable: InteractiveElement + StatefulInteractiveElement + Styled + Sized {
     fn reachable(self) -> Self {
         self.tab_index(0)
-            .focus_visible(|style| style.bg(rgb(theme::BRAND_DIM)))
+            .focus_visible(|style| style.bg(rgba(theme::BRAND_DIM)))
     }
 }
 
