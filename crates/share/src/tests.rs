@@ -40,7 +40,7 @@ fn serve(server: &Node, folder: &Path) {
 
 /// Connects `client`, and lets it in from the server.
 fn let_in(server: &Node, client: &Node) -> Peer {
-    let peer = client.connect(server.addr(), "client".into());
+    let connecting = client.connect(server.addr(), "client".into());
     let events = server.events();
     let asked = events.recv_blocking().unwrap();
     assert_eq!(
@@ -50,8 +50,10 @@ fn let_in(server: &Node, client: &Node) -> Peer {
             device: "client".into()
         }
     );
+    // Told before the user decides.
+    wait_briefly(connecting.waiting.recv()).unwrap();
     server.answer(client.id(), Decision::Accept);
-    wait(peer).unwrap()
+    wait(connecting.peer).unwrap()
 }
 
 fn names(path: &[&str]) -> RelPath {
@@ -72,8 +74,9 @@ fn a_client_let_in_once_is_not_asked_again() {
 
     // A new connection, as after a restart of the client.
     drop(peer);
-    let again = wait_briefly(client.connect(server.addr(), "client".into()));
-    assert!(again.is_ok());
+    let again = client.connect(server.addr(), "client".into());
+    assert!(wait_briefly(again.peer).is_ok());
+    assert!(again.waiting.try_recv().is_err());
     let not_asked = std::iter::from_fn(|| events.try_recv().ok());
     assert!(
         !not_asked
@@ -87,10 +90,10 @@ fn a_refused_client_reads_nothing() {
     let folder = tempfile::tempdir().unwrap();
     let (server, client) = (node(), node());
     serve(&server, folder.path());
-    let peer = client.connect(server.addr(), "client".into());
+    let connecting = client.connect(server.addr(), "client".into());
     let _asked = server.events().recv_blocking().unwrap();
     server.answer(client.id(), Decision::Refuse);
-    assert!(matches!(wait(peer), Err(ClientError::Refused)));
+    assert!(matches!(wait(connecting.peer), Err(ClientError::Refused)));
 }
 
 #[test]
@@ -99,7 +102,7 @@ fn a_server_that_does_not_serve_lets_nobody_in() {
     let (server, client) = (node(), node());
     serve(&server, folder.path());
     server.stop_serving();
-    let peer = wait(client.connect(server.addr(), "client".into()));
+    let peer = wait(client.connect(server.addr(), "client".into()).peer);
     assert!(matches!(peer, Err(ClientError::Connect(_))));
 }
 
@@ -157,7 +160,7 @@ fn a_file_reads_the_same_after_any_seek() {
     serve(&server, folder.path());
     let peer = let_in(&server, &client);
     let root = wait(peer.roots()).unwrap()[0].id;
-    let remote = peer.file(root, names(&["film.mkv"]), bytes.len() as u64);
+    let remote = wait(peer.open(root, names(&["film.mkv"]))).unwrap();
     let mut reader = remote.file.reader();
 
     let mut read_at = |offset: u64, len: usize| {
@@ -209,8 +212,7 @@ fn a_video_of_another_device_plays_and_seeks() {
     serve(&server, folder.path());
     let peer = let_in(&server, &client);
     let root = wait(peer.roots()).unwrap()[0].id;
-    let len = fs::metadata(&path).unwrap().len();
-    let remote = peer.file(root, names(&["film.mkv"]), len);
+    let remote = wait(peer.open(root, names(&["film.mkv"]))).unwrap();
     let options = engine::Options {
         audio: engine::AudioMode::Disabled,
         hw: engine::HwMode::Disabled,

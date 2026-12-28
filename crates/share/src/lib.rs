@@ -11,7 +11,7 @@ mod node;
 pub mod protocol;
 mod server;
 
-pub use client::{ClientError, Peer, Pending};
+pub use client::{ClientError, Connecting, Peer, Pending};
 pub use iroh::{EndpointId, SecretKey};
 pub use node::{Node, StartError};
 pub use protocol::{Entry, InvalidName, Kind, Refusal, RelPath, Root, RootId};

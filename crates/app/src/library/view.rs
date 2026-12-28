@@ -1,7 +1,6 @@
 //! The library: beside the video, or in the whole window.
 
 use std::cell::Cell;
-use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -15,14 +14,14 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, UniformListScrollHandle,
     Window, div, prelude::FluentBuilder as _, px, rgb, rgba, uniform_list,
 };
-use log::warn;
 
 use super::Thumbnails;
+use super::address::Address;
 use super::card::{self, Card, badge, kind_icon};
 use super::folders::Folders;
 use super::listing::{self, Entry, Kind};
 use super::selection::Selection;
-use super::stream::{RemoteMedia, Stream, StreamEvent};
+use super::source::{self, Source};
 use crate::choices::Chosen;
 use crate::controls::{button, colored_button, glyph, unavailable};
 use crate::dialog::{self, Wanted};
@@ -33,7 +32,7 @@ use crate::menu::Item;
 use crate::motion::{self, Presence};
 use crate::preferences::Page;
 use crate::settings::{Arrangement, LibrarySettings, Settings, Sort, SortBy};
-use crate::sharing::Sharing;
+use crate::sharing::{LinkStatus, Sharing};
 use crate::shell::Command;
 use crate::state::State;
 use crate::store::{self, Store};
@@ -77,19 +76,36 @@ pub enum Place {
     Root,
     /// The videos played lately.
     Recent,
-    /// Any folder of the disk, even out of the library.
-    Folder(PathBuf),
-    /// The libraries that other devices share.
-    Stream,
+    /// The devices added, whose library is read.
+    Devices,
+    /// Any folder: of the disk, even out of the library, of a device, or a
+    /// device itself.
+    Folder(Address),
 }
 
 impl Place {
-    fn name(&self) -> SharedString {
+    /// A folder of this machine.
+    pub fn local(path: PathBuf) -> Self {
+        Self::Folder(Address::Local(path))
+    }
+
+    /// The place that holds it, for the menu of the place.
+    fn parent(&self) -> Option<Self> {
+        let Self::Folder(address) = self else {
+            return None;
+        };
+        match address.parent() {
+            Some(parent) => Some(Self::Folder(parent)),
+            None => address.server().map(|_| Self::Devices),
+        }
+    }
+
+    /// In the Stream section, rather than in the folders of this machine.
+    fn is_remote(&self) -> bool {
         match self {
-            Self::Root => "Library".into(),
-            Self::Recent => "Recent".into(),
-            Self::Folder(path) => super::name(path),
-            Self::Stream => "Stream".into(),
+            Self::Root | Self::Recent => false,
+            Self::Devices => true,
+            Self::Folder(address) => address.server().is_some(),
         }
     }
 }
@@ -117,10 +133,10 @@ struct Cursor {
 }
 
 pub enum LibraryEvent {
-    /// The user chose a file.
-    Play(PathBuf),
-    /// The user chose a media of another device.
-    Stream(RemoteMedia),
+    /// The user chose a media, of this machine or of another device.
+    Play(Address),
+    /// The user wants to add a device to read its library.
+    AddDevice,
     /// The user wants [`Display::Full`].
     Expand,
     /// Show these commands under the mouse.
@@ -154,7 +170,7 @@ pub struct Library {
     /// An error to show, until the next move.
     message: Option<SharedString>,
     /// The media of the player.
-    playing: Option<PathBuf>,
+    playing: Option<Address>,
     scroll: UniformListScrollHandle,
     thumbnails: Thumbnails,
     /// While it has text, the entries are what was found below the place.
@@ -165,8 +181,8 @@ pub struct Library {
     search_shown: Presence,
     /// The dialog to choose a folder to add, while it is open: one at a time.
     asking: Option<Task<()>>,
-    /// Shown instead of the entries in [`Place::Stream`].
-    stream: Entity<Stream>,
+    /// The devices, and the connections to them.
+    sharing: Entity<Sharing>,
     _events: [Subscription; 3],
 }
 
@@ -181,10 +197,12 @@ impl Library {
     ) -> Self {
         let search = cx.new(|cx| TextField::new("Search", cx));
         let search_events = cx.subscribe(&search, Self::search_event);
-        let stream = cx.new(|cx| Stream::new(sharing, state.clone(), cx));
-        let stream_events = cx.subscribe(&stream, |_, _, event, cx| match event {
-            StreamEvent::Play(media) => cx.emit(LibraryEvent::Stream(media.clone())),
-            StreamEvent::Typed => cx.emit(LibraryEvent::Typed),
+        // The devices, their names, and how the connection to them goes.
+        let sharing_events = cx.observe(&sharing, |library, _, cx| {
+            if library.place == Place::Devices {
+                library.refresh(cx);
+            }
+            cx.notify();
         });
         let mut library = Self {
             state,
@@ -208,10 +226,10 @@ impl Library {
             search_open: false,
             search_shown: Presence::new(false),
             asking: None,
-            stream,
+            sharing,
             _events: [
                 search_events,
-                stream_events,
+                sharing_events,
                 // Whoever changed how to show what it holds.
                 cx.observe(&settings, |_, _, cx| cx.notify()),
             ],
@@ -255,7 +273,7 @@ impl Library {
         self.expanded.jump(self.display == Display::Full);
     }
 
-    pub fn set_playing(&mut self, media: Option<PathBuf>, cx: &mut Context<Self>) {
+    pub fn set_playing(&mut self, media: Option<Address>, cx: &mut Context<Self>) {
         self.playing = media;
         cx.notify();
     }
@@ -283,9 +301,6 @@ impl Library {
     pub fn enter(&mut self, section: Place, cx: &mut Context<Self>) {
         self.back.clear();
         self.forward.clear();
-        if section == Place::Stream {
-            self.stream.update(cx, Stream::reset);
-        }
         if section != self.place || !self.query(cx).is_empty() {
             self.move_to(section, cx);
         } else {
@@ -342,11 +357,14 @@ impl Library {
         let folders = &self.state.read(cx).data().folders;
         let query = self.query(cx);
         let source = match &self.place {
-            Place::Stream => {
-                self.entries.clear();
+            Place::Devices => {
+                let sharing = self.sharing.read(cx);
+                self.entries = (sharing.devices(cx).iter())
+                    .map(|device| Entry::device(device.id, device.name.clone().into()))
+                    .collect();
+                listing::sort(&mut self.entries, sort);
                 self.reading = None;
                 self.arrived();
-                self.stream.update(cx, Stream::refresh);
                 return;
             }
             Place::Root if query.is_empty() => {
@@ -358,8 +376,19 @@ impl Library {
             }
             Place::Root => Source::Below(folders.iter().map(Path::to_owned).collect()),
             Place::Recent => Source::Played(self.recent(cx)),
-            Place::Folder(path) if query.is_empty() => Source::Folder(path.clone()),
-            Place::Folder(path) => Source::Below(vec![path.clone()]),
+            Place::Folder(Address::Local(path)) if query.is_empty() => Source::Folder(path.clone()),
+            Place::Folder(Address::Local(path)) => Source::Below(vec![path.clone()]),
+            // Not searched: the device would have to read all its folders.
+            Place::Folder(at) => {
+                let Some(server) = at.server() else {
+                    return;
+                };
+                let peer = (self.sharing).update(cx, |sharing, cx| sharing.peer(server, cx));
+                Source::Shared {
+                    peer,
+                    at: at.clone(),
+                }
+            }
         };
 
         // Dropping the task does not stop what already runs in the background.
@@ -370,19 +399,10 @@ impl Library {
             if !delay.is_zero() {
                 cx.background_executor().timer(delay).await;
             }
-            let entries = cx.background_spawn(async move {
-                let mut entries = match source {
-                    Source::Folder(folder) => listing::read(&folder)
-                        .inspect_err(|e| warn!("cannot read {}: {e}", folder.display()))?,
-                    Source::Below(roots) => listing::search(&roots, &query, &cancelled),
-                    // Already in order.
-                    Source::Played(videos) => {
-                        return Ok(listing::existing(videos, &query, &cancelled));
-                    }
-                };
-                listing::sort(&mut entries, sort);
-                Ok::<_, io::Error>(entries)
-            });
+            let entries =
+                cx.background_spawn(
+                    async move { source::read(source, &query, sort, &cancelled).await },
+                );
             let result = entries.await;
             let _ = library.update(cx, |library, cx| {
                 library.reading = None;
@@ -390,14 +410,14 @@ impl Library {
                 match result {
                     Ok(entries) => {
                         library.entries = entries;
-                        let shown = library.entries.iter().map(|entry| entry.path.as_path());
+                        let shown = (library.entries.iter()).filter_map(|e| e.address.local());
                         library.selection.retain(shown);
                         library.message = None;
                     }
-                    Err(e) => {
+                    Err(message) => {
                         library.entries.clear();
                         library.selection.clear();
-                        library.message = Some(format!("Cannot read the folder: {e}").into());
+                        library.message = Some(message);
                     }
                 }
                 cx.notify();
@@ -423,7 +443,15 @@ impl Library {
         self.search.read(cx).is_focused(window)
     }
 
+    /// Only this machine is searched.
+    fn can_search(&self) -> bool {
+        !self.place.is_remote()
+    }
+
     pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.can_search() {
+            return;
+        }
         self.search_open = true;
         self.search.update(cx, |field, cx| field.focus(window, cx));
         cx.notify();
@@ -682,23 +710,25 @@ impl Library {
         self.cursor = Some(Cursor { index, shown });
         let modifiers = event.modifiers();
         if modifiers.shift || modifiers.secondary(cx) {
-            if entry.kind == Kind::Folder {
+            // What is done to a selection is done on this machine.
+            let Some(path) = entry.address.local().filter(|_| !entry.kind.is_folder()) else {
                 return;
-            }
+            };
             if modifiers.shift {
                 let shown: Vec<_> = media(&self.entries).collect();
-                self.selection.extend(&entry.path, &shown);
+                self.selection.extend(path, &shown);
             } else {
-                self.selection.toggle(&entry.path);
+                self.selection.toggle(path);
             }
             cx.notify();
             return;
         }
         self.selection.clear();
         cx.notify();
-        match entry.kind {
-            Kind::Folder => self.go(Place::Folder(entry.path.clone()), cx),
-            Kind::Media(_) => cx.emit(LibraryEvent::Play(entry.path.clone())),
+        let address = entry.address.clone();
+        match entry.kind.is_folder() {
+            true => self.go(Place::Folder(address), cx),
+            false => cx.emit(LibraryEvent::Play(address)),
         }
     }
 
@@ -716,18 +746,31 @@ impl Library {
 
     /// The menu of an entry, or of the whole selection if it is part of it.
     fn show_entry_menu(&mut self, index: usize, cx: &mut Context<Self>) {
-        let Some(Entry { path, kind, .. }) = self.entries.get(index).cloned() else {
+        let Some(Entry { address, kind, .. }) = self.entries.get(index).cloned() else {
             return;
         };
-        if self.selection.number(&path).is_none() {
+        let selected = address.local().and_then(|path| self.selection.number(path));
+        if selected.is_none() {
             self.clear_selection(cx);
         }
-        let items = match kind {
-            Kind::Folder => vec![self.toggle_command(&path, cx), reveal_item(path)],
-            Kind::Media(_) if self.has_selection() => {
+        let items = match (kind, address) {
+            (Kind::Folder, Address::Local(path)) => {
+                vec![self.toggle_command(&path, cx), reveal_item(path)]
+            }
+            (Kind::Media(_), Address::Local(path)) if self.has_selection() => {
                 self.media_items(path, self.selection.paths().to_vec(), cx)
             }
-            Kind::Media(_) => self.media_items(path.clone(), vec![path], cx),
+            (Kind::Media(_), Address::Local(path)) => {
+                self.media_items(path.clone(), vec![path], cx)
+            }
+            (Kind::Media(_), Address::Remote(remote)) => {
+                vec![Item::new("Play", Command::Stream(remote)).icon(icon!("playback-two-tone"))]
+            }
+            (Kind::Device, Address::Device(server)) => vec![
+                Item::new("Remove Device", Command::RemoveDevice(server)).icon(icon!("remove")),
+            ],
+            // What is done to a folder is done on this machine.
+            (Kind::Folder | Kind::Media(_) | Kind::Device, _) => return,
         };
         cx.emit(LibraryEvent::Menu(items));
     }
@@ -778,20 +821,22 @@ impl Library {
                 Item::new("History Settings", Command::Settings(Some(Page::Privacy)))
                     .icon(icon!("settings-two-tone")),
             ),
-            Place::Folder(path) => {
-                if let Some(parent) = path.parent() {
-                    let parent = Place::Folder(parent.to_owned());
+            Place::Devices => items.extend([
+                Item::new("Add a Device…", Command::AddDevice).icon(icon!("add")),
+                Item::new("Share This Library…", Command::Sharing)
+                    .icon(icon!("streaming-two-tone")),
+            ]),
+            Place::Folder(address) => {
+                if let Some(parent) = self.place.parent() {
                     items.push(
                         Item::new("Parent Folder", Command::Browse(parent))
                             .icon(icon!("arrow-up-two-tone")),
                     );
                 }
-                items.push(self.toggle_command(path, cx));
+                if let Some(path) = address.local() {
+                    items.push(self.toggle_command(path, cx));
+                }
             }
-            Place::Stream => items.push(
-                Item::new("Share This Library…", Command::Sharing)
-                    .icon(icon!("streaming-two-tone")),
-            ),
         }
         cx.emit(LibraryEvent::Menu(items));
     }
@@ -813,14 +858,14 @@ impl Library {
     fn sections(&mut self, window: &Window, cx: &mut Context<Self>) -> Div {
         let expanded = self.expanded(window, cx);
         let shows_recent = self.place == Place::Recent;
-        let shows_stream = self.place == Place::Stream;
+        let shows_stream = self.place.is_remote();
         let place = |id, place: Place, icon, is_current, cx: &mut Context<Self>| {
             let color = if is_current {
                 theme::BRAND
             } else {
                 theme::MUTED
             };
-            section(expanded, icon, color, place.name())
+            section(expanded, icon, color, self.name_of(&place, cx))
                 .id(id)
                 .cursor_pointer()
                 .hover(|style| style.bg(rgb(theme::SURFACE_300)))
@@ -839,7 +884,7 @@ impl Library {
         };
         let videos = place("videos", Place::Root, videos_icon, shows_videos, cx);
         let recent = place("recent", Place::Recent, icon!("recent"), shows_recent, cx);
-        let stream = place("stream", Place::Stream, stream_icon, shows_stream, cx);
+        let stream = place("stream", Place::Devices, stream_icon, shows_stream, cx);
         div()
             .flex_none()
             .h_full()
@@ -890,8 +935,17 @@ impl Library {
     fn crumbs(&self, cx: &App) -> Vec<Place> {
         let mut crumbs = vec![];
         match &self.place {
-            Place::Root | Place::Recent | Place::Stream => crumbs.push(self.place.clone()),
-            Place::Folder(path) => {
+            Place::Root | Place::Recent | Place::Devices => crumbs.push(self.place.clone()),
+            Place::Folder(address @ (Address::Device(_) | Address::Remote(_))) => {
+                let mut trail: Vec<_> =
+                    std::iter::successors(Some(address.clone()), Address::parent)
+                        .map(Place::Folder)
+                        .collect();
+                trail.push(Place::Devices);
+                trail.truncate(MAX_CRUMBS);
+                crumbs.extend(trail.into_iter().rev());
+            }
+            Place::Folder(Address::Local(path)) => {
                 let known = self.state.read(cx).data().folders.trail(path);
                 if known.is_some() {
                     crumbs.push(Place::Root);
@@ -902,7 +956,7 @@ impl Library {
                     all
                 });
                 trail.drain(..trail.len().saturating_sub(MAX_CRUMBS));
-                crumbs.extend(trail.into_iter().map(|path| Place::Folder(path.to_owned())));
+                crumbs.extend(trail.into_iter().map(|path| Place::local(path.to_owned())));
             }
         }
         crumbs
@@ -924,7 +978,7 @@ impl Library {
                     .px_1()
                     .rounded(px(4.0))
                     .truncate()
-                    .child(place.name());
+                    .child(self.name_of(&place, cx));
                 div()
                     .min_w_0()
                     .flex()
@@ -961,7 +1015,7 @@ impl Library {
 
     /// None for what was played, which has its own order.
     fn sort_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
-        if matches!(self.place, Place::Recent | Place::Stream) {
+        if matches!(self.place, Place::Recent | Place::Devices) {
             return None;
         }
         let color = if self.settings.read(cx).data().library.sort == Sort::default() {
@@ -1018,10 +1072,18 @@ impl Library {
                 .child(self.count())
                 .children(self.sort_button(cx))
                 .child(self.arrangement_button(cx))
-                .child(self.search_box().flex_none().w(px(200.0)))
-                .child(button("add", icon!("add"), cx, |library, _, cx| {
-                    library.ask_folder(cx);
-                }))
+                .when(self.can_search(), |header| {
+                    header.child(self.search_box().flex_none().w(px(200.0)))
+                })
+                .child(button(
+                    "add",
+                    icon!("add"),
+                    cx,
+                    |library, _, cx| match library.place.is_remote() {
+                        true => cx.emit(LibraryEvent::AddDevice),
+                        false => library.ask_folder(cx),
+                    },
+                ))
                 .child(self.place_menu(cx)),
             Display::Panel => header
                 .child(
@@ -1036,7 +1098,7 @@ impl Library {
                                 .min_w_0()
                                 .truncate()
                                 .text_color(rgb(theme::INK))
-                                .child(self.place.name()),
+                                .child(self.name_of(&self.place, cx)),
                         )
                         .child(self.place_menu(cx))
                         .child(button("expand", icon!("open"), cx, |_, _, cx| {
@@ -1053,17 +1115,19 @@ impl Library {
                         .child(div().flex_1())
                         .children(self.sort_button(cx))
                         .child(self.arrangement_button(cx))
-                        .child(colored_button(
-                            "search",
-                            icon!("search"),
-                            if self.search_open {
-                                theme::BRAND
-                            } else {
-                                theme::INK
-                            },
-                            cx,
-                            Self::toggle_search,
-                        )),
+                        .when(self.can_search(), |header| {
+                            header.child(colored_button(
+                                "search",
+                                icon!("search"),
+                                if self.search_open {
+                                    theme::BRAND
+                                } else {
+                                    theme::INK
+                                },
+                                cx,
+                                Self::toggle_search,
+                            ))
+                        }),
                 )
                 // Drawn at once, even with no height: it may already have the focus.
                 .when(self.search_open || search_shown > 0.0, |header| {
@@ -1078,14 +1142,46 @@ impl Library {
         }
     }
 
+    fn name_of(&self, place: &Place, cx: &App) -> SharedString {
+        match place {
+            Place::Root => "Library".into(),
+            Place::Recent => "Recent".into(),
+            Place::Devices => "Stream".into(),
+            Place::Folder(Address::Device(server)) => {
+                self.sharing.read(cx).device_name(*server, cx)
+            }
+            Place::Folder(address) => address.name(),
+        }
+    }
+
+    /// How the connection to the device of `address` goes, while it holds
+    /// back its entries.
+    fn link_note(&self, address: &Address, cx: &App) -> Option<SharedString> {
+        let server = address.server()?;
+        let sharing = self.sharing.read(cx);
+        match sharing.link(server)? {
+            LinkStatus::Connecting => Some("Connecting…".into()),
+            LinkStatus::Waiting => Some(
+                format!(
+                    "Waiting for {} to let this device in…",
+                    sharing.device_name(server, cx)
+                )
+                .into(),
+            ),
+            LinkStatus::Connected(_) | LinkStatus::Failed => None,
+        }
+    }
+
     fn cursor_on(&self, index: usize) -> bool {
         self.cursor == Some(Cursor { index, shown: true })
     }
 
     /// Common to cards and lines: what a click does.
     fn entry(&self, index: usize, entry: &Entry, cx: &mut Context<Self>) -> Stateful<Div> {
-        let is_playing = self.playing.as_ref() == Some(&entry.path);
-        let is_finished = (self.state.read(cx).data().history.get(&entry.path))
+        let is_playing = self.playing.as_ref() == Some(&entry.address);
+        let history = &self.state.read(cx).data().history;
+        let is_finished = (entry.address.local())
+            .and_then(|path| history.get(path))
             .is_some_and(Progress::is_finished);
         let color = match (is_playing, is_finished) {
             (true, _) => theme::BRAND,
@@ -1114,7 +1210,7 @@ impl Library {
             let Some(entry) = self.entries.get(index) else {
                 return div().w_full().h(LINE).into_any_element();
             };
-            let number = self.selection.number(&entry.path);
+            let number = (entry.address.local()).and_then(|path| self.selection.number(path));
             self.entry(index, entry, cx)
                 .w_full()
                 .h(LINE)
@@ -1143,15 +1239,15 @@ impl Library {
         let count = self.entries.len();
         let first = (rows.start * grid.columns).min(count);
         let visible = first..(rows.end * grid.columns).min(count);
-        let media = (self.entries[visible].iter()).filter(|entry| entry.kind != Kind::Folder);
-        self.thumbnails
-            .want(media.map(|entry| entry.path.as_path()));
+        self.thumbnails.want(media(&self.entries[visible]));
         super::make_thumbnails(self, |library| &mut library.thumbnails, cx);
 
         let mut card = |index: usize| {
             let entry = self.entries.get(index)?;
-            let number = self.selection.number(&entry.path);
-            let done = (self.state.read(cx).data().history.get(&entry.path)).map(Progress::done);
+            let path = entry.address.local();
+            let number = path.and_then(|path| self.selection.number(path));
+            let history = &self.state.read(cx).data().history;
+            let done = path.and_then(|path| history.get(path)).map(Progress::done);
             let card = self
                 .entry(index, entry, cx)
                 .group("card")
@@ -1159,7 +1255,7 @@ impl Library {
                 .w(grid.card)
                 .child(
                     Card::new(entry.kind, entry.name.clone(), grid.card)
-                        .image(self.thumbnails.image(&entry.path))
+                        .image(path.and_then(|path| self.thumbnails.image(path)))
                         .done(done)
                         .selected(number.into())
                         .outlined(self.cursor_on(index))
@@ -1216,15 +1312,6 @@ impl Library {
     }
 }
 
-/// Where to read entries.
-enum Source {
-    Folder(PathBuf),
-    /// Searches these folders, and those they hold.
-    Below(Vec<PathBuf>),
-    /// Only these videos.
-    Played(Vec<PathBuf>),
-}
-
 /// Stops what runs in the background once nobody waits for it.
 #[derive(Default)]
 struct CancelOnDrop(Arc<AtomicBool>);
@@ -1245,10 +1332,10 @@ fn arrangement_of<'a>(
     match (place, display) {
         (Place::Recent, Display::Full) => &mut settings.recent.full,
         (Place::Recent, Display::Panel) => &mut settings.recent.panel,
-        (Place::Root | Place::Folder(_) | Place::Stream, Display::Full) => {
+        (Place::Root | Place::Folder(_) | Place::Devices, Display::Full) => {
             &mut settings.folders_full
         }
-        (Place::Root | Place::Folder(_) | Place::Stream, Display::Panel) => {
+        (Place::Root | Place::Folder(_) | Place::Devices, Display::Panel) => {
             &mut settings.folders_panel
         }
     }
@@ -1281,11 +1368,11 @@ fn row_height(grid: Grid) -> Pixels {
     card::picture_height(grid.card) + card::NAME_HEIGHT + GAP
 }
 
-/// The media among `entries`, without the folders.
-fn media(entries: &[Entry]) -> impl Iterator<Item = &Path> {
+/// The media of this machine among `entries`, without the folders.
+fn media(entries: &[Entry]) -> impl DoubleEndedIterator<Item = &Path> {
     (entries.iter())
-        .filter(|entry| entry.kind != Kind::Folder)
-        .map(|entry| entry.path.as_path())
+        .filter(|entry| !entry.kind.is_folder())
+        .filter_map(|entry| entry.address.local())
 }
 
 fn reveal_item(path: PathBuf) -> Item {
@@ -1321,6 +1408,9 @@ impl Render for Library {
         let found_nothing = !self.query(cx).is_empty();
         let note = match (&self.message, &self.place) {
             (Some(message), _) => Some((message.clone(), theme::DANGER)),
+            (None, Place::Folder(address)) if self.reading.is_some() => {
+                self.link_note(address, cx).map(|note| (note, theme::MUTED))
+            }
             (None, _) if self.reading.is_some() || !self.entries.is_empty() => None,
             (None, _) if found_nothing => Some(("Nothing found".into(), theme::MUTED)),
             (None, Place::Root) => Some(("Add a folder to see it here".into(), theme::MUTED)),
@@ -1329,9 +1419,11 @@ impl Render for Library {
             }
             (None, Place::Recent) => Some(("Nothing played yet".into(), theme::MUTED)),
             (None, Place::Folder(_)) => Some(("Nothing to play here".into(), theme::MUTED)),
-            (None, Place::Stream) => None,
+            (None, Place::Devices) => Some((
+                "Add a device to read the library it shares".into(),
+                theme::MUTED,
+            )),
         };
-        let streams = self.place == Place::Stream;
         let navigate = |direction| MouseButton::Navigate(direction);
         div()
             .size_full()
@@ -1372,32 +1464,29 @@ impl Render for Library {
                                 Display::Panel => content.px(PANEL_MARGIN),
                                 Display::Full => content.px(GAP),
                             })
-                            .when(streams, |content| content.child(self.stream.clone()))
-                            .when(!streams, |content| content.child(self.header(window, cx)))
-                            .when_some(note.filter(|_| !streams), |content, (note, color)| {
+                            .child(self.header(window, cx))
+                            .when_some(note, |content, (note, color)| {
                                 content.child(
                                     div().flex_none().py_3().text_color(rgb(color)).child(note),
                                 )
                             })
-                            .when(!streams, |content| {
-                                content.child(
-                                    div()
-                                        .flex_1()
-                                        .min_h_0()
-                                        .pt(match self.display {
-                                            Display::Panel => px(8.0),
-                                            Display::Full => GAP,
-                                        })
-                                        // Around the entries, the menu of the place.
-                                        .on_mouse_down(
-                                            MouseButton::Right,
-                                            cx.listener(|library, _, _, cx| {
-                                                library.show_place_menu(cx);
-                                            }),
-                                        )
-                                        .child(self.entries(window, cx)),
-                                )
-                            }),
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_h_0()
+                                    .pt(match self.display {
+                                        Display::Panel => px(8.0),
+                                        Display::Full => GAP,
+                                    })
+                                    // Around the entries, the menu of the place.
+                                    .on_mouse_down(
+                                        MouseButton::Right,
+                                        cx.listener(|library, _, _, cx| {
+                                            library.show_place_menu(cx);
+                                        }),
+                                    )
+                                    .child(self.entries(window, cx)),
+                            ),
                     )),
             )
     }

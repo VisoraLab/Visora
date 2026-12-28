@@ -182,7 +182,7 @@ impl Server {
         let client = connection.remote_id();
         match request {
             Request::Hello { device } => {
-                let access = self.admit(connection, &device).await;
+                let access = self.admit(connection, &device, &mut send).await?;
                 if let Access::Granted { .. } = access {
                     let _ = granted.set(());
                     let _ = (self.events).try_send(ServerEvent::Connected { client, device });
@@ -233,17 +233,23 @@ impl Server {
     }
 
     /// Lets in the clients let in before, and asks for the others.
-    async fn admit(&self, connection: &Connection, device: &str) -> Access {
+    /// Tells the client on `send` that it waits, if it must.
+    async fn admit(
+        &self,
+        connection: &Connection,
+        device: &str,
+        send: &mut SendStream,
+    ) -> Result<Access, Broken> {
         let client = connection.remote_id();
         let decided = {
             let mut state = self.state();
             let Some(library) = &state.library else {
-                return Access::Refused;
+                return Ok(Access::Refused);
             };
             if library.allowed.contains(&client) {
-                return Access::Granted {
+                return Ok(Access::Granted {
                     server: library.name.clone(),
-                };
+                });
             }
             let (decide, decided) = oneshot::channel();
             state.waiting.entry(client).or_default().push(decide);
@@ -251,6 +257,7 @@ impl Server {
         };
         let device = device.to_owned();
         let _ = self.events.try_send(ServerEvent::Asks { client, device });
+        protocol::send(send, &Access::Waiting).await?;
         let decision = tokio::select! {
             decision = decided => decision.unwrap_or(Decision::Refuse),
             _ = connection.closed() => Decision::Refuse,
@@ -260,10 +267,10 @@ impl Server {
             .library
             .as_ref()
             .map(|library| library.name.clone());
-        match (decision, name) {
+        Ok(match (decision, name) {
             (Decision::Accept, Some(server)) => Access::Granted { server },
             _ => Access::Refused,
-        }
+        })
     }
 
     fn roots(&self) -> Vec<PathBuf> {

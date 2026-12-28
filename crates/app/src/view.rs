@@ -25,7 +25,7 @@ use crate::choices::{AudioChoice, Chosen, SubtitleChoice};
 use crate::controls::{self, Drags, Slider, Status, glyph};
 use crate::framing::{Framing, FramingChange, Placed, Zoom};
 use crate::icons::icon;
-use crate::library::RemoteMedia;
+use crate::library::{Address, RemotePath};
 use crate::menu::Item;
 use crate::motion::{self, Glide, Presence};
 use crate::on_screen;
@@ -93,8 +93,11 @@ enum Source {
 /// What was asked to be opened.
 enum Opened {
     File(PathBuf),
-    /// A media of another device.
-    Remote(RemoteMedia),
+    /// A media of another device, which calls itself `device`.
+    Remote {
+        path: RemotePath,
+        device: SharedString,
+    },
 }
 
 /// How the player is displayed.
@@ -188,6 +191,8 @@ pub struct PlayerView {
     player: Option<Player>,
     /// The file being played.
     media: Option<PathBuf>,
+    /// Where it is, also for a media of another device.
+    address: Option<Address>,
     /// Without a media, the title is that of what the user may resume.
     can_resume: bool,
     /// The picture of what the user may resume, from the library.
@@ -303,6 +308,7 @@ impl PlayerView {
             placement: Placement::Main,
             player: None,
             media: None,
+            address: None,
             can_resume: false,
             cover: None,
             offered_done: None,
@@ -370,6 +376,11 @@ impl PlayerView {
     /// Something is open, from this machine or another.
     pub fn has_media(&self) -> bool {
         self.player.is_some()
+    }
+
+    /// What is played, wherever it is.
+    pub fn address(&self) -> Option<&Address> {
+        self.address.as_ref()
     }
 
     pub fn title(&self) -> SharedString {
@@ -598,12 +609,34 @@ impl PlayerView {
     }
 
     /// Plays a media of another device, from its start: nothing is remembered
-    /// of it yet.
-    pub fn stream(&mut self, media: RemoteMedia, window: &mut Window, cx: &mut Context<Self>) {
-        let remote = (media.peer).file(media.root, media.path.clone(), media.size);
-        let location = Location::Remote(remote);
-        let opened = Opened::Remote(media);
-        self.open_at(location, opened, None, Chosen::default(), window, cx);
+    /// of it yet. Asks the device for it first.
+    pub fn stream(
+        &mut self,
+        peer: share::Peer,
+        path: RemotePath,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.message = None;
+        let file = peer.open(path.root.id, path.path.clone());
+        let device = SharedString::from(peer.name().to_owned());
+        self.opening = Some(cx.spawn_in(window, async move |view, cx| {
+            let file = file.await;
+            let _ = view.update_in(cx, |view, window, cx| match file {
+                Ok(file) => {
+                    let opened = Opened::Remote { path, device };
+                    let location = Location::Remote(file);
+                    view.open_at(location, opened, None, Chosen::default(), window, cx);
+                }
+                Err(e) => {
+                    error!("cannot open {}: {e}", path.path);
+                    view.message = Some(format!("Cannot open the media: {e}").into());
+                    view.opening = None;
+                    cx.notify();
+                }
+            });
+        }));
+        cx.notify();
     }
 
     fn open_at(
@@ -708,13 +741,15 @@ impl PlayerView {
                 (self.sources).update(cx, |sources, cx| sources.media_changed(Some(&media), cx));
                 self.choose_subtitles(&media, window, cx);
                 self.set_names(&media);
+                self.address = Some(Address::Local(media.clone()));
                 self.media = Some(media);
             }
             // Nothing lies beside it on this machine.
-            Opened::Remote(remote) => {
+            Opened::Remote { path, device } => {
                 (self.sources).update(cx, |sources, cx| sources.media_changed(None, cx));
-                self.title = remote.path.name().unwrap_or_default().to_owned().into();
-                self.folder = Some(remote.peer.name().to_owned().into());
+                self.title = path.name().into();
+                self.folder = Some(device);
+                self.address = Some(Address::Remote(path));
                 self.media = None;
             }
         }

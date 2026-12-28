@@ -10,7 +10,7 @@ use log::warn;
 use tokio::runtime::Runtime;
 use tokio::task::JoinHandle;
 
-use crate::client::{Peer, Pending};
+use crate::client::{Connecting, Peer, Pending};
 use crate::protocol::ALPN;
 use crate::server::{Decision, Library, Server, ServerEvent};
 
@@ -137,9 +137,14 @@ impl Node {
 
     /// Connects to `server`, introduced as `device`. The first time, it waits
     /// until the user of the server decides.
-    pub fn connect(&self, server: impl Into<EndpointAddr>, device: String) -> Pending<Peer> {
+    pub fn connect(&self, server: impl Into<EndpointAddr>, device: String) -> Connecting {
         let (endpoint, server) = (self.endpoint.clone(), server.into());
-        Pending::new(self.runtime.spawn(Peer::connect(endpoint, server, device)))
+        let (told, waiting) = async_channel::bounded(1);
+        let peer = Peer::connect(endpoint, server, device, told);
+        Connecting {
+            waiting,
+            peer: Pending::new(self.runtime.spawn(peer)),
+        }
     }
 
     /// Where this node can be reached right now, for tests that have no lookup.

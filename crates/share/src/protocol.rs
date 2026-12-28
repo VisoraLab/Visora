@@ -22,8 +22,9 @@ const MAX_MESSAGE: u32 = 16 * 1024 * 1024;
 /// What a client asks for.
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) enum Request {
-    /// The first request of a connection: who asks. Answered by [`Access`],
-    /// once the user of the server decides for a client it does not know.
+    /// The first request of a connection: who asks. Answered by [`Access`]:
+    /// for a client it does not know, `Waiting` at once, then what its user
+    /// decides.
     Hello { device: String },
     /// The folders of the library. Answered by `Response<Vec<Root>>`.
     Roots,
@@ -41,6 +42,8 @@ pub(crate) enum Request {
 /// The answer to [`Request::Hello`].
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) enum Access {
+    /// The user of the server is asked; the decision follows.
+    Waiting,
     /// `server` is the name of the device that serves.
     Granted {
         server: String,
@@ -68,7 +71,7 @@ pub enum Refusal {
 pub struct RootId(pub(crate) u32);
 
 /// A folder of the library of the server.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Root {
     pub id: RootId,
     pub name: String,
