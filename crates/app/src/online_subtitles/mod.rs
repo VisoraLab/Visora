@@ -9,8 +9,8 @@ pub mod request_form;
 mod rows;
 pub mod sign_in;
 
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write as _};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::OnceLock;
@@ -23,6 +23,7 @@ use opensubtitles::{Client, Downloaded, FileId, Found, MovieHash, Query};
 use crate::language::Language;
 use crate::menu::Item;
 use crate::shell::Command;
+use crate::subtitle_files;
 
 pub use guess::Guess;
 pub use rows::{Known, Rows};
@@ -33,8 +34,6 @@ pub use rows::{Known, Rows};
 const KEY_VARIABLE: &str = "VISORA_OPENSUBTITLES_KEY";
 /// The key given when the application was compiled, if any.
 const BUILT_KEY: Option<&str> = option_env!("VISORA_OPENSUBTITLES_KEY");
-/// How many files of the same name can be beside the media.
-const MAX_NAMES: usize = 10;
 
 /// The search for the current media: what to ask, and what came of it.
 pub struct Online {
@@ -289,10 +288,11 @@ fn codes(language: Language) -> Vec<&'static str> {
     }
 }
 
-/// Beside `media`, named like it with the language, as `movie.fr.srt`, so that
-/// it is found again with it. In `cache` if that folder cannot be written.
-/// Never replaces a file, but keeps one that is the same.
-fn save(
+/// Where subtitles of `media` are kept (see [`subtitle_files::folder_for`]),
+/// named like it with the language, as `Subs/movie.fr.srt`, so that it is found
+/// again with it. In `cache` if that folder cannot be written. Never replaces a
+/// file, but keeps one that is the same.
+pub(crate) fn save(
     downloaded: &Downloaded,
     language: Option<&str>,
     media: &Path,
@@ -321,24 +321,10 @@ fn save(
         }
         format!("{name}.{extension}")
     };
-    let folder = media.parent().unwrap_or(Path::new("."));
-    for n in 1..=MAX_NAMES {
-        let path = folder.join(name(n));
-        match OpenOptions::new().write(true).create_new(true).open(&path) {
-            Ok(mut file) => {
-                file.write_all(&downloaded.bytes)?;
-                return Ok(path);
-            }
-            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
-                if fs::read(&path).is_ok_and(|bytes| bytes == downloaded.bytes) {
-                    return Ok(path);
-                }
-            }
-            Err(e) => {
-                warn!("cannot write beside {}: {e}", media.display());
-                break;
-            }
-        }
+    let folder = subtitle_files::folder_for(media);
+    match subtitle_files::write_new(&folder, name, &downloaded.bytes) {
+        Ok(path) => return Ok(path),
+        Err(e) => warn!("cannot write beside {}: {e}", media.display()),
     }
     fs::create_dir_all(cache)?;
     let path = cache.join(name(1));
@@ -403,19 +389,32 @@ mod tests {
         };
         assert_eq!(
             save("a", "x.SRT", Some("pt-BR")),
-            Path::new("Film.pt-BR.srt")
+            Path::new("Subs/Film.pt-BR.srt")
         );
         assert_eq!(
             save("a", "x.srt", Some("pt-BR")),
-            Path::new("Film.pt-BR.srt"),
+            Path::new("Subs/Film.pt-BR.srt"),
             "the same"
         );
         assert_eq!(
             save("b", "x.srt", Some("pt-BR")),
-            Path::new("Film.pt-BR.2.srt")
+            Path::new("Subs/Film.pt-BR.2.srt")
         );
-        assert_eq!(save("c", "x.ass", None), Path::new("Film.ass"));
-        assert_eq!(save("d", "x.zip", Some("../fr")), Path::new("Film.fr.srt"));
+        assert_eq!(save("c", "x.ass", None), Path::new("Subs/Film.ass"));
+        assert_eq!(
+            save("d", "x.zip", Some("../fr")),
+            Path::new("Subs/Film.fr.srt")
+        );
+    }
+
+    #[test]
+    fn an_episode_is_saved_in_a_folder_named_like_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let media = dir.path().join("Show.S01E01.mkv");
+        let cache = dir.path().join("cache");
+        let path = save(&downloaded("a", "x.srt"), Some("fr"), &media, &cache).unwrap();
+        let path = path.strip_prefix(dir.path()).unwrap();
+        assert_eq!(path, Path::new("Subs/Show.S01E01/Show.S01E01.fr.srt"));
     }
 
     #[test]

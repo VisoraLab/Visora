@@ -37,6 +37,11 @@ pub fn siblings(media: &Path) -> Vec<PathBuf> {
     found
 }
 
+/// Whether the name of `media` is that of an episode of a series.
+pub fn is_series(media: &Path) -> bool {
+    MediaKind::of(media) == Some(MediaKind::Video) && title(media).is_some()
+}
+
 /// The media among `paths`, in the order to play them.
 pub fn among(paths: &[PathBuf]) -> Vec<PathBuf> {
     let media = paths.iter().filter(|path| MediaKind::of(path).is_some());

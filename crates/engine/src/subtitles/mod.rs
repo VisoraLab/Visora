@@ -18,7 +18,7 @@ use crossbeam_channel::{Receiver, Sender};
 
 use crate::pace::Direction;
 
-pub use external::{SubtitleFile, beside, is_subtitle_file};
+pub use external::{SubtitleFile, beside, is_subtitle_file, subtitles_folder};
 
 use crate::label::Label;
 

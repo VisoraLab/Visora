@@ -161,6 +161,18 @@ pub fn beside(media: &Path) -> Vec<PathBuf> {
     found
 }
 
+/// The folder of `folder` in which [`beside`] looks for subtitles: the one
+/// that is there, `Subs` if there is none. It may not exist yet.
+pub fn subtitles_folder(folder: &Path) -> PathBuf {
+    let is_known = |path: &PathBuf| {
+        let name = path.file_name().unwrap_or_default();
+        FOLDERS.iter().any(|known| name.eq_ignore_ascii_case(known)) && path.is_dir()
+    };
+    (list(folder).into_iter())
+        .find(is_known)
+        .unwrap_or_else(|| folder.join("Subs"))
+}
+
 /// What `folder` contains, by name. Nothing if it cannot be read.
 fn list(folder: &Path) -> Vec<PathBuf> {
     let mut paths: Vec<_> = match std::fs::read_dir(folder) {

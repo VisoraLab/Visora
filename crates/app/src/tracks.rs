@@ -248,8 +248,8 @@ fn subtitles(
         };
         rows.push(row.into_any_element());
     }
-    // Those already read, not to read again.
-    let known: Vec<PathBuf> = (list.iter())
+    // Read again with those beside the media, for those found elsewhere to stay.
+    let paths: Vec<PathBuf> = (list.iter())
         .filter_map(|track| match &track.origin {
             Origin::File(path) => Some(path.clone()),
             Origin::Embedded(_) => None,
@@ -261,7 +261,7 @@ fn subtitles(
             icon!("refresh"),
             refreshes,
             cx,
-            move |sources, _, cx| sources.refresh(known.clone(), cx),
+            move |sources, _, cx| sources.refresh(paths.clone(), cx),
         );
         let add = button("add-track", icon!("add"), cx, TrackSources::ask_file);
         let (refresh, add) = (refresh.size(input.button()), add.size(input.button()));
