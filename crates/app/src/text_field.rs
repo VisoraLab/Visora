@@ -26,8 +26,8 @@ pub enum FieldEvent {
     Changed,
     /// The user pressed Enter.
     Confirmed,
-    /// The user pressed Escape.
-    Cancelled,
+    /// The user pressed Escape: the field should lose the focus, its text kept.
+    Left,
 }
 
 /// The text and the selection, as they were before a change.
@@ -324,7 +324,7 @@ impl TextField {
                 }
                 self.insert("", window, cx);
             }
-            "escape" => cx.emit(FieldEvent::Cancelled),
+            "escape" => cx.emit(FieldEvent::Left),
             "enter" | "tab" if let Some(next) = self.next.clone() => {
                 next.update(cx, |next, cx| next.focus(window, cx));
             }

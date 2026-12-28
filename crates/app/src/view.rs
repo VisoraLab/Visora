@@ -11,10 +11,10 @@ use engine::subtitles::{self as engine_subtitles, SubtitleFile, Timing, TrackId}
 use engine::{Chapter, HwMode, Look, Options, Player, State, VideoFrame};
 use gpui::{
     AnyElement, App, AppContext as _, ContentMask, Context, Corners, Entity, EventEmitter,
-    ImageFrame, InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent,
-    MouseMoveEvent, ParentElement as _, Pixels, Point, Render, RenderImage, ScrollDelta,
-    ScrollEvent, SharedString, Size, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Task, Window, canvas, div, prelude::FluentBuilder as _, px, rgb, rgba, size,
+    ImageFrame, InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent, MouseButton,
+    MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Point, Render, RenderImage,
+    ScrollDelta, ScrollEvent, SharedString, Size, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Task, Window, canvas, div, prelude::FluentBuilder as _, px, rgb, rgba, size,
 };
 use log::{error, info, warn};
 
@@ -52,6 +52,8 @@ const REPORT_EVERY: f64 = 5.0;
 const SETTLED_AFTER: Duration = Duration::from_millis(300);
 /// How many pixels of a touchpad are worth one notch.
 const WHEEL_PIXELS: f32 = 40.0;
+/// How long Space or the button is held before the media plays faster.
+const HOLD_AFTER: Duration = Duration::from_millis(300);
 /// Marks of subtitles closer than that, for a timeline of 1, are not told apart.
 const MARKS_GAP: f32 = 0.0005;
 /// Space between the video and what is beside it.
@@ -142,6 +144,23 @@ pub struct Position {
     pub duration: f64,
 }
 
+/// Space or the left button, held down over the video.
+enum Hold {
+    /// Not for long enough yet.
+    Pressed {
+        /// Released now, it plays or pauses.
+        toggles: bool,
+        /// Plays faster once it fires.
+        _timer: Task<()>,
+    },
+    /// Plays faster until released, then as before.
+    Faster {
+        was_paused: bool,
+        /// The speed was not already the one of a hold.
+        changed: bool,
+    },
+}
+
 /// The timeline being dragged.
 struct Scrub {
     /// Where the mouse is, in seconds.
@@ -200,6 +219,8 @@ pub struct PlayerView {
 
     /// Wakes up for the next picture.
     timer: Option<Task<()>>,
+    /// Space or the button, held to play faster.
+    hold: Option<Hold>,
     /// The end or an error was already handled.
     stopped: bool,
     awake: Option<Awake>,
@@ -286,6 +307,7 @@ impl PlayerView {
             volume: 1.0,
             muted: false,
             timer: None,
+            hold: None,
             stopped: false,
             awake: None,
             shown_quarter: 0,
@@ -952,6 +974,12 @@ impl PlayerView {
         cx.notify();
     }
 
+    /// Opens the panel on a tab, or closes it if it shows that tab.
+    pub fn toggle_panel(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
+        let tab = (self.panel_open != Some(tab)).then_some(tab);
+        self.show_panel(tab, window, cx);
+    }
+
     /// Replaces the picture on screen, and frees the memory of the old one.
     fn show_picture(
         &mut self,
@@ -1359,6 +1387,81 @@ impl PlayerView {
         }
     }
 
+    /// Space or the button was released.
+    pub fn key_released(
+        &mut self,
+        event: &KeyUpEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.keystroke.key == "space" {
+            self.release(window, cx);
+        }
+    }
+
+    /// Space or the button went down: `toggles` plays or pauses once released,
+    /// unless it was held long enough to play faster.
+    fn press(&mut self, toggles: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // A release may have been missed, the window being left meanwhile.
+        if let Some(Hold::Faster { .. }) = self.hold {
+            self.release(window, cx);
+        }
+        if !self.settings.read(cx).data().controls.hold_faster || self.player.is_none() {
+            if toggles {
+                self.toggle_play(window, cx);
+            }
+            return;
+        }
+        let timer = cx.spawn_in(window, async move |view, cx| {
+            cx.background_executor().timer(HOLD_AFTER).await;
+            let _ = view.update_in(cx, |view, window, cx| view.play_faster(window, cx));
+        });
+        self.hold = Some(Hold::Pressed {
+            toggles,
+            _timer: timer,
+        });
+    }
+
+    fn play_faster(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let speed = self.settings.read(cx).data().controls.hold_speed;
+        let was_paused = !self.is_playing();
+        let changed = speed != self.speed;
+        if changed {
+            self.command(window, cx, |player| player.set_speed(speed));
+        }
+        if was_paused {
+            self.toggle_play(window, cx);
+        }
+        self.hold = Some(Hold::Faster {
+            was_paused,
+            changed,
+        });
+    }
+
+    fn release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.hold.take() {
+            None | Some(Hold::Pressed { toggles: false, .. }) => {}
+            Some(Hold::Pressed { toggles: true, .. }) => self.toggle_play(window, cx),
+            Some(Hold::Faster {
+                was_paused,
+                changed,
+            }) => {
+                if changed {
+                    let speed = self.speed;
+                    self.command(window, cx, |player| player.set_speed(speed));
+                }
+                if was_paused && self.is_playing() {
+                    self.toggle_play(window, cx);
+                }
+            }
+        }
+    }
+
+    /// A message or the panel is over the video: Escape closes it first.
+    pub fn has_overlay(&self) -> bool {
+        self.message.is_some() || self.panel_open.is_some()
+    }
+
     /// The user is typing: letters are not shortcuts.
     pub fn is_typing(&self, window: &Window, cx: &App) -> bool {
         self.field.read(cx).is_focused(window)
@@ -1411,7 +1514,7 @@ impl PlayerView {
                     }
                 }
             }
-            FieldEvent::Cancelled => {}
+            FieldEvent::Left => {} // not applied
         }
         self.stop_typing(window, cx);
     }
@@ -1513,9 +1616,7 @@ impl PlayerView {
         }
         let controls = self.settings.read(cx).data().controls;
         // Two clicks are first seen as one: the second one undoes it.
-        if controls.click_plays && event.click_count <= 2 {
-            self.toggle_play(window, cx);
-        }
+        self.press(controls.click_plays && event.click_count <= 2, window, cx);
         if controls.double_click_fullscreen && event.click_count == 2 {
             window.toggle_fullscreen();
         }
@@ -1569,9 +1670,11 @@ impl PlayerView {
             "up" => self.seek_by(long, window, cx),
             "home" => self.command(window, cx, |player| player.seek(0.0)),
             _ if event.is_held => {}
-            "space" => self.toggle_play(window, cx),
+            "space" => self.press(true, window, cx),
             "m" => self.toggle_mute(window, cx),
             "f" => window.toggle_fullscreen(),
+            "a" => self.toggle_panel(Tab::Tracks(TracksTab::Audio), window, cx),
+            "c" => self.toggle_panel(Tab::Tracks(TracksTab::Subtitles), window, cx),
             "escape" if self.panel_open.is_some() && !had_message => {
                 self.show_panel(None, window, cx);
             }
@@ -1791,6 +1894,14 @@ impl PlayerView {
             .size_full()
             .on_hover(cx.listener(|view, over: &bool, _, _| view.over_video = *over))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::clicked))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|view, _, window, cx| view.release(window, cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|view, _, window, cx| view.release(window, cx)),
+            )
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(|_, _, _, cx| cx.emit(PlayerEvent::Menu)),

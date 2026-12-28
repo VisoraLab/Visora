@@ -6,9 +6,9 @@ use std::time::Duration;
 use engine::subtitles::is_subtitle_file;
 use gpui::{
     AnyView, AnyWindowHandle, App, AppContext as _, Context, Entity, ExternalPaths, FocusHandle,
-    InteractiveElement as _, IntoElement, KeyDownEvent, Modifiers, MouseButton, ParentElement as _,
-    Pixels, Point, Render, SharedString, StyleRefinement, Styled as _, Subscription, Task, Window,
-    WindowHandle, div, prelude::FluentBuilder as _, px, rgb,
+    InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent, Modifiers, MouseButton,
+    ParentElement as _, Pixels, Point, Render, SharedString, StyleRefinement, Styled as _,
+    Subscription, Task, Window, WindowHandle, div, prelude::FluentBuilder as _, px, rgb,
 };
 use log::{error, warn};
 
@@ -24,6 +24,7 @@ use crate::menu::{self, Item, Menu, Shortcut};
 use crate::motion::{self, Presence};
 use crate::online_subtitles::request_form::{RequestForm, RequestFormEvent};
 use crate::online_subtitles::sign_in::{SignIn, SignInEvent};
+use crate::panel::{Tab, TracksTab};
 use crate::pip::{MainWindow, Pip};
 use crate::playback::SleepTimer;
 use crate::preferences::{self, Page, Preferences, PreferencesEvent, Step};
@@ -135,6 +136,12 @@ pub enum Command {
     PictureInPicture,
     /// Shows only the video, or everything again.
     ToggleUi,
+    /// Shows the library beside the video, or not anymore.
+    ToggleLibrary,
+    /// Shows the queue beside the video, or not anymore.
+    ToggleQueue,
+    /// Opens the panel over the video on this tab, or closes it.
+    TogglePanel(Tab),
     /// Shows all the settings, from the last page or this one.
     Settings(Option<Page>),
     /// Forgets how far each media was played.
@@ -600,6 +607,11 @@ impl Shell {
         cx.notify();
     }
 
+    fn toggle_queue(&mut self, cx: &mut Context<Self>) {
+        self.lists.update(cx, Lists::toggle_queue);
+        cx.notify();
+    }
+
     fn toggle_lists(&mut self, cx: &mut Context<Self>) {
         self.lists.update(cx, Lists::toggle);
         cx.notify();
@@ -634,6 +646,18 @@ impl Shell {
             self.library
                 .update(cx, |library, cx| library.set_playing(Some(path), cx));
             cx.notify();
+        }
+    }
+
+    /// Shows Recent, beside the video if it was alone, or goes back to the
+    /// library from there.
+    fn toggle_recent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.screen == (Screen::Player { panel: false }) {
+            self.show(Screen::Player { panel: true }, window, cx);
+            self.library
+                .update(cx, |library, cx| library.enter(Place::Recent, cx));
+        } else {
+            self.library.update(cx, Library::toggle_recent);
         }
     }
 
@@ -718,6 +742,12 @@ impl Shell {
                 .shortcut(Shortcut::Key("I"))
                 .enabled(player.aspect().is_some()),
         ];
+        let panel = |name, tab: TracksTab, key| {
+            let tab = Tab::Tracks(tab);
+            Item::new(name, Command::TogglePanel(tab))
+                .shortcut(Shortcut::Key(key))
+                .checked(status.panel_open == Some(tab))
+        };
         let mut audio = player.audio().items();
         audio.push(
             Item::new("Mute", Command::ToggleMute)
@@ -725,12 +755,14 @@ impl Shell {
                 .checked(status.muted)
                 .separated(),
         );
+        audio.push(panel("Audio Tracks", TracksTab::Audio, "A"));
         let mut subtitles = player.subtitles(cx).items();
         subtitles.push(
             Item::new("Add Subtitles…", Command::AddSubtitles)
                 .enabled(has_media)
                 .separated(),
         );
+        subtitles.push(panel("Subtitle Tracks", TracksTab::Subtitles, "C"));
 
         let (play, play_icon) = if status.playing {
             ("Pause", icon!("pause-two-tone"))
@@ -760,6 +792,12 @@ impl Shell {
             .icon(icon!("ui"))
             .shortcut(Shortcut::Secondary("\\"))
             .separated(),
+            Item::new("Library", Command::ToggleLibrary)
+                .shortcut(Shortcut::Key("B"))
+                .checked(self.screen == Screen::Player { panel: true }),
+            Item::new("Queue", Command::ToggleQueue)
+                .shortcut(Shortcut::Key("L"))
+                .checked(self.lists.read(cx).is_visible()),
             Item::submenu("Playback", playback)
                 .icon(icon!("playback-selected-two-tone"))
                 .separated(),
@@ -809,6 +847,7 @@ impl Shell {
     ) {
         match event {
             SignInEvent::Close => self.dismiss_popup(window, cx),
+            SignInEvent::Typed => window.focus(&self.focus, cx),
         }
     }
 
@@ -835,6 +874,7 @@ impl Shell {
                 self.menu = None;
                 self.dismiss_popup(window, cx);
             }
+            RequestFormEvent::Typed => window.focus(&self.focus, cx),
             RequestFormEvent::Choose { items, at } => self.show_items(items.clone(), *at, cx),
         }
     }
@@ -997,6 +1037,11 @@ impl Shell {
             Command::ToggleFullscreen => window.toggle_fullscreen(),
             Command::PictureInPicture => self.enter_pip(window, cx),
             Command::ToggleUi => self.toggle_ui(window, cx),
+            Command::ToggleLibrary => self.toggle_panel(window, cx),
+            Command::ToggleQueue => self.toggle_queue(cx),
+            Command::TogglePanel(tab) => self.player.update(cx, |player, cx| {
+                player.toggle_panel(tab, window, cx);
+            }),
             Command::Settings(page) => self.show_preferences(page, window, cx),
             Command::ClearHistory => self.library.update(cx, Library::clear_history),
             Command::About => self.show_about(cx),
@@ -1176,7 +1221,7 @@ impl Shell {
             LibraryEvent::Play(path) => {
                 self.play_from_library(path.clone(), window, cx);
             }
-            LibraryEvent::SearchCancelled => window.focus(&self.focus, cx),
+            LibraryEvent::Typed => window.focus(&self.focus, cx),
             LibraryEvent::Expand => self.show(Screen::Library, window, cx),
             LibraryEvent::Menu(items) => {
                 self.show_items(items.clone(), window.mouse_position(), cx);
@@ -1272,6 +1317,7 @@ impl Shell {
                 "o" if keystroke.modifiers.shift => self.ask_folder(window, cx),
                 "o" => self.ask_files(window, cx),
                 "q" => cx.quit(),
+                "h" if !event.is_held => self.toggle_recent(window, cx),
                 "\\" if !event.is_held && self.screen != Screen::Library => {
                     self.toggle_ui(window, cx);
                 }
@@ -1308,7 +1354,20 @@ impl Shell {
             }
             _ => {}
         }
+        // Escape closes what is open, one thing at a time, from the top.
+        let overlay = self.player.read(cx).has_overlay();
         match (self.screen, key) {
+            (Screen::Player { panel: true }, "escape") if !event.is_held && !overlay => {
+                self.toggle_panel(window, cx);
+            }
+            (Screen::Player { .. }, "escape")
+                if !event.is_held && !overlay && self.lists.read(cx).is_visible() =>
+            {
+                self.toggle_lists(cx);
+            }
+            (Screen::Player { .. }, "b" | "l") if event.is_held => {}
+            (Screen::Player { .. }, "b") => self.toggle_panel(window, cx),
+            (Screen::Player { .. }, "l") => self.toggle_queue(cx),
             (Screen::Player { .. }, _) | (Screen::Library, "space" | "m") => {
                 self.player
                     .update(cx, |player, cx| player.key_pressed(event, window, cx));
@@ -1332,6 +1391,17 @@ impl Shell {
         }
     }
 
+    /// Lets the player know that Space is not held anymore.
+    pub fn key_released(
+        &mut self,
+        event: &KeyUpEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.player
+            .update(cx, |player, cx| player.key_released(event, window, cx));
+    }
+
     /// Only for what is seen there: the video.
     fn key_in_pip(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
@@ -1344,6 +1414,7 @@ impl Shell {
         match keystroke.key.as_str() {
             _ if keystroke.modifiers.modified() => {}
             "escape" | "i" | "n" | "p" if event.is_held => {}
+            "a" | "c" => {} // the panel is not in the small window
             "escape" if window.is_fullscreen() => window.toggle_fullscreen(),
             "escape" | "i" => self.leave_pip(cx),
             "n" => self.next(window, cx),
@@ -1548,6 +1619,7 @@ impl Render for Shell {
             .flex_col()
             .bg(rgb(theme::SURFACE_200))
             .on_key_down(cx.listener(Self::key_pressed))
+            .on_key_up(cx.listener(Self::key_released))
             .on_mouse_move(cx.listener(|shell, event, window, cx| {
                 shell
                     .player

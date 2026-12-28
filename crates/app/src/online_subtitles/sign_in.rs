@@ -22,6 +22,8 @@ const SIGN_UP: &str = "https://www.opensubtitles.com/users/sign_up";
 pub enum SignInEvent {
     /// The user is done with it.
     Close,
+    /// The user left a field: keys are shortcuts again, Escape closes it.
+    Typed,
 }
 
 /// What the popup tells, besides who is signed in.
@@ -93,7 +95,7 @@ impl SignIn {
         match event {
             FieldEvent::Changed => {}
             FieldEvent::Confirmed => self.sign_in(cx),
-            FieldEvent::Cancelled => cx.emit(SignInEvent::Close),
+            FieldEvent::Left => cx.emit(SignInEvent::Typed),
         }
     }
 

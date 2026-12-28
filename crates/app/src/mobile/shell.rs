@@ -102,6 +102,7 @@ impl Shell {
                 window,
                 |shell, _, event, window, cx| match event {
                     SignInEvent::Close => shell.dismiss_popup(window, cx),
+                    SignInEvent::Typed => window.focus(&shell.focus, cx),
                 },
             ),
             cx.subscribe_in(&request_form, window, Self::request_form_event),
@@ -369,6 +370,7 @@ impl Shell {
                 self.menu = None;
                 self.dismiss_popup(window, cx);
             }
+            RequestFormEvent::Typed => window.focus(&self.focus, cx),
             RequestFormEvent::Choose { items, at } => {
                 self.show_items(items.clone(), *at);
                 cx.notify();

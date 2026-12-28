@@ -3,8 +3,8 @@
 //! opens a page of its own, with a way back.
 
 use gpui::{
-    AnyElement, Context, Div, ElementId, IntoElement, Pixels, SharedString, Stateful, Window,
-    div, prelude::*, px, rgb,
+    AnyElement, Context, Div, ElementId, IntoElement, Pixels, SharedString, Stateful, Window, div,
+    prelude::*, px, rgb,
 };
 
 use super::{PlayerEvent, PlayerView};

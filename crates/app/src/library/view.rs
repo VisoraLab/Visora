@@ -95,8 +95,8 @@ pub enum LibraryEvent {
     Expand,
     /// Show these commands under the mouse.
     Menu(Vec<Item>),
-    /// The user does not want to type anymore.
-    SearchCancelled,
+    /// The user does not want to type anymore: keys are shortcuts again.
+    Typed,
 }
 
 pub struct Library {
@@ -235,7 +235,7 @@ impl Library {
 
     /// Goes to the page of a section, Library or Recent, from which the user browses
     /// again: each has its own history, as the drawer of Android.
-    fn enter(&mut self, section: Place, cx: &mut Context<Self>) {
+    pub fn enter(&mut self, section: Place, cx: &mut Context<Self>) {
         self.back.clear();
         self.forward.clear();
         if section != self.place || !self.query(cx).is_empty() {
@@ -243,6 +243,15 @@ impl Library {
         } else {
             cx.notify(); // the arrows
         }
+    }
+
+    /// Goes to Recent, or back to the library from there.
+    pub fn toggle_recent(&mut self, cx: &mut Context<Self>) {
+        let section = match self.place {
+            Place::Recent => Place::Root,
+            _ => Place::Recent,
+        };
+        self.enter(section, cx);
     }
 
     pub fn back(&mut self, cx: &mut Context<Self>) {
@@ -371,7 +380,7 @@ impl Library {
                 self.read(TYPING, cx);
             }
             FieldEvent::Confirmed => {} // the results are already there
-            FieldEvent::Cancelled => self.close_search(cx),
+            FieldEvent::Left => cx.emit(LibraryEvent::Typed),
         }
     }
 
@@ -381,7 +390,7 @@ impl Library {
         self.search.update(cx, TextField::clear);
         self.scroll = UniformListScrollHandle::default();
         self.refresh(cx);
-        cx.emit(LibraryEvent::SearchCancelled);
+        cx.emit(LibraryEvent::Typed);
     }
 
     fn toggle_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {

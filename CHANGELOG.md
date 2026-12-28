@@ -13,6 +13,8 @@ that month.
 - Install Visora Nightly beside Visora, with a yellow icon, to try the latest changes from its own Flatpak branch and APK.
 - See the title of the media at the top of the player on Android, with its controls, and hold it to copy it.
 - Update Visora on Android from the app: it looks for a new release once a day, or a new nightly for Visora Nightly, shows what changed, downloads it in the background on Wi-Fi when the battery is neither low nor saving, going on from where a stopped or cut download left off, and installs it with a tap once downloaded, then tells you it is installed to go back to Visora. Turn the daily check off, or check now, in the general settings.
+- Use new shortcuts on the desktop: Ctrl + H for Recent, B for the library beside the video, L for the queue, A for the audio tracks and C for the subtitle tracks, also shown in the menu of the video.
+- Hold Space, or the button over the video, to play at 2x until you let go; choose the speed, or turn it off, in the controls settings.
 
 ### Changed
 
@@ -21,6 +23,9 @@ that month.
 - Play videos on Android with less work for the phone: the screen shows the decoder's pictures itself, as other video players do.
 - Go back and forward within the Library or Recent on the desktop: choosing one of them starts a new history, as on Android.
 - Add a folder from the menu of the library on the desktop, with a right click, rather than from the sidebar.
+- Press Escape in a text field to leave it with its text kept, rather than clearing it: press it again to close the popup, or what else is open.
+- Close the library beside the video, or the queue, with Escape, as the panel over the video.
+- Play or pause with Space when you let go of it, rather than when you press it, now that holding it plays faster; the same for a click on the video.
 
 ### Fixed
 
