@@ -78,14 +78,24 @@ impl Entry {
         }
     }
 
-    /// What a folder of a device holds, as `folder` lists it. `None` for what
-    /// the library does not show, such as subtitles.
+    /// What a search found on a device.
+    pub fn found(server: share::EndpointId, found: share::Found) -> Option<Self> {
+        let share::Found { root, path, entry } = found;
+        let folder = Address::Remote(RemotePath {
+            server,
+            root,
+            path: path.parent()?,
+        });
+        Self::shared(&folder, entry)
+    }
+
+    /// What a folder of a device holds, as `folder` lists it. `None` for a
+    /// name that would lead out of it.
     pub fn shared(folder: &Address, entry: share::Entry) -> Option<Self> {
         let kind = match entry.kind {
             share::Kind::Folder => Kind::Folder,
             share::Kind::Video => Kind::Media(MediaKind::Video),
             share::Kind::Audio => Kind::Media(MediaKind::Audio),
-            share::Kind::Subtitles => return None,
         };
         Some(Self {
             address: folder.join(&entry.name)?,

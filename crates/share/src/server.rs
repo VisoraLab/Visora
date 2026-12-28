@@ -1,12 +1,12 @@
 //! The side that shares its library: who may come in, and what they are given.
 
 use std::collections::{HashMap, HashSet};
-use std::io::SeekFrom;
+use std::io::{self, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
-use engine::MediaKind;
 use iroh::EndpointId;
 use iroh::endpoint::{Connection, Incoming, RecvStream, SendStream, VarInt};
 use log::{debug, info, warn};
@@ -14,7 +14,8 @@ use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
 use tokio::sync::oneshot;
 
 use crate::protocol::{
-    self, ALPN, Access, Broken, Entry, Kind, Refusal, RelPath, Request, Response, Root, RootId,
+    self, ALPN, Access, Broken, Entry, Found, Kind, Refusal, RelPath, Request, Response, Root,
+    RootId,
 };
 
 /// What a [`Request::Read`] sends at once.
@@ -24,7 +25,7 @@ const CHUNK: usize = 64 * 1024;
 const GOODBYE: VarInt = VarInt::from_u32(0);
 
 /// What the server shares, and with whom.
-#[derive(Debug, Clone, Default)]
+#[derive(Clone)]
 pub struct Library {
     /// The name of this device, shown to clients.
     pub name: String,
@@ -32,6 +33,29 @@ pub struct Library {
     pub roots: Vec<PathBuf>,
     /// The clients let in before, who are not asked again.
     pub allowed: HashSet<EndpointId>,
+    /// How its folders are read.
+    pub catalog: Arc<dyn Catalog>,
+}
+
+/// Reads the folders of the library as the application shows them, for the
+/// clients to see the same. The server only keeps them in the library.
+pub trait Catalog: Send + Sync + 'static {
+    /// The folders and the media of `folder`, in any order. Blocks.
+    fn list(&self, folder: &Path) -> io::Result<Vec<Listed>>;
+
+    /// The folders and the media below `folders` whose name has every word of
+    /// `query`. Stops early once `cancelled`. Blocks.
+    fn search(&self, folders: &[PathBuf], query: &str, cancelled: &AtomicBool) -> Vec<Listed>;
+}
+
+/// A folder or a media, as a [`Catalog`] finds it.
+#[derive(Debug, Clone)]
+pub struct Listed {
+    pub path: PathBuf,
+    pub kind: Kind,
+    /// In bytes. 0 for a folder.
+    pub size: u64,
+    pub modified: Option<SystemTime>,
 }
 
 /// What happens on the server, for its user to see or decide.
@@ -203,13 +227,21 @@ impl Server {
                 protocol::send(&mut send, &Response::Ok(roots)).await?;
             }
             Request::List { root, path } => {
-                let listed = match self.resolve(root, &path) {
-                    Ok(folder) => tokio::task::spawn_blocking(move || list(&folder))
-                        .await
-                        .unwrap_or(Err(Refusal::Unreadable)),
-                    Err(refusal) => Err(refusal),
+                let listed = match (self.resolve(root, &path), self.catalog()) {
+                    (Ok(folder), Some(catalog)) => tokio::task::spawn_blocking(move || {
+                        let listed = catalog.list(&folder).map_err(|_| Refusal::Unreadable)?;
+                        Ok(listed.into_iter().filter_map(entry).collect::<Vec<_>>())
+                    })
+                    .await
+                    .unwrap_or(Err(Refusal::Unreadable)),
+                    (Err(refusal), _) => Err(refusal),
+                    (_, None) => Err(Refusal::Forbidden),
                 };
                 protocol::send(&mut send, &listed).await?;
+            }
+            Request::Search { root, path, query } => {
+                let found = self.search(root, &path, query, &send).await;
+                protocol::send(&mut send, &found).await?;
             }
             Request::Read { root, path, offset } => {
                 let file = match self.resolve(root, &path) {
@@ -273,6 +305,67 @@ impl Server {
         })
     }
 
+    /// Searches below a folder, or all of them. Stops once the client gives up.
+    async fn search(
+        &self,
+        root: Option<RootId>,
+        path: &RelPath,
+        query: String,
+        send: &SendStream,
+    ) -> Response<Vec<Found>> {
+        let catalog = self.catalog().ok_or(Refusal::Forbidden)?;
+        // Each with its id, as it is known to the client.
+        let roots: Vec<(Root, PathBuf)> = (self.roots().into_iter().enumerate())
+            .filter_map(|(index, folder)| {
+                let root = Root {
+                    id: RootId(index as u32),
+                    name: name(&folder),
+                };
+                Some((root, folder.canonicalize().ok()?))
+            })
+            .collect();
+        let below = match root {
+            Some(root) => vec![self.resolve(root, path)?],
+            None => roots.iter().map(|(_, folder)| folder.clone()).collect(),
+        };
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let searching = tokio::task::spawn_blocking({
+            let cancelled = cancelled.clone();
+            move || catalog.search(&below, &query, &cancelled)
+        });
+        let listed = tokio::select! {
+            listed = searching => listed.map_err(|_| Refusal::Unreadable)?,
+            _ = send.stopped() => {
+                cancelled.store(true, Ordering::Relaxed);
+                return Err(Refusal::Unreadable);
+            }
+        };
+        Ok((listed.into_iter())
+            .filter_map(|listed| {
+                // Its root, by the path that the search went through.
+                let (root, folder) =
+                    (roots.iter()).find(|(_, folder)| listed.path.starts_with(folder))?;
+                let names = listed.path.strip_prefix(folder).ok()?.iter();
+                let names: Option<Vec<String>> =
+                    names.map(|name| name.to_str().map(str::to_owned)).collect();
+                let path = RelPath::try_from(names?).ok()?;
+                Some(Found {
+                    root: root.clone(),
+                    path,
+                    entry: entry(listed)?,
+                })
+            })
+            .collect())
+    }
+
+    fn catalog(&self) -> Option<Arc<dyn Catalog>> {
+        let state = self.state();
+        state
+            .library
+            .as_ref()
+            .map(|library| library.catalog.clone())
+    }
+
     fn roots(&self) -> Vec<PathBuf> {
         let state = self.state();
         state
@@ -310,36 +403,16 @@ fn name(path: &Path) -> String {
     name.to_string_lossy().into_owned()
 }
 
-/// The folders, media and subtitles of `folder`. Hidden files are not shared.
-fn list(folder: &Path) -> Result<Vec<Entry>, Refusal> {
-    let entries = std::fs::read_dir(folder).map_err(|_| Refusal::Unreadable)?;
-    Ok(entries
-        .filter_map(|entry| {
-            let entry = entry.ok()?;
-            let name = entry.file_name().into_string().ok()?;
-            if name.starts_with('.') {
-                return None;
-            }
-            // Through links, like the files that are read.
-            let metadata = std::fs::metadata(entry.path()).ok()?;
-            let path = entry.path();
-            let kind = match MediaKind::of(&path) {
-                _ if metadata.is_dir() => Kind::Folder,
-                Some(MediaKind::Video) => Kind::Video,
-                Some(MediaKind::Audio) => Kind::Audio,
-                None if engine::subtitles::is_subtitle_file(&path) => Kind::Subtitles,
-                None => return None,
-            };
-            let modified = metadata.modified().ok();
-            let modified = modified.and_then(|time| time.duration_since(UNIX_EPOCH).ok());
-            Some(Entry {
-                name,
-                kind,
-                size: if metadata.is_dir() { 0 } else { metadata.len() },
-                modified: modified.map(|since| since.as_secs()),
-            })
-        })
-        .collect())
+/// What a client is told of what the catalog found. `None` for a name that is
+/// not text, which a [`RelPath`] cannot hold.
+fn entry(listed: Listed) -> Option<Entry> {
+    let modified = (listed.modified).and_then(|time| time.duration_since(UNIX_EPOCH).ok());
+    Some(Entry {
+        name: listed.path.file_name()?.to_str()?.to_owned(),
+        kind: listed.kind,
+        size: listed.size,
+        modified: modified.map(|since| since.as_secs()),
+    })
 }
 
 /// The file at `offset`, with its length.

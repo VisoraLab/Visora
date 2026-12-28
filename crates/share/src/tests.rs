@@ -2,15 +2,63 @@
 
 use std::collections::HashSet;
 use std::fs;
-use std::io::{Read, Seek, SeekFrom};
-use std::path::Path;
+use std::io::{self, Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use crate::node::Network;
 use crate::{
-    ClientError, Decision, Entry, Kind, Library, Node, Peer, Refusal, RelPath, SecretKey,
+    Catalog, ClientError, Decision, Kind, Library, Listed, Node, Peer, Refusal, RelPath, SecretKey,
     ServerEvent,
 };
+
+/// Every file is a video: the application shows what it wants.
+struct Plain;
+
+impl Catalog for Plain {
+    fn list(&self, folder: &Path) -> io::Result<Vec<Listed>> {
+        let entries = fs::read_dir(folder)?;
+        Ok(entries
+            .flatten()
+            .map(|entry| listed(entry.path()))
+            .collect())
+    }
+
+    fn search(&self, folders: &[PathBuf], query: &str, _: &AtomicBool) -> Vec<Listed> {
+        let mut found = Vec::new();
+        let mut to_read = folders.to_vec();
+        while let Some(folder) = to_read.pop() {
+            for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    to_read.push(path.clone());
+                }
+                if path
+                    .file_name()
+                    .is_some_and(|name| name.to_string_lossy().contains(query))
+                {
+                    found.push(listed(path));
+                }
+            }
+        }
+        found
+    }
+}
+
+fn listed(path: PathBuf) -> Listed {
+    Listed {
+        kind: if path.is_dir() {
+            Kind::Folder
+        } else {
+            Kind::Video
+        },
+        path,
+        size: 0,
+        modified: None,
+    }
+}
 
 fn node() -> Node {
     Node::start_on(SecretKey::generate(), Network::Local).unwrap()
@@ -35,6 +83,7 @@ fn serve(server: &Node, folder: &Path) {
         name: "server".into(),
         roots: vec![folder.to_owned()],
         allowed: HashSet::new(),
+        catalog: Arc::new(Plain),
     });
 }
 
@@ -107,32 +156,34 @@ fn a_server_that_does_not_serve_lets_nobody_in() {
 }
 
 #[test]
-fn a_folder_shows_its_media_and_subtitles_only() {
+fn a_search_finds_below_a_folder_with_the_path_from_its_root() {
     let folder = tempfile::tempdir().unwrap();
-    for file in ["film.mkv", "film.fr.srt", "notes.txt", ".hidden.mkv"] {
-        fs::write(folder.path().join(file), b"...").unwrap();
-    }
-    fs::create_dir(folder.path().join("Series")).unwrap();
+    let season = folder.path().join("Series").join("S01");
+    fs::create_dir_all(&season).unwrap();
+    fs::write(season.join("wand E04.mkv"), b"...").unwrap();
+    fs::write(folder.path().join("wand film.mkv"), b"...").unwrap();
     let (server, client) = (node(), node());
     serve(&server, folder.path());
     let peer = let_in(&server, &client);
+    let root = wait(peer.roots()).unwrap()[0].clone();
 
-    let roots = wait(peer.roots()).unwrap();
-    assert_eq!(roots.len(), 1);
-    let mut entries = wait(peer.list(roots[0].id, RelPath::root())).unwrap();
-    entries.sort_by(|a, b| a.name.cmp(&b.name));
-    let kinds: Vec<_> = entries
-        .iter()
-        .map(|Entry { name, kind, .. }| (name.as_str(), *kind))
-        .collect();
+    let search = |root: Option<_>, path: RelPath| {
+        let found = wait(peer.search(root, path, "wand".into())).unwrap();
+        let mut paths: Vec<_> = found.iter().map(|found| found.path.to_string()).collect();
+        paths.sort();
+        paths
+    };
+    let everywhere = ["/Series/S01/wand E04.mkv", "/wand film.mkv"];
+    assert_eq!(search(None, RelPath::root()), everywhere);
+    let below = search(Some(root.id), names(&["Series"]));
     assert_eq!(
-        kinds,
-        [
-            ("Series", Kind::Folder),
-            ("film.fr.srt", Kind::Subtitles),
-            ("film.mkv", Kind::Video),
-        ]
+        below,
+        ["/Series/S01/wand E04.mkv"],
+        "from the root, not the folder"
     );
+    // What it found can be opened.
+    let file = wait(peer.open(root.id, names(&["Series", "S01", "wand E04.mkv"])));
+    assert!(file.is_ok());
 }
 
 #[cfg(unix)]

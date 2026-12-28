@@ -15,7 +15,7 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 use crate::protocol::{
-    self, Access, Broken, Entry, Refusal, RelPath, Request, Response, Root, RootId,
+    self, Access, Broken, Entry, Found, Refusal, RelPath, Request, Response, Root, RootId,
 };
 
 /// How long a read waits before it lets FFmpeg check whether the player is
@@ -148,6 +148,19 @@ impl Peer {
     pub fn list(&self, root: RootId, path: RelPath) -> Pending<Vec<Entry>> {
         let connection = self.connection.clone();
         self.spawn(async move { ask(&connection, &Request::List { root, path }).await })
+    }
+
+    /// What has every word of `query` in its name, below a folder of its
+    /// library, or below all of them without `root`.
+    pub fn search(
+        &self,
+        root: Option<RootId>,
+        path: RelPath,
+        query: String,
+    ) -> Pending<Vec<Found>> {
+        let connection = self.connection.clone();
+        let request = Request::Search { root, path, query };
+        self.spawn(async move { ask(&connection, &request).await })
     }
 
     /// A file, for the engine to play. Asks for its first bytes, which tell
