@@ -16,6 +16,7 @@ use crate::audio::stretch::Stretcher;
 use crate::audio::track::Source;
 use crate::audio::{Change, Sink};
 use crate::control::Control;
+use crate::pace::Direction;
 use crate::packets::{Message, PacketRx};
 
 /// How long to wait for the sound card when the ring buffer is full.
@@ -38,6 +39,7 @@ pub(crate) struct AudioDecoder {
     /// PTS following the last sample decoded.
     next_pts: Option<f64>,
     speed: f64,
+    direction: Direction,
     /// `None` at normal speed, or if it cannot be opened.
     stretcher: Option<Stretcher>,
     /// Frames written before this generation.
@@ -65,6 +67,7 @@ impl AudioDecoder {
             delay: 0.0,
             next_pts: None,
             speed: 1.0,
+            direction: Direction::Forward,
             stretcher: None,
             base: 0,
             fed: 0,
@@ -104,7 +107,9 @@ impl AudioDecoder {
                     self.target = Some(position);
                     self.next_pts = None;
                     self.sink.shared.begin(generation);
-                    self.set_speed(pace.speed);
+                    self.direction = pace.direction;
+                    // Newer than that of the seek, if it changed since.
+                    self.set_speed(self.sink.shared.speed());
                 }
                 Message::Backward(position) => self.play_backward(position),
                 Message::End => self.drain(&mut resampler),
@@ -112,7 +117,7 @@ impl AudioDecoder {
         }
     }
 
-    /// To be called at the start of a generation.
+    /// Counts the frames from here: everything before was written.
     fn set_speed(&mut self, speed: f64) {
         self.speed = speed;
         self.base = self.sink.shared.written.load(Ordering::Relaxed);
@@ -152,6 +157,7 @@ impl AudioDecoder {
         let anchor = Anchor {
             frame,
             pts: position,
+            speed: self.speed,
         };
         self.sink.shared.push_anchor(anchor);
         let format = self.sink.shared.format;
@@ -260,13 +266,32 @@ impl AudioDecoder {
     /// unless that is what continuity already implies.
     fn anchor(&self, pts: f64) {
         let frame = self.next_frame();
-        let per_frame = self.speed / f64::from(self.sink.shared.format.rate);
+        let rate = self.sink.shared.format.rate;
         let expected =
-            (self.sink.shared.last_anchor()).map(|a| a.pts + (frame - a.frame) as f64 * per_frame);
+            (self.sink.shared.last_anchor()).map(|a| a.pts_at(frame as f64, rate, self.direction));
         if expected.is_none_or(|e| (e - pts).abs() > ANCHOR_SLACK) {
             debug!("audio: anchor at frame {frame}: pts {pts:.3}, expected {expected:?}");
-            self.sink.shared.push_anchor(Anchor { frame, pts });
+            let speed = self.speed;
+            self.sink.shared.push_anchor(Anchor { frame, pts, speed });
         }
+    }
+
+    /// Plays at another speed from here, where the sound goes on: what is
+    /// already in the ring buffer is heard first, at the old one.
+    fn change_speed(&mut self, speed: f64) -> bool {
+        if !self.finish_stretching() {
+            return false;
+        }
+        let shared = &self.sink.shared;
+        let frame = shared.written.load(Ordering::Relaxed);
+        let rate = shared.format.rate;
+        let pts = (shared.last_anchor()).map(|a| a.pts_at(frame as f64, rate, self.direction));
+        self.set_speed(speed);
+        if let Some(pts) = pts {
+            debug!("audio: speed {speed} from frame {frame}, pts {pts:.3}");
+            self.sink.shared.push_anchor(Anchor { frame, pts, speed });
+        }
+        true
     }
 
     /// Sends converted samples to the card, from the target position on.
@@ -320,6 +345,10 @@ impl AudioDecoder {
     /// Plays samples at the current speed. `false` means that a seek or a stop
     /// made this work useless.
     fn push(&mut self, samples: &[f32]) -> bool {
+        let speed = self.sink.shared.speed();
+        if speed != self.speed && !self.change_speed(speed) {
+            return false;
+        }
         let channels = usize::from(self.sink.shared.format.channels).max(1);
         let before = self.next_frame();
         self.fed += (samples.len() / channels) as u64;
@@ -475,7 +504,15 @@ mod tests {
                 channels: 2,
             },
         );
-        assert_eq!(anchor, Anchor { frame: 0, pts: 0.0 });
+        let speed = 1.0;
+        assert_eq!(
+            anchor,
+            Anchor {
+                frame: 0,
+                pts: 0.0,
+                speed
+            }
+        );
         let frames = samples.len() / 2;
         // 0.5 s at 48 kHz, give or take the resampler's filter length.
         assert!((23_950..=24_050).contains(&frames), "{frames} frames");

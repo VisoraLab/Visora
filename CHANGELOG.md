@@ -25,6 +25,7 @@ that month.
 - Add a folder from the menu of the library on the desktop, with a right click, rather than from the sidebar.
 - Press Escape in a text field to leave it with its text kept, rather than clearing it: press it again to close the popup, or what else is open.
 - Close the library beside the video, or the queue, with Escape, as the panel over the video.
+- Change the speed without the video stopping for a moment, from the panel or by holding Space.
 - Play or pause with Space when you let go of it, rather than when you press it, now that holding it plays faster; the same for a click on the video.
 
 ### Fixed
