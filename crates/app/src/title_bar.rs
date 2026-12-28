@@ -141,7 +141,23 @@ pub fn title_bar(
                 })),
         )
         .when(owns_frame, |bar| {
-            bar.child(div().max_w(relative(0.5)).px_2().truncate().child(title))
+            bar.child(
+                div()
+                    .max_w(relative(0.5))
+                    .px_2()
+                    .flex()
+                    .gap_1()
+                    .child(div().min_w_0().truncate().child(title))
+                    // To tell it apart from the windows of the other profiles.
+                    .when_some(crate::paths::profile(), |title, profile| {
+                        title.child(
+                            div()
+                                .flex_none()
+                                .text_color(rgb(theme::MUTED))
+                                .child(format!("({profile})")),
+                        )
+                    }),
+            )
         })
         .child(
             side().justify_end().child(

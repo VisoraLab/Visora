@@ -95,10 +95,22 @@ const ICON: &[u8] = CHANNEL.icon();
 struct Cli {
     /// The file or the folder to open
     path: Option<PathBuf>,
+    /// Keep the files of this profile apart, to run beside the others
+    #[arg(long)]
+    profile: Option<paths::Profile>,
     /// Ignored: systems can give several files at once, and an error would not
     /// be seen without a terminal.
     #[arg(hide = true)]
     _others: Vec<OsString>,
+}
+
+/// That of the windows, with the profile, to tell them apart from those of
+/// the other profiles.
+fn window_title() -> String {
+    match paths::profile() {
+        Some(profile) => format!("{NAME} ({profile})"),
+        None => NAME.to_owned(),
+    }
 }
 
 /// The icon of the window, which only X11 takes from us: Windows reads it from
@@ -122,7 +134,7 @@ fn window_options(bounds: WindowBounds, cx: &App) -> WindowOptions {
         window_bounds: Some(bounds),
         window_min_size: Some(window_bounds::SMALLEST),
         titlebar: Some(TitlebarOptions {
-            title: Some(NAME.into()),
+            title: Some(window_title().into()),
             ..Default::default()
         }),
         app_id: Some(APP_ID.into()),
@@ -139,6 +151,10 @@ fn window_options(bounds: WindowBounds, cx: &App) -> WindowOptions {
 pub fn run() {
     let cli = Cli::parse();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    // Before anything reads the disk.
+    if let Some(profile) = cli.profile {
+        paths::use_profile(profile);
+    }
     // Before the window exists: these read the disk.
     let target = cli.path.map(|path| Target::at(&path));
     let request = Request {
@@ -186,5 +202,17 @@ mod tests {
         let cli = Cli::try_parse_from(["visora", "a.mkv", "b.mkv", "c.mkv"]).unwrap();
         assert_eq!(cli.path, Some("a.mkv".into()));
         assert_eq!(Cli::try_parse_from(["visora"]).unwrap().path, None);
+    }
+
+    #[test]
+    fn keeps_a_profile_within_its_folder() {
+        let cli = Cli::try_parse_from(["visora", "--profile", "b", "a.mkv"]).unwrap();
+        assert_eq!(cli.profile, Some("b".parse().unwrap()));
+        for name in ["", ".", "..", "../b", "a/b"] {
+            assert!(
+                Cli::try_parse_from(["visora", "--profile", name]).is_err(),
+                "{name}"
+            );
+        }
     }
 }
