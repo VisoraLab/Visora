@@ -52,15 +52,31 @@ impl Channel {
         }
     }
 
-    /// Names the passwords of the app in the keychain. A debug build has its own,
+    /// Names the secrets of the app in the keychain. A debug build has its own,
     /// so as never to touch those of the installed app.
-    pub const fn keychain_service(self) -> &'static str {
-        match self {
-            Self::Stable if cfg!(visora_variant = "debug") => {
+    pub const fn keychain_service(self, secret: Secret) -> &'static str {
+        match (self, secret) {
+            (Self::Stable, Secret::OpenSubtitles) if cfg!(visora_variant = "debug") => {
                 "io.github.VisoraLab.Visora.Debug.opensubtitles"
             }
-            Self::Stable => "io.github.VisoraLab.Visora.opensubtitles",
-            Self::Nightly => "io.github.VisoraLab.Visora.Nightly.opensubtitles",
+            (Self::Stable, Secret::OpenSubtitles) => "io.github.VisoraLab.Visora.opensubtitles",
+            (Self::Nightly, Secret::OpenSubtitles) => {
+                "io.github.VisoraLab.Visora.Nightly.opensubtitles"
+            }
+            (Self::Stable, Secret::DeviceKey) if cfg!(visora_variant = "debug") => {
+                "io.github.VisoraLab.Visora.Debug.device"
+            }
+            (Self::Stable, Secret::DeviceKey) => "io.github.VisoraLab.Visora.device",
+            (Self::Nightly, Secret::DeviceKey) => "io.github.VisoraLab.Visora.Nightly.device",
         }
     }
+}
+
+/// What the app keeps in the keychain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Secret {
+    /// The password of the OpenSubtitles account.
+    OpenSubtitles,
+    /// The key that tells this device from others, to share the library.
+    DeviceKey,
 }

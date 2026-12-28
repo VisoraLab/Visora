@@ -10,6 +10,7 @@ use crate::history::History;
 use crate::library::Folders;
 use crate::lists::{Bookmarks, Queue};
 use crate::paths;
+use crate::sharing::SharingMemory;
 use crate::store::{Access, Store};
 use crate::window_bounds::SavedBounds;
 
@@ -35,6 +36,8 @@ pub struct State {
     /// keychain of the system.
     pub opensubtitles_user: Option<String>,
     pub updates: UpdateMemory,
+    /// The devices that share their library with this one, or read it.
+    pub sharing: SharingMemory,
 }
 
 /// What the application remembers of its updates.
