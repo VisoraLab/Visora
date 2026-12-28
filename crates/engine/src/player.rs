@@ -399,8 +399,9 @@ impl Player {
         self.pace.speed
     }
 
-    /// Changes the speed, from [`MIN_SPEED`] to [`MAX_SPEED`]. The pitch of the
-    /// sound stays the same.
+    /// Changes the speed, from [`MIN_SPEED`] to [`MAX_SPEED`], without a seek. The
+    /// pitch of the sound stays the same. With sound, the change is heard and
+    /// seen once the sound already given to the card is played.
     pub fn set_speed(&mut self, speed: f64) {
         if !speed.is_finite() {
             return;
@@ -413,8 +414,8 @@ impl Player {
         match &mut self.master {
             Master::Wall(None) => {} // gets it when it starts
             Master::Wall(Some(clock)) => clock.set_rate(self.pace.rate(), Instant::now()),
-            // What was prepared for the sound card is at the previous speed.
-            Master::Audio(_) => self.refresh(),
+            // Heard once what is ready for the card is played: the clock follows.
+            Master::Audio(clock) => clock.set_speed(speed),
         }
     }
 
@@ -491,7 +492,7 @@ impl Player {
         let rate = self.pace.rate();
         match &mut self.master {
             Master::Wall(clock) => *clock = Some(WallClock::stopped_at(position, rate)),
-            Master::Audio(clock) => clock.seek(generation, position, rate),
+            Master::Audio(clock) => clock.seek(generation, position, self.pace),
         }
         self.queue.clear();
         self.ended = None;
@@ -1024,7 +1025,7 @@ impl Player {
                     card.sink.shared.clone(),
                     self.control.generation(),
                     position,
-                    self.pace.rate(),
+                    self.pace,
                 ));
                 audio.guard = Some(card.guard);
                 audio.alive = (0, None);
@@ -1154,7 +1155,7 @@ fn open_audio(
 
     let info = source.info();
     let card = open(control).map_err(Error::Audio)?;
-    let clock = AudioClock::new(card.sink.shared.clone(), 0, 0.0, 1.0);
+    let clock = AudioClock::new(card.sink.shared.clone(), 0, 0.0, Pace::default());
     // Nothing plays until the first poll.
     clock.set_running(false);
     let (change_tx, change_rx) = unbounded();
@@ -1366,6 +1367,39 @@ mod tests {
             if speed > 1.0 {
                 run(&mut player, |p| p.state() == State::Ended);
                 close(player.position(Instant::now()), 4.0, 0.1);
+            }
+        }
+    }
+
+    #[test]
+    fn speed_changes_without_a_pause() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(path) = generate(dir.path(), 4.0) else {
+            return;
+        };
+        for room in [None, Some(Arc::new(Room::default()))] {
+            let mut player = open(&path, room.as_ref());
+            let mut shown = run(&mut player, |p| p.state() == State::Playing);
+            shown.extend(run_for(&mut player, 300 * MS));
+
+            player.set_speed(2.0);
+            let changed = Instant::now();
+            let before = player.position(changed);
+            let end = changed + 1200 * MS;
+            shown.extend(run(&mut player, |p| {
+                assert_eq!(p.state(), State::Playing, "not read again");
+                Instant::now() >= end
+            }));
+            let now = Instant::now();
+            let elapsed = (now - changed).as_secs_f64();
+            let gained = player.position(now) - before;
+            // With sound, what the card already had is heard at the old speed.
+            let slowest = if room.is_some() { 1.25 } else { 1.9 };
+            assert!(gained > slowest * elapsed, "{gained} s in {elapsed} s");
+            assert!(gained < 2.0 * elapsed + 0.05, "{gained} s in {elapsed} s");
+            // Every picture once, in order, as if nothing happened.
+            for (i, pts) in shown.iter().enumerate() {
+                close(*pts, i as f64 * 0.1, 1e-3);
             }
         }
     }
