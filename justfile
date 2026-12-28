@@ -1,6 +1,7 @@
 set windows-shell := ["powershell.exe", "-NoLogo", "-Command"]
 set unstable
 set lists
+set dotenv-load
 
 rootdir := ''
 prefix := home_directory() / '.local'
