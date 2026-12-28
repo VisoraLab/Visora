@@ -1,10 +1,11 @@
 //! The settings that are numbers: a slider moves them, and the user can also
 //! type them.
 
-use engine::{Equalizer, MAX_VOLUME};
+use engine::{Equalizer, MAX_SPEED, MAX_VOLUME};
 use gpui::SharedString;
 
 use crate::options::{number, place, value_at};
+use crate::playback::{parse_speed, speed_name};
 use crate::settings::Settings;
 use crate::video_options::ColorField;
 
@@ -13,6 +14,8 @@ pub enum Quantity {
     HideAfter,
     ShortSkip,
     LongSkip,
+    /// While Space or the button is held.
+    HoldSpeed,
     MaxVolume,
     VolumeStep,
     Color(ColorField),
@@ -34,6 +37,7 @@ impl Quantity {
             Self::HideAfter => (1.0, 10.0, 1.0),
             Self::ShortSkip => (1.0, 60.0, 1.0),
             Self::LongSkip => (10.0, 600.0, 10.0),
+            Self::HoldSpeed => (1.25, MAX_SPEED, 0.25),
             Self::MaxVolume => (100.0, f64::from(MAX_VOLUME) * 100.0, 5.0),
             Self::VolumeStep => (1.0, 20.0, 1.0),
             Self::Color(field) => {
@@ -54,6 +58,7 @@ impl Quantity {
             Self::HideAfter => settings.window.hide_after.into(),
             Self::ShortSkip => settings.controls.short_skip.into(),
             Self::LongSkip => settings.controls.long_skip.into(),
+            Self::HoldSpeed => settings.controls.hold_speed,
             Self::MaxVolume => settings.audio.max_volume.into(),
             Self::VolumeStep => settings.audio.volume_step.into(),
             Self::Color(field) => field.get(&settings.picture).into(),
@@ -73,6 +78,7 @@ impl Quantity {
             Self::HideAfter => settings.window.hide_after = whole,
             Self::ShortSkip => settings.controls.short_skip = whole,
             Self::LongSkip => settings.controls.long_skip = whole,
+            Self::HoldSpeed => settings.controls.hold_speed = (value * 4.0).round() / 4.0,
             Self::MaxVolume => settings.audio.max_volume = whole,
             Self::VolumeStep => settings.audio.volume_step = whole,
             Self::Color(field) => field.set(&mut settings.picture, value),
@@ -91,6 +97,7 @@ impl Quantity {
         let value = self.get(settings);
         match self {
             Self::HideAfter | Self::ShortSkip | Self::LongSkip => format!("{value} s").into(),
+            Self::HoldSpeed => speed_name(value),
             Self::MaxVolume | Self::VolumeStep => format!("{value} %").into(),
             Self::Color(field) => field.text(&settings.picture),
             Self::Preamp | Self::Band(_) => format!("{value:.1} dB").into(),
@@ -99,7 +106,10 @@ impl Quantity {
 
     /// `None` if the text makes no sense.
     pub fn parse(self, text: &str) -> Option<f64> {
-        number(text)
+        match self {
+            Self::HoldSpeed => parse_speed(text),
+            _ => number(text),
+        }
     }
 
     /// The value at a place of the slider, from 0 to 1.
@@ -135,6 +145,7 @@ mod tests {
             Quantity::HideAfter,
             Quantity::ShortSkip,
             Quantity::LongSkip,
+            Quantity::HoldSpeed,
             Quantity::MaxVolume,
             Quantity::VolumeStep,
             Quantity::Color(ColorField::Hue),

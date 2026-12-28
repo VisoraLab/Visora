@@ -258,19 +258,11 @@ impl Preferences {
         !self.search.read(cx).text().trim().is_empty()
     }
 
-    fn search_event(
-        &mut self,
-        search: Entity<TextField>,
-        event: &FieldEvent,
-        cx: &mut Context<Self>,
-    ) {
+    fn search_event(&mut self, _: Entity<TextField>, event: &FieldEvent, cx: &mut Context<Self>) {
         match event {
             FieldEvent::Changed => self.scroll = ScrollHandle::new(),
             FieldEvent::Confirmed => cx.emit(PreferencesEvent::Typed),
-            FieldEvent::Cancelled => {
-                search.update(cx, TextField::clear);
-                cx.emit(PreferencesEvent::Typed);
-            }
+            FieldEvent::Left => cx.emit(PreferencesEvent::Typed),
         }
         cx.notify();
     }
@@ -346,7 +338,7 @@ impl Preferences {
                     }
                 }
             }
-            FieldEvent::Cancelled => {}
+            FieldEvent::Left => {} // not applied
         }
         cx.emit(PreferencesEvent::Typed);
         cx.notify();

@@ -410,6 +410,14 @@ impl Builder<'_, '_> {
                 ],
             ),
             (
+                "Hold to Play Faster",
+                vec![
+                    self.switch("Hold Space or Click", |s| &mut s.controls.hold_faster)
+                        .note("On the video, as long as it is held"),
+                    self.quantity("Speed", Quantity::HoldSpeed),
+                ],
+            ),
+            (
                 "Skip Amounts",
                 vec![
                     self.quantity("Short Skip", Quantity::ShortSkip)
@@ -422,6 +430,7 @@ impl Builder<'_, '_> {
                 "Keyboard Shortcuts",
                 vec![
                     self.shortcut("Play or Pause", &[Shortcut::Key("Space")]),
+                    self.shortcut("Play Faster", &[Shortcut::Key("Hold Space")]),
                     self.shortcut("Stop", &[Shortcut::Key("S")]),
                     self.shortcut("Previous Item", &[Shortcut::Key("P")]),
                     self.shortcut("Next Item", &[Shortcut::Key("N")]),
@@ -438,6 +447,11 @@ impl Builder<'_, '_> {
                     self.shortcut("Full Screen", &[Shortcut::Key("F")]),
                     self.shortcut("Minimize or Maximize the Player", &[Shortcut::Key("Q")]),
                     self.shortcut("Hide or Show UI", &[Shortcut::Secondary("\\")]),
+                    self.shortcut("Library Beside the Video", &[Shortcut::Key("B")]),
+                    self.shortcut("Queue", &[Shortcut::Key("L")]),
+                    self.shortcut("Audio Tracks", &[Shortcut::Key("A")]),
+                    self.shortcut("Subtitle Tracks", &[Shortcut::Key("C")]),
+                    self.shortcut("Recent", &[Shortcut::Secondary("H")]),
                     self.shortcut("Open Files", &[Shortcut::Secondary("O")]),
                     self.shortcut("Open Folder", &[Shortcut::SecondaryShift("O")]),
                     self.shortcut("Search", &[Shortcut::Secondary("F")]),

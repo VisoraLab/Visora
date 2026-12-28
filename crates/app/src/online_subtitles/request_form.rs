@@ -22,6 +22,8 @@ pub enum RequestFormEvent {
     /// The user is done with it: the shell closes it, then calls
     /// [`RequestForm::closed`].
     Close,
+    /// The user left a field: keys are shortcuts again, Escape closes it.
+    Typed,
     /// Opens a menu with its corner there, above the popup.
     Choose { items: Vec<Item>, at: Point<Pixels> },
 }
@@ -162,7 +164,8 @@ impl RequestForm {
                 cx.notify();
             }
             // Only the last one confirms: the others go on to the next.
-            FieldEvent::Confirmed | FieldEvent::Cancelled => cx.emit(RequestFormEvent::Close),
+            FieldEvent::Confirmed => cx.emit(RequestFormEvent::Close),
+            FieldEvent::Left => cx.emit(RequestFormEvent::Typed),
         }
     }
 

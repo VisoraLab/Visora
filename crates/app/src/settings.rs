@@ -92,7 +92,7 @@ impl Default for HistorySettings {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ControlSettings {
     /// A click on the video plays or pauses.
@@ -105,6 +105,9 @@ pub struct ControlSettings {
     pub short_skip: u32,
     /// The same for the up and down keys.
     pub long_skip: u32,
+    /// Holding Space, or the button over the video, plays at `hold_speed`.
+    pub hold_faster: bool,
+    pub hold_speed: f64,
 }
 
 impl Default for ControlSettings {
@@ -116,6 +119,8 @@ impl Default for ControlSettings {
             wheel_reversed: false,
             short_skip: 10,
             long_skip: 60,
+            hold_faster: true,
+            hold_speed: 2.0,
         }
     }
 }

@@ -115,6 +115,9 @@ impl Render for Pip {
             .on_key_down(cx.listener(|pip, event, window, cx| {
                 (pip.shell).update(cx, |shell, cx| shell.key_pressed(event, window, cx));
             }))
+            .on_key_up(cx.listener(|pip, event, window, cx| {
+                (pip.shell).update(cx, |shell, cx| shell.key_released(event, window, cx));
+            }))
             .on_mouse_move(cx.listener(|pip, event, window, cx| {
                 (pip.player).update(cx, |player, cx| player.mouse_moved(event, window, cx));
             }))
