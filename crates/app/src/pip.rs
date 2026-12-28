@@ -54,7 +54,7 @@ impl Pip {
             window_bounds: Some(bounds),
             window_min_size: Some(SMALLEST),
             titlebar: Some(TitlebarOptions {
-                title: Some(crate::NAME.into()),
+                title: Some(crate::window_title().into()),
                 // Only the video: the system draws nothing above it.
                 appears_transparent: true,
                 ..Default::default()

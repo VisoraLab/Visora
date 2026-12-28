@@ -17,6 +17,7 @@ that month.
 - Change the volume with ↑ and ↓, skip further with Ctrl + ← and Ctrl + →, change the speed with [ and ], back to normal with =, and hide or show the UI with H, on the desktop.
 - Go back and forward in the library with Alt + ← and Alt + →, or the side buttons of the mouse.
 - Go through the library, the panel over the video, its menus, its popups and the settings with the keyboard on the desktop: Tab and Shift + Tab move from one thing to the next, the arrows move in the grid of the library and in a menu, and Enter opens or chooses what is outlined, or the first result of a search in the library.
+- Run Visora twice with `--profile`, each profile with its own library, history and settings, named in the title of its window.
 - Hold Space, or the button over the video, to play at 2x until you let go, or hold a finger on the video on Android; choose the speed, or turn it off, in the settings.
 
 ### Changed

@@ -564,7 +564,7 @@ impl PlayerView {
             )
         };
         (self.sources).update(cx, |sources, cx| sources.media_changed(None, cx));
-        window.set_window_title(crate::NAME);
+        window.set_window_title(&crate::window_title());
         cx.emit(PlayerEvent::MediaChanged);
         cx.notify();
     }
@@ -672,7 +672,7 @@ impl PlayerView {
         self.set_names(&media);
         self.media = Some(media);
         cx.emit(PlayerEvent::MediaChanged);
-        window.set_window_title(&format!("{} - {}", self.title, crate::NAME));
+        window.set_window_title(&format!("{} - {}", self.title, crate::window_title()));
         self.show_bars(window, cx);
         self.tick(window, cx);
     }
