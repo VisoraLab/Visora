@@ -1539,28 +1539,12 @@ impl Shell {
         }
     }
 
-    /// Focuses the next tab stop inside `area`, or the previous one. GPUI goes
-    /// through every tab stop of the window: those elsewhere are skipped.
-    /// Without any in `area`, the focus stays where it was.
+    /// Focuses the next tab stop inside `area`, or the previous one, going round
+    /// within it. Without any, the focus stays where it was.
     fn go_through(&self, area: &FocusHandle, back: bool, window: &mut Window, cx: &mut App) {
-        let start = window.focused(cx);
-        // Where the focus can start may not be a tab stop (the search of the
-        // settings): the way round ends at the first one reached again.
-        let mut first = None;
-        loop {
-            match back {
-                true => window.focus_prev(cx),
-                false => window.focus_next(cx),
-            }
-            let focused = window.focused(cx);
-            if area.contains_focused(window, cx) && focused.as_ref() != Some(area) {
-                return;
-            }
-            if focused.is_none() || focused == start || (first.is_some() && focused == first) {
-                // Nothing to reach there.
-                return window.focus(start.as_ref().unwrap_or(&self.focus), cx);
-            }
-            first = first.or(focused);
+        match back {
+            true => window.focus_prev_in(area, cx),
+            false => window.focus_next_in(area, cx),
         }
     }
 
