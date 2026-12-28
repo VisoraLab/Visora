@@ -29,6 +29,7 @@ use crate::pip::{MainWindow, Pip};
 use crate::playback::SleepTimer;
 use crate::preferences::{self, Page, Preferences, PreferencesEvent, Step};
 use crate::settings::{Change, Repeat, Settings, SortBy, SubtitleChange};
+use crate::sharing::{ServerWindow, Sharing};
 use crate::state::State;
 use crate::store::{self, Store};
 use crate::title_bar::{self, PanelButton};
@@ -41,8 +42,8 @@ use engine::subtitles::TrackId;
 
 /// Between the lists and what is beside them.
 const LISTS_MARGIN: Pixels = px(6.0);
-/// How long the About popup says that the version was copied.
-const COPIED_FOR: Duration = Duration::from_secs(2);
+/// How long a popup says that something was copied.
+pub const COPIED_FOR: Duration = Duration::from_secs(2);
 
 /// What the user asks to open.
 #[derive(Debug, Clone)]
@@ -134,6 +135,8 @@ pub enum Command {
     ToggleFullscreen,
     /// Plays the video in a small window above the others.
     PictureInPicture,
+    /// Opens the window to share the library with other devices.
+    Sharing,
     /// Shows only the video, or everything again.
     ToggleUi,
     /// Shows the library beside the video, or not anymore.
@@ -231,6 +234,10 @@ pub struct Shell {
     stepping: Option<Task<()>>,
     /// Shows the video alone, while the window of the shell is closed.
     pip: Option<WindowHandle<Pip>>,
+    /// The library shared with other devices.
+    sharing: Entity<Sharing>,
+    /// Where the user decides who reads the library, while it is open.
+    sharing_window: Option<WindowHandle<ServerWindow>>,
     /// The window where the shell or the picture in picture is.
     window: AnyWindowHandle,
     _events: [Subscription; 2],
@@ -260,6 +267,7 @@ impl Shell {
             cx.new(|cx| Preferences::new(state.clone(), settings.clone(), window, cx));
         let sign_in = cx.new(|cx| SignIn::new(state.clone(), cx));
         let request_form = cx.new(|cx| RequestForm::new(settings.clone(), cx));
+        let sharing = cx.new(|cx| Sharing::new(state.clone(), cx));
         let volume = (state.read(cx).data().volume)
             .filter(|_| settings.read(cx).data().audio.remember_volume);
         if let Some(volume) = volume {
@@ -306,6 +314,8 @@ impl Shell {
             finding: None,
             stepping: None,
             pip: None,
+            sharing,
+            sharing_window: None,
             window: window.window_handle(),
             _events: events,
             attached: Vec::new(),
@@ -714,6 +724,11 @@ impl Shell {
     pub fn show_menu(&mut self, _: &mut Window, cx: &mut Context<Self>) {
         let mut items = open_items();
         items.push(
+            Item::new("Share the Library…", Command::Sharing)
+                .icon(icon!("streaming-two-tone"))
+                .separated(),
+        );
+        items.push(
             Item::new("Settings", Command::Settings(None))
                 .icon(icon!("settings-two-tone"))
                 .shortcut(Shortcut::Secondary(","))
@@ -922,6 +937,26 @@ impl Shell {
         }
     }
 
+    /// Brings the window of the shared library to the front, or opens it.
+    fn show_sharing(&mut self, cx: &mut Context<Self>) {
+        let shown = (self.sharing_window).is_some_and(|handle| {
+            handle
+                .update(cx, |_, window, _| window.activate_window())
+                .is_ok()
+        });
+        if shown {
+            return;
+        }
+        let opening = ServerWindow::open(self.sharing.clone(), cx);
+        cx.spawn(async move |shell, cx| match opening.await {
+            Ok(handle) => {
+                let _ = shell.update(cx, |shell, _| shell.sharing_window = Some(handle));
+            }
+            Err(e) => log::error!("cannot open the window of the shared library: {e:#}"),
+        })
+        .detach();
+    }
+
     fn show_about(&mut self, cx: &mut Context<Self>) {
         self.popup = Some(Popup::About);
         cx.notify();
@@ -1087,6 +1122,7 @@ impl Shell {
             }),
             Command::ToggleFullscreen => window.toggle_fullscreen(),
             Command::PictureInPicture => self.enter_pip(window, cx),
+            Command::Sharing => self.show_sharing(cx),
             Command::ToggleUi => self.toggle_ui(window, cx),
             Command::ToggleLibrary => self.toggle_panel(window, cx),
             Command::ToggleQueue => self.toggle_queue(cx),

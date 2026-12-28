@@ -13,6 +13,7 @@ engine = { path = "crates/engine" }
 opensubtitles = { path = "crates/opensubtitles" }
 theme = { path = "crates/theme" }
 updates = { path = "crates/updates" }
+share = { path = "crates/share" }
 
 ffmpeg-next = "9.1"
 crossbeam-channel = "0.5"
@@ -62,6 +63,8 @@ keyring = "4"
 keyring-core = "1"
 android-native-keyring-store = "2"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+# The name of the machine, which the devices that share their library show.
+gethostname = "1"
 # The language of the user, on every system.
 sys-locale = "0.3"
 unicode-segmentation = "1"

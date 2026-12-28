@@ -1,6 +1,8 @@
 //! The card of a popup over the window, and its buttons.
 
-use gpui::{Context, Div, SharedString, Stateful, Window, div, prelude::*, px, rems, rgb};
+use gpui::{
+    Context, Div, ElementId, SharedString, Stateful, Window, div, prelude::*, px, rems, rgb,
+};
 
 use crate::controls::{Reachable as _, button};
 use crate::icons::icon;
@@ -36,23 +38,46 @@ pub fn card<V: 'static>(
 
 /// The button that does what the popup is for, across its width.
 pub fn wide_button(name: &'static str, enabled: bool) -> Stateful<Div> {
+    text_button(name, name, Emphasis::Primary, enabled)
+}
+
+/// How much a [`text_button`] stands out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Emphasis {
+    /// What the user most likely wants.
+    Primary,
+    Secondary,
+}
+
+/// A button that says what it does.
+pub fn text_button(
+    id: impl Into<ElementId>,
+    name: impl Into<SharedString>,
+    emphasis: Emphasis,
+    enabled: bool,
+) -> Stateful<Div> {
+    let (color, text, hover) = match emphasis {
+        Emphasis::Primary => (theme::BRAND, theme::ON_BRAND, theme::BRAND_STRONG),
+        Emphasis::Secondary => (theme::SURFACE_300, theme::INK, theme::BORDER),
+    };
     div()
-        .id(name)
+        .id(id)
         // In rems: it grows with the text, larger on a phone.
         .h(rems(2.0))
+        .px_3()
         .flex()
         .items_center()
         .justify_center()
         .rounded(px(6.0))
-        .bg(rgb(theme::BRAND))
-        .text_color(rgb(theme::ON_BRAND))
+        .bg(rgb(color))
+        .text_color(rgb(text))
         .when(enabled, |button| {
             button
                 .reachable()
                 .cursor_pointer()
-                .hover(|style| style.bg(rgb(theme::BRAND_STRONG)))
-                .active(|style| style.bg(rgb(theme::BRAND_STRONG)))
+                .hover(|style| style.bg(rgb(hover)))
+                .active(|style| style.bg(rgb(hover)))
         })
         .when(!enabled, |button| button.opacity(0.6))
-        .child(name)
+        .child(name.into())
 }
