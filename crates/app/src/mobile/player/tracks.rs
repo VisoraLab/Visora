@@ -170,11 +170,9 @@ fn rows(view: &PlayerView, tab: Tab, cx: &mut Context<PlayerView>) -> TrackRows 
     let tracks = match tab {
         Tab::Audio => Tracks::audio(player),
         Tab::Subtitles => {
-            let known = Known {
-                downloaded: (media.into_iter())
-                    .flat_map(|media| media.chosen.downloaded.iter().cloned())
-                    .collect(),
-            };
+            let tracks = crate::track_sources::file_paths(player);
+            let downloaded = media.into_iter().flat_map(|media| &media.chosen.downloaded);
+            let known = Known::new(downloaded, &tracks);
             let sources = view.sources.read(cx);
             let online = Rows::new(sources, known, cx).map(Box::new);
             Tracks::subtitles(player, sources.refreshes(), online)

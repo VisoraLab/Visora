@@ -14,7 +14,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use engine::subtitles::{self as engine_subtitles, SubtitleFile, TrackId};
+use engine::subtitles::{SubtitleFile, TrackId};
 use engine::{AudioTrackId, HwMode, Look, Options, Player, State, VideoFrame};
 use gpui::{
     App, AppContext as _, AppLifecyclePhase, Bounds, ContentMask, Context, Corners, Entity,
@@ -34,6 +34,7 @@ use crate::motion::Presence;
 use crate::settings::{Repeat, Settings};
 use crate::state::State as AppState;
 use crate::store::{self, Store};
+use crate::subtitle_files;
 use crate::subtitles::Subtitles;
 use crate::track_choice::{self, DefaultSubtitles};
 use crate::track_sources::{self, Input, SourcesEvent, TrackSources};
@@ -755,7 +756,7 @@ impl PlayerView {
                         .ok()
                 };
                 let mut found = match load_files {
-                    true => engine_subtitles::beside(&media),
+                    true => subtitle_files::found_with(&media, &subtitle_files::cache()),
                     false => Vec::new(),
                 };
                 found.extend(wanted_file.filter(|file| !found.contains(file)));

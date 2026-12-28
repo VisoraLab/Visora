@@ -21,7 +21,7 @@ that month.
 
 ### Changed
 
-- Find a subtitle file you added by hand with the video next time: it is copied to the `Subs` folder beside it, in a folder named like the episode for a series, as subtitles downloaded from OpenSubtitles now are.
+- Find a subtitle file you added by hand with the video next time: it is copied to the `Subs` folder beside it, in a folder named like the episode for a series, as subtitles downloaded from OpenSubtitles now are. Where that folder cannot be written, as often on Android, both are kept in a folder of the app for that video, read with it every time.
 - Recognize Visora by its logo in the Android notification and status bar.
 - Read larger subtitles on Android with the phone upright, just under the video rather than at the bottom of the screen.
 - Play videos on Android with less work for the phone: the screen shows the decoder's pictures itself, as other video players do.
@@ -34,7 +34,7 @@ that month.
 
 ### Fixed
 
-- Refresh the external tracks to see those whose file was deleted go away, rather than stay in the list.
+- Refresh the external tracks to see those whose file was deleted go away, rather than stay in the list, and no longer marked as downloaded among the subtitles found online.
 - Watch a video in full screen on the desktop without the bottom bar after pressing F: it now hides with the cursor.
 - Tap a list on Android as soon as it is scrolled to its end, such as a subtitle found online: the tap is no longer lost while the list seems to be still.
 - Keep your place in the tracks on Android when a subtitle download ends, rather than seeing the list move down by a row.
