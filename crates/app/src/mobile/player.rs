@@ -27,7 +27,7 @@ use log::{error, info, warn};
 use crate::choices::{AudioChoice, Chosen, SubtitleChoice};
 use crate::framing::{Framing, Placed};
 use crate::history::History;
-use crate::mobile::gesture::{self, DragKind, Gesture, Recognizer, Side};
+use crate::mobile::gesture::{self, DragKind, Gesture, Hold, Recognizer, Side};
 use crate::mobile::java::{self, Command};
 use crate::mobile::touch::{in_system_band, touch_area};
 use crate::motion::Presence;
@@ -167,6 +167,10 @@ pub struct PlayerView {
     raising: Option<f32>,
     /// The single tap waiting to know whether it is a double one.
     pending_tap: Option<Task<()>>,
+    /// Makes the finger on the video held, if it stays still.
+    pending_hold: Option<Task<()>>,
+    /// Plays faster while the finger is held.
+    faster: Option<Faster>,
     /// The brightness or the volume being changed, or the seeking of a double tap.
     level: Option<Level>,
     hide_level: Option<Task<()>>,
@@ -234,6 +238,12 @@ pub enum PlayerEvent {
 }
 
 /// The media being played.
+/// How the media played before a finger was held on it.
+struct Faster {
+    speed: f64,
+    was_paused: bool,
+}
+
 struct Media {
     player: Player,
     path: PathBuf,
@@ -366,6 +376,8 @@ impl PlayerView {
             system_touch: false,
             raising: None,
             pending_tap: None,
+            pending_hold: None,
+            faster: None,
             level: None,
             hide_level: None,
             scrub: None,
@@ -1295,11 +1307,26 @@ impl PlayerView {
             TouchPhase::Started => {
                 self.gestures
                     .start(event.start_position - self.gesture_origin);
+                self.pending_hold = Some(cx.spawn_in(window, async move |view, cx| {
+                    cx.background_executor().timer(gesture::HOLD_AFTER).await;
+                    let _ = view.update_in(cx, |view, window, cx| {
+                        view.pending_hold = None;
+                        if let Some(gesture) = view.gestures.hold() {
+                            view.gesture(gesture, window, cx);
+                        }
+                    });
+                }));
                 None
             }
             TouchPhase::Moved => self.gestures.moved(at, bounds.size),
-            TouchPhase::Ended => self.gestures.ended(at, bounds.size, Instant::now()),
-            TouchPhase::Cancelled => self.gestures.cancelled(at, bounds.size),
+            TouchPhase::Ended => {
+                self.pending_hold = None;
+                self.gestures.ended(at, bounds.size, Instant::now())
+            }
+            TouchPhase::Cancelled => {
+                self.pending_hold = None;
+                self.gestures.cancelled(at, bounds.size)
+            }
         };
         if let Some(gesture) = gesture {
             self.gesture(gesture, window, cx);
@@ -1308,6 +1335,10 @@ impl PlayerView {
 
     fn gesture(&mut self, gesture: Gesture, window: &mut Window, cx: &mut Context<Self>) {
         match gesture {
+            Gesture::Hold(Hold::Started)
+                if self.locked || self.menu.is_some() || self.queue_shown => {}
+            Gesture::Hold(Hold::Started) => self.play_faster(window, cx),
+            Gesture::Hold(Hold::Ended) => self.stop_faster(window, cx),
             Gesture::Tap { .. } if self.locked => self.toggle_controls(window, cx),
             // A tap beside the menu or the queue closes it. The panel of the tracks
             // stays: the video beside it is still to be watched and touched.
@@ -1340,6 +1371,41 @@ impl PlayerView {
                 phase,
             } => self.dragged(kind, travel, phase, window, cx),
         }
+    }
+
+    /// Plays at the speed of a hold, also if the media was paused.
+    fn play_faster(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let controls = self.settings.read(cx).data().controls;
+        let was_paused = !self.is_playing();
+        let Some(media) = &mut self.media else {
+            return;
+        };
+        if !controls.hold_faster {
+            return;
+        }
+        self.faster = Some(Faster {
+            speed: media.player.speed(),
+            was_paused,
+        });
+        media.player.set_speed(controls.hold_speed);
+        if was_paused {
+            self.set_playing(true, window, cx);
+        }
+        cx.notify();
+    }
+
+    /// Plays as before the hold.
+    fn stop_faster(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Faster { speed, was_paused }) = self.faster.take() else {
+            return;
+        };
+        if let Some(media) = &mut self.media {
+            media.player.set_speed(speed);
+        }
+        if was_paused && self.is_playing() {
+            self.set_playing(false, window, cx);
+        }
+        cx.notify();
     }
 
     fn dragged(

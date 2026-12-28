@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use engine::MAX_SPEED;
 use gpui::{AnyElement, Context, SharedString, div, prelude::*, px, rgb};
 
 use super::choices::Choice;
@@ -10,7 +11,8 @@ use crate::controls::glyph;
 use crate::icons::icon;
 use crate::mobile::{size, stepper::stepper};
 use crate::online_subtitles::account;
-use crate::settings::{AudioSettings, Settings};
+use crate::playback::speed_name;
+use crate::settings::{AudioSettings, HOLD_SPEED_STEP, MIN_HOLD_SPEED, Settings};
 use crate::update::{Status, Updater};
 
 /// What a tap on − or + adds to the opacity behind the subtitles, in percent.
@@ -94,6 +96,8 @@ impl Section {
                 let first = Settings::default();
                 settings.history.resume = first.history.resume;
                 settings.playback.play_next = first.playback.play_next;
+                settings.controls.hold_faster = first.controls.hold_faster;
+                settings.controls.hold_speed = first.controls.hold_speed;
             },
             Self::Video => |settings| settings.video = Default::default(),
             Self::Audio => |settings| {
@@ -163,6 +167,29 @@ impl SettingsPage {
                         note: None,
                         on: settings.playback.play_next,
                         change: |settings| settings.playback.play_next ^= true,
+                    },
+                    cx,
+                ),
+                heading("Hold to Play Faster"),
+                self.toggle(
+                    Toggle {
+                        id: "hold-faster",
+                        name: "Hold the Video",
+                        note: Some("As long as the finger stays on it"),
+                        on: settings.controls.hold_faster,
+                        change: |settings| settings.controls.hold_faster ^= true,
+                    },
+                    cx,
+                ),
+                self.step(
+                    "hold-speed",
+                    "Speed",
+                    None,
+                    speed_name(settings.controls.hold_speed),
+                    |settings, sign| {
+                        let speed =
+                            settings.controls.hold_speed + f64::from(sign) * HOLD_SPEED_STEP;
+                        settings.controls.hold_speed = speed.clamp(MIN_HOLD_SPEED, MAX_SPEED);
                     },
                     cx,
                 ),

@@ -6,7 +6,7 @@ use gpui::SharedString;
 
 use crate::options::{number, place, value_at};
 use crate::playback::{parse_speed, speed_name};
-use crate::settings::Settings;
+use crate::settings::{HOLD_SPEED_STEP, MIN_HOLD_SPEED, Settings};
 use crate::video_options::ColorField;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,7 +37,7 @@ impl Quantity {
             Self::HideAfter => (1.0, 10.0, 1.0),
             Self::ShortSkip => (1.0, 60.0, 1.0),
             Self::LongSkip => (10.0, 600.0, 10.0),
-            Self::HoldSpeed => (1.25, MAX_SPEED, 0.25),
+            Self::HoldSpeed => (MIN_HOLD_SPEED, MAX_SPEED, HOLD_SPEED_STEP),
             Self::MaxVolume => (100.0, f64::from(MAX_VOLUME) * 100.0, 5.0),
             Self::VolumeStep => (1.0, 20.0, 1.0),
             Self::Color(field) => {
@@ -78,7 +78,9 @@ impl Quantity {
             Self::HideAfter => settings.window.hide_after = whole,
             Self::ShortSkip => settings.controls.short_skip = whole,
             Self::LongSkip => settings.controls.long_skip = whole,
-            Self::HoldSpeed => settings.controls.hold_speed = (value * 4.0).round() / 4.0,
+            Self::HoldSpeed => {
+                settings.controls.hold_speed = (value / HOLD_SPEED_STEP).round() * HOLD_SPEED_STEP;
+            }
             Self::MaxVolume => settings.audio.max_volume = whole,
             Self::VolumeStep => settings.audio.volume_step = whole,
             Self::Color(field) => field.set(&mut settings.picture, value),

@@ -11,6 +11,8 @@ const SLOP: f32 = 12.0;
 /// Two taps closer in time than that are counted together: a single tap waits that
 /// long to know whether it is a double one.
 pub const MULTI_TAP: Duration = Duration::from_millis(220);
+/// Held still that long, a finger is held rather than a tap.
+pub const HOLD_AFTER: Duration = Duration::from_millis(400);
 /// The width of each side, in fraction of the width: the middle is wider, as the
 /// finger aims for it less precisely.
 const SIDE: f32 = 0.15;
@@ -53,11 +55,20 @@ pub enum Phase {
     Cancelled,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hold {
+    Started,
+    /// The finger left, or the system took the touch.
+    Ended,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Gesture {
     /// The finger left without moving, on the left or right half. `count` is 2 for
     /// a double tap, 3 for the next one, and so on.
     Tap { side: Side, count: u32 },
+    /// The finger stayed down without moving, then left: see [`Recognizer::hold`].
+    Hold(Hold),
     /// `travel` is how far up the finger went since the start, in fraction of
     /// the height: negative when it went down.
     Drag {
@@ -82,6 +93,8 @@ struct Touch {
     kind: Option<DragKind>,
     /// It moved too far to be a tap.
     moved: bool,
+    /// It was held: it is no longer a tap, nor a drag.
+    held: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -97,12 +110,25 @@ impl Recognizer {
             start: at,
             kind: None,
             moved: false,
+            held: false,
         });
+    }
+
+    /// To be called [`HOLD_AFTER`] the start: a finger still down where it came
+    /// is now held.
+    pub fn hold(&mut self) -> Option<Gesture> {
+        let touch = self
+            .touch
+            .as_mut()
+            .filter(|touch| !touch.moved && !touch.held)?;
+        touch.held = true;
+        self.last_tap = None;
+        Some(Gesture::Hold(Hold::Started))
     }
 
     /// The finger is now at `at`, in an area of that `size` whose corner is at 0, 0.
     pub fn moved(&mut self, at: Point<Pixels>, size: Size<Pixels>) -> Option<Gesture> {
-        let touch = self.touch.as_mut()?;
+        let touch = self.touch.as_mut().filter(|touch| !touch.held)?;
         let delta = at - touch.start;
         let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
         if !touch.moved && dx.hypot(dy) > SLOP {
@@ -125,6 +151,9 @@ impl Recognizer {
         now: Instant,
     ) -> Option<Gesture> {
         let touch = self.touch.take()?;
+        if touch.held {
+            return Some(Gesture::Hold(Hold::Ended));
+        }
         if touch.moved {
             self.last_tap = None;
             return touch.kind.map(|kind| Gesture::Drag {
@@ -154,6 +183,9 @@ impl Recognizer {
 
     pub fn cancelled(&mut self, at: Point<Pixels>, size: Size<Pixels>) -> Option<Gesture> {
         let touch = self.touch.take()?;
+        if touch.held {
+            return Some(Gesture::Hold(Hold::Ended));
+        }
         touch.kind.map(|kind| Gesture::Drag {
             kind,
             travel: travel(touch.start, at, size),
@@ -271,6 +303,35 @@ mod tests {
         };
         assert_eq!(travel, 0.5);
         assert_eq!(phase, Phase::Ended);
+    }
+
+    #[test]
+    fn a_held_finger_is_neither_a_tap_nor_a_drag() {
+        let mut recognizer = Recognizer::default();
+        let now = Instant::now();
+        recognizer.start(at(800.0, 200.0));
+        recognizer.ended(at(800.0, 200.0), SCREEN, now);
+        recognizer.start(at(800.0, 200.0));
+        assert_eq!(recognizer.hold(), Some(Gesture::Hold(Hold::Started)));
+        assert_eq!(recognizer.hold(), None, "once");
+        assert_eq!(recognizer.moved(at(800.0, 100.0), SCREEN), None);
+        assert_eq!(
+            recognizer.ended(at(800.0, 100.0), SCREEN, now),
+            Some(Gesture::Hold(Hold::Ended))
+        );
+        recognizer.start(at(800.0, 200.0));
+        assert_eq!(
+            recognizer.ended(at(800.0, 200.0), SCREEN, now),
+            Some(Gesture::Tap {
+                side: Side::Right,
+                count: 1
+            }),
+            "the hold between them breaks the count"
+        );
+        // A drag is not held, even if it stops.
+        recognizer.start(at(800.0, 200.0));
+        recognizer.moved(at(800.0, 100.0), SCREEN);
+        assert_eq!(recognizer.hold(), None);
     }
 
     #[test]

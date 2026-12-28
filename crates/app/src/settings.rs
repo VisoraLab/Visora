@@ -12,6 +12,11 @@ use crate::language::Language;
 use crate::paths;
 use crate::store::{Access, Store};
 
+/// The slowest speed of a hold, and the step between two: the fastest is the
+/// engine's.
+pub const MIN_HOLD_SPEED: f64 = 1.25;
+pub const HOLD_SPEED_STEP: f64 = 0.25;
+
 /// A field missing from the file, such as a new one, takes its default value.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
