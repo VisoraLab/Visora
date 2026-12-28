@@ -14,7 +14,7 @@ that month.
 - See the title of the media at the top of the player on Android, with its controls, and hold it to copy it.
 - Update Visora on Android from the app: it looks for a new release once a day, or a new nightly for Visora Nightly, shows what changed, downloads it in the background on Wi-Fi when the battery is neither low nor saving, going on from where a stopped or cut download left off, and installs it with a tap once downloaded, then tells you it is installed to go back to Visora. Turn the daily check off, or check now, in the general settings.
 - Use new shortcuts on the desktop: Ctrl + H for Recent, B for the library beside the video, L for the queue, A for the audio tracks and C for the subtitle tracks, also shown in the menu of the video.
-- Hold Space, or the button over the video, to play at 2x until you let go; choose the speed, or turn it off, in the controls settings.
+- Hold Space, or the button over the video, to play at 2x until you let go, or hold a finger on the video on Android; choose the speed, or turn it off, in the settings.
 
 ### Changed
 
