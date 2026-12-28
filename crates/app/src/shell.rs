@@ -742,10 +742,10 @@ impl Shell {
 
         let controls = self.settings.read(cx).data().controls;
         let (short, long) = (controls.short_skip, controls.long_skip);
-        let seek = |name: &str, skip: u32, way: f64, key| {
+        let seek = |name: &str, skip: u32, way: f64, shortcut| {
             let name = format!("{name} {}", layout::whole_time(skip));
             Item::new(name, Command::SeekBy(way * f64::from(skip)))
-                .shortcut(Shortcut::Key(key))
+                .shortcut(shortcut)
                 .enabled(has_media)
         };
         let repeat = |name, mode| Item::new(name, Command::Repeat(mode)).checked(repeat == mode);
@@ -753,10 +753,10 @@ impl Shell {
             Item::new("From the Beginning", Command::Restart)
                 .shortcut(Shortcut::Key("Home"))
                 .enabled(has_media),
-            seek("Forward", short, 1.0, "→"),
-            seek("Back", short, -1.0, "←"),
-            seek("Forward", long, 1.0, "↑"),
-            seek("Back", long, -1.0, "↓"),
+            seek("Forward", short, 1.0, Shortcut::Key("→")),
+            seek("Back", short, -1.0, Shortcut::Key("←")),
+            seek("Forward", long, 1.0, Shortcut::Secondary("→")),
+            seek("Back", long, -1.0, Shortcut::Secondary("←")),
             repeat("Repeat Off", Repeat::Off).separated(),
             repeat("Repeat All", Repeat::All),
             repeat("Repeat One", Repeat::One),
@@ -1393,10 +1393,11 @@ impl Shell {
                 "o" => self.ask_files(window, cx),
                 "q" => cx.quit(),
                 "h" if !event.is_held => self.toggle_recent(window, cx),
-                "up" | "down" if self.screen != Screen::Library => {
-                    let steps = if key == "up" { 1.0 } else { -1.0 };
+                "left" | "right" if self.screen != Screen::Library => {
+                    let long = f64::from(self.settings.read(cx).data().controls.long_skip);
+                    let skip = if key == "right" { long } else { -long };
                     self.player
-                        .update(cx, |player, cx| player.change_volume(steps, window, cx));
+                        .update(cx, |player, cx| player.seek_by(skip, window, cx));
                 }
                 "f" if shows_library => {
                     self.library

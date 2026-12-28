@@ -1690,12 +1690,12 @@ impl PlayerView {
             cx.notify();
         }
         let controls = self.settings.read(cx).data().controls;
-        let [short, long] = [controls.short_skip, controls.long_skip].map(f64::from);
+        let short = f64::from(controls.short_skip);
         match event.keystroke.key.as_str() {
             "left" => self.seek_by(-short, window, cx),
             "right" => self.seek_by(short, window, cx),
-            "down" => self.seek_by(-long, window, cx),
-            "up" => self.seek_by(long, window, cx),
+            "down" => self.change_volume(-1.0, window, cx),
+            "up" => self.change_volume(1.0, window, cx),
             "home" => self.command(window, cx, |player| player.seek(0.0)),
             _ if event.is_held => {}
             "space" => self.press(true, window, cx),
