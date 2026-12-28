@@ -36,7 +36,7 @@ use crate::state::State as AppState;
 use crate::store::{self, Store};
 use crate::subtitles::Subtitles;
 use crate::track_choice::{self, DefaultSubtitles};
-use crate::track_sources::{self, Input, Read, SourcesEvent, TrackSources};
+use crate::track_sources::{self, Input, SourcesEvent, TrackSources};
 use crate::tracks::Selection;
 
 use self::level::{Level, LevelKind};
@@ -827,9 +827,8 @@ impl PlayerView {
                     return;
                 };
                 let mut shown = None;
-                for Read { files, show } in read {
-                    shown = track_sources::add_files(&mut media.player, files, show.as_deref())
-                        .or(shown);
+                for read in read {
+                    shown = track_sources::add_files(&mut media.player, read).or(shown);
                 }
                 if shown.is_some() {
                     self.select_subtitles(shown, window, cx);

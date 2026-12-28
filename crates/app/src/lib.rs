@@ -46,6 +46,7 @@ mod shell;
 mod state;
 mod statistics;
 mod store;
+mod subtitle_files;
 mod subtitle_options;
 mod subtitles;
 #[cfg(any(target_os = "linux", target_os = "android"))]

@@ -8,5 +8,5 @@ mod view;
 
 pub use bookmarks::Bookmarks;
 pub use queue::{Opened, Queue};
-pub use series::{among, siblings};
+pub use series::{among, is_series, siblings};
 pub use view::{Lists, ListsEvent, PANEL_WIDTH};
