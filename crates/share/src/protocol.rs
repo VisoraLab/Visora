@@ -30,6 +30,14 @@ pub(crate) enum Request {
     Roots,
     /// What a folder holds. Answered by `Response<Vec<Entry>>`.
     List { root: RootId, path: RelPath },
+    /// The folders and media whose name has every word of `query`, below a
+    /// folder, or below all of them without `root`. Answered by
+    /// `Response<Vec<Found>>`, at most 1000.
+    Search {
+        root: Option<RootId>,
+        path: RelPath,
+        query: String,
+    },
     /// The bytes of a file from `offset`. Answered by `Response<u64>`, its
     /// length, then the bytes.
     Read {
@@ -93,7 +101,15 @@ pub enum Kind {
     Folder,
     Video,
     Audio,
-    Subtitles,
+}
+
+/// What a search found, and where.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Found {
+    pub root: Root,
+    /// From the root, its name last.
+    pub path: RelPath,
+    pub entry: Entry,
 }
 
 /// A path below a [`Root`], by its names. Never absolute, never `..`: a

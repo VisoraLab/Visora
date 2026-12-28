@@ -422,7 +422,7 @@ impl Library {
             Place::Recent => Source::Played(self.recent(cx)),
             Place::Folder(Address::Local(path)) if query.is_empty() => Source::Folder(path.clone()),
             Place::Folder(Address::Local(path)) => Source::Below(vec![path.clone()]),
-            // Not searched: the device would have to read all its folders.
+            // Searched by the device itself.
             Place::Folder(at) => {
                 let Some(server) = at.server() else {
                     return;
@@ -487,9 +487,9 @@ impl Library {
         self.search.read(cx).is_focused(window)
     }
 
-    /// Only this machine is searched.
+    /// The devices are not: their names are all there is to see.
     fn can_search(&self) -> bool {
-        !self.place.is_remote()
+        self.place != Place::Devices
     }
 
     pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {

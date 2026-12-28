@@ -14,8 +14,8 @@ mod server;
 pub use client::{ClientError, Connecting, Peer, Pending};
 pub use iroh::{EndpointId, SecretKey};
 pub use node::{Node, StartError};
-pub use protocol::{Entry, InvalidName, Kind, Refusal, RelPath, Root, RootId};
-pub use server::{Decision, Library, ServerEvent};
+pub use protocol::{Entry, Found, InvalidName, Kind, Refusal, RelPath, Root, RootId};
+pub use server::{Catalog, Decision, Library, Listed, ServerEvent};
 
 #[cfg(test)]
 mod tests;

@@ -7,6 +7,7 @@
 //! the library or the player needs them.
 
 mod add_device;
+mod catalog;
 mod key;
 mod window;
 
@@ -382,6 +383,7 @@ impl Sharing {
                 .iter()
                 .map(|client| client.id)
                 .collect(),
+            catalog: Arc::new(catalog::LibraryCatalog),
         }
     }
 
