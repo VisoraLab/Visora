@@ -189,18 +189,22 @@ impl Player {
 
     fn open_on(location: Location, options: &Options, open_card: Option<OpenCard>) -> Result<Self> {
         ffmpeg::init().map_err(Error::Init)?;
-        let input = location.open().map_err(|source| Error::Open {
+        let control = Arc::new(Control::default());
+        let input = location.open(&control).map_err(|source| Error::Open {
             location: location.clone(),
             source,
         })?;
-        let player = Self::start(input, location, options, open_card)?;
+        let player = Self::start(input, location, control, options, open_card)?;
         info!("opened {}: {:?}", player.location, player.info);
         Ok(player)
     }
 
+    /// Plays `input`, opened from `location`. `control` is the one that the
+    /// input gives up reading with.
     fn start(
         input: ffmpeg::format::context::Input,
         location: Location,
+        control: Arc<Control>,
         options: &Options,
         open_card: Option<OpenCard>,
     ) -> Result<Self> {
@@ -217,7 +221,6 @@ impl Player {
             .reduce(f64::min)
             .unwrap_or(0.0);
 
-        let control = Arc::new(Control::default());
         control
             .gpu_pictures
             .store(options.gpu_pictures, Ordering::Relaxed);
@@ -549,7 +552,7 @@ impl Player {
         let (queued, control) = (self.queued.clone(), self.control.clone());
         let sounds = self.audio_tracks.streams();
         let started = self.spawn("demux-audio", move || {
-            let mut input = match location.open() {
+            let mut input = match location.open(&control) {
                 Ok(input) => input,
                 Err(e) => {
                     warn!("no sound while it is delayed: {e}");
@@ -1871,7 +1874,8 @@ mod tests {
         let io = ffmpeg::format::context::StreamIo::from_read_seek(disk).unwrap();
         let input = ffmpeg::format::input_from_stream(io, None, None).unwrap();
         limit.store(size / 2, Ordering::Relaxed);
-        let mut player = Player::start(input, path.clone().into(), &ON_CPU, None).unwrap();
+        let mut player =
+            Player::start(input, path.clone().into(), Arc::default(), &ON_CPU, None).unwrap();
 
         // What was read before the error is still played.
         let shown = run(&mut player, |p| p.state() == State::Failed);
@@ -1885,5 +1889,91 @@ mod tests {
         let shown = run(&mut player, |p| p.ended.is_some());
         assert_eq!(player.state(), State::Ended);
         assert_eq!(shown.len(), 5, "{shown:?}");
+    }
+
+    /// A file of another machine, kept in memory, that stops answering past
+    /// `answers` bytes.
+    struct Distant {
+        bytes: Arc<[u8]>,
+        answers: u64,
+    }
+
+    struct DistantReader {
+        bytes: io::Cursor<Arc<[u8]>>,
+        answers: u64,
+    }
+
+    impl crate::RemoteFile for Distant {
+        fn reader(&self) -> Box<dyn crate::RemoteReader> {
+            Box::new(DistantReader {
+                bytes: io::Cursor::new(self.bytes.clone()),
+                answers: self.answers,
+            })
+        }
+    }
+
+    impl Read for DistantReader {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let len = self.bytes.get_ref().len() as u64;
+            let left = self.answers.saturating_sub(self.bytes.position());
+            if left == 0 && self.answers < len {
+                // Waits for the network, as `RemoteFile` asks.
+                thread::sleep(10 * MS);
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            let wanted = buf.len().min(usize::try_from(left).unwrap_or(usize::MAX));
+            self.bytes.read(&mut buf[..wanted])
+        }
+    }
+
+    impl io::Seek for DistantReader {
+        fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+            self.bytes.seek(to)
+        }
+    }
+
+    fn distant(path: &Path, answers: impl FnOnce(u64) -> u64) -> Location {
+        let bytes = std::fs::read(path).unwrap();
+        let answers = answers(bytes.len() as u64);
+        Location::Remote(crate::Remote {
+            id: "distant".into(),
+            name: "distant.mkv".into(),
+            file: Arc::new(Distant {
+                bytes: bytes.into(),
+                answers,
+            }),
+        })
+    }
+
+    #[test]
+    fn a_remote_file_plays_and_seeks() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(path) = generate(dir.path(), 4.0) else {
+            return;
+        };
+        let mut player = Player::open_on(distant(&path, |len| len), &ON_CPU, None).unwrap();
+        run(&mut player, |p| p.state() == State::Playing);
+        player.seek(3.5);
+        let shown = run(&mut player, |p| p.ended.is_some());
+        assert_eq!(shown.len(), 5, "{shown:?}");
+    }
+
+    #[test]
+    fn a_remote_file_that_stops_answering_lets_the_player_close() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(path) = generate(dir.path(), 4.0) else {
+            return;
+        };
+        let location = distant(&path, |len| len / 2);
+        let mut player = Player::open_on(location, &ON_CPU, None).unwrap();
+        // Past the half, the demuxer waits for bytes that never come.
+        run_for(&mut player, 500 * MS);
+        let (closed, has_closed) = crossbeam_channel::bounded(1);
+        thread::spawn(move || {
+            drop(player);
+            let _ = closed.send(());
+        });
+        let waited = has_closed.recv_timeout(Duration::from_secs(10));
+        assert!(waited.is_ok(), "the player is stuck in a read");
     }
 }

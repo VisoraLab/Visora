@@ -23,7 +23,7 @@ pub(crate) fn run(
     cues: Sender<(TrackId, Cue)>,
     control: &Control,
 ) {
-    let mut input = match location.open() {
+    let mut input = match location.open(control) {
         Ok(input) => input,
         Err(e) => {
             warn!("subtitles: cannot read {location} again: {e}");

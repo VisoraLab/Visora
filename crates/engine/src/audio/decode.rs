@@ -163,7 +163,10 @@ impl AudioDecoder {
         let format = self.sink.shared.format;
         let reader = (self.backward.take())
             .filter(|reader| reader.format() == format)
-            .map_or_else(|| BackwardSound::open(&self.source, format), Ok);
+            .map_or_else(
+                || BackwardSound::open(&self.source, format, &self.control),
+                Ok,
+            );
         match reader {
             Ok(mut reader) => {
                 let (generation, control) = (self.generation, self.control.clone());

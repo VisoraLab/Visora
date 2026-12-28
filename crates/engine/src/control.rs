@@ -1,7 +1,7 @@
 //! State shared by the player and its threads.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::Error;
 use crate::audio::equalizer;
@@ -28,6 +28,17 @@ impl Default for Gain {
     }
 }
 
+/// Set once the player is gone. Shared with what cannot hold the whole
+/// [`Control`], such as FFmpeg's callback that gives up a slow read.
+#[derive(Debug, Default, Clone)]
+pub(crate) struct StopFlag(Arc<AtomicBool>);
+
+impl StopFlag {
+    pub(crate) fn is_set(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+}
+
 /// Lets the player redirect its threads at any moment.
 ///
 /// Every seek starts a new *generation*. Packets, pictures and sound carry the
@@ -47,7 +58,7 @@ pub(crate) struct Control {
     /// Playback waits for the disk: whoever reads for something else must
     /// leave it alone.
     pub starved: AtomicBool,
-    stop: AtomicBool,
+    stop: StopFlag,
     generation: AtomicU64,
     /// Why reading stopped, with the generation it happened in.
     error: Mutex<Option<(u64, Error)>>,
@@ -73,12 +84,16 @@ impl Control {
     }
 
     pub(crate) fn stop(&self) {
-        self.stop.store(true, Ordering::Release);
+        self.stop.0.store(true, Ordering::Release);
     }
 
     /// The player is gone.
     pub(crate) fn is_stopped(&self) -> bool {
-        self.stop.load(Ordering::Acquire)
+        self.stop.is_set()
+    }
+
+    pub(crate) fn stop_flag(&self) -> StopFlag {
+        self.stop.clone()
     }
 
     /// Work done for `generation` is no longer wanted.

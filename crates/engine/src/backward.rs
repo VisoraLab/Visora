@@ -94,8 +94,9 @@ impl BackwardReader {
         accel: Accel,
         timeline: Timeline,
         pixel_aspect: Option<f64>,
+        control: &Control,
     ) -> Result<Self, ffmpeg::Error> {
-        let mut input = location.open()?;
+        let mut input = location.open(control)?;
         streams::read_only(&mut input, |index| index == stream);
         Ok(Self {
             input,
