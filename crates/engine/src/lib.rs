@@ -53,7 +53,7 @@ pub use audio::track::{AudioTrack, AudioTrackId};
 pub use chapters::Chapter;
 pub use error::{Error, Result};
 pub use label::Label;
-pub use location::Location;
+pub use location::{Location, Remote, RemoteFile, RemoteReader};
 pub use look::{ColorChange, Flip, Look, Orientation, Rotation};
 pub use media::{MediaKind, duration};
 pub use pace::{MAX_SPEED, MIN_SPEED};

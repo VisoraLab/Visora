@@ -45,8 +45,12 @@ struct Block {
 
 impl BackwardSound {
     /// `source` is the track to read, which is left alone.
-    pub(crate) fn open(source: &Source, format: DeviceFormat) -> Result<Self, ffmpeg::Error> {
-        let mut input = source.location().open()?;
+    pub(crate) fn open(
+        source: &Source,
+        format: DeviceFormat,
+        control: &Control,
+    ) -> Result<Self, ffmpeg::Error> {
+        let mut input = source.location().open(control)?;
         // Many files can only be searched by their pictures.
         let video = input.streams().best(media::Type::Video);
         let video = video.map(|stream| stream.index());
@@ -310,10 +314,11 @@ mod tests {
             rate: 48_000,
             channels: 2,
         };
-        let mut reader = BackwardSound::open(&source, format).unwrap();
+        let control = Arc::default();
+        let mut reader = BackwardSound::open(&source, format, &control).unwrap();
         let mut result = Vec::new();
         reader
-            .play(6.5, 0, &Arc::default(), |samples| {
+            .play(6.5, 0, &control, |samples| {
                 result.extend_from_slice(samples);
                 true
             })

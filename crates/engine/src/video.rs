@@ -411,6 +411,7 @@ impl VideoDecoder {
             accel,
             self.timeline,
             self.source.pixel_aspect,
+            &self.control,
         )
     }
 
