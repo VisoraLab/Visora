@@ -1392,6 +1392,11 @@ impl Shell {
         }));
     }
 
+    /// Shares the library, as Start Sharing does in its window.
+    pub fn share_library(&mut self, cx: &mut Context<Self>) {
+        self.sharing.update(cx, Sharing::serve);
+    }
+
     fn show_add_device(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.popup = Some(Popup::AddDevice);
         (self.add_device).update(cx, |popup, cx| popup.shown(window, cx));
