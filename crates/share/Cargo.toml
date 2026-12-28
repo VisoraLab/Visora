@@ -1,0 +1,22 @@
+[package]
+name = "share"
+description = "Shares the library of the application with other devices, over iroh"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+engine.workspace = true
+iroh.workspace = true
+tokio.workspace = true
+async-channel.workspace = true
+postcard.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+log.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

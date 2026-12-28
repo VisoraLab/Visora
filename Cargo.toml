@@ -67,6 +67,14 @@ sys-locale = "0.3"
 unicode-segmentation = "1"
 zconf = { version = "0.1.4-rc.2", default-features = false, features = ["json"] }
 
+# Encrypted connections between two devices, dialed by their public key: the shared library.
+# Its cryptography is `ring`, like that of `ureq`.
+iroh = { version = "1.7", default-features = false, features = ["tls-ring-ml-kem", "portmapper"] }
+# The runtime of iroh, on a thread of its own: the rest of the application stays without async.
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "fs", "io-util", "macros"] }
+# The messages of the shared library.
+postcard = { version = "1", default-features = false, features = ["use-std"] }
+
 tempfile = "3"
 
 # The Vulkan shim of ffmpeg-sys-next 9.1.1 assumes 64-bit pointers, which breaks bindgen on 32-bit
