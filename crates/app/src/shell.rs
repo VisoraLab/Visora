@@ -789,7 +789,7 @@ impl Shell {
                 .enabled(has_media)
                 .separated(),
         );
-        subtitles.push(panel("Subtitle Tracks", TracksTab::Subtitles, "C"));
+        subtitles.push(panel("Subtitle Tracks", TracksTab::Subtitles, "S"));
 
         let (play, play_icon) = if status.playing {
             ("Pause", icon!("pause-two-tone"))
@@ -802,7 +802,7 @@ impl Shell {
                 .shortcut(Shortcut::Key("Space")),
             Item::new("Stop", Command::Stop)
                 .icon(icon!("stop-two-tone"))
-                .shortcut(Shortcut::Key("S"))
+                .shortcut(Shortcut::Key("W"))
                 .enabled(has_media),
             Item::new("Previous Item", Command::Previous)
                 .icon(icon!("previous-two-tone"))
@@ -1433,12 +1433,12 @@ impl Shell {
             return;
         }
         match key {
-            "n" | "p" | "s" | "i" | "q" if event.is_held => return,
+            "n" | "p" | "w" | "i" | "q" if event.is_held => return,
             "i" => return self.enter_pip(window, cx),
             "q" => return self.toggle_mini(window, cx),
             "n" => return self.next(window, cx),
             "p" => return self.previous(window, cx),
-            "s" if self.player.read(cx).is_active() => return self.stop(window, cx),
+            "w" if self.player.read(cx).is_active() => return self.stop(window, cx),
             "escape" if shows_library && self.library.read(cx).has_cursor() => {
                 return self.library.update(cx, Library::hide_cursor);
             }
@@ -1582,7 +1582,7 @@ impl Shell {
         match keystroke.key.as_str() {
             _ if keystroke.modifiers.modified() => {}
             "escape" | "i" | "n" | "p" if event.is_held => {}
-            "a" | "c" => {} // the panel is not in the small window
+            "a" | "s" => {} // the panel is not in the small window
             "escape" if window.is_fullscreen() => window.toggle_fullscreen(),
             "escape" | "i" => self.leave_pip(cx),
             "n" => self.next(window, cx),

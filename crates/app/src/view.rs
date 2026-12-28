@@ -1685,7 +1685,7 @@ impl PlayerView {
             "m" => self.toggle_mute(window, cx),
             "f" => window.toggle_fullscreen(),
             "a" => self.toggle_panel(Tab::Tracks(TracksTab::Audio), window, cx),
-            "c" => self.toggle_panel(Tab::Tracks(TracksTab::Subtitles), window, cx),
+            "s" => self.toggle_panel(Tab::Tracks(TracksTab::Subtitles), window, cx),
             "escape" if self.panel_open.is_some() && !had_message => {
                 self.show_panel(None, window, cx);
             }

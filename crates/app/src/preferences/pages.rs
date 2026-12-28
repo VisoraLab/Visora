@@ -432,7 +432,7 @@ impl Builder<'_, '_> {
                 vec![
                     self.shortcut("Play or Pause", &[Shortcut::Key("Space")]),
                     self.shortcut("Play Faster", &[Shortcut::Key("Hold Space")]),
-                    self.shortcut("Stop", &[Shortcut::Key("S")]),
+                    self.shortcut("Stop", &[Shortcut::Key("W")]),
                     self.shortcut("Previous Item", &[Shortcut::Key("P")]),
                     self.shortcut("Next Item", &[Shortcut::Key("N")]),
                     self.shortcut(
@@ -451,7 +451,7 @@ impl Builder<'_, '_> {
                     self.shortcut("Library Beside the Video", &[Shortcut::Key("B")]),
                     self.shortcut("Queue", &[Shortcut::Key("L")]),
                     self.shortcut("Audio Tracks", &[Shortcut::Key("A")]),
-                    self.shortcut("Subtitle Tracks", &[Shortcut::Key("C")]),
+                    self.shortcut("Subtitle Tracks", &[Shortcut::Key("S")]),
                     self.shortcut("Recent", &[Shortcut::Secondary("H")]),
                     self.shortcut("Back in the Library", &[Shortcut::Alt("←")]),
                     self.shortcut("Forward in the Library", &[Shortcut::Alt("→")]),
