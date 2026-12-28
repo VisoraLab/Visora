@@ -31,7 +31,9 @@ use crate::on_screen;
 use crate::online_subtitles::{Known, Rows};
 use crate::options::{self, Form, Typed, Typing};
 use crate::panel::{self, Content, SettingsTab, Tab, TracksTab};
-use crate::playback::{Playback, Sleep, SleepTimer, parse_speed, speed_at, speed_name};
+use crate::playback::{
+    Playback, Sleep, SleepTimer, parse_speed, speed_at, speed_name, stepped_speed,
+};
 use crate::preferences::Page;
 use crate::settings::{PlaybackSettings, Settings, Visualizer, Wheel};
 use crate::shell::Command;
@@ -1232,6 +1234,13 @@ impl PlayerView {
         cx.notify();
     }
 
+    /// Louder by `steps` of the step chosen in the settings, or softer, and
+    /// heard again.
+    pub fn change_volume(&mut self, steps: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let step = self.settings.read(cx).data().audio.volume_step as f32 / 100.0;
+        self.set_volume(self.volume + steps * step, false, window, cx);
+    }
+
     fn max_volume(&self, cx: &App) -> f32 {
         self.settings.read(cx).data().audio.max_volume as f32 / 100.0
     }
@@ -1314,6 +1323,17 @@ impl PlayerView {
             }
         }
         cx.notify();
+    }
+
+    /// To the next speed written below the slider, or the one before.
+    pub fn step_speed(&mut self, faster: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_speed(stepped_speed(self.speed, faster), window, cx);
+        self.show_bars(window, cx);
+    }
+
+    pub fn reset_speed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_speed(1.0, window, cx);
+        self.show_bars(window, cx);
     }
 
     /// Also applies to the next media.
@@ -1649,10 +1669,7 @@ impl PlayerView {
             notches
         };
         match controls.wheel {
-            Wheel::Volume => {
-                let step = settings.audio.volume_step as f32 / 100.0;
-                self.set_volume(self.volume + notches * step, false, window, cx);
-            }
+            Wheel::Volume => self.change_volume(notches, window, cx),
             Wheel::Position => {
                 let skip = f64::from(notches) * f64::from(controls.short_skip);
                 self.seek_by(skip, window, cx);
