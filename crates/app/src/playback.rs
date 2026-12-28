@@ -164,6 +164,16 @@ impl Playback {
     }
 }
 
+/// The speed after `speed`, among those written below the slider, or the one
+/// before. It stays at the ends.
+pub fn stepped_speed(speed: f64, faster: bool) -> f64 {
+    let next = match faster {
+        true => SPEEDS.into_iter().find(|step| *step > speed + 1e-9),
+        false => SPEEDS.into_iter().rev().find(|step| *step < speed - 1e-9),
+    };
+    next.unwrap_or(speed)
+}
+
 /// `1.25x`
 pub fn speed_name(speed: f64) -> SharedString {
     format!("{}x", (speed * 100.0).round() / 100.0).into()
@@ -219,6 +229,17 @@ fn speed_slider(speed: f64, cx: &mut Context<PlayerView>) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_speed_steps_to_the_next_one_written_and_stays_at_the_ends() {
+        assert_eq!(stepped_speed(1.0, true), 1.25);
+        assert_eq!(stepped_speed(1.0, false), 0.75);
+        // Chosen with the slider, between two.
+        assert_eq!(stepped_speed(1.1, true), 1.25);
+        assert_eq!(stepped_speed(1.1, false), 1.0);
+        assert_eq!(stepped_speed(2.0, true), 2.0);
+        assert_eq!(stepped_speed(0.25, false), 0.25);
+    }
 
     #[test]
     fn speeds() {

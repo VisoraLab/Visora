@@ -817,7 +817,7 @@ impl Shell {
                 Command::ToggleUi,
             )
             .icon(icon!("ui"))
-            .shortcut(Shortcut::Secondary("\\"))
+            .shortcut(Shortcut::Key("H"))
             .separated(),
             Item::new("Library", Command::ToggleLibrary)
                 .shortcut(Shortcut::Key("B"))
@@ -1393,8 +1393,10 @@ impl Shell {
                 "o" => self.ask_files(window, cx),
                 "q" => cx.quit(),
                 "h" if !event.is_held => self.toggle_recent(window, cx),
-                "\\" if !event.is_held && self.screen != Screen::Library => {
-                    self.toggle_ui(window, cx);
+                "up" | "down" if self.screen != Screen::Library => {
+                    let steps = if key == "up" { 1.0 } else { -1.0 };
+                    self.player
+                        .update(cx, |player, cx| player.change_volume(steps, window, cx));
                 }
                 "f" if shows_library => {
                     self.library
@@ -1428,12 +1430,24 @@ impl Shell {
                 .library
                 .update(cx, |library, cx| library.move_cursor(by, cx));
         }
+        // By the character: AltGr types the brackets on some keyboards.
+        let typed = keystroke.key_char.as_deref();
+        if let Some("[" | "]" | "=") = typed
+            && self.screen != Screen::Library
+            && !self.is_typing(window, cx)
+        {
+            return self.player.update(cx, |player, cx| match typed {
+                Some("=") => player.reset_speed(window, cx),
+                _ => player.step_speed(typed == Some("]"), window, cx),
+            });
+        }
         // Letters are for the field in which the user is typing.
         if keystroke.modifiers.modified() || self.is_typing(window, cx) {
             return;
         }
         match key {
-            "n" | "p" | "w" | "i" | "q" if event.is_held => return,
+            "n" | "p" | "w" | "i" | "q" | "h" if event.is_held => return,
+            "h" if self.screen != Screen::Library => return self.toggle_ui(window, cx),
             "i" => return self.enter_pip(window, cx),
             "q" => return self.toggle_mini(window, cx),
             "n" => return self.next(window, cx),
