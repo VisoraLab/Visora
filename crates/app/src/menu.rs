@@ -48,6 +48,8 @@ pub enum Shortcut {
     /// With Shift and Ctrl, or Cmd on a Mac.
     SecondaryShift(&'static str),
     Shift(&'static str),
+    /// With Alt, or Option on a Mac.
+    Alt(&'static str),
 }
 
 impl Shortcut {
@@ -60,6 +62,8 @@ impl Shortcut {
             Self::SecondaryShift(key) => format!("Ctrl + Shift + {key}").into(),
             Self::Shift(key) if is_mac => format!("⇧{key}").into(),
             Self::Shift(key) => format!("Shift + {key}").into(),
+            Self::Alt(key) if is_mac => format!("⌥{key}").into(),
+            Self::Alt(key) => format!("Alt + {key}").into(),
         }
     }
 }

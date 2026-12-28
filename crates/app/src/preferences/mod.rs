@@ -8,10 +8,10 @@ mod undo;
 use std::time::Duration;
 
 use gpui::{
-    AppContext as _, Context, Entity, EventEmitter, FocusHandle, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Point, Render, ScrollHandle, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, div,
-    prelude::FluentBuilder as _, px, relative, rgb,
+    App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render, ScrollHandle,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
+    Window, div, prelude::FluentBuilder as _, px, relative, rgb,
 };
 
 use crate::controls::Reachable as _;
@@ -177,8 +177,16 @@ pub enum PreferencesEvent {
 }
 
 pub struct Preferences {
-    /// Around all of it: what Tab goes through while it is shown.
-    area: FocusHandle,
+    /// Around the list of pages.
+    pages: FocusHandle,
+    /// Around the settings, right of the pages.
+    content: FocusHandle,
+    /// That of the page shown, in the list.
+    page_row: FocusHandle,
+    /// The page was opened with Enter: Escape goes back to it.
+    entered: bool,
+    /// The search gets the focus once drawn: before, it would be lost.
+    focus_search: bool,
     settings: Entity<Store<Settings>>,
     state: Entity<Store<State>>,
     page: Page,
@@ -206,7 +214,8 @@ impl Preferences {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| TextField::new("Search", cx));
+        // It has the focus once shown: Tab does not come back to it.
+        let search = cx.new(|cx| TextField::new("Search", cx).skipped_by_tab());
         let field = cx.new(|cx| TextField::new("", cx));
         let events = [
             cx.subscribe(&search, Self::search_event),
@@ -219,7 +228,11 @@ impl Preferences {
         ];
         let equalizer = Undo::new(settings.read(cx).data().audio.equalizer);
         Self {
-            area: cx.focus_handle(),
+            pages: cx.focus_handle(),
+            content: cx.focus_handle(),
+            page_row: cx.focus_handle().tab_stop(true),
+            entered: false,
+            focus_search: false,
             settings,
             state,
             page: Page::General,
@@ -254,12 +267,44 @@ impl Preferences {
         self.search.read(cx).is_focused(window) || self.field.read(cx).is_focused(window)
     }
 
-    pub fn area(&self) -> &FocusHandle {
-        &self.area
+    /// A letter typed on a setting goes on with the search.
+    pub fn type_in_search(&mut self, typed: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.search
+            .update(cx, |field, cx| field.type_at_end(typed, window, cx));
     }
 
     pub fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.search.update(cx, |field, cx| field.focus(window, cx));
+    }
+
+    /// Focuses the search once the settings appear, which they do over a few
+    /// frames.
+    pub fn focus_search_once_shown(&mut self, cx: &mut Context<Self>) {
+        self.focus_search = true;
+        cx.notify();
+    }
+
+    /// What Tab goes through, from where the focus is: the list of pages or
+    /// the settings, each on its own. From the search, the settings it found.
+    pub fn tab_zone(&self, window: &Window, cx: &gpui::App) -> &FocusHandle {
+        if self.content.contains_focused(window, cx) {
+            return &self.content;
+        }
+        if self.pages.contains_focused(window, cx) || !self.is_searching(cx) {
+            return &self.pages;
+        }
+        &self.content
+    }
+
+    /// Escape, among the settings of a page opened with Enter: back to that
+    /// page in the list. Returns whether it did.
+    pub fn back_to_page(&mut self, window: &mut Window, cx: &mut App) -> bool {
+        if !self.entered || !self.content.contains_focused(window, cx) {
+            return false;
+        }
+        self.entered = false;
+        window.focus(&self.page_row, cx);
+        true
     }
 
     fn is_searching(&self, cx: &gpui::App) -> bool {
@@ -270,6 +315,8 @@ impl Preferences {
         match event {
             FieldEvent::Changed => self.scroll = ScrollHandle::new(),
             FieldEvent::Confirmed => cx.emit(PreferencesEvent::Typed),
+            // Nothing to leave the field for: the settings close.
+            FieldEvent::Left if !self.is_searching(cx) => cx.emit(PreferencesEvent::Close),
             FieldEvent::Left => cx.emit(PreferencesEvent::Typed),
         }
         cx.notify();
@@ -448,15 +495,19 @@ impl Preferences {
                     .justify_center()
                     .child(div().truncate().child(title)),
             )
-            .child(button("close-settings", icon!("close"), cx, |_, _, cx| {
-                cx.emit(PreferencesEvent::Close)
-            }))
+            .child(
+                button("close-settings", icon!("close"), cx, |_, _, cx| {
+                    cx.emit(PreferencesEvent::Close)
+                })
+                .tab_stop(false), // Escape does it
+            )
     }
 
     /// `active` is the page shown, if it is only one.
     fn sidebar(&self, active: Option<Page>, cx: &mut Context<Self>) -> impl IntoElement {
         let mut list = div()
             .id("pages")
+            .track_focus(&self.pages)
             .flex_none()
             .w(SIDEBAR)
             .h_full()
@@ -498,11 +549,15 @@ impl Preferences {
                         .rounded(px(6.0))
                         .cursor_pointer()
                         .hover(|style| style.bg(rgb(theme::SURFACE_300)))
-                        .when(is_active, |row| row.bg(rgb(theme::SURFACE_300)))
+                        .when(is_active, |row| {
+                            row.bg(rgb(theme::SURFACE_300)).track_focus(&self.page_row)
+                        })
                         .reachable()
-                        .on_click(cx.listener(move |view, _, _, cx| {
+                        .on_click(cx.listener(move |view, event: &ClickEvent, window, cx| {
                             view.show(page, cx);
-                            cx.emit(PreferencesEvent::Typed);
+                            // Tab goes through its settings.
+                            view.entered = event.is_keyboard();
+                            window.focus(&view.content, cx);
                         }))
                         .child(glyph(page.icon(), color))
                         .child(page.name()),
@@ -654,6 +709,12 @@ impl Form for Preferences {
 
 impl Render for Preferences {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if std::mem::take(&mut self.focus_search) {
+            let search = self.search.clone();
+            window.on_next_frame(move |window, cx| {
+                search.update(cx, |field, cx| field.focus(window, cx));
+            });
+        }
         let is_searching = self.is_searching(cx);
         let groups = self.groups(window, cx);
         let is_empty = groups.is_empty();
@@ -668,7 +729,6 @@ impl Render for Preferences {
         });
         let title = active.map_or("Search Results", Page::name);
         div()
-            .track_focus(&self.area)
             .size_full()
             .flex()
             .flex_col()
@@ -689,6 +749,7 @@ impl Render for Preferences {
                     .child(
                         div()
                             .id("settings")
+                            .track_focus(&self.content)
                             .flex_1()
                             .min_w_0()
                             .h_full()

@@ -140,6 +140,12 @@ impl TextField {
         self
     }
 
+    /// A field that Tab does not reach: it is focused otherwise.
+    pub fn skipped_by_tab(mut self) -> Self {
+        self.focus = self.focus.tab_stop(false);
+        self
+    }
+
     /// For a field followed by `next`, where Enter goes: the soft
     /// keyboard shows Enter as a key to go on.
     pub fn followed_by(mut self, next: Entity<TextField>) -> Self {
@@ -164,6 +170,15 @@ impl TextField {
     }
 
     /// Empties the field, without an event.
+    /// Focuses it and adds `typed` at the end, as if typed there.
+    pub fn type_at_end(&mut self, typed: &str, window: &mut Window, cx: &mut Context<Self>) {
+        window.focus(&self.focus, cx);
+        self.selected = self.text.len()..self.text.len();
+        self.reversed = false;
+        self.marked = None;
+        self.insert(typed, window, cx);
+    }
+
     pub fn clear(&mut self, cx: &mut Context<Self>) {
         self.set_text(SharedString::default(), cx);
     }

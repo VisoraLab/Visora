@@ -616,11 +616,15 @@ impl Shell {
         self.step(paths, window, cx);
     }
 
-    /// Closes the media, or gives up on opening one.
+    /// Closes the media, or gives up on opening one, or on the one offered,
+    /// and goes back to the library.
     fn stop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.stepping = None;
         self.player
             .update(cx, |player, cx| player.close(window, cx));
+        if self.screen != Screen::Library {
+            self.show(Screen::Library, window, cx);
+        }
     }
 
     /// Shows only the video, or everything again.
@@ -1111,6 +1115,8 @@ impl Shell {
         }
         self.shows_preferences = true;
         window.focus(&self.focus, cx);
+        self.preferences
+            .update(cx, Preferences::focus_search_once_shown);
         cx.notify();
     }
 
@@ -1401,6 +1407,14 @@ impl Shell {
             }
             return;
         }
+        // As in a file manager.
+        if shows_library && keystroke.modifiers == Modifiers::alt() && !self.is_typing(window, cx) {
+            match key {
+                "left" => return self.library.update(cx, Library::back),
+                "right" => return self.library.update(cx, Library::forward),
+                _ => {}
+            }
+        }
         if key == "f1" && keystroke.modifiers == Modifiers::shift() {
             self.show_about(cx);
             return;
@@ -1424,11 +1438,11 @@ impl Shell {
             "q" => return self.toggle_mini(window, cx),
             "n" => return self.next(window, cx),
             "p" => return self.previous(window, cx),
-            "s" if self.player.read(cx).media().is_some() => return self.stop(window, cx),
+            "s" if self.player.read(cx).is_active() => return self.stop(window, cx),
             "escape" if shows_library && self.library.read(cx).has_cursor() => {
                 return self.library.update(cx, Library::hide_cursor);
             }
-            "enter" if matches!(self.front(cx), Some(Front::Library)) => {
+            "enter" if matches!(self.front(window, cx), Some(Front::Library)) => {
                 return self.library.update(cx, Library::open_cursor);
             }
             "escape" if shows_library && self.library.read(cx).has_selection() => {
@@ -1484,9 +1498,10 @@ impl Shell {
     }
 
     /// The area in front, if the keyboard can go through it.
-    fn front(&self, cx: &App) -> Option<Front> {
+    fn front(&self, window: &Window, cx: &App) -> Option<Front> {
         if self.shows_preferences {
-            return Some(Front::Area(self.preferences.read(cx).area().clone()));
+            let zone = self.preferences.read(cx).tab_zone(window, cx);
+            return Some(Front::Area(zone.clone()));
         }
         if let Some(area) = self.player.read(cx).panel_area() {
             return Some(Front::Area(area.clone()));
@@ -1496,10 +1511,15 @@ impl Shell {
 
     /// Goes to the next element of the area in front, or the previous one.
     fn tab(&mut self, back: bool, window: &mut Window, cx: &mut Context<Self>) {
-        match self.front(cx) {
+        match self.front(window, cx) {
             None => {}
             Some(Front::Library) => self.library.update(cx, |library, cx| {
-                library.move_cursor(if back { Move::Previous } else { Move::Next }, cx);
+                let by = if back {
+                    Move::PreviousAround
+                } else {
+                    Move::NextAround
+                };
+                library.move_cursor(by, cx);
             }),
             Some(Front::Area(area)) => self.go_through(&area, back, window, cx),
         }
@@ -1507,8 +1527,12 @@ impl Shell {
 
     /// Focuses the next tab stop inside `area`, or the previous one. GPUI goes
     /// through every tab stop of the window: those elsewhere are skipped.
+    /// Without any in `area`, the focus stays where it was.
     fn go_through(&self, area: &FocusHandle, back: bool, window: &mut Window, cx: &mut App) {
         let start = window.focused(cx);
+        // Where the focus can start may not be a tab stop (the search of the
+        // settings): the way round ends at the first one reached again.
+        let mut first = None;
         loop {
             match back {
                 true => window.focus_prev(cx),
@@ -1518,9 +1542,11 @@ impl Shell {
             if area.contains_focused(window, cx) && focused.as_ref() != Some(area) {
                 return;
             }
-            if focused.is_none() || focused == start {
-                return window.focus(&self.focus, cx); // nothing to reach there
+            if focused.is_none() || focused == start || (first.is_some() && focused == first) {
+                // Nothing to reach there.
+                return window.focus(start.as_ref().unwrap_or(&self.focus), cx);
             }
+            first = first.or(focused);
         }
     }
 
@@ -1592,10 +1618,28 @@ impl Shell {
             }),
             "," if secondary => self.hide_preferences(window, cx),
             "q" if secondary => cx.quit(),
-            _ if keystroke.modifiers.modified()
-                || self.preferences.read(cx).is_typing(window, cx) => {}
-            "escape" => self.hide_preferences(window, cx),
-            "space" | "m" => {
+            _ if self.preferences.read(cx).is_typing(window, cx) => {}
+            // Any letter goes on with the search, from wherever Tab went.
+            key if let Some(typed) = keystroke.key_char.as_deref()
+                && key != "space"
+                && !typed.chars().any(char::is_control)
+                && !(keystroke.modifiers.control
+                    || keystroke.modifiers.alt
+                    || keystroke.modifiers.platform) =>
+            {
+                self.preferences.update(cx, |preferences, cx| {
+                    preferences.type_in_search(typed, window, cx);
+                });
+            }
+            _ if keystroke.modifiers.modified() => {}
+            "escape" => {
+                let back = (self.preferences)
+                    .update(cx, |preferences, cx| preferences.back_to_page(window, cx));
+                if !back {
+                    self.hide_preferences(window, cx);
+                }
+            }
+            "space" => {
                 self.player
                     .update(cx, |player, cx| player.key_pressed(event, window, cx));
             }
