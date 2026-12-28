@@ -43,10 +43,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # No Rust cache: a tag only sees the caches of main, which never builds in release.
+      # The nightly builds on main, in release as the releases: its cache serves the next nightly,
+      # and a tag, which sees the caches of main. One a tag saves would serve nothing else.
       - uses: ./.github/actions/setup-android
         with:
           abi: ${{ matrix.abi }}
+          rust-cache: android-release-${{ matrix.abi }}
+          rust-cache-save: ${{ github.ref == 'refs/heads/main' }}
 
       # Gradle reads the keystore from a file. Written in the job, never uploaded as an artifact.
       - name: Write the release key
