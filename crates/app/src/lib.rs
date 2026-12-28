@@ -100,6 +100,9 @@ struct Cli {
     /// Keep the files of this profile apart, to run beside the others
     #[arg(long)]
     profile: Option<paths::Profile>,
+    /// Share the library with the devices let in, from the start
+    #[arg(long)]
+    share: bool,
     /// Ignored: systems can give several files at once, and an error would not
     /// be seen without a terminal.
     #[arg(hide = true)]
@@ -187,8 +190,13 @@ pub fn run() {
 
         let saved = (state.data().window).filter(|_| settings.data().window.remember_bounds);
         let options = window_options(window_bounds::initial(saved, cx), cx);
+        let share = cli.share;
         cx.open_window(options, move |window, cx| {
-            cx.new(|cx| Shell::new(target, requests, state, settings, window, cx))
+            let shell = cx.new(|cx| Shell::new(target, requests, state, settings, window, cx));
+            if share {
+                shell.update(cx, Shell::share_library);
+            }
+            shell
         })
         .detach_and_log_err(cx);
         cx.activate(true);

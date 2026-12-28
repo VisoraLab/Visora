@@ -124,6 +124,14 @@ pub enum Move {
     Down,
 }
 
+/// Where the user was in the Stream section, to come back there.
+#[derive(Debug, Clone)]
+struct Visit {
+    place: Place,
+    back: Vec<Place>,
+    forward: Vec<Place>,
+}
+
 /// The entry that the keyboard moved to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Cursor {
@@ -155,6 +163,9 @@ pub struct Library {
     /// Places to go back to, and forward: the next one is the last.
     back: Vec<Place>,
     forward: Vec<Place>,
+    /// The last place of the Stream section, with its history: the devices are
+    /// slow to browse again.
+    stream_visit: Option<Visit>,
     entries: Vec<Entry>,
     /// Some of the media among the entries.
     selection: Selection,
@@ -198,7 +209,16 @@ impl Library {
         let search = cx.new(|cx| TextField::new("Search", cx));
         let search_events = cx.subscribe(&search, Self::search_event);
         // The devices, their names, and how the connection to them goes.
-        let sharing_events = cx.observe(&sharing, |library, _, cx| {
+        let sharing_events = cx.observe(&sharing, |library, sharing, cx| {
+            // Not to come back to a device removed meanwhile.
+            let devices = sharing.read(cx).devices(cx);
+            let server = (library.stream_visit.as_ref()).and_then(|visit| match &visit.place {
+                Place::Folder(address) => address.server(),
+                Place::Root | Place::Recent | Place::Devices => None,
+            });
+            if server.is_some_and(|server| !devices.iter().any(|known| known.id == server)) {
+                library.stream_visit = None;
+            }
             if library.place == Place::Devices {
                 library.refresh(cx);
             }
@@ -211,6 +231,7 @@ impl Library {
             place: Place::Root,
             back: Vec::new(),
             forward: Vec::new(),
+            stream_visit: None,
             entries: Vec::new(),
             selection: Selection::default(),
             cursor: None,
@@ -297,8 +318,18 @@ impl Library {
     }
 
     /// Goes to the page of a section, Library or Recent, from which the user browses
-    /// again: each has its own history, as the drawer of Android.
+    /// again: each has its own history, as the drawer of Android. Stream comes
+    /// back to where the user was, unless they are there already.
     pub fn enter(&mut self, section: Place, cx: &mut Context<Self>) {
+        if section == Place::Devices
+            && !self.place.is_remote()
+            && let Some(visit) = self.stream_visit.clone()
+        {
+            self.back = visit.back;
+            self.forward = visit.forward;
+            self.move_to(visit.place, cx);
+            return;
+        }
         self.back.clear();
         self.forward.clear();
         if section != self.place || !self.query(cx).is_empty() {
@@ -332,6 +363,19 @@ impl Library {
     }
 
     fn move_to(&mut self, place: Place, cx: &mut Context<Self>) {
+        if place.is_remote() {
+            let in_stream = |places: &[Place]| -> Vec<Place> {
+                (places.iter())
+                    .filter(|place| place.is_remote())
+                    .cloned()
+                    .collect()
+            };
+            self.stream_visit = Some(Visit {
+                place: place.clone(),
+                back: in_stream(&self.back),
+                forward: in_stream(&self.forward),
+            });
+        }
         self.place = place;
         self.entries.clear();
         self.arriving = true;
@@ -899,6 +943,11 @@ impl Library {
             .child(stream)
     }
 
+    /// Folders can be opened from there: Recent holds only media.
+    fn browses(&self) -> bool {
+        self.place != Place::Recent
+    }
+
     fn history(&self, cx: &mut Context<Self>) -> Div {
         let arrow = |id,
                      icon,
@@ -1067,7 +1116,7 @@ impl Library {
                 .flex()
                 .items_center()
                 .gap_2()
-                .child(self.history(cx))
+                .when(self.browses(), |header| header.child(self.history(cx)))
                 .child(self.breadcrumb(cx))
                 .child(self.count())
                 .children(self.sort_button(cx))
@@ -1075,15 +1124,17 @@ impl Library {
                 .when(self.can_search(), |header| {
                     header.child(self.search_box().flex_none().w(px(200.0)))
                 })
-                .child(button(
-                    "add",
-                    icon!("add"),
-                    cx,
-                    |library, _, cx| match library.place.is_remote() {
-                        true => cx.emit(LibraryEvent::AddDevice),
-                        false => library.ask_folder(cx),
-                    },
-                ))
+                .when(self.browses(), |header| {
+                    header.child(button(
+                        "add",
+                        icon!("add"),
+                        cx,
+                        |library, _, cx| match library.place.is_remote() {
+                            true => cx.emit(LibraryEvent::AddDevice),
+                            false => library.ask_folder(cx),
+                        },
+                    ))
+                })
                 .child(self.place_menu(cx)),
             Display::Panel => header
                 .child(
@@ -1091,7 +1142,7 @@ impl Library {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .child(self.history(cx))
+                        .when(self.browses(), |header| header.child(self.history(cx)))
                         .child(
                             div()
                                 .flex_1()
