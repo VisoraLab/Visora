@@ -445,7 +445,8 @@ pub fn backdrop<V: MenuHost>(cx: &mut Context<V>) -> Div {
     close(MouseButton::Right, area, cx)
 }
 
-pub fn overlay<V: MenuHost>(menu: &Menu, window: &Window, cx: &mut Context<V>) -> impl IntoElement {
+/// The menu above its backdrop, which covers the window.
+pub fn overlay<V: MenuHost>(menu: &Menu, window: &Window, cx: &mut Context<V>) -> Div {
     let submenu = menu.open.and_then(|index| {
         let items = menu.submenu(index)?;
         let beside = menu.item_bounds(index)?;

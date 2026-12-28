@@ -1901,8 +1901,8 @@ impl Render for Shell {
                 }
             })
             .when_some(self.menu.as_ref(), |root, menu| {
-                let overlay = menu::overlay(menu, window, cx);
-                root.child(div().track_focus(&self.menu_area).child(overlay))
+                // On the backdrop itself: a box around it would be what it covers.
+                root.child(menu::overlay(menu, window, cx).track_focus(&self.menu_area))
             })
             .when(
                 title_bar::owns_frame(window) && !window.is_maximized(),
