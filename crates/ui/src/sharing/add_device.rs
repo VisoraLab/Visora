@@ -76,6 +76,32 @@ impl AddDevice {
         cx.notify();
     }
 
+    /// Reads the id from the QR code that the other device shows, and adds it.
+    #[cfg(target_os = "android")]
+    fn scan(&mut self, cx: &mut Context<Self>) {
+        let scanned = crate::phone::scan_code();
+        cx.spawn(async move |view, cx| {
+            let scanned = match scanned {
+                Ok(answer) => Ok(answer.recv().await.ok().flatten()),
+                Err(e) => Err(SharedString::from(format!("{e:#}"))),
+            };
+            let _ = view.update(cx, |view, cx| match scanned {
+                Ok(Some(text)) => {
+                    let text = text.trim().to_owned();
+                    view.field
+                        .update(cx, |field, cx| field.set_text(text.into(), cx));
+                    view.add(cx);
+                }
+                Ok(None) => {}
+                Err(message) => {
+                    view.invalid = Some(message);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     fn add(&mut self, cx: &mut Context<Self>) {
         let typed = self.field.read(cx).text().trim().to_owned();
         match EndpointId::from_str(&typed) {
@@ -91,7 +117,8 @@ impl AddDevice {
 impl Render for AddDevice {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let explained = "On the other device, choose Share the Library… in the menu, \
-            start sharing, then copy its id here. Its user lets this device in once.";
+            start sharing, then copy its id here, or scan its code. \
+            Its user lets this device in once.";
         popup::card("Add a Device", cx, |_, _, cx| {
             cx.emit(AddDeviceEvent::Close)
         })
@@ -105,7 +132,7 @@ impl Render for AddDevice {
             (self.invalid.clone())
                 .map(|invalid| div().text_color(rgb(theme::DANGER)).child(invalid)),
         )
-        .children(paste_button(cx))
+        .children(phone_buttons(cx))
         .child(
             popup::wide_button("Add", true).on_click(cx.listener(|view, _, _, cx| {
                 view.add(cx);
@@ -114,13 +141,24 @@ impl Render for AddDevice {
     }
 }
 
-/// Puts what the user copied in the field, on a phone. The desktop pastes with
-/// its keys.
-fn paste_button(cx: &mut Context<AddDevice>) -> Option<impl IntoElement + use<>> {
+/// On a phone, which has no keys to paste: puts what the user copied in the
+/// field, or reads the QR code of the other device.
+fn phone_buttons(cx: &mut Context<AddDevice>) -> Option<impl IntoElement + use<>> {
     #[cfg(target_os = "android")]
     return Some(
-        popup::text_button("paste", "Paste", popup::Emphasis::Secondary, true)
-            .on_click(cx.listener(|view, _, _, cx| view.paste(cx))),
+        div()
+            .flex()
+            .gap_2()
+            .child(
+                popup::text_button("paste", "Paste", popup::Emphasis::Secondary, true)
+                    .flex_1()
+                    .on_click(cx.listener(|view, _, _, cx| view.paste(cx))),
+            )
+            .child(
+                popup::text_button("scan", "Scan", popup::Emphasis::Secondary, true)
+                    .flex_1()
+                    .on_click(cx.listener(|view, _, _, cx| view.scan(cx))),
+            ),
     );
     #[cfg(not(target_os = "android"))]
     {

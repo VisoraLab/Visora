@@ -14,6 +14,7 @@ use ui::controls::COPIED_FOR;
 use ui::controls::{button, glyph};
 use ui::icons::icon;
 use ui::popup::{Emphasis, text_button, wide_button};
+use ui::qr_code::QrCode;
 use ui::tooltip::tooltip;
 
 use common::sharing::server::Network;
@@ -33,7 +34,7 @@ pub struct ServerWindow {
 impl ServerWindow {
     /// Opens the window in the middle of the screen.
     pub fn open(server: Entity<Server>, cx: &mut App) -> Task<anyhow::Result<WindowHandle<Self>>> {
-        let bounds = Bounds::centered(None, size(px(440.0), px(560.0)), cx);
+        let bounds = Bounds::centered(None, size(px(440.0), px(760.0)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(360.0), px(360.0))),
@@ -104,8 +105,10 @@ impl ServerWindow {
                 section
                     .child(title("This device"))
                     .child(muted(
-                        "On another device, open Stream in the library and add this id.",
+                        "On another device, open Stream in the library and add this id, \
+                         or scan this code with the phone.",
                     ))
+                    .children(qr_code(id))
                     // Copied by a click, as the version in About.
                     .child(
                         div()
@@ -299,6 +302,14 @@ fn device(name: String, id: EndpointId, connected: Option<bool>) -> Div {
                         .child(details),
                 ),
         )
+}
+
+/// The id as a QR code, which the phone scans instead of typing it.
+fn qr_code(id: EndpointId) -> Option<Div> {
+    let code = QrCode::new(&id.to_string(), px(200.0))
+        .inspect_err(|e| log::error!("cannot draw the id as a qr code: {e}"))
+        .ok()?;
+    Some(div().flex().justify_center().child(code))
 }
 
 /// The id of a button of the row of a device.

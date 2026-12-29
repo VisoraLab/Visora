@@ -72,4 +72,6 @@ dependencies {
     implementation("androidx.core:core:1.16.0")
     // The media session and its notification, shown by the system like MPRIS on Linux.
     implementation("androidx.media:media:1.7.0")
+    // The QR code scanner, for the id of a device: free, and without the services of Google.
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 }

@@ -71,6 +71,7 @@ fn android_main(app: AndroidApp) {
         device_name: java::device_name,
         pasted_text: java::pasted_text,
         pick_subtitles: java::pick_subtitles,
+        scan_code: java::scan_code,
     });
     if let Some(folder) = app.internal_data_path() {
         common::paths::use_android_folder(folder);
