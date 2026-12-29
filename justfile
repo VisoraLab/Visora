@@ -71,6 +71,10 @@ build *args:
 run *args: build
     {{ bin-src }} {{ args }}
 
+# Shares the library without the app, with the same profile if given (`--profile b`).
+run-server *args: (build '--package server')
+    {{ server-src }} {{ args }}
+
 install:
     install -Dm0755 {{ bin-src }} {{ bin-dst }}
     install -Dm0755 {{ server-src }} {{ server-dst }}

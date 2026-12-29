@@ -17,6 +17,10 @@ use common::sharing::key::{self, Key};
 use common::sharing::server::{self, Ask, Network, Status};
 use share::EndpointId;
 
+/// What is logged without `RUST_LOG`: what the server does, and only the
+/// problems of the network, whose crates tell each packet at `info`.
+const LOG_FILTER: &str = "warn,visora_server=info,common=info,share=info";
+
 /// Shares the library with the devices let in.
 #[derive(Debug, Parser)]
 #[command(name = "visora-server", version = VERSION)]
@@ -50,7 +54,7 @@ enum Command {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(LOG_FILTER)).init();
     // Before anything reads the disk.
     if let Some(profile) = cli.profile {
         paths::use_profile(profile);
