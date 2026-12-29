@@ -47,6 +47,8 @@ impl Server {
         settings: Entity<Store<Settings>>,
         cx: &mut Context<Self>,
     ) -> Self {
+        // The devices let in are in the state, which the server writes.
+        cx.observe(&state, |_, _, cx| cx.notify()).detach();
         let mut server = Self {
             state,
             settings,
