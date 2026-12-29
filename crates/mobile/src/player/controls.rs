@@ -32,18 +32,15 @@ const SMALL_TIMELINE_HEIGHT: Pixels = px(28.0);
 const ABOVE_BOTTOM: Pixels = px(20.0);
 
 /// Over the whole video in `room`: under the safe area of the screen, or over the box.
+/// Without `title`, its place is left empty, for [`title_bar`] to draw it elsewhere.
 pub fn overlay(
     view: &PlayerView,
     room: Room,
+    title: bool,
     window: &Window,
     cx: &mut Context<PlayerView>,
 ) -> Div {
-    let (safe, button, play_size, above_bottom) = match room {
-        Room::Screen | Room::UprightScreen => {
-            (window.insets().safe_area, BUTTON, PLAY, ABOVE_BOTTOM)
-        }
-        Room::Box => (Edges::default(), SMALL_BUTTON, SMALL_PLAY, Pixels::ZERO),
-    };
+    let (safe, button, play_size, above_bottom) = sizes(room, window);
     let lock = round_button(
         "lock",
         match view.locked {
@@ -55,18 +52,9 @@ pub fn overlay(
         |view, window, cx| view.toggle_lock(window, cx),
     )
     .bg(rgba(theme::SCRIM));
-    let area = div()
-        .absolute()
-        .inset_0()
-        .flex()
-        .flex_col()
-        .justify_between()
-        .pl(safe.left)
-        .pr(safe.right);
-    // The same in both states, for the lock to stay under the finger.
-    let top_bar = || div().flex().p_2().pt(safe.top + px(8.0));
+    let area = area(safe);
     if view.locked {
-        return area.child(top_bar().justify_end().child(lock));
+        return area.child(top_bar(safe).justify_end().child(lock));
     }
     let position = view.scrub.map(|scrub| scrub.to).or_else(|| view.position());
     let duration = view.duration();
@@ -89,12 +77,8 @@ pub fn overlay(
         (false, true) => icon!("pause"),
         (false, false) => icon!("play"),
     };
-    let title = (view.media.as_ref())
-        .filter(|_| room != Room::Box)
-        .map(|media| media.title.clone());
-    let player = cx.entity().downgrade();
     area.child(
-        top_bar()
+        top_bar(safe)
             .items_center()
             .gap_2()
             .child(
@@ -107,37 +91,7 @@ pub fn overlay(
                 )
                 .bg(rgba(theme::SCRIM)),
             )
-            // Between the buttons, which keep their place when it is long.
-            .child(div().flex_1().min_w_0().flex().justify_center().when_some(
-                title,
-                |middle, title| {
-                    middle.child(
-                        // On as many lines as it needs, on a card to be read over any
-                        // picture. A finger held on it copies it, to search for it.
-                        div()
-                            .relative()
-                            .occlude()
-                            .min_w_0()
-                            .text_center()
-                            .text_color(rgb(theme::INK))
-                            .px_3()
-                            .py_1()
-                            .rounded(px(8.0))
-                            .bg(rgba(theme::SCRIM))
-                            .child(title.clone())
-                            .child(
-                                long_press_area(move |window, cx| {
-                                    java::copy_text(&title);
-                                    let _ = player.update(cx, |view, cx| {
-                                        view.show_controls(window, cx);
-                                    });
-                                })
-                                .absolute()
-                                .inset_0(),
-                            ),
-                    )
-                },
-            ))
+            .child(middle(view, room, title, cx))
             .child(lock),
     )
     .child(
@@ -225,6 +179,95 @@ pub fn overlay(
             )
             .child(timeline(view, done, room, cx)),
     )
+}
+
+/// The title of the controls alone, where [`overlay`] draws it, for it to stay over
+/// what covers the rest of them.
+pub fn title_bar(
+    view: &PlayerView,
+    room: Room,
+    window: &Window,
+    cx: &mut Context<PlayerView>,
+) -> Div {
+    let (safe, button, _, _) = sizes(room, window);
+    area(safe).child(
+        top_bar(safe)
+            .items_center()
+            .gap_2()
+            // The room of the buttons beside it.
+            .child(div().flex_none().size(button))
+            .child(middle(view, room, true, cx))
+            .child(div().flex_none().size(button)),
+    )
+}
+
+/// The safe area, and the size of the buttons, of play and of the room under the
+/// timeline, in `room`.
+fn sizes(room: Room, window: &Window) -> (Edges<Pixels>, Pixels, Pixels, Pixels) {
+    match room {
+        Room::Screen | Room::UprightScreen => {
+            (window.insets().safe_area, BUTTON, PLAY, ABOVE_BOTTOM)
+        }
+        Room::Box => (Edges::default(), SMALL_BUTTON, SMALL_PLAY, Pixels::ZERO),
+    }
+}
+
+/// Where the controls are laid out, inside the `safe` area.
+fn area(safe: Edges<Pixels>) -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .flex()
+        .flex_col()
+        .justify_between()
+        .pl(safe.left)
+        .pr(safe.right)
+}
+
+/// The row at the top. The same locked or not, for the lock to stay under the finger.
+fn top_bar(safe: Edges<Pixels>) -> Div {
+    div().flex().p_2().pt(safe.top + px(8.0))
+}
+
+/// Between the buttons of the top, which keep their place when it is long: the title,
+/// if `title` and the `room` has one.
+fn middle(view: &PlayerView, room: Room, title: bool, cx: &mut Context<PlayerView>) -> Div {
+    let title = (view.media.as_ref())
+        .filter(|_| title && room != Room::Box)
+        .map(|media| media.title.clone());
+    let player = cx.entity().downgrade();
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .justify_center()
+        .when_some(title, |middle, title| {
+            middle.child(
+                // On as many lines as it needs, on a card to be read over any picture.
+                // A finger held on it copies it, to search for it.
+                div()
+                    .relative()
+                    .occlude()
+                    .min_w_0()
+                    .text_center()
+                    .text_color(rgb(theme::INK))
+                    .px_3()
+                    .py_1()
+                    .rounded(px(8.0))
+                    .bg(rgba(theme::SCRIM))
+                    .child(title.clone())
+                    .child(
+                        long_press_area(move |window, cx| {
+                            java::copy_text(&title);
+                            let _ = player.update(cx, |view, cx| {
+                                view.show_controls(window, cx);
+                            });
+                        })
+                        .absolute()
+                        .inset_0(),
+                    ),
+            )
+        })
 }
 
 /// How high the top of the buttons at the bottom is, from the bottom of the safe area.
