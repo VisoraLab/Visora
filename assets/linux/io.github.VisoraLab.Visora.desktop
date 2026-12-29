@@ -11,3 +11,8 @@ Terminal=false
 StartupNotify=true
 Categories=AudioVideo;Player;
 StartupWMClass=io.github.VisoraLab.Visora
+Keywords=video;audio;movie;music;player;
+Keywords[fr]=vidéo;audio;film;musique;lecteur;
+# The types of the extensions known by `engine::media`, so that the app is offered in "Open With",
+# with the older names that some systems still give them.
+MimeType=video/3gpp2;video/3gpp;application/vnd.ms-asf;video/x-ms-asf;video/vnd.avi;video/x-msvideo;video/x-flv;video/mp2t;video/mp4;video/x-m4v;video/matroska;video/x-matroska;video/quicktime;video/mpeg;application/mxf;video/x-ogm+ogg;video/ogg;video/x-theora+ogg;application/vnd.rn-realmedia;application/vnd.rn-realmedia-vbr;video/webm;video/x-ms-wmv;audio/aac;audio/ac3;audio/x-aiff;audio/x-ape;audio/vnd.dts;audio/flac;audio/x-flac;audio/x-flac+ogg;audio/mp4;audio/x-m4b;audio/matroska;audio/x-matroska;audio/mpeg;audio/mp3;audio/ogg;audio/x-vorbis+ogg;audio/x-opus+ogg;audio/vnd.wave;audio/x-wav;audio/wav;audio/x-ms-wma;audio/x-wavpack;
