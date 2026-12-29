@@ -5,8 +5,8 @@
 //! that leads to it. A finger held on an entry shows what can be done to it, such as
 //! adding it to the library or the queue, or selecting others with it. A menu in the
 //! top right corner adds a folder or opens the settings. Stream lists the devices
-//! added, whose folders open as those of the phone do; its menu also shares the
-//! library of the phone.
+//! added, whose folders open as those of the phone do. The menu of every page also
+//! shares the library of the phone.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -848,18 +848,18 @@ impl LibraryView {
                             cx.notify();
                         }),
                     ))
-                    .child(
-                        item("share-library", icon!("streaming"), "Share This Library").on_click(
-                            cx.listener(|view, _, _, cx| {
-                                view.menu_open = false;
-                                cx.emit(LibraryEvent::OpenSharing);
-                                cx.notify();
-                            }),
-                        ),
-                    )
                 }
                 Destination::History => menu,
             })
+            .child(
+                item("share-library", icon!("streaming"), "Share This Library").on_click(
+                    cx.listener(|view, _, _, cx| {
+                        view.menu_open = false;
+                        cx.emit(LibraryEvent::OpenSharing);
+                        cx.notify();
+                    }),
+                ),
+            )
             .child(
                 item("open-settings", icon!("settings"), "Settings").on_click(cx.listener(
                     |view, _, _, cx| {
