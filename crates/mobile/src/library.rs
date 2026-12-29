@@ -1,0 +1,1193 @@
+//! The library, shown at launch, with a page for each destination of the drawer. The
+//! home page has the media played lately as cards, then the folders the user added as
+//! lines; the library has only the folders, and the history every
+//! media played, as lines. A folder shows what it holds, as lines too, under the path
+//! that leads to it. A finger held on an entry shows what can be done to it, such as
+//! adding it to the library or the queue, or selecting others with it. A menu in the
+//! top right corner adds a folder or opens the settings. Stream lists the devices
+//! added, whose folders open as those of the phone do.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+
+use common::history::Progress;
+use common::settings::Settings;
+use common::state::State;
+use engine::MediaKind;
+use gpui::{
+    AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter, IntoElement, ObjectFit,
+    Pixels, Point, Render, ScrollHandle, SharedString, Stateful, Task, Window, div, img,
+    prelude::*, px, rgb,
+};
+use log::error;
+use ui::command::Command;
+use ui::controls::{self, glyph};
+use ui::icons::icon;
+use ui::layout;
+use ui::library::card::{self, Card, Selected, kind_icon};
+use ui::library::listing::{self, Entry, Kind};
+use ui::library::source::{self, Source};
+use ui::library::{self, Address, RemotePath, Thumbnails, selection::Selection};
+use ui::menu::Item;
+use ui::sharing::Sharing;
+use ui::store::{self, Store};
+use ui::update::{Status, Updater};
+
+use crate::drawer::Destination;
+use crate::java::{self, Picked};
+use crate::size;
+use crate::touch::long_press_area;
+
+/// The media played lately shown on the home page, at most.
+const RECENT_SHOWN: usize = 12;
+/// The smallest card, and the space between cards.
+const CARD_WIDTH: Pixels = px(150.0);
+const GAP: Pixels = px(12.0);
+/// The width of the picture of a line.
+const LINE_PICTURE: Pixels = px(96.0);
+/// Beside the cards.
+const MARGIN: Pixels = px(16.0);
+
+/// What the user asks of the library.
+pub enum LibraryEvent {
+    /// Plays this media.
+    Play(PathBuf),
+    /// Plays this media of another device.
+    Stream(RemotePath),
+    /// Asks for the id of a device, to read its library.
+    AddDevice,
+    OpenSettings,
+    OpenDrawer,
+    /// What the update found changes, and its button to install it.
+    ShowUpdate,
+    /// Shows these commands there.
+    Menu {
+        items: Vec<Item>,
+        at: Point<Pixels>,
+    },
+}
+
+/// A part of the screen with cards, which names their ids.
+#[derive(Debug, Clone, Copy)]
+enum Section {
+    Recent,
+    /// The folders of the user, what a folder holds, or the history.
+    Entries,
+}
+
+impl Section {
+    fn id(self) -> &'static str {
+        match self {
+            Self::Recent => "recent",
+            Self::Entries => "entries",
+        }
+    }
+}
+
+pub struct LibraryView {
+    state: Entity<Store<State>>,
+    settings: Entity<Store<Settings>>,
+    /// The devices, and the connections to them.
+    sharing: Entity<Sharing>,
+    /// The page of the drawer the user browses from.
+    destination: Destination,
+    /// `None` for the page of `destination`. A folder of the phone, or a device or one
+    /// of its folders.
+    folder: Option<Address>,
+    /// Where the user was before, to go back to: `None` for the page of `destination`.
+    previous: Vec<Option<Address>>,
+    /// Shows the end of the path of `folder`.
+    crumbs_scroll: ScrollHandle,
+    /// What `folder` holds, sorted.
+    entries: Vec<Entry>,
+    reading: Option<Task<()>>,
+    /// Why `folder` cannot be read.
+    error: Option<SharedString>,
+    /// The media played that are still there, the last one first: the home page shows
+    /// the first ones.
+    history: Vec<Entry>,
+    /// What it was read from: it is read again only when it changes.
+    history_sources: Vec<PathBuf>,
+    reading_home: Option<Task<()>>,
+    /// The app may read the media of the shared storage.
+    can_read: bool,
+    /// The question asked to the user: the permission, or the folder to add.
+    asking: Option<Task<()>>,
+    menu_open: bool,
+    thumbnails: Thumbnails,
+    /// While it has cards, a tap selects instead of opening.
+    selection: Selection,
+    /// The entry whose menu is open, alone.
+    held: Option<PathBuf>,
+    /// Reads the folders added to the queue.
+    enqueuing: Option<Task<()>>,
+    /// The bottom of the screen is left to the minimized player.
+    mini_below: bool,
+    /// Of what scrolls sideways, which takes a slide of the finger before the drawer.
+    recent_scroll: ScrollHandle,
+    /// Announced at the top of the home page.
+    updater: Option<Entity<Updater>>,
+}
+
+impl LibraryView {
+    pub fn new(
+        state: Entity<Store<State>>,
+        settings: Entity<Store<Settings>>,
+        sharing: Entity<Sharing>,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        // The progress of the media, what was played and the folders.
+        cx.observe(&state, |view, _, cx| {
+            view.read_home(cx);
+            cx.notify();
+        })
+        .detach();
+        // The devices, their names, and how the connection to them goes.
+        cx.observe(&sharing, |_, _, cx| cx.notify()).detach();
+        let mut view = Self {
+            state,
+            settings,
+            sharing,
+            destination: Destination::Home,
+            folder: None,
+            previous: Vec::new(),
+            crumbs_scroll: ScrollHandle::new(),
+            entries: Vec::new(),
+            reading: None,
+            error: None,
+            history: Vec::new(),
+            history_sources: Vec::new(),
+            reading_home: None,
+            can_read: java::can_read_media(),
+            asking: None,
+            menu_open: false,
+            thumbnails: Thumbnails::default(),
+            selection: Selection::default(),
+            held: None,
+            enqueuing: None,
+            mini_below: false,
+            recent_scroll: ScrollHandle::new(),
+            updater: None,
+        };
+        view.read_home(cx);
+        view
+    }
+
+    /// Announces the updates that `updater` finds.
+    pub fn follow_updates(&mut self, updater: Entity<Updater>, cx: &mut Context<Self>) {
+        cx.observe(&updater, |_, _, cx| cx.notify()).detach();
+        self.updater = Some(updater);
+        cx.notify();
+    }
+
+    /// The card at the top of the home page that tells of an update, if there is one.
+    /// Its download is not told: it goes on in the background, or in its popup,
+    /// which also tells why it failed.
+    fn update_banner(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
+        let updater = self.updater.as_ref()?.read(cx);
+        let update = updater.announced(cx)?;
+        let name = ui::app_info::NAME;
+        let failed = matches!(updater.status(), Status::InstallFailed { .. });
+        let (text, action): (SharedString, _) = match updater.status() {
+            Status::Downloading { .. } => return None,
+            Status::Installing { .. } => (
+                format!("Installing {name} {}…", update.version).into(),
+                None,
+            ),
+            Status::Ready { .. } => (
+                format!("{name} {} is ready to install.", update.version).into(),
+                Some("See What's New"),
+            ),
+            Status::InstallFailed { .. } => (
+                format!("{name} {} could not be installed.", update.version).into(),
+                Some("Try Again"),
+            ),
+            Status::Available(_)
+            | Status::DownloadFailed { .. }
+            | Status::Unknown
+            | Status::Checking
+            | Status::UpToDate
+            | Status::CheckFailed(_) => (
+                format!("{name} {} is available.", update.version).into(),
+                Some("See What's New"),
+            ),
+        };
+        let banner = div()
+            .id("update")
+            .mx_4()
+            .my_2()
+            .p_4()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .rounded(px(12.0))
+            .bg(rgb(theme::SURFACE_200))
+            .active(|style| style.bg(rgb(theme::SURFACE_300)))
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(LibraryEvent::ShowUpdate)))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().min_w_0().child(text))
+                    // Puts the update off, as Later does in its popup.
+                    .when(failed, |row| {
+                        row.child(
+                            icon_button("update-close", icon!("close"), cx, |view, cx| {
+                                // Not the click of the banner, which opens the popup.
+                                cx.stop_propagation();
+                                if let Some(updater) = &view.updater {
+                                    updater.update(cx, Updater::skip);
+                                }
+                            })
+                            // Its icon in line with the text, not its touch area.
+                            .my(-px(14.0))
+                            .mr(-px(14.0)),
+                        )
+                    }),
+            )
+            .when_some(action, |banner, action| {
+                banner.child(
+                    div()
+                        .self_start()
+                        .px_5()
+                        .py_3()
+                        .rounded_full()
+                        .bg(rgb(theme::BRAND))
+                        .text_color(rgb(theme::ON_BRAND))
+                        .child(action),
+                )
+            });
+        Some(banner)
+    }
+
+    pub fn set_mini_below(&mut self, mini_below: bool, cx: &mut Context<Self>) {
+        if self.mini_below != mini_below {
+            self.mini_below = mini_below;
+            cx.notify();
+        }
+    }
+
+    pub fn destination(&self) -> Destination {
+        self.destination
+    }
+
+    /// Shows the page of `destination`, from which the user browses again.
+    pub fn show(&mut self, destination: Destination, cx: &mut Context<Self>) {
+        self.destination = destination;
+        self.previous.clear();
+        self.go(None, cx);
+    }
+
+    /// Whether a finger sliding toward the right from `at` may open the drawer: not
+    /// over a menu, nor over what can still scroll that way.
+    pub fn lets_slide(&self, at: Point<Pixels>) -> bool {
+        if self.menu_open {
+            return false;
+        }
+        let scrolls = match (&self.folder, self.destination) {
+            (Some(_), _) => vec![&self.crumbs_scroll],
+            (None, Destination::Home) => vec![&self.recent_scroll],
+            (None, Destination::Library | Destination::History | Destination::Stream) => Vec::new(),
+        };
+        !(scrolls.into_iter())
+            .any(|scroll| scroll.bounds().contains(&at) && scroll.offset().x < Pixels::ZERO)
+    }
+
+    /// Closes the menu or the selection, or goes to the parent folder. `false` on the
+    /// page of a destination, where there is nothing to close.
+    pub fn back(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.menu_open {
+            self.menu_open = false;
+            cx.notify();
+            return true;
+        }
+        if !self.selection.is_empty() {
+            self.selection.clear();
+            cx.notify();
+            return true;
+        }
+        if self.folder.is_none() {
+            return false;
+        }
+        let previous = self.previous.pop().flatten();
+        self.go(previous, cx);
+        true
+    }
+
+    /// Shows at once how far a media of another device was played, which that device
+    /// keeps.
+    pub fn show_progress(
+        &mut self,
+        media: &Address,
+        progress: Option<Progress>,
+        cx: &mut Context<Self>,
+    ) {
+        for entry in (self.entries.iter_mut()).filter(|entry| entry.address == *media) {
+            entry.shared_progress = progress;
+            cx.notify();
+        }
+    }
+
+    /// Shows what `folder` holds, and remembers where the user was to go back there.
+    pub fn open(&mut self, folder: Address, cx: &mut Context<Self>) {
+        if self.folder.as_ref() == Some(&folder) {
+            return;
+        }
+        self.previous.push(self.folder.take());
+        self.go(Some(folder), cx);
+    }
+
+    /// Shows what `folder` holds, or the page of the destination.
+    fn go(&mut self, folder: Option<Address>, cx: &mut Context<Self>) {
+        self.selection.clear();
+        self.thumbnails.retry();
+        self.entries.clear();
+        self.error = None;
+        if let Some(folder) = &folder {
+            let last = self.crumbs(folder, cx).len().saturating_sub(1);
+            self.crumbs_scroll.scroll_to_item(last);
+        }
+        self.folder = folder.clone();
+        self.reading = folder.map(|folder| {
+            let sort = self.settings.read(cx).data().library.sort;
+            let source = match &folder {
+                Address::Local(path) => Source::Folder(path.clone()),
+                Address::Device(server) | Address::Remote(RemotePath { server, .. }) => {
+                    let server = *server;
+                    Source::Shared {
+                        peer: (self.sharing).update(cx, |sharing, cx| sharing.peer(server, cx)),
+                        at: folder.clone(),
+                    }
+                }
+            };
+            // Nothing searches: there is nothing to stop.
+            let reading = cx.background_spawn(async move {
+                source::read(source, "", sort, &AtomicBool::new(false)).await
+            });
+            cx.spawn(async move |view, cx| {
+                let result = reading.await;
+                let _ = view.update(cx, |view, cx| {
+                    view.reading = None;
+                    match result {
+                        Ok(entries) => view.entries = entries,
+                        Err(message) => view.error = Some(message),
+                    }
+                    cx.notify();
+                });
+            })
+        });
+        cx.notify();
+    }
+
+    /// Reads again the media played, if they changed: the files may be gone.
+    fn read_home(&mut self, cx: &mut Context<Self>) {
+        let sources: Vec<PathBuf> = (self.state.read(cx).data().history.recent().into_iter())
+            .map(Path::to_owned)
+            .collect();
+        if sources == self.history_sources {
+            return;
+        }
+        let reading = cx.background_spawn({
+            let recent = sources.clone();
+            async move { listing::existing(recent, "", &Default::default()) }
+        });
+        self.history_sources = sources;
+        self.reading_home = Some(cx.spawn(async move |view, cx| {
+            let history = reading.await;
+            let _ = view.update(cx, |view, cx| {
+                view.history = history;
+                cx.notify();
+            });
+        }));
+    }
+
+    /// Asks to read the media of the shared storage, and reads the folder again
+    /// once allowed.
+    fn ask_permission(&mut self, cx: &mut Context<Self>) {
+        let answer = match java::request_media_permission() {
+            Ok(answer) => answer,
+            Err(e) => {
+                error!("cannot ask for the permission: {e:#}");
+                return;
+            }
+        };
+        self.asking = Some(cx.spawn(async move |view, cx| {
+            let Ok(granted) = answer.recv().await else {
+                return;
+            };
+            let _ = view.update(cx, |view, cx| {
+                view.asking = None;
+                view.can_read = granted;
+                view.history_sources = Vec::new();
+                view.read_home(cx);
+                let folder = view.folder.clone();
+                view.go(folder, cx);
+            });
+        }));
+    }
+
+    /// Asks the user for a folder, adds it and shows it.
+    pub fn add_folder(&mut self, cx: &mut Context<Self>) {
+        self.menu_open = false;
+        let answer = match java::pick_folder() {
+            Ok(answer) => answer,
+            Err(e) => {
+                error!("cannot open the folder picker: {e:#}");
+                return;
+            }
+        };
+        self.asking = Some(cx.spawn(async move |view, cx| {
+            let Ok(answer) = answer.recv().await else {
+                return;
+            };
+            let _ = view.update(cx, |view, cx| {
+                view.asking = None;
+                match answer {
+                    Picked::Folder(folder) => {
+                        store::update(&view.state, cx, |state| state.folders.add(folder.clone()));
+                        if !view.can_read {
+                            view.ask_permission(cx);
+                        }
+                        view.open(Address::Local(folder), cx);
+                    }
+                    Picked::Nothing => cx.notify(),
+                    Picked::Elsewhere => {
+                        view.error =
+                            Some("Only a folder of the phone's storage can be added.".into());
+                        cx.notify();
+                    }
+                }
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Opens the entry, or changes the selection while there is one: only the files of
+    /// the phone can be selected.
+    fn tapped(&mut self, entry: &Entry, cx: &mut Context<Self>) {
+        if !self.selection.is_empty() {
+            if let Some(path) = entry.address.local() {
+                self.selection.toggle(path);
+                cx.notify();
+            }
+            return;
+        }
+        match (&entry.address, entry.kind.is_folder()) {
+            (address, true) => self.open(address.clone(), cx),
+            (Address::Local(path), false) => cx.emit(LibraryEvent::Play(path.clone())),
+            (Address::Remote(media), false) => cx.emit(LibraryEvent::Stream(media.clone())),
+            (Address::Device(_), false) => {}
+        }
+    }
+
+    /// Shows what can be done to the entry, or selects it too while there is a
+    /// selection. What is done to a file of another device is done on that device.
+    fn held(&mut self, entry: &Entry, window: &Window, cx: &mut Context<Self>) {
+        let at = window.mouse_position();
+        let path = match &entry.address {
+            Address::Local(path) => path,
+            Address::Device(server) if self.selection.is_empty() => {
+                let remove = Item::new("Remove Device", Command::RemoveDevice(*server));
+                let items = vec![remove.icon(icon!("remove"))];
+                cx.emit(LibraryEvent::Menu { items, at });
+                return;
+            }
+            Address::Device(_) | Address::Remote(_) => return,
+        };
+        if self.selection.is_empty() {
+            self.held = Some(path.to_owned());
+            cx.notify();
+            let folder = entry.kind.is_folder().then_some(path.as_path());
+            let items = self.items(std::slice::from_ref(path), folder, cx);
+            cx.emit(LibraryEvent::Menu { items, at });
+        } else if self.selection.number(path).is_none() {
+            self.selection.toggle(path);
+            cx.notify();
+        }
+    }
+
+    /// To be called when the menu closes: the entry it was about is no longer
+    /// marked.
+    pub fn menu_closed(&mut self, cx: &mut Context<Self>) {
+        if self.held.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    /// How `path` shows that it was chosen. Only a file of the phone can be.
+    fn selected(&self, path: Option<&Path>) -> Selected {
+        let Some(path) = path else {
+            return Selected::No;
+        };
+        match self.selection.number(path) {
+            Some(number) => Selected::At(number),
+            None if self.held.as_deref() == Some(path) => Selected::Alone,
+            None => Selected::No,
+        }
+    }
+
+    // What is done to the entries.
+
+    /// What can be done to `paths`: one entry can also start a selection, and `folder`,
+    /// held alone, be added to the library or removed from it.
+    fn items(&self, paths: &[PathBuf], folder: Option<&Path>, cx: &Context<Self>) -> Vec<Item> {
+        let all_recent = (paths.iter()).all(|path| {
+            (self.history.iter()).any(|entry| entry.address.local() == Some(path.as_path()))
+        });
+        let mut items = Vec::new();
+        if let Some(folder) = folder {
+            let library = match self.state.read(cx).data().folders.contains(folder) {
+                true => Item::new(
+                    "Remove from Library",
+                    Command::RemoveFolder(folder.to_owned()),
+                ),
+                false => Item::new("Add to Library", Command::AddThisFolder(folder.to_owned())),
+            };
+            items.push(library.icon(icon!("folder")));
+        }
+        items
+            .push(Item::new("Add to Queue", Command::Enqueue(paths.to_vec())).icon(icon!("queue")));
+        if all_recent {
+            let forget = Item::new("Remove from Recent", Command::Forget(paths.to_vec()));
+            items.push(forget.icon(icon!("remove")));
+        }
+        if let [path] = paths
+            && self.selection.is_empty()
+        {
+            let select = Item::new("Select More", Command::SelectMore(path.clone()));
+            items.push(select.icon(icon!("check-selected")).separated());
+        }
+        items
+    }
+
+    pub fn select_more(&mut self, path: PathBuf, cx: &mut Context<Self>) {
+        self.selection.clear();
+        self.selection.toggle(&path);
+        cx.notify();
+    }
+
+    /// Adds `folder` to the library. The disk is not touched.
+    pub fn add(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+        store::update(&self.state, cx, |state| state.folders.add(folder));
+        cx.notify();
+    }
+
+    /// Forgets `folder`. The disk is not touched.
+    pub fn remove(&mut self, folder: &Path, cx: &mut Context<Self>) {
+        store::update(&self.state, cx, |state| state.folders.remove(folder));
+        cx.notify();
+    }
+
+    /// Adds the media at the end of the queue, with those of the folders, in that
+    /// order.
+    pub fn enqueue(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        self.selection.clear();
+        let sort = self.settings.read(cx).data().library.sort;
+        let reading = cx.background_spawn(async move {
+            (paths.into_iter())
+                .flat_map(|path| match path.is_dir() {
+                    true => listing::media_below(&path, sort),
+                    false => vec![path],
+                })
+                .collect::<Vec<_>>()
+        });
+        self.enqueuing = Some(cx.spawn(async move |view, cx| {
+            let media = reading.await;
+            let _ = view.update(cx, |view, cx| {
+                view.enqueuing = None;
+                store::update(&view.state, cx, |state| {
+                    media.into_iter().for_each(|path| state.queue.add(path));
+                });
+            });
+        }));
+        cx.notify();
+    }
+
+    /// Forgets that the media were played, where the user stopped and what was
+    /// chosen for them. The files stay.
+    pub fn forget(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+        store::update(&self.state, cx, |state| {
+            paths.iter().for_each(|path| state.forget_played(path));
+        });
+        self.selection.clear();
+        cx.notify();
+    }
+
+    // What is shown.
+
+    fn card(
+        &self,
+        section: Section,
+        index: usize,
+        entry: &Entry,
+        width: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let path = entry.address.local();
+        let history = &self.state.read(cx).data().history;
+        let done = entry.progress(history).map(|progress| progress.done());
+        self.pressable(section, index, entry, cx)
+            .flex_none()
+            .w(width)
+            .child(
+                Card::new(entry.kind, entry.name.clone().into(), width)
+                    .image(self.thumbnails.image(&entry.address))
+                    .done(done)
+                    .selected(self.selected(path)),
+            )
+            .child(self.hold_area(entry, cx))
+    }
+
+    /// An entry as a line, with what it is under its name, if anything.
+    fn line(
+        &self,
+        index: usize,
+        entry: &Entry,
+        detail: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let path = entry.address.local();
+        let selected = self.selected(path);
+        let history = &self.state.read(cx).data().history;
+        let done = entry.progress(history).map(|progress| progress.done());
+        let picture = match self.thumbnails.image(&entry.address) {
+            Some(image) => img(image)
+                .size_full()
+                .object_fit(match entry.kind {
+                    Kind::Media(MediaKind::Audio) => ObjectFit::Contain,
+                    Kind::Media(MediaKind::Video) | Kind::Folder | Kind::Device => ObjectFit::Cover,
+                })
+                .into_any_element(),
+            None => {
+                let color = match entry.kind {
+                    Kind::Folder | Kind::Device => theme::BRAND,
+                    Kind::Media(_) => theme::MUTED,
+                };
+                (glyph(kind_icon(entry.kind), color).size(size::ICON)).into_any_element()
+            }
+        };
+        self.pressable(Section::Entries, index, entry, cx)
+            .flex()
+            .items_center()
+            .gap_3()
+            .px_3()
+            .py_2()
+            .when(selected != Selected::No, |line| {
+                line.bg(rgb(theme::SURFACE_300))
+            })
+            .child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .w(LINE_PICTURE)
+                    .h(card::picture_height(LINE_PICTURE))
+                    .rounded(px(6.0))
+                    .overflow_hidden()
+                    .bg(rgb(theme::SURFACE_200))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(picture)
+                    .when_some(done, |area, done| {
+                        let bar = controls::progress(Some(done)).h(px(3.0));
+                        area.child(bar.absolute().bottom_0().left_0())
+                    })
+                    .when(selected != Selected::No, |area| {
+                        area.child(card::selection_mark(selected).rounded(px(6.0)))
+                    }),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .child(
+                        div()
+                            .line_clamp(2)
+                            .child(SharedString::from(entry.name.clone())),
+                    )
+                    .when_some(detail, |text, detail| {
+                        text.child(
+                            div()
+                                .truncate()
+                                .text_sm()
+                                .text_color(rgb(theme::MUTED))
+                                .child(detail),
+                        )
+                    }),
+            )
+            .child(self.hold_area(entry, cx))
+    }
+
+    /// What a tap on an entry does, and how it shows under the finger.
+    fn pressable(
+        &self,
+        section: Section,
+        index: usize,
+        entry: &Entry,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let tapped = entry.clone();
+        div()
+            .id((section.id(), index))
+            .relative()
+            .rounded(px(8.0))
+            .active(|style| style.bg(rgb(theme::SURFACE_300)))
+            .on_click(cx.listener(move |view, _, _, cx| view.tapped(&tapped, cx)))
+    }
+
+    /// Over the whole entry, last: a finger held there selects it.
+    fn hold_area(&self, entry: &Entry, cx: &mut Context<Self>) -> impl IntoElement {
+        let view = cx.entity().downgrade();
+        let entry = entry.clone();
+        long_press_area(move |window, cx| {
+            let _ = view.update(cx, |view, cx| view.held(&entry, window, cx));
+        })
+        .absolute()
+        .inset_0()
+    }
+
+    /// Lines one above the other. Out of a folder, they say where each entry is: the
+    /// folder itself, or the one that holds the media.
+    /// A device says how the connection to it goes.
+    fn list(&self, entries: &[Entry], cx: &mut Context<Self>) -> Div {
+        let in_folder = self.folder.is_some();
+        let lines = (entries.iter().enumerate()).map(|(index, entry)| {
+            let path = entry.address.local();
+            let place = match entry.kind.is_folder() {
+                true => path,
+                false => path.and_then(Path::parent),
+            };
+            let detail = match &entry.address {
+                Address::Device(server) => self.sharing.read(cx).link_note(*server, cx),
+                Address::Local(_) | Address::Remote(_) => place
+                    .filter(|_| !in_folder)
+                    .map(|place| shown_path(place).into()),
+            };
+            self.line(index, entry, detail, cx)
+        });
+        div()
+            .px(MARGIN - px(12.0))
+            .flex()
+            .flex_col()
+            .children(lines)
+    }
+
+    /// Cards side by side, that scroll sideways.
+    fn row(
+        &self,
+        section: Section,
+        title: &'static str,
+        entries: &[Entry],
+        scroll: &ScrollHandle,
+        width: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let cards = (entries.iter().enumerate())
+            .map(|(index, entry)| self.card(section, index, entry, width, cx));
+        div().child(section_title(title)).child(
+            div()
+                .id((section.id(), usize::MAX))
+                .overflow_x_scroll()
+                .track_scroll(scroll)
+                .restrict_scroll_to_axis()
+                .flex()
+                .gap(GAP)
+                .px(MARGIN)
+                .children(cards),
+        )
+    }
+
+    fn menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let item = |id: &'static str, icon: &'static [u8], name: &'static str| {
+            div()
+                .id(id)
+                .flex()
+                .items_center()
+                .gap_3()
+                .px_4()
+                .min_h(size::TOUCH)
+                .active(|style| style.bg(rgb(theme::SURFACE_300)))
+                .child(glyph(icon, theme::MUTED).size(size::ROW_ICON))
+                .child(name)
+        };
+        div()
+            .id("library-menu")
+            .occlude()
+            .absolute()
+            .top(size::BAR)
+            .right(px(8.0))
+            .w(px(288.0))
+            .py_1()
+            .rounded(px(12.0))
+            .bg(rgb(theme::SURFACE_200))
+            .border_1()
+            .border_color(rgb(theme::BORDER))
+            .map(|menu| match self.destination {
+                Destination::Home | Destination::Library => menu.child(
+                    item("add-folder", icon!("new-folder"), "Add Folder to Library")
+                        .on_click(cx.listener(|view, _, _, cx| view.add_folder(cx))),
+                ),
+                Destination::Stream => {
+                    menu.child(item("add-device", icon!("add"), "Add a Device").on_click(
+                        cx.listener(|view, _, _, cx| {
+                            view.menu_open = false;
+                            cx.emit(LibraryEvent::AddDevice);
+                            cx.notify();
+                        }),
+                    ))
+                }
+                Destination::History => menu,
+            })
+            .child(
+                item("open-settings", icon!("settings"), "Settings").on_click(cx.listener(
+                    |view, _, _, cx| {
+                        view.menu_open = false;
+                        cx.emit(LibraryEvent::OpenSettings);
+                        cx.notify();
+                    },
+                )),
+            )
+    }
+
+    /// The title and the menu, or what can be done to the selection.
+    fn header(&self, cx: &mut Context<Self>) -> Div {
+        let bar = div().flex().items_center().gap_1().h(size::BAR).px_1();
+        let count = self.selection.paths().len();
+        if count > 0 {
+            return bar
+                .child(icon_button("unselect", icon!("close"), cx, |view, cx| {
+                    view.selection.clear();
+                    cx.notify();
+                }))
+                .child(div().flex_1().truncate().text_xl().child(count.to_string()))
+                .child(
+                    div()
+                        .id("selection-more")
+                        .size(size::TOUCH)
+                        .rounded_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .active(|style| style.bg(rgb(theme::SURFACE_300)))
+                        .on_click(cx.listener(|view, event: &ClickEvent, _, cx| {
+                            let items = view.items(view.selection.paths(), None, cx);
+                            cx.emit(LibraryEvent::Menu {
+                                items,
+                                at: event.position(),
+                            });
+                        }))
+                        .child(glyph(icon!("more"), theme::INK).size(size::ICON)),
+                );
+        }
+        let Some(folder) = &self.folder else {
+            let title = match self.destination {
+                Destination::Home => ui::app_info::NAME,
+                destination => destination.name(),
+            };
+            return bar
+                .child(icon_button("drawer", icon!("menu"), cx, |_, cx| {
+                    cx.emit(LibraryEvent::OpenDrawer);
+                }))
+                .child(div().flex_1().truncate().text_xl().child(title))
+                .child(icon_button(
+                    "library-more",
+                    icon!("more"),
+                    cx,
+                    |view, cx| {
+                        view.menu_open = !view.menu_open;
+                        cx.notify();
+                    },
+                ));
+        };
+        let crumbs = self.crumbs(folder, cx);
+        let last = crumbs.len().saturating_sub(1);
+        let back = icon_button("back", icon!("arrow-left"), cx, |view, cx| {
+            view.back(cx);
+        });
+        let crumbs = crumbs.into_iter().enumerate().map(|(index, (name, path))| {
+            let crumb = div()
+                .id(("crumb", index))
+                .flex_none()
+                .flex()
+                .items_center()
+                .h(size::TOUCH)
+                .px_2()
+                .rounded(px(8.0))
+                .whitespace_nowrap();
+            let crumb = match index == last {
+                true => crumb.text_color(rgb(theme::INK)).child(name),
+                false => crumb
+                    .text_color(rgb(theme::MUTED))
+                    .active(|style| style.bg(rgb(theme::SURFACE_300)))
+                    .on_click(cx.listener(move |view, _, _, cx| view.open(path.clone(), cx)))
+                    .child(name),
+            };
+            div()
+                .flex_none()
+                .flex()
+                .items_center()
+                .when(index > 0, |crumb| {
+                    crumb.child(glyph(icon!("chevron-right"), theme::MUTED).size(size::ROW_ICON))
+                })
+                .child(crumb)
+        });
+        let crumbs: Vec<_> = crumbs.collect();
+        bar.child(back).child(
+            div()
+                .id("crumbs")
+                .flex_1()
+                .min_w_0()
+                .overflow_x_scroll()
+                .restrict_scroll_to_axis()
+                .track_scroll(&self.crumbs_scroll)
+                .flex()
+                .items_center()
+                .text_lg()
+                .children(crumbs),
+        )
+    }
+
+    /// The media played lately, on the home page.
+    fn recent(&self) -> &[Entry] {
+        &self.history[..self.history.len().min(RECENT_SHOWN)]
+    }
+
+    /// Only the media shown get a picture.
+    fn want_thumbnails(&mut self, cx: &mut Context<Self>) {
+        let shown: Vec<&Entry> = match (&self.folder, self.destination) {
+            (Some(_), _) => self.entries.iter().collect(),
+            (None, Destination::Home) => {
+                let recent = &self.history[..self.history.len().min(RECENT_SHOWN)];
+                recent.iter().collect()
+            }
+            (None, Destination::Library | Destination::Stream) => Vec::new(),
+            (None, Destination::History) => self.history.iter().collect(),
+        };
+        let media = (shown.into_iter())
+            .filter(|entry| !entry.kind.is_folder())
+            .map(|entry| &entry.address);
+        self.thumbnails.want(media);
+        let sharing = self.sharing.clone();
+        library::make_thumbnails(self, |view| &mut view.thumbnails, Some(&sharing), cx);
+    }
+
+    /// The folders that lead to `folder`, itself included, with their names: from the
+    /// storage of the phone, or else from the root, or from the device.
+    fn crumbs(&self, folder: &Address, cx: &gpui::App) -> Vec<(SharedString, Address)> {
+        let Address::Local(path) = folder else {
+            let mut crumbs: Vec<_> = std::iter::successors(Some(folder.clone()), Address::parent)
+                .map(|address| {
+                    let name = match &address {
+                        Address::Device(server) => self.sharing.read(cx).device_name(*server, cx),
+                        Address::Local(_) | Address::Remote(_) => address.name().into(),
+                    };
+                    (name, address)
+                })
+                .collect();
+            crumbs.reverse();
+            return crumbs;
+        };
+        (local_crumbs(path).into_iter())
+            .map(|(name, path)| (name, Address::Local(path)))
+            .collect()
+    }
+}
+
+impl EventEmitter<LibraryEvent> for LibraryView {}
+
+impl Render for LibraryView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.want_thumbnails(cx);
+        let safe = window.insets().safe_area;
+        let width = window.viewport_size().width - safe.left - safe.right - MARGIN * 2.0;
+        let grid = layout::grid(width, CARD_WIDTH, GAP);
+        let at_home = self.folder.is_none() && self.destination == Destination::Home;
+        let folders: Vec<Entry> = match (&self.folder, self.destination) {
+            (None, Destination::Home | Destination::Library) => {
+                (self.state.read(cx).data().folders.iter())
+                    .map(Entry::folder)
+                    .collect()
+            }
+            (None, Destination::Stream) => self.sharing.read(cx).device_entries(cx),
+            (Some(_), _) | (None, Destination::History) => Vec::new(),
+        };
+        let entries = match (&self.folder, self.destination) {
+            (Some(_), _) => &self.entries,
+            (None, Destination::Home | Destination::Library | Destination::Stream) => &folders,
+            (None, Destination::History) => &self.history,
+        };
+        // Only the folders of the phone need the permission.
+        let local = match &self.folder {
+            Some(folder) => folder.local().is_some(),
+            None => self.destination != Destination::Stream,
+        };
+        // While the device holds back what it shares.
+        let waiting = (self.reading.as_ref())
+            .and(self.folder.as_ref())
+            .and_then(Address::server)
+            .and_then(|server| self.sharing.read(cx).link_note(server, cx));
+        let empty = entries.is_empty() && self.reading.is_none();
+        let nothing = match (&self.folder, self.destination) {
+            (Some(_), _) => "Nothing to play here.",
+            (None, Destination::Home | Destination::Library) => {
+                "Add a folder to the library with the menu in the top right corner."
+            }
+            (None, Destination::History) => "Nothing played yet.",
+            (None, Destination::Stream) => {
+                "Add a device with the menu in the top right corner to read the library it shares."
+            }
+        };
+        let note = |text: SharedString, color: u32| {
+            div()
+                .px_6()
+                .py_8()
+                .text_center()
+                .text_color(rgb(color))
+                .child(text)
+        };
+        let id: SharedString = match &self.folder {
+            Some(folder) => format!("entries-{folder:?}").into(),
+            None => self.destination.name().into(),
+        };
+        let banner = at_home.then(|| self.update_banner(cx)).flatten();
+        let content = div()
+            .id(id)
+            .flex_1()
+            .overflow_y_scroll()
+            .pb(MARGIN)
+            .children(banner)
+            .when(!self.can_read && local, |content| {
+                content.child(
+                    div()
+                        .mx_4()
+                        .my_2()
+                        .p_4()
+                        .flex()
+                        .flex_col()
+                        .gap_3()
+                        .rounded(px(12.0))
+                        .bg(rgb(theme::SURFACE_200))
+                        .child("Visora needs to read your videos and music to show the folders.")
+                        .child(
+                            div()
+                                .id("allow")
+                                .self_start()
+                                .px_5()
+                                .py_3()
+                                .rounded_full()
+                                .bg(rgb(theme::BRAND))
+                                .text_color(rgb(theme::ON_BRAND))
+                                .active(|style| style.bg(rgb(theme::BRAND_STRONG)))
+                                .on_click(cx.listener(|view, _, _, cx| view.ask_permission(cx)))
+                                .child("Allow access"),
+                        ),
+                )
+            })
+            .when_some(self.error.clone(), |content, error| {
+                content.child(note(error, theme::DANGER))
+            })
+            .when_some(waiting, |content, waiting| {
+                content.child(note(waiting, theme::MUTED))
+            })
+            .when(at_home && !self.history.is_empty(), |content| {
+                let row = self.row(
+                    Section::Recent,
+                    "Recent",
+                    self.recent(),
+                    &self.recent_scroll,
+                    grid.card,
+                    cx,
+                );
+                content.child(row)
+            })
+            .when(at_home, |content| content.child(section_title("Library")))
+            .when(empty && self.error.is_none(), |content| {
+                content.child(note(nothing.into(), theme::MUTED))
+            })
+            .child(self.list(entries, cx));
+        div()
+            .id("library")
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .pt(safe.top)
+            .pl(safe.left)
+            .pr(safe.right)
+            .when(!self.mini_below, |library| library.pb(safe.bottom))
+            .bg(rgb(theme::SURFACE_100))
+            .text_color(rgb(theme::INK))
+            .child(self.header(cx))
+            .child(content)
+            .when(self.menu_open, |library| {
+                library
+                    .child(
+                        // A tap beside the menu closes it.
+                        div()
+                            .id("menu-shade")
+                            .occlude()
+                            .absolute()
+                            .inset_0()
+                            .on_click(cx.listener(|view, _, _, cx| {
+                                view.menu_open = false;
+                                cx.notify();
+                            })),
+                    )
+                    .child(self.menu(cx))
+            })
+    }
+}
+
+/// How the user knows `path`: from the storage of the phone.
+fn shown_path(path: &Path) -> String {
+    match path.strip_prefix(library::SHARED_STORAGE) {
+        Ok(inside) => inside.display().to_string(),
+        Err(_) => path.display().to_string(),
+    }
+}
+
+/// The folders that lead to `folder`, itself included, with their names: from the
+/// storage of the phone, or else from the root.
+fn local_crumbs(folder: &Path) -> Vec<(SharedString, PathBuf)> {
+    let start = match folder.starts_with(library::SHARED_STORAGE) {
+        true => Path::new(library::SHARED_STORAGE),
+        false => Path::new("/"),
+    };
+    let mut crumbs: Vec<_> = (folder.ancestors())
+        .take_while(|path| *path != start && path.starts_with(start))
+        .map(|path| (library::name(path), path.to_owned()))
+        .collect();
+    crumbs.reverse();
+    crumbs
+}
+
+fn section_title(title: &'static str) -> Div {
+    div()
+        .px(MARGIN)
+        .pt_4()
+        .pb_2()
+        .text_lg()
+        .text_color(rgb(theme::MUTED))
+        .child(title)
+}
+
+fn icon_button(
+    id: &'static str,
+    icon: &'static [u8],
+    cx: &mut Context<LibraryView>,
+    action: impl Fn(&mut LibraryView, &mut Context<LibraryView>) + 'static,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .size(size::TOUCH)
+        .rounded_full()
+        .flex()
+        .items_center()
+        .justify_center()
+        .active(|style| style.bg(rgb(theme::SURFACE_300)))
+        .on_click(cx.listener(move |view, _, _, cx| action(view, cx)))
+        .child(glyph(icon, theme::INK).size(size::ICON))
+}

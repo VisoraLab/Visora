@@ -1,0 +1,33 @@
+[package]
+name = "ui"
+description = "What the desktop and the phone show alike, in GPUI: controls, menus, tracks, library cards, sharing popups, updates"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+# Reads the update served by `just fake-update` on the computer instead of the releases,
+# to try its popup and its download.
+fake-update = []
+
+[dependencies]
+common.workspace = true
+engine.workspace = true
+opensubtitles.workspace = true
+theme = { workspace = true, features = ["gpui"] }
+updates.workspace = true
+share.workspace = true
+gpui.workspace = true
+anyhow.workspace = true
+async-channel.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+unicode-segmentation.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

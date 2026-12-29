@@ -306,45 +306,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 
 [[package]]
-name = "app"
-version = "0.1.0"
-dependencies = [
- "android-native-keyring-store",
- "android_logger",
- "anyhow",
- "ashpd",
- "async-channel",
- "clap",
- "common",
- "dirs",
- "embed-resource",
- "engine",
- "env_logger",
- "fastrand",
- "gpui",
- "gpui_platform",
- "image",
- "jni 0.22.5",
- "keepawake",
- "keyring",
- "keyring-core",
- "log",
- "mpris-server",
- "opensubtitles",
- "serde",
- "serde_json",
- "share",
- "sys-locale",
- "tempfile",
- "theme",
- "trash",
- "tray-icon",
- "unicode-segmentation",
- "updates",
- "url",
-]
-
-[[package]]
 name = "apple-native-keyring-store"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1565,6 +1526,33 @@ dependencies = [
  "rustc_version",
  "syn 2.0.119",
  "unicode-xid",
+]
+
+[[package]]
+name = "desktop"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "ashpd",
+ "async-channel",
+ "clap",
+ "common",
+ "embed-resource",
+ "engine",
+ "env_logger",
+ "gpui",
+ "gpui_platform",
+ "keepawake",
+ "log",
+ "mpris-server",
+ "opensubtitles",
+ "serde",
+ "share",
+ "theme",
+ "trash",
+ "tray-icon",
+ "ui",
+ "url",
 ]
 
 [[package]]
@@ -4210,6 +4198,25 @@ dependencies = [
  "sha3",
  "shake",
  "zeroize",
+]
+
+[[package]]
+name = "mobile"
+version = "0.1.0"
+dependencies = [
+ "android_logger",
+ "anyhow",
+ "async-channel",
+ "common",
+ "engine",
+ "gpui",
+ "gpui_platform",
+ "jni 0.22.5",
+ "log",
+ "opensubtitles",
+ "share",
+ "theme",
+ "ui",
 ]
 
 [[package]]
@@ -7309,6 +7316,26 @@ dependencies = [
  "memoffset",
  "tempfile",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ui"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-channel",
+ "common",
+ "engine",
+ "gpui",
+ "log",
+ "opensubtitles",
+ "serde",
+ "serde_json",
+ "share",
+ "tempfile",
+ "theme",
+ "unicode-segmentation",
+ "updates",
 ]
 
 [[package]]

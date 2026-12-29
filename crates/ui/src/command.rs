@@ -1,0 +1,109 @@
+//! What the user asks for: the items of the menus, the shortcuts and the
+//! buttons, which the shell of the desktop or of the phone carries out.
+
+use std::path::PathBuf;
+
+use common::language::Language;
+use common::settings::{Change, Repeat, Settings, SortBy, SubtitleChange};
+use engine::subtitles::TrackId;
+
+use crate::framing::FramingChange;
+use crate::library::{Place, RemotePath};
+use crate::page::Page;
+use crate::sleep_timer::SleepTimer;
+use crate::tab::Tab;
+use crate::tracks::Selection;
+
+/// An item of a menu.
+#[derive(Debug, Clone)]
+pub enum Command {
+    /// Asks for one or more files.
+    OpenFiles,
+    /// Asks for the folder.
+    OpenFolder,
+    /// Asks for the folder.
+    AddFolder,
+    AddThisFolder(PathBuf),
+    RemoveFolder(PathBuf),
+    Browse(Place),
+    Refresh,
+    SortBy(SortBy),
+    ReverseSort,
+    MarkWatched(Vec<PathBuf>),
+    /// Forgets that they were played, and where the user stopped.
+    Forget(Vec<PathBuf>),
+    /// Plays one with its series, or several in that order.
+    Play(Vec<PathBuf>),
+    /// Plays them after the current media.
+    PlayNext(Vec<PathBuf>),
+    /// Plays them after the whole queue.
+    Enqueue(Vec<PathBuf>),
+    /// Starts a selection with this folder or media, to select others.
+    #[cfg_attr(
+        not(target_os = "android"),
+        allow(dead_code, reason = "only on android yet")
+    )]
+    SelectMore(PathBuf),
+    /// Shows it in the file manager of the system.
+    Reveal(PathBuf),
+    TogglePlay,
+    /// Closes the media.
+    Stop,
+    Previous,
+    Next,
+    Restart,
+    /// Goes forward by that many seconds, or back.
+    SeekBy(f64),
+    Repeat(Repeat),
+    ToggleMute,
+    /// Changes the audio or the subtitles.
+    Select(Selection),
+    /// Asks for the file.
+    AddSubtitles,
+    /// Looks for subtitles in this language on the internet too, or not
+    /// anymore.
+    ToggleSearchLanguage(Language),
+    /// Moves the file of a track to the trash, and takes the track away.
+    TrashSubtitles(TrackId),
+    /// Shows the popup to sign in to OpenSubtitles, or out.
+    SignIn,
+    /// `None` to cancel it.
+    SleepTimer(Option<SleepTimer>),
+    Framing(FramingChange),
+    /// Changes any setting.
+    Change(Change),
+    Subtitles(SubtitleChange),
+    /// Writes what the engine is doing over the video, or not anymore.
+    ToggleStatistics,
+    ToggleFullscreen,
+    /// Plays the video in a small window above the others.
+    PictureInPicture,
+    /// Opens the window to share the library with other devices.
+    Sharing,
+    /// Plays a media of another device.
+    Stream(RemotePath),
+    /// Shows the popup to add a device whose library to read.
+    AddDevice,
+    /// Forgets a device whose library was read.
+    RemoveDevice(share::EndpointId),
+    /// Shows only the video, or everything again.
+    ToggleUi,
+    /// Shows the library beside the video, or not anymore.
+    ToggleLibrary,
+    /// Shows the queue beside the video, or not anymore.
+    ToggleQueue,
+    /// Opens the panel over the video on this tab, or closes it.
+    TogglePanel(Tab),
+    /// Shows all the settings, from the last page or this one.
+    Settings(Option<Page>),
+    /// Forgets how far each media was played.
+    ClearHistory,
+    About,
+    Quit,
+}
+
+impl Command {
+    pub fn change(change: impl Fn(&mut Settings) + 'static) -> Self {
+        Self::Change(Change::new(change))
+    }
+}

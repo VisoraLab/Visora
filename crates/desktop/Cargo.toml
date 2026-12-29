@@ -1,0 +1,46 @@
+[package]
+name = "desktop"
+description = "The media player of the desktop: its window, its shell and its player"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "visora"
+path = "src/main.rs"
+
+[features]
+fake-update = ["ui/fake-update"]
+
+[dependencies]
+common.workspace = true
+engine.workspace = true
+ui.workspace = true
+opensubtitles.workspace = true
+theme = { workspace = true, features = ["gpui"] }
+share.workspace = true
+gpui.workspace = true
+gpui_platform.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+async-channel.workspace = true
+env_logger.workspace = true
+log.workspace = true
+serde.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ashpd.workspace = true
+mpris-server.workspace = true
+url.workspace = true
+
+[target.'cfg(not(target_os = "android"))'.dependencies]
+keepawake.workspace = true
+trash.workspace = true
+tray-icon.workspace = true
+
+[build-dependencies]
+embed-resource.workspace = true
+
+[lints]
+workspace = true
