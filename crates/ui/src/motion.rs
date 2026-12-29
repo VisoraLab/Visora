@@ -2,6 +2,7 @@
 //! turns animations off: see [`App::reduce_motion`].
 
 use crate::store::Store;
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use common::settings::Settings;
@@ -38,8 +39,22 @@ const RISE: Pixels = px(8.0);
 /// way, in fraction of a whole change.
 const RELEASED_LEAST: f32 = 0.4;
 
+/// How many times slower than they should the animations play, to look at them
+/// closely: `VISORA_SLOW_MOTION=10`. Only in a debug build.
+static SLOW_MOTION: LazyLock<f32> = LazyLock::new(|| {
+    let factor = cfg!(debug_assertions)
+        .then(|| std::env::var("VISORA_SLOW_MOTION").ok()?.parse::<f32>().ok())
+        .flatten();
+    factor.filter(|factor| factor.is_finite() && *factor > 0.0).unwrap_or(1.0)
+});
+
 /// For what the user moves from one place to another. Never goes past the end.
 pub const SPRING: SpringConfig = SpringConfig::new(1200.0, 69.3, 1.0);
+
+/// How long an animation of `duration` lasts, slowed down by [`SLOW_MOTION`].
+fn slowed(duration: Duration) -> Duration {
+    duration.mul_f32(*SLOW_MOTION)
+}
 
 /// Fast at first, to answer the user at once.
 fn ease_out(time: f32) -> f32 {
@@ -51,7 +66,7 @@ pub fn appear<E: Styled + IntoElement + 'static>(
     id: impl Into<ElementId>,
     element: E,
 ) -> AnimationElement<E> {
-    let animation = Animation::new(DURATION).with_easing(ease_out);
+    let animation = Animation::new(slowed(DURATION)).with_easing(ease_out);
     element.with_animation(id, animation, Styled::opacity)
 }
 
@@ -60,13 +75,13 @@ pub fn rise<E: Styled + IntoElement + 'static>(
     id: impl Into<ElementId>,
     element: E,
 ) -> AnimationElement<E> {
-    let animation = Animation::new(DURATION).with_easing(ease_out);
+    let animation = Animation::new(slowed(DURATION)).with_easing(ease_out);
     element.with_animation(id, animation, risen)
 }
 
 /// Turns `icon` once when it is first drawn, and again for each new `id`.
 pub fn turn(id: impl Into<ElementId>, icon: Svg) -> AnimationElement<Svg> {
-    let animation = Animation::new(TURN).with_easing(ease_out);
+    let animation = Animation::new(slowed(TURN)).with_easing(ease_out);
     icon.with_animation(id, animation, |icon, done| {
         icon.with_transformation(Transformation::rotate(turns(done)))
     })
@@ -76,7 +91,7 @@ pub fn turn(id: impl Into<ElementId>, icon: Svg) -> AnimationElement<Svg> {
 /// being done. GPUI moves it without drawing the view again.
 pub fn spin(icon: Svg) -> Svg {
     icon.with_timed_transformation(TimedTransformation::rotation(
-        SPIN,
+        slowed(SPIN),
         Transformation::default(),
     ))
 }
@@ -101,7 +116,7 @@ pub struct Presence {
 
 impl Presence {
     pub fn new(shown: bool) -> Self {
-        Self::lasting(DURATION, shown)
+        Self::lasting(slowed(DURATION), shown)
     }
 
     /// For what a tap shows and hides, faster than the rest.
@@ -110,7 +125,7 @@ impl Presence {
         allow(dead_code, reason = "only the android app uses it")
     )]
     pub fn quick(shown: bool) -> Self {
-        Self::lasting(QUICK, shown)
+        Self::lasting(slowed(QUICK), shown)
     }
 
     /// For what a tap shows and hides over the video, which fades where it is.
@@ -119,12 +134,12 @@ impl Presence {
         allow(dead_code, reason = "only the android app uses it")
     )]
     pub fn fade(shown: bool) -> Self {
-        Self::lasting(FADE, shown)
+        Self::lasting(slowed(FADE), shown)
     }
 
     /// For what crosses the window, as long as a [`Glide`].
     pub fn wide(shown: bool) -> Self {
-        Self::lasting(GLIDE, shown)
+        Self::lasting(slowed(GLIDE), shown)
     }
 
     /// For what crosses the whole window while the rest of it changes, longer, for
@@ -134,7 +149,7 @@ impl Presence {
         allow(dead_code, reason = "only the android app uses it")
     )]
     pub fn slow(shown: bool) -> Self {
-        Self::lasting(SLOW, shown)
+        Self::lasting(slowed(SLOW), shown)
     }
 
     fn lasting(duration: Duration, shown: bool) -> Self {
@@ -236,12 +251,12 @@ impl<T: Interpolate> Glide<T> {
     }
 
     pub fn is_over(&self, cx: &App) -> bool {
-        cx.reduce_motion() || self.started.elapsed() >= GLIDE
+        cx.reduce_motion() || self.started.elapsed() >= slowed(GLIDE)
     }
 
     /// Where it is now. `to` may itself be moving.
     pub fn toward(self, to: T) -> T {
-        let time = self.started.elapsed().as_secs_f32() / GLIDE.as_secs_f32();
+        let time = self.started.elapsed().as_secs_f32() / slowed(GLIDE).as_secs_f32();
         T::interpolate(self.from, to, ease_out(time.min(1.0)))
     }
 }
