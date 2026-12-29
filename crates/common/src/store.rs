@@ -58,12 +58,39 @@ struct Fresh<T> {
     applied: u64,
 }
 
+/// Which version of the file was last read or written here: another one was
+/// written by another process. Its time alone is not enough, as two writes may
+/// fall within the same tick of the clock of the system.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Stamp {
+    modified: SystemTime,
+    len: u64,
+    /// Each write is a new file, renamed over the old one.
+    #[cfg(unix)]
+    inode: u64,
+}
+
+impl Stamp {
+    /// `None` if the file is not there.
+    fn of(path: &Path) -> Option<Self> {
+        let metadata = fs::metadata(path).ok()?;
+        Some(Self {
+            modified: metadata.modified().ok()?,
+            len: metadata.len(),
+            #[cfg(unix)]
+            inode: std::os::unix::fs::MetadataExt::ino(&metadata),
+        })
+    }
+}
+
 impl<T> Store<T>
 where
     T: Debug + Clone + Default + Serialize + DeserializeOwned + Send + 'static,
 {
     /// Reads the file, or starts with the default data. Blocks.
     pub fn open(path: PathBuf, access: Access) -> Self {
+        // Before reading: a write in between is then seen as one, and read again.
+        let seen = Stamp::of(&path);
         let data = match read(&path) {
             Ok(data) => data.unwrap_or_default(),
             Err(e) => {
@@ -90,7 +117,7 @@ where
         let (changes, to_write) = channel();
         store.writer = thread::Builder::new()
             .name("store".into())
-            .spawn(move || keep(&path, file, &to_write, &fresh, &tell))
+            .spawn(move || keep(&path, file, seen, &to_write, &fresh, &tell))
             .inspect_err(|e| error!("nothing will be saved: {e}"))
             .ok();
         if store.writer.is_some() {
@@ -170,10 +197,12 @@ impl<T> Drop for Store<T> {
 }
 
 /// Writes the changes as they come, each time over what the file holds, and
-/// reads it again when another process wrote it. `file` is what it holds.
+/// reads it again when another process wrote it. `file` is what it held when
+/// it was `seen`.
 fn keep<T>(
     path: &Path,
     mut file: T,
+    mut seen: Option<Stamp>,
     changes: &Receiver<(u64, Change<T>)>,
     fresh: &Mutex<Option<Fresh<T>>>,
     tell: &async_channel::Sender<()>,
@@ -181,8 +210,6 @@ fn keep<T>(
     T: Clone + Serialize + DeserializeOwned,
 {
     let lock = lock_path(path);
-    // When the file was last read or written here: another time is another process.
-    let mut seen = modified(path);
     let mut applied = 0;
     loop {
         let external = match changes.recv_timeout(LOOK_EVERY) {
@@ -191,7 +218,7 @@ fn keep<T>(
                 let batch: Vec<_> = iter::once(first).chain(changes.try_iter()).collect();
                 let _lock = locked(&lock);
                 // Under the lock: nobody writes between this reading and the writing.
-                let external = modified(path) != seen && reload(path, &mut file);
+                let external = Stamp::of(path) != seen && reload(path, &mut file);
                 for (number, change) in &batch {
                     change(&mut file);
                     applied = *number;
@@ -199,11 +226,11 @@ fn keep<T>(
                 if let Err(e) = write(path, &file) {
                     error!("cannot write {}: {e:#}", path.display());
                 }
-                seen = modified(path);
+                seen = Stamp::of(path);
                 external
             }
             Err(RecvTimeoutError::Timeout) => {
-                let now = modified(path);
+                let now = Stamp::of(path);
                 if now == seen {
                     continue;
                 }
@@ -262,11 +289,6 @@ fn write<T: Serialize>(path: &Path, data: &T) -> anyhow::Result<()> {
     fs::create_dir_all(folder)?;
     AtomicFile::new(path, OverwriteBehavior::AllowOverwrite).write(|file| file.write_all(&json))?;
     Ok(())
-}
-
-/// When the file was last written, `None` if it is not there.
-fn modified(path: &Path) -> Option<SystemTime> {
-    fs::metadata(path).and_then(|data| data.modified()).ok()
 }
 
 /// The file locked by the process that writes `path`: `state.json.lock` for `state.json`.
