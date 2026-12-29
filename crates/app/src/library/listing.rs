@@ -11,6 +11,7 @@ use engine::MediaKind;
 use gpui::SharedString;
 
 use super::address::{Address, RemotePath};
+use crate::history::{History, Progress};
 use crate::settings::{Sort, SortBy};
 
 /// A search stops there: nobody reads that many results.
@@ -42,9 +43,21 @@ pub struct Entry {
     pub modified: Option<SystemTime>,
     /// In bytes. 0 for a folder.
     pub size: u64,
+    /// How far a media of another device was played, as it says. Always
+    /// `None` here: see [`Entry::progress`].
+    pub shared_progress: Option<Progress>,
 }
 
 impl Entry {
+    /// How far it was played: as `history` says here, as the device that
+    /// shares it says otherwise.
+    pub fn progress(&self, history: &History) -> Option<Progress> {
+        match self.address.local() {
+            Some(path) => history.get(path).copied(),
+            None => self.shared_progress,
+        }
+    }
+
     /// One of the folders of the user, without looking at the disk.
     pub fn folder(path: &Path) -> Self {
         Self {
@@ -53,6 +66,7 @@ impl Entry {
             kind: Kind::Folder,
             modified: None,
             size: 0,
+            shared_progress: None,
         }
     }
 
@@ -64,6 +78,7 @@ impl Entry {
             kind: Kind::Device,
             modified: None,
             size: 0,
+            shared_progress: None,
         }
     }
 
@@ -75,6 +90,7 @@ impl Entry {
             kind: Kind::Folder,
             modified: None,
             size: 0,
+            shared_progress: None,
         }
     }
 
@@ -103,6 +119,7 @@ impl Entry {
             kind,
             modified: (entry.modified).map(|seconds| UNIX_EPOCH + Duration::from_secs(seconds)),
             size: entry.size,
+            shared_progress: entry.progress.map(Into::into),
         })
     }
 }
@@ -258,6 +275,7 @@ fn describe(path: PathBuf, media: Option<MediaKind>) -> Option<Entry> {
         // That of a folder says nothing of what it holds.
         size: if kind == Kind::Folder { 0 } else { data.len() },
         kind,
+        shared_progress: None,
     })
 }
 

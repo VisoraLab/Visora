@@ -17,7 +17,6 @@ use gpui::{
 use log::{error, warn};
 
 use crate::controls::{self, glyph};
-use crate::history::Progress;
 use crate::icons::icon;
 use crate::layout;
 use crate::library::card::{self, Card, Selected, kind_icon};
@@ -588,13 +587,13 @@ impl LibraryView {
     ) -> Stateful<Div> {
         let path = entry.address.local();
         let history = &self.state.read(cx).data().history;
-        let done = path.and_then(|path| history.get(path)).map(Progress::done);
+        let done = entry.progress(history).map(|progress| progress.done());
         self.pressable(section, index, entry, cx)
             .flex_none()
             .w(width)
             .child(
                 Card::new(entry.kind, entry.name.clone(), width)
-                    .image(path.and_then(|path| self.thumbnails.image(path)))
+                    .image(self.thumbnails.image(&entry.address))
                     .done(done)
                     .selected(self.selected(path)),
             )
@@ -612,8 +611,8 @@ impl LibraryView {
         let path = entry.address.local();
         let selected = self.selected(path);
         let history = &self.state.read(cx).data().history;
-        let done = path.and_then(|path| history.get(path)).map(Progress::done);
-        let picture = match path.and_then(|path| self.thumbnails.image(path)) {
+        let done = entry.progress(history).map(|progress| progress.done());
+        let picture = match self.thumbnails.image(&entry.address) {
             Some(image) => img(image)
                 .size_full()
                 .object_fit(match entry.kind {
@@ -912,9 +911,9 @@ impl LibraryView {
         };
         let media = (shown.into_iter())
             .filter(|entry| !entry.kind.is_folder())
-            .filter_map(|entry| entry.address.local());
+            .map(|entry| &entry.address);
         self.thumbnails.want(media);
-        library::make_thumbnails(self, |view| &mut view.thumbnails, cx);
+        library::make_thumbnails(self, |view| &mut view.thumbnails, None, cx);
     }
 }
 

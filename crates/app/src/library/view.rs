@@ -597,23 +597,56 @@ impl Library {
         self.state.read(cx).data().history.resume_at(media)
     }
 
+    /// Where to start a media played this far, here or on another device.
+    pub fn resume_from(&self, progress: Option<Progress>, cx: &App) -> Option<f64> {
+        if !self.settings.read(cx).data().history.resume {
+            return None;
+        }
+        progress?.resume_at()
+    }
+
+    /// Keeps how far a media was played: here, or on the device that shares
+    /// it, which shows it to all.
     pub fn remember(&mut self, at: &Position, cx: &mut Context<Self>) {
-        let wanted = self.settings.read(cx).data().history.remember;
-        if wanted && History::accepts(&at.media) {
-            self.change_history(
-                |state| (state.history).record(&at.media, at.position, at.duration),
+        if !self.settings.read(cx).data().history.remember {
+            return;
+        }
+        match &at.media {
+            Address::Local(media) if History::accepts(media) => self.change_history(
+                |state| (state.history).record(media, at.position, at.duration),
                 cx,
-            );
+            ),
+            Address::Remote(media) => {
+                self.sharing.update(cx, |sharing, cx| {
+                    sharing.record(media, at.position, at.duration, cx);
+                });
+                // Shown at once, as the device keeps it.
+                let progress = Progress::played(at.position, at.duration);
+                let entries = self.entries.iter_mut();
+                for entry in entries.filter(|entry| entry.address == at.media) {
+                    entry.shared_progress = progress;
+                    cx.notify();
+                }
+            }
+            Address::Local(_) | Address::Device(_) => {}
         }
     }
 
     /// Keeps what the user chose for `media`, like how far it was played.
-    pub fn remember_choices(&self, media: &Path, chosen: &Chosen, cx: &mut Context<Self>) {
-        let wanted = self.settings.read(cx).data().history.remember;
-        if wanted && History::accepts(media) {
-            store::update(&self.state, cx, |state| {
-                state.choices.set(media, chosen.clone());
-            });
+    pub fn remember_choices(&self, media: &Address, chosen: &Chosen, cx: &mut Context<Self>) {
+        if !self.settings.read(cx).data().history.remember {
+            return;
+        }
+        match media {
+            Address::Local(media) if History::accepts(media) => {
+                store::update(&self.state, cx, |state| {
+                    state.choices.set(media, chosen.clone());
+                });
+            }
+            Address::Remote(media) => {
+                (self.sharing).update(cx, |sharing, cx| sharing.choose(media, chosen, cx));
+            }
+            Address::Local(_) | Address::Device(_) => {}
         }
     }
 
@@ -693,7 +726,7 @@ impl Library {
 
     /// Selects all the media that are shown, after those already selected.
     pub fn select_all(&mut self, cx: &mut Context<Self>) {
-        self.selection.add(media(&self.entries));
+        self.selection.add(local_media(&self.entries));
         cx.notify();
     }
 
@@ -760,7 +793,7 @@ impl Library {
                 return;
             };
             if modifiers.shift {
-                let shown: Vec<_> = media(&self.entries).collect();
+                let shown: Vec<_> = local_media(&self.entries).collect();
                 self.selection.extend(path, &shown);
             } else {
                 self.selection.toggle(path);
@@ -1249,9 +1282,7 @@ impl Library {
     fn entry(&self, index: usize, entry: &Entry, cx: &mut Context<Self>) -> Stateful<Div> {
         let is_playing = self.playing.as_ref() == Some(&entry.address);
         let history = &self.state.read(cx).data().history;
-        let is_finished = (entry.address.local())
-            .and_then(|path| history.get(path))
-            .is_some_and(Progress::is_finished);
+        let is_finished = (entry.progress(history)).is_some_and(|progress| progress.is_finished());
         let color = match (is_playing, is_finished) {
             (true, _) => theme::BRAND,
             (false, true) => theme::MUTED,
@@ -1309,14 +1340,15 @@ impl Library {
         let first = (rows.start * grid.columns).min(count);
         let visible = first..(rows.end * grid.columns).min(count);
         self.thumbnails.want(media(&self.entries[visible]));
-        super::make_thumbnails(self, |library| &mut library.thumbnails, cx);
+        let sharing = self.sharing.clone();
+        super::make_thumbnails(self, |library| &mut library.thumbnails, Some(&sharing), cx);
 
         let mut card = |index: usize| {
             let entry = self.entries.get(index)?;
             let path = entry.address.local();
             let number = path.and_then(|path| self.selection.number(path));
             let history = &self.state.read(cx).data().history;
-            let done = path.and_then(|path| history.get(path)).map(Progress::done);
+            let done = entry.progress(history).map(|progress| progress.done());
             let card = self
                 .entry(index, entry, cx)
                 .group("card")
@@ -1324,7 +1356,7 @@ impl Library {
                 .w(grid.card)
                 .child(
                     Card::new(entry.kind, entry.name.clone(), grid.card)
-                        .image(path.and_then(|path| self.thumbnails.image(path)))
+                        .image(self.thumbnails.image(&entry.address))
                         .done(done)
                         .selected(number.into())
                         .outlined(self.cursor_on(index))
@@ -1438,10 +1470,16 @@ fn row_height(grid: Grid) -> Pixels {
 }
 
 /// The media of this machine among `entries`, without the folders.
-fn media(entries: &[Entry]) -> impl DoubleEndedIterator<Item = &Path> {
+/// The media of this machine among `entries`.
+fn local_media(entries: &[Entry]) -> impl DoubleEndedIterator<Item = &Path> {
+    media(entries).filter_map(Address::local)
+}
+
+/// The media among `entries`, wherever they are.
+fn media(entries: &[Entry]) -> impl DoubleEndedIterator<Item = &Address> {
     (entries.iter())
         .filter(|entry| !entry.kind.is_folder())
-        .filter_map(|entry| entry.address.local())
+        .map(|entry| &entry.address)
 }
 
 fn reveal_item(path: PathBuf) -> Item {

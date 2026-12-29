@@ -19,8 +19,12 @@ impl MovieHash {
     ///
     /// `None` for a file smaller than 64 KiB, which OpenSubtitles does not hash.
     pub fn of(path: &Path) -> io::Result<Option<Self>> {
-        let mut file = File::open(path)?;
-        let size = file.metadata()?.len();
+        Self::read(File::open(path)?)
+    }
+
+    /// The same, of a file read some other way, such as from another device.
+    pub fn read(mut file: impl Read + Seek) -> io::Result<Option<Self>> {
+        let size = file.seek(SeekFrom::End(0))?;
         if size < CHUNK {
             return Ok(None);
         }

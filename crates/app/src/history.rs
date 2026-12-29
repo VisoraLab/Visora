@@ -41,9 +41,61 @@ impl Progress {
         self.watched || self.position >= self.duration * FINISHED
     }
 
+    /// Played until `position` just now, as the history keeps it: `None` if it
+    /// was not really started.
+    pub fn played(position: f64, duration: f64) -> Option<Self> {
+        let progress = Self {
+            position,
+            duration,
+            last_played: now(),
+            watched: false,
+        };
+        (duration > 0.0 && position >= STARTED).then_some(progress)
+    }
+
+    /// Where to start again: `None` once finished.
+    pub fn resume_at(&self) -> Option<f64> {
+        (!self.is_finished()).then_some(self.position)
+    }
+
     /// Not only marked as watched.
     fn was_played(&self) -> bool {
         self.duration > 0.0
+    }
+}
+
+/// As another device is told it: that is how it shows it, and resumes there.
+impl From<Progress> for share::Progress {
+    fn from(progress: Progress) -> Self {
+        let Progress {
+            position,
+            duration,
+            last_played,
+            watched,
+        } = progress;
+        Self {
+            position,
+            duration,
+            last_played,
+            watched,
+        }
+    }
+}
+
+impl From<share::Progress> for Progress {
+    fn from(progress: share::Progress) -> Self {
+        let share::Progress {
+            position,
+            duration,
+            last_played,
+            watched,
+        } = progress;
+        Self {
+            position,
+            duration,
+            last_played,
+            watched,
+        }
     }
 }
 
@@ -58,9 +110,7 @@ impl History {
 
     /// Where to play `media` from, if not from the start.
     pub fn resume_at(&self, media: &Path) -> Option<f64> {
-        self.get(media)
-            .filter(|progress| !progress.is_finished())
-            .map(|progress| progress.position)
+        self.get(media).and_then(Progress::resume_at)
     }
 
     /// What was played, the last one first.

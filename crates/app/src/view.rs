@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use engine::subtitles::{self as engine_subtitles, SubtitleFile, Timing, TrackId};
+use engine::subtitles::{self as engine_subtitles, Timing, TrackId};
 use engine::{Chapter, HwMode, Location, Look, Options, Player, State, VideoFrame};
 use gpui::{
     AnyElement, App, AppContext as _, ContentMask, Context, Corners, Entity, EventEmitter,
@@ -21,7 +21,7 @@ use log::{error, info, warn};
 
 use crate::audio_options::AudioOptions;
 use crate::awake::Awake;
-use crate::choices::{AudioChoice, Chosen, SubtitleChoice};
+use crate::choices::{AudioChoice, Chosen, SubtitleChoice, TrackFile};
 use crate::controls::{self, Drags, Slider, Status, glyph};
 use crate::framing::{Framing, FramingChange, Placed, Zoom};
 use crate::icons::icon;
@@ -39,12 +39,11 @@ use crate::preferences::Page;
 use crate::settings::{PlaybackSettings, Settings, Visualizer, Wheel};
 use crate::shell::Command;
 use crate::store::{self, Store};
-use crate::subtitle_files;
 use crate::subtitle_options::{Edit, SubtitleOptions};
 use crate::subtitles::Subtitles;
 use crate::text_field::{FieldEvent, TextField};
 use crate::track_choice::{self, DefaultSubtitles};
-use crate::track_sources::{self, Input, SourcesEvent, TrackSources};
+use crate::track_sources::{self, Input, Media, SourcesEvent, TrackSources};
 use crate::tracks::{Selection, Tracks};
 use crate::video_options::{ColorField, VideoOptions};
 use crate::visualizer::Drawing;
@@ -96,7 +95,7 @@ enum Opened {
     /// A media of another device, which calls itself `device`.
     Remote {
         path: RemotePath,
-        device: SharedString,
+        peer: share::Peer,
     },
 }
 
@@ -119,7 +118,7 @@ pub enum PlayerEvent {
     Progress(Position),
     /// The user chose something for this media only: all that is now chosen.
     Chosen {
-        media: PathBuf,
+        media: Address,
         chosen: Chosen,
     },
     /// The user wants to leave [`Placement::Mini`].
@@ -154,7 +153,7 @@ pub enum PlayerEvent {
 /// How far a media was played, in seconds.
 #[derive(Debug, Clone)]
 pub struct Position {
-    pub media: PathBuf,
+    pub media: Address,
     pub position: f64,
     pub duration: f64,
 }
@@ -396,7 +395,7 @@ impl PlayerView {
     pub fn position(&self) -> Option<Position> {
         let player = self.player.as_ref()?;
         Some(Position {
-            media: self.media.clone()?,
+            media: self.address.clone()?,
             position: player.position(Instant::now()),
             duration: player.info().duration?,
         })
@@ -608,25 +607,26 @@ impl PlayerView {
         self.open_at(location, Opened::File(path), position, chosen, window, cx);
     }
 
-    /// Plays a media of another device, from its start: nothing is remembered
-    /// of it yet. Asks the device for it first.
+    /// Plays a media of another device, as [`Self::open`] does. Asks the
+    /// device for it first.
     pub fn stream(
         &mut self,
         peer: share::Peer,
         path: RemotePath,
+        position: Option<f64>,
+        chosen: Chosen,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.message = None;
         let file = peer.open(path.root.id, path.path.clone());
-        let device = SharedString::from(peer.name().to_owned());
         self.opening = Some(cx.spawn_in(window, async move |view, cx| {
             let file = file.await;
             let _ = view.update_in(cx, |view, window, cx| match file {
                 Ok(file) => {
-                    let opened = Opened::Remote { path, device };
+                    let opened = Opened::Remote { path, peer };
                     let location = Location::Remote(file);
-                    view.open_at(location, opened, None, Chosen::default(), window, cx);
+                    view.open_at(location, opened, position, chosen, window, cx);
                 }
                 Err(e) => {
                     error!("cannot open {}: {e}", path.path);
@@ -735,24 +735,26 @@ impl PlayerView {
         self.dragged = None;
         self.audio_delay = None;
         self.reading.clear(); // meant for the previous media
-        match opened {
+        let media = match opened {
             Opened::File(path) => {
                 let media = std::path::absolute(&path).unwrap_or(path);
-                (self.sources).update(cx, |sources, cx| sources.media_changed(Some(&media), cx));
-                self.choose_subtitles(&media, window, cx);
                 self.set_names(&media);
                 self.address = Some(Address::Local(media.clone()));
-                self.media = Some(media);
+                self.media = Some(media.clone());
+                Media::Local(media)
             }
-            // Nothing lies beside it on this machine.
-            Opened::Remote { path, device } => {
-                (self.sources).update(cx, |sources, cx| sources.media_changed(None, cx));
+            Opened::Remote { path, peer } => {
                 self.title = path.name().into();
-                self.folder = Some(device);
-                self.address = Some(Address::Remote(path));
+                self.folder = Some(peer.name().to_owned().into());
+                self.address = Some(Address::Remote(path.clone()));
                 self.media = None;
+                Media::Remote { peer, path }
             }
-        }
+        };
+        (self.sources).update(cx, |sources, cx| {
+            sources.media_changed(Some(media.clone()), cx)
+        });
+        self.choose_subtitles(media, window, cx);
         cx.emit(PlayerEvent::MediaChanged);
         window.set_window_title(&format!("{} - {}", self.title, crate::window_title()));
         self.show_bars(window, cx);
@@ -761,7 +763,7 @@ impl PlayerView {
 
     /// Shows the subtitles that were chosen for `media`, or those in the language
     /// that the user wants, if there are some. Lists the files that go with it.
-    fn choose_subtitles(&mut self, media: &Path, window: &mut Window, cx: &mut Context<Self>) {
+    fn choose_subtitles(&mut self, media: Media, window: &mut Window, cx: &mut Context<Self>) {
         let settings = &self.settings.read(cx).data().subtitles;
         let (enabled, load_files) = (settings.enabled, settings.load_files);
         let language = settings.language;
@@ -800,7 +802,9 @@ impl PlayerView {
                         wanted.clear();
                     }
                 }
-                Some(SubtitleChoice::File(path)) => wanted_file = Some(path.clone()),
+                Some(choice @ (SubtitleChoice::File(_) | SubtitleChoice::Given(_))) => {
+                    wanted_file = choice.file();
+                }
                 None => {}
             }
         }
@@ -808,24 +812,8 @@ impl PlayerView {
             return;
         }
         let before = self.player.as_ref().and_then(Player::subtitle_track);
-        let media = media.to_owned();
-        let files = cx.background_spawn({
-            let (media, wanted_file) = (media.clone(), wanted_file.clone());
-            async move {
-                let open = |path: PathBuf| {
-                    SubtitleFile::open(&path)
-                        .inspect_err(|e| warn!("ignoring subtitles: {e}"))
-                        .ok()
-                };
-                let mut found = match load_files {
-                    true => subtitle_files::found_with(&media, &subtitle_files::cache()),
-                    false => Vec::new(),
-                };
-                // The user may have found it anywhere.
-                found.extend(wanted_file.filter(|file| !found.contains(file)));
-                found.into_iter().filter_map(open).collect::<Vec<_>>()
-            }
-        });
+        let named = media.named();
+        let files = cx.background_spawn(media.files(load_files, wanted_file.clone()));
         self.reading
             .push(cx.spawn_in(window, async move |view, cx| {
                 let files = files.await;
@@ -833,8 +821,11 @@ impl PlayerView {
                     if let Some(player) = &mut view.player {
                         let (mut chosen, mut in_language) = (None, Vec::new());
                         for file in files {
-                            let is_chosen = wanted_file.as_deref() == Some(file.path());
-                            let rank = track_choice::file_rank(file.path(), &media, &wanted);
+                            let read = TrackFile::of(file.origin());
+                            let is_chosen = read.is_some() && wanted_file == read;
+                            let rank = (read.as_ref()).and_then(|read| {
+                                track_choice::file_rank(read.as_path(), &named, &wanted)
+                            });
                             let track = player.add_subtitles(file);
                             if is_chosen {
                                 chosen = Some(track);
@@ -899,7 +890,9 @@ impl PlayerView {
         if let Some(player) = &mut self.player {
             player.remove_subtitles(track);
         }
-        self.choose(cx, |chosen| chosen.forget_download(path));
+        self.choose(cx, |chosen| {
+            chosen.forget_download(&TrackFile::Path(path.to_owned()))
+        });
         cx.notify();
     }
 
@@ -944,8 +937,8 @@ impl PlayerView {
                 cx.notify();
             }
             SourcesEvent::Select(selection) => self.select(*selection, window, cx),
-            SourcesEvent::Downloaded { file, path } => {
-                self.choose(cx, |chosen| chosen.remember_download(*file, path.clone()));
+            SourcesEvent::Downloaded { file, at } => {
+                self.choose(cx, |chosen| chosen.remember_download(*file, at.clone()));
             }
             SourcesEvent::Failed(message) => {
                 error!("{message}");
@@ -1013,7 +1006,7 @@ impl PlayerView {
             }
             Tab::Tracks(TracksTab::Audio) => Content::Tracks(self.audio(), self.sources.clone()),
             Tab::Tracks(TracksTab::Subtitles) => {
-                let tracks = track_sources::file_paths(player);
+                let tracks = track_sources::files(player);
                 let known = Known::new(&self.chosen.downloaded, &tracks);
                 let sources = self.sources.read(cx);
                 let online = Rows::new(sources, known, cx).map(Box::new);
@@ -1045,7 +1038,7 @@ impl PlayerView {
         let before = self.chosen.clone();
         change(&mut self.chosen);
         // Sliders often stay on the same value.
-        if let Some(media) = &self.media
+        if let Some(media) = &self.address
             && self.chosen != before
         {
             cx.emit(PlayerEvent::Chosen {

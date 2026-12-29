@@ -36,7 +36,19 @@ pub struct Chosen {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DownloadedFile {
     pub file: FileId,
-    pub path: PathBuf,
+    /// Written as `"path"` for a file of this machine, as before there were
+    /// others.
+    #[serde(flatten)]
+    pub at: TrackFile,
+}
+
+/// The file of a subtitle track: on this machine, or kept by the device that
+/// shares the media, known by its name there.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrackFile {
+    Path(PathBuf),
+    Given(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,7 +65,57 @@ pub enum SubtitleChoice {
     Off,
     /// Its position among the tracks of the media, from 0.
     Embedded(usize),
+    /// A file of this machine.
     File(PathBuf),
+    /// A file of the device that shares the media, by its name there.
+    Given(String),
+}
+
+impl TrackFile {
+    /// That of a track read from a file.
+    pub fn of(origin: &Origin) -> Option<Self> {
+        match origin {
+            Origin::Embedded(_) => None,
+            Origin::File(path) => Some(Self::Path(path.clone())),
+            Origin::Given(name) => Some(Self::Given(name.clone())),
+        }
+    }
+
+    /// The file of this machine, if it is one.
+    pub fn path(&self) -> Option<&Path> {
+        match self {
+            Self::Path(path) => Some(path),
+            Self::Given(_) => None,
+        }
+    }
+
+    /// As a path, for what only looks at the name of the file.
+    pub fn as_path(&self) -> &Path {
+        match self {
+            Self::Path(path) => path,
+            Self::Given(name) => Path::new(name),
+        }
+    }
+
+    /// As another device is told it: by its name alone. `None` if that is not
+    /// text.
+    fn named(&self) -> Option<Self> {
+        match self {
+            Self::Path(path) => Some(Self::Given(path.file_name()?.to_str()?.to_owned())),
+            Self::Given(_) => Some(self.clone()),
+        }
+    }
+
+    /// What a device was told, as one of its `files`: never a path that it
+    /// was given.
+    fn found(&self, files: &[PathBuf]) -> Option<Self> {
+        let Self::Given(name) = self else {
+            return None;
+        };
+        let file =
+            (files.iter()).find(|file| file.file_name().and_then(|n| n.to_str()) == Some(name));
+        file.map(|file| Self::Path(file.clone()))
+    }
 }
 
 impl AudioChoice {
@@ -79,18 +141,67 @@ impl AudioChoice {
 
 impl Chosen {
     /// Forgets a downloaded file that the user threw away.
-    pub fn forget_download(&mut self, path: &Path) {
-        self.downloaded.retain(|downloaded| downloaded.path != path);
+    pub fn forget_download(&mut self, at: &TrackFile) {
+        self.downloaded.retain(|downloaded| downloaded.at != *at);
     }
 
     /// Remembers where `file` was written, in place of where it was before.
-    pub fn remember_download(&mut self, file: FileId, path: PathBuf) {
+    pub fn remember_download(&mut self, file: FileId, at: TrackFile) {
         self.downloaded.retain(|downloaded| downloaded.file != file);
-        self.downloaded.push(DownloadedFile { file, path });
+        self.downloaded.push(DownloadedFile { file, at });
+    }
+
+    /// As the device that shares the media tells it to another: its files by
+    /// their names alone.
+    pub fn named(mut self) -> Self {
+        self.subtitles = self.subtitles.and_then(|choice| match choice {
+            SubtitleChoice::File(path) => match TrackFile::Path(path).named()? {
+                TrackFile::Given(name) => Some(SubtitleChoice::Given(name)),
+                TrackFile::Path(_) => None,
+            },
+            choice => Some(choice),
+        });
+        self.downloaded = (self.downloaded.into_iter())
+            .filter_map(|DownloadedFile { file, at }| {
+                let at = at.named()?;
+                Some(DownloadedFile { file, at })
+            })
+            .collect();
+        self
+    }
+
+    /// What another device chose, on the device that shares the media, whose
+    /// subtitle `files` it named: those it did not name are forgotten.
+    pub fn found(mut self, files: &[PathBuf]) -> Self {
+        self.subtitles = self.subtitles.and_then(|choice| match choice {
+            SubtitleChoice::Off => Some(SubtitleChoice::Off),
+            SubtitleChoice::Embedded(index) => Some(SubtitleChoice::Embedded(index)),
+            SubtitleChoice::File(_) => None,
+            SubtitleChoice::Given(name) => match TrackFile::Given(name).found(files)? {
+                TrackFile::Path(path) => Some(SubtitleChoice::File(path)),
+                TrackFile::Given(_) => None,
+            },
+        });
+        self.downloaded = (self.downloaded.into_iter())
+            .filter_map(|DownloadedFile { file, at }| {
+                let at = at.found(files)?;
+                Some(DownloadedFile { file, at })
+            })
+            .collect();
+        self
     }
 }
 
 impl SubtitleChoice {
+    /// The file of the track, if it is one.
+    pub fn file(&self) -> Option<TrackFile> {
+        match self {
+            Self::Off | Self::Embedded(_) => None,
+            Self::File(path) => Some(TrackFile::Path(path.clone())),
+            Self::Given(name) => Some(TrackFile::Given(name.clone())),
+        }
+    }
+
     /// `None` if it cannot be found again: JSON only holds valid text.
     pub fn of(track: Option<TrackId>, player: &Player) -> Option<Self> {
         let Some(id) = track else {
@@ -100,6 +211,7 @@ impl SubtitleChoice {
         match &track.origin {
             Origin::Embedded(_) => Some(Self::Embedded(id.index())),
             Origin::File(path) => path.to_str().map(|_| Self::File(path.clone())),
+            Origin::Given(name) => Some(Self::Given(name.clone())),
         }
     }
 }
@@ -206,7 +318,7 @@ mod tests {
             },
             downloaded: vec![DownloadedFile {
                 file: serde_json::from_str("7").unwrap(),
-                path: "film.fr.srt".into(),
+                at: TrackFile::Path("film.fr.srt".into()),
             }],
         };
         let mut choices = Choices::default();
@@ -215,6 +327,47 @@ mod tests {
         let read: Choices = serde_json::from_str(&json).unwrap();
         assert_eq!(read.of(film), chosen);
         assert_eq!(read.of(Path::new("other.mkv")), Chosen::default());
+    }
+
+    #[test]
+    fn a_download_is_read_as_it_was_written_before_other_devices() {
+        let json = r#"{"file":7,"path":"Subs/film.fr.srt"}"#;
+        let read: DownloadedFile = serde_json::from_str(json).unwrap();
+        assert_eq!(read.at, TrackFile::Path("Subs/film.fr.srt".into()));
+        assert_eq!(serde_json::to_string(&read).unwrap(), json);
+    }
+
+    #[test]
+    fn another_device_names_only_the_files_of_the_media() {
+        let files = [PathBuf::from("/films/Subs/film.fr.srt")];
+        let told = Chosen {
+            subtitles: Some(SubtitleChoice::File(files[0].clone())),
+            ..Chosen::default()
+        }
+        .named();
+        assert_eq!(
+            told.subtitles,
+            Some(SubtitleChoice::Given("film.fr.srt".into()))
+        );
+        assert_eq!(
+            told.clone().found(&files).subtitles,
+            Some(SubtitleChoice::File(files[0].clone()))
+        );
+
+        let elsewhere = Chosen {
+            subtitles: Some(SubtitleChoice::File("/etc/passwd".into())),
+            ..Chosen::default()
+        };
+        assert_eq!(
+            elsewhere.found(&files).subtitles,
+            None,
+            "a path is never taken"
+        );
+        let unknown = Chosen {
+            subtitles: Some(SubtitleChoice::Given("other.srt".into())),
+            ..Chosen::default()
+        };
+        assert_eq!(unknown.found(&files).subtitles, None);
     }
 
     #[test]

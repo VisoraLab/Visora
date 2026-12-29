@@ -45,6 +45,79 @@ pub(crate) enum Request {
         path: RelPath,
         offset: u64,
     },
+    /// The picture of a media, a JPEG. Answered by `Response<Option<Vec<u8>>>`:
+    /// `None` if it has none.
+    Thumbnail { root: RootId, path: RelPath },
+    /// How far a media was played, and what was chosen for it. Answered by
+    /// `Response<Remembered>`.
+    Remembered { root: RootId, path: RelPath },
+    /// Playback of a media moved on. Answered by `Response<()>`.
+    Record {
+        root: RootId,
+        path: RelPath,
+        position: f64,
+        duration: f64,
+    },
+    /// All that is now chosen for a media. Answered by `Response<()>`.
+    Choose {
+        root: RootId,
+        path: RelPath,
+        chosen: Chosen,
+    },
+    /// The names of the subtitle files that go with a video, found as the
+    /// server finds them for itself. Answered by `Response<Vec<String>>`.
+    Subtitles { root: RootId, path: RelPath },
+    /// One of those. Answered by `Response<Vec<u8>>`.
+    ReadSubtitles {
+        root: RootId,
+        path: RelPath,
+        name: String,
+    },
+    /// Keeps a subtitle file with a video, where the server would keep it for
+    /// itself. Answered by `Response<String>`: the name it was given.
+    KeepSubtitles {
+        root: RootId,
+        path: RelPath,
+        kept: Kept,
+        bytes: Vec<u8>,
+    },
+}
+
+/// How far a media was played, as the history of the server says.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Progress {
+    /// In seconds, like `duration`.
+    pub position: f64,
+    pub duration: f64,
+    /// Seconds since the Unix epoch.
+    pub last_played: u64,
+    /// Its user said so, however far it was really played.
+    pub watched: bool,
+}
+
+/// What the application chose for a media (tracks, delays, framing), as it
+/// writes it, in JSON: only it reads it, and an older one ignores what it
+/// does not know. Subtitle files are named by their name alone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Chosen(pub String);
+
+/// The answer to [`Request::Remembered`].
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Remembered {
+    pub progress: Option<Progress>,
+    pub chosen: Option<Chosen>,
+}
+
+/// Where a subtitle file kept for a video comes from, which names it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Kept {
+    /// A file that the user chose, named `name`.
+    Chosen { name: String },
+    /// Downloaded from OpenSubtitles, which named it `name`, in `language`.
+    Downloaded {
+        name: Option<String>,
+        language: Option<String>,
+    },
 }
 
 /// The answer to [`Request::Hello`].
@@ -71,6 +144,8 @@ pub enum Refusal {
     NotFound,
     #[error("the server cannot read the file")]
     Unreadable,
+    #[error("the server cannot write the file")]
+    Unwritable,
 }
 
 /// One of the folders of the library of the server, by its place in it when
@@ -86,7 +161,7 @@ pub struct Root {
 }
 
 /// What a folder holds: a folder, or a file that the server shares.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Entry {
     pub name: String,
     pub kind: Kind,
@@ -94,6 +169,8 @@ pub struct Entry {
     pub size: u64,
     /// Seconds since the Unix epoch, when the server knows.
     pub modified: Option<u64>,
+    /// For a media played before.
+    pub progress: Option<Progress>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,7 +181,7 @@ pub enum Kind {
 }
 
 /// What a search found, and where.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Found {
     pub root: Root,
     /// From the root, its name last.

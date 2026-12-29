@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::fs;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 use std::io::Cursor;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,6 +15,8 @@ use gpui::{ImageFrame, RenderImage};
 use image::codecs::jpeg::JpegEncoder;
 use image::{ImageFormat, RgbImage};
 use log::{debug, warn};
+
+use super::Address;
 
 /// Largest size of a picture, in pixels.
 const WIDTH: u32 = 400;
@@ -39,9 +41,9 @@ enum Thumb {
 
 #[derive(Default)]
 pub struct Thumbnails {
-    thumbs: HashMap<PathBuf, Thumb>,
+    thumbs: HashMap<Address, Thumb>,
     /// What is visible and not made yet, the first one last.
-    wanted: Vec<PathBuf>,
+    wanted: Vec<Address>,
     /// Counts the calls to [`Self::want`].
     clock: u64,
     working: usize,
@@ -50,35 +52,35 @@ pub struct Thumbnails {
 impl Thumbnails {
     /// To be called with all the media on screen, whenever that changes. Those
     /// that were asked for before and are no longer visible are forgotten.
-    pub fn want<'a>(&mut self, visible: impl DoubleEndedIterator<Item = &'a Path>) {
+    pub fn want<'a>(&mut self, visible: impl DoubleEndedIterator<Item = &'a Address>) {
         self.clock += 1;
         self.wanted.clear();
-        for path in visible.rev() {
-            match self.thumbs.get_mut(path) {
+        for media in visible.rev() {
+            match self.thumbs.get_mut(media) {
                 Some(Thumb::Ready { used, .. }) => *used = self.clock,
                 Some(Thumb::Pending | Thumb::Missing) => {}
-                None => self.wanted.push(path.to_owned()),
+                None => self.wanted.push(media.clone()),
             }
         }
     }
 
-    /// The next media to call [`load`] with, if it is time for it.
+    /// The next media to make the picture of, if it is time for it.
     /// [`Self::finish`] must follow.
-    pub fn start(&mut self) -> Option<PathBuf> {
+    pub fn start(&mut self) -> Option<Address> {
         if self.working == WORKERS {
             return None;
         }
-        let path = self.wanted.pop()?;
+        let media = self.wanted.pop()?;
         self.working += 1;
-        self.thumbs.insert(path.clone(), Thumb::Pending);
-        Some(path)
+        self.thumbs.insert(media.clone(), Thumb::Pending);
+        Some(media)
     }
 
-    /// Takes what [`load`] returned. Gives back the images to free, those that
-    /// have not been visible for the longest time.
+    /// Takes the picture made. Gives back the images to free, those that have
+    /// not been visible for the longest time.
     pub fn finish(
         &mut self,
-        path: PathBuf,
+        media: Address,
         image: Option<Arc<RenderImage>>,
     ) -> Vec<Arc<RenderImage>> {
         self.working -= 1;
@@ -89,30 +91,30 @@ impl Thumbnails {
             },
             None => Thumb::Missing,
         };
-        self.thumbs.insert(path, thumb);
+        self.thumbs.insert(media, thumb);
 
         let mut hidden: Vec<_> = (self.thumbs.iter())
-            .filter_map(|(path, thumb)| match thumb {
-                Thumb::Ready { used, .. } => Some((*used, path)),
+            .filter_map(|(media, thumb)| match thumb {
+                Thumb::Ready { used, .. } => Some((*used, media)),
                 Thumb::Pending | Thumb::Missing => None,
             })
             .collect();
         let excess = hidden.len().saturating_sub(MAX_KEPT);
         hidden.retain(|(used, _)| *used < self.clock);
-        hidden.sort_unstable();
+        hidden.sort_unstable_by_key(|(used, _)| *used);
         let old: Vec<_> = (hidden.into_iter().take(excess))
-            .map(|(_, path)| path.clone())
+            .map(|(_, media)| media.clone())
             .collect();
         old.iter()
-            .filter_map(|path| match self.thumbs.remove(path)? {
+            .filter_map(|media| match self.thumbs.remove(media)? {
                 Thumb::Ready { image, .. } => Some(image),
                 Thumb::Pending | Thumb::Missing => None,
             })
             .collect()
     }
 
-    pub fn image(&self, path: &Path) -> Option<Arc<RenderImage>> {
-        match self.thumbs.get(path)? {
+    pub fn image(&self, media: &Address) -> Option<Arc<RenderImage>> {
+        match self.thumbs.get(media)? {
             Thumb::Ready { image, .. } => Some(image.clone()),
             Thumb::Pending | Thumb::Missing => None,
         }
@@ -126,29 +128,35 @@ impl Thumbnails {
     }
 }
 
-/// Reads the picture of `media` from `cache`, or makes it and writes it there.
-/// `None` if there is none. Blocks.
-pub fn load(media: &Path, cache: &Path) -> Option<Arc<RenderImage>> {
+/// The picture of `media`, a JPEG: read from `cache`, or made and written
+/// there. `None` if there is none. Blocks.
+pub fn jpeg(media: &Path, cache: &Path) -> Option<Vec<u8>> {
     let file = cache_name(media).map(|name| cache.join(name));
-    let thumbnail = match file.as_deref().and_then(read) {
-        Some(thumbnail) => thumbnail,
-        None => {
-            let made = Thumbnail::of(media, WIDTH, HEIGHT)
-                .inspect_err(|e| debug!("no thumbnail: {e}"))
-                .ok()?;
-            if let Some(file) = &file
-                && let Err(e) = write(&made, file)
-            {
-                warn!("cannot write the thumbnail {}: {e:#}", file.display());
-            }
-            made
-        }
-    };
+    if let Some(bytes) = file.as_deref().and_then(|file| fs::read(file).ok()) {
+        return Some(bytes);
+    }
+    let made = Thumbnail::of(media, WIDTH, HEIGHT)
+        .inspect_err(|e| debug!("no thumbnail: {e}"))
+        .ok()?;
+    let bytes = encode(&made)
+        .inspect_err(|e| warn!("cannot encode a thumbnail: {e:#}"))
+        .ok()?;
+    if let Some(file) = &file
+        && let Err(e) = write(&bytes, file)
+    {
+        warn!("cannot write the thumbnail {}: {e:#}", file.display());
+    }
+    Some(bytes)
+}
+
+/// The picture to show, from a JPEG made by [`jpeg`], here or on another
+/// device. `None` if it is damaged. Blocks.
+pub fn image(jpeg: &[u8]) -> Option<Arc<RenderImage>> {
     let Thumbnail {
         width,
         height,
         pixels,
-    } = thumbnail;
+    } = decode(jpeg)?;
     ImageFrame::from_bgra(width, height, pixels, Duration::ZERO)
         .inspect_err(|e| warn!("cannot show a thumbnail: {e:#}"))
         .ok()
@@ -165,11 +173,10 @@ fn cache_name(media: &Path) -> Option<String> {
     Some(format!("{:016x}.jpg", hasher.finish()))
 }
 
-/// `None` if the file is missing or damaged.
-fn read(file: &Path) -> Option<Thumbnail> {
-    let bytes = fs::read(file).ok()?;
-    let image = image::load(Cursor::new(bytes), ImageFormat::Jpeg)
-        .inspect_err(|e| warn!("cannot read the thumbnail {}: {e}", file.display()))
+/// `None` if it is damaged.
+fn decode(jpeg: &[u8]) -> Option<Thumbnail> {
+    let image = image::load(Cursor::new(jpeg), ImageFormat::Jpeg)
+        .inspect_err(|e| warn!("cannot read a thumbnail: {e}"))
         .ok()?
         .into_rgb8();
     Some(Thumbnail {
@@ -184,7 +191,7 @@ fn read(file: &Path) -> Option<Thumbnail> {
     })
 }
 
-fn write(thumbnail: &Thumbnail, file: &Path) -> anyhow::Result<()> {
+fn encode(thumbnail: &Thumbnail) -> anyhow::Result<Vec<u8>> {
     let rgb = (thumbnail.pixels.as_chunks::<4>().0.iter())
         .flat_map(|&[b, g, r, _]| [r, g, b])
         .collect();
@@ -192,6 +199,10 @@ fn write(thumbnail: &Thumbnail, file: &Path) -> anyhow::Result<()> {
         .context("the picture is incomplete")?;
     let mut bytes = Vec::new();
     image.write_with_encoder(JpegEncoder::new_with_quality(&mut bytes, QUALITY))?;
+    Ok(bytes)
+}
+
+fn write(bytes: &[u8], file: &Path) -> anyhow::Result<()> {
     if let Some(dir) = file.parent() {
         fs::create_dir_all(dir)?;
     }
@@ -211,27 +222,32 @@ mod tests {
         Some(Arc::new(RenderImage::from_frames([frame])))
     }
 
+    fn media(name: &str) -> Address {
+        Address::Local(name.into())
+    }
+
     fn want(thumbnails: &mut Thumbnails, names: &[&str]) {
-        thumbnails.want(names.iter().map(Path::new));
+        let media: Vec<_> = names.iter().map(|name| media(name)).collect();
+        thumbnails.want(media.iter());
     }
 
     #[test]
     fn makes_what_is_visible_first() {
         let mut thumbnails = Thumbnails::default();
         want(&mut thumbnails, &["a", "b", "c", "d"]);
-        assert_eq!(thumbnails.start(), Some("a".into()));
-        assert_eq!(thumbnails.start(), Some("b".into()));
+        assert_eq!(thumbnails.start(), Some(media("a")));
+        assert_eq!(thumbnails.start(), Some(media("b")));
         assert_eq!(thumbnails.start(), None, "enough at the same time");
 
         want(&mut thumbnails, &["b", "y", "z"]); // scrolled
-        thumbnails.finish("a".into(), None);
-        assert_eq!(thumbnails.start(), Some("y".into()));
+        thumbnails.finish(media("a"), None);
+        assert_eq!(thumbnails.start(), Some(media("y")));
         want(&mut thumbnails, &["a"]);
-        thumbnails.finish("b".into(), image());
+        thumbnails.finish(media("b"), image());
         assert_eq!(thumbnails.start(), None, "a has no picture");
         thumbnails.retry();
         want(&mut thumbnails, &["a"]);
-        assert_eq!(thumbnails.start(), Some("a".into()));
+        assert_eq!(thumbnails.start(), Some(media("a")));
     }
 
     #[test]
@@ -239,7 +255,8 @@ mod tests {
         let mut thumbnails = Thumbnails::default();
         let names: Vec<_> = (0..MAX_KEPT + 2).map(|i| i.to_string()).collect();
         let visible = |thumbnails: &mut Thumbnails, names: &[String]| {
-            thumbnails.want(names.iter().map(Path::new));
+            let media: Vec<_> = names.iter().map(|name| media(name)).collect();
+            thumbnails.want(media.iter());
         };
         visible(&mut thumbnails, &names);
         let mut freed = 0;
@@ -252,22 +269,19 @@ mod tests {
         want(&mut thumbnails, &["new"]);
         let path = thumbnails.start().unwrap();
         assert_eq!(thumbnails.finish(path, image()).len(), 3);
-        assert!(thumbnails.image(Path::new("0")).is_none(), "the oldest");
-        assert!(thumbnails.image(Path::new("new")).is_some());
+        assert!(thumbnails.image(&media("0")).is_none(), "the oldest");
+        assert!(thumbnails.image(&media("new")).is_some());
     }
 
     #[test]
     fn a_cached_picture_keeps_its_colours() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("new").join("orange.jpg");
         let orange = [0x20, 0x80, 0xF0, 0xFF]; // B, G, R, A
         let made = Thumbnail {
             width: 16,
             height: 8,
             pixels: orange.repeat(16 * 8),
         };
-        write(&made, &file).unwrap();
-        let read = read(&file).unwrap();
+        let read = decode(&encode(&made).unwrap()).unwrap();
         assert_eq!((read.width, read.height), (16, 8));
         let close = |(a, b): (&u8, &u8)| a.abs_diff(*b) < 8;
         assert!(read.pixels.iter().zip(&made.pixels).all(close));

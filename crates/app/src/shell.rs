@@ -1375,14 +1375,22 @@ impl Shell {
         if self.screen == Screen::Library {
             self.show(Screen::Player { panel: false }, window, cx);
         }
-        let peer = (self.sharing).update(cx, |sharing, cx| sharing.peer(media.server, cx));
+        let (peer, remembered) = (self.sharing).update(cx, |sharing, cx| {
+            (
+                sharing.peer(media.server, cx),
+                sharing.remembered(&media, cx),
+            )
+        });
         self.streaming = Some(cx.spawn_in(window, async move |shell, cx| {
             let peer = peer.recv().await;
+            let remembered = remembered.await;
             let _ = shell.update_in(cx, |shell, window, cx| {
                 shell.streaming = None;
+                let position = (shell.library.read(cx)).resume_from(remembered.progress, cx);
                 match peer {
-                    Ok(Ok(peer)) => (shell.player)
-                        .update(cx, |player, cx| player.stream(peer, media, window, cx)),
+                    Ok(Ok(peer)) => shell.player.update(cx, |player, cx| {
+                        player.stream(peer, media, position, remembered.chosen, window, cx);
+                    }),
                     Ok(Err(message)) => {
                         (shell.library).update(cx, |library, cx| library.show_error(message, cx));
                     }

@@ -14,12 +14,16 @@ use tokio::io::{AsyncReadExt as _, AsyncSeekExt as _};
 use tokio::sync::oneshot;
 
 use crate::protocol::{
-    self, ALPN, Access, Broken, Entry, Found, Kind, Refusal, RelPath, Request, Response, Root,
-    RootId,
+    self, ALPN, Access, Broken, Chosen, Entry, Found, Kept, Kind, Progress, Refusal, RelPath,
+    Remembered, Request, Response, Root, RootId,
 };
 
 /// What a [`Request::Read`] sends at once.
 const CHUNK: usize = 64 * 1024;
+
+/// The largest subtitle file sent: far more than any real one, and well within
+/// a message.
+const MAX_SUBTITLES: u64 = 8 * 1024 * 1024;
 
 /// Closes a connection when the server stops or forgets its client.
 const GOODBYE: VarInt = VarInt::from_u32(0);
@@ -37,15 +41,33 @@ pub struct Library {
     pub catalog: Arc<dyn Catalog>,
 }
 
-/// Reads the folders of the library as the application shows them, for the
-/// clients to see the same. The server only keeps them in the library.
+/// Reads the folders of the library as the application shows them, and keeps
+/// what is played as it does, for the clients to see and change the same. The
+/// server only keeps them in the library. Its paths are those of the library,
+/// as its folders were added. Each method may block.
 pub trait Catalog: Send + Sync + 'static {
-    /// The folders and the media of `folder`, in any order. Blocks.
+    /// The folders and the media of `folder`, in any order.
     fn list(&self, folder: &Path) -> io::Result<Vec<Listed>>;
 
     /// The folders and the media below `folders` whose name has every word of
-    /// `query`. Stops early once `cancelled`. Blocks.
+    /// `query`. Stops early once `cancelled`.
     fn search(&self, folders: &[PathBuf], query: &str, cancelled: &AtomicBool) -> Vec<Listed>;
+
+    /// The picture of a media, a JPEG, if it has one.
+    fn thumbnail(&self, media: &Path) -> Option<Vec<u8>>;
+
+    fn remembered(&self, media: &Path) -> Remembered;
+
+    fn record(&self, media: &Path, position: f64, duration: f64);
+
+    fn choose(&self, media: &Path, chosen: Chosen);
+
+    /// The subtitle files that go with a video.
+    fn subtitles(&self, video: &Path) -> Vec<PathBuf>;
+
+    /// Writes a subtitle file where it is found again with a video. Returns
+    /// where it was written.
+    fn keep_subtitles(&self, video: &Path, kept: Kept, bytes: &[u8]) -> io::Result<PathBuf>;
 }
 
 /// A folder or a media, as a [`Catalog`] finds it.
@@ -56,6 +78,8 @@ pub struct Listed {
     /// In bytes. 0 for a folder.
     pub size: u64,
     pub modified: Option<SystemTime>,
+    /// For a media played before.
+    pub progress: Option<Progress>,
 }
 
 /// What happens on the server, for its user to see or decide.
@@ -227,17 +251,77 @@ impl Server {
                 protocol::send(&mut send, &Response::Ok(roots)).await?;
             }
             Request::List { root, path } => {
-                let listed = match (self.resolve(root, &path), self.catalog()) {
-                    (Ok(folder), Some(catalog)) => tokio::task::spawn_blocking(move || {
-                        let listed = catalog.list(&folder).map_err(|_| Refusal::Unreadable)?;
-                        Ok(listed.into_iter().filter_map(entry).collect::<Vec<_>>())
-                    })
-                    .await
-                    .unwrap_or(Err(Refusal::Unreadable)),
-                    (Err(refusal), _) => Err(refusal),
-                    (_, None) => Err(Refusal::Forbidden),
-                };
-                protocol::send(&mut send, &listed).await?;
+                let listed = self.ask(root, &path, |catalog, folder| {
+                    let listed = catalog.list(&folder).map_err(|_| Refusal::Unreadable)?;
+                    Ok(listed.into_iter().filter_map(entry).collect::<Vec<_>>())
+                });
+                protocol::send(&mut send, &listed.await).await?;
+            }
+            Request::Thumbnail { root, path } => {
+                let picture = self.ask(root, &path, |catalog, media| Ok(catalog.thumbnail(&media)));
+                protocol::send(&mut send, &picture.await).await?;
+            }
+            Request::Remembered { root, path } => {
+                let remembered =
+                    self.ask(root, &path, |catalog, media| Ok(catalog.remembered(&media)));
+                protocol::send(&mut send, &remembered.await).await?;
+            }
+            Request::Record {
+                root,
+                path,
+                position,
+                duration,
+            } => {
+                let recorded = self.ask(root, &path, move |catalog, media| {
+                    catalog.record(&media, position, duration);
+                    Ok(())
+                });
+                protocol::send(&mut send, &recorded.await).await?;
+            }
+            Request::Choose { root, path, chosen } => {
+                let chosen = self.ask(root, &path, move |catalog, media| {
+                    catalog.choose(&media, chosen);
+                    Ok(())
+                });
+                protocol::send(&mut send, &chosen.await).await?;
+            }
+            Request::Subtitles { root, path } => {
+                let names = self.ask(root, &path, |catalog, video| {
+                    let found = catalog.subtitles(&video);
+                    Ok(found
+                        .iter()
+                        .filter_map(|path| file_name(path))
+                        .collect::<Vec<_>>())
+                });
+                protocol::send(&mut send, &names.await).await?;
+            }
+            Request::ReadSubtitles { root, path, name } => {
+                let bytes = self.ask(root, &path, move |catalog, video| {
+                    // Only those found with it, wherever the server keeps them.
+                    let found = catalog.subtitles(&video);
+                    let file = (found.into_iter())
+                        .find(|found| file_name(found).as_deref() == Some(name.as_str()))
+                        .ok_or(Refusal::NotFound)?;
+                    read_subtitles(&file)
+                });
+                protocol::send(&mut send, &bytes.await).await?;
+            }
+            Request::KeepSubtitles {
+                root,
+                path,
+                kept,
+                bytes,
+            } => {
+                let kept = self.ask(root, &path, move |catalog, video| {
+                    if bytes.len() as u64 > MAX_SUBTITLES {
+                        return Err(Refusal::Unreadable);
+                    }
+                    let written = (catalog.keep_subtitles(&video, kept, &bytes))
+                        .inspect_err(|e| warn!("cannot keep subtitles: {e}"))
+                        .map_err(|_| Refusal::Unwritable)?;
+                    file_name(&written).ok_or(Refusal::Unwritable)
+                });
+                protocol::send(&mut send, &kept.await).await?;
             }
             Request::Search { root, path, query } => {
                 let found = self.search(root, &path, query, &send).await;
@@ -316,12 +400,12 @@ impl Server {
         let catalog = self.catalog().ok_or(Refusal::Forbidden)?;
         // Each with its id, as it is known to the client.
         let roots: Vec<(Root, PathBuf)> = (self.roots().into_iter().enumerate())
-            .filter_map(|(index, folder)| {
+            .map(|(index, folder)| {
                 let root = Root {
                     id: RootId(index as u32),
                     name: name(&folder),
                 };
-                Some((root, folder.canonicalize().ok()?))
+                (root, folder)
             })
             .collect();
         let below = match root {
@@ -358,6 +442,21 @@ impl Server {
             .collect())
     }
 
+    /// Runs `ask` with the catalog, away from the network, on what `path` is
+    /// in the library.
+    async fn ask<T: Send + 'static>(
+        &self,
+        root: RootId,
+        path: &RelPath,
+        ask: impl FnOnce(&dyn Catalog, PathBuf) -> Response<T> + Send + 'static,
+    ) -> Response<T> {
+        let catalog = self.catalog().ok_or(Refusal::Forbidden)?;
+        let target = self.resolve(root, path)?;
+        tokio::task::spawn_blocking(move || ask(&*catalog, target))
+            .await
+            .unwrap_or(Err(Refusal::Unreadable))
+    }
+
     fn catalog(&self) -> Option<Arc<dyn Catalog>> {
         let state = self.state();
         state
@@ -375,15 +474,16 @@ impl Server {
             .unwrap_or_default()
     }
 
-    /// Where `path` is on the disk, if it stays in its root, even through links.
+    /// Where `path` is in the library, as the application knows it, if it
+    /// stays in its root on the disk, even through links.
     fn resolve(&self, root: RootId, path: &RelPath) -> Result<PathBuf, Refusal> {
         let roots = self.roots();
         let root = roots.get(root.0 as usize).ok_or(Refusal::NotFound)?;
-        let root = root.canonicalize().map_err(|_| Refusal::NotFound)?;
         let mut target = root.clone();
         target.extend(path.names());
-        let target = target.canonicalize().map_err(|_| Refusal::NotFound)?;
-        match target.starts_with(&root) {
+        let real_root = root.canonicalize().map_err(|_| Refusal::NotFound)?;
+        let real = target.canonicalize().map_err(|_| Refusal::NotFound)?;
+        match real.starts_with(&real_root) {
             true => Ok(target),
             false => {
                 warn!("refused {path}: it leads out of the library");
@@ -403,6 +503,21 @@ fn name(path: &Path) -> String {
     name.to_string_lossy().into_owned()
 }
 
+/// The name of a file, if it is text.
+fn file_name(path: &Path) -> Option<String> {
+    path.file_name()?.to_str().map(str::to_owned)
+}
+
+fn read_subtitles(file: &Path) -> Response<Vec<u8>> {
+    let size = std::fs::metadata(file)
+        .map_err(|_| Refusal::NotFound)?
+        .len();
+    if size > MAX_SUBTITLES {
+        return Err(Refusal::Unreadable);
+    }
+    std::fs::read(file).map_err(|_| Refusal::Unreadable)
+}
+
 /// What a client is told of what the catalog found. `None` for a name that is
 /// not text, which a [`RelPath`] cannot hold.
 fn entry(listed: Listed) -> Option<Entry> {
@@ -412,6 +527,7 @@ fn entry(listed: Listed) -> Option<Entry> {
         kind: listed.kind,
         size: listed.size,
         modified: modified.map(|since| since.as_secs()),
+        progress: listed.progress,
     })
 }
 

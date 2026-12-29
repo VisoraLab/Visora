@@ -170,7 +170,7 @@ fn rows(view: &PlayerView, tab: Tab, cx: &mut Context<PlayerView>) -> TrackRows 
     let tracks = match tab {
         Tab::Audio => Tracks::audio(player),
         Tab::Subtitles => {
-            let tracks = crate::track_sources::file_paths(player);
+            let tracks = crate::track_sources::files(player);
             let downloaded = media.into_iter().flat_map(|media| &media.chosen.downloaded);
             let known = Known::new(downloaded, &tracks);
             let sources = view.sources.read(cx);

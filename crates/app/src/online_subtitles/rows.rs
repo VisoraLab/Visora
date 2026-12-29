@@ -1,7 +1,5 @@
 //! The subtitles found on the internet, below the tracks in the panel.
 
-use std::path::PathBuf;
-
 use gpui::{
     AnyElement, App, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, ScrollAnchor, SharedString, Stateful, StatefulInteractiveElement as _,
@@ -10,7 +8,7 @@ use gpui::{
 use opensubtitles::{FileId, Found};
 
 use super::{Answer, Online, Request, language_name, languages_name};
-use crate::choices::DownloadedFile;
+use crate::choices::{DownloadedFile, TrackFile};
 use crate::controls::Reachable as _;
 use crate::controls::{button, colored_button, glyph};
 use crate::icons::icon;
@@ -50,10 +48,10 @@ impl Known {
     /// downloaded once the tracks are refreshed.
     pub fn new<'a>(
         downloaded: impl IntoIterator<Item = &'a DownloadedFile>,
-        tracks: &[PathBuf],
+        tracks: &[TrackFile],
     ) -> Self {
         let downloaded = (downloaded.into_iter())
-            .filter(|downloaded| tracks.contains(&downloaded.path))
+            .filter(|downloaded| tracks.contains(&downloaded.at))
             .cloned()
             .collect();
         Self { downloaded }
@@ -105,7 +103,7 @@ impl Rows {
                 for (index, found) in found.iter().enumerate() {
                     let downloaded = (self.downloaded.iter())
                         .find(|downloaded| downloaded.file == found.file)
-                        .map(|downloaded| downloaded.path.clone());
+                        .map(|downloaded| downloaded.at.clone());
                     content.push(result(index, found, downloaded, self.downloading, cx));
                 }
                 let mut source = String::from("From OpenSubtitles.com");
@@ -202,7 +200,7 @@ impl Rows {
 fn result(
     index: usize,
     found: &Found,
-    downloaded: Option<PathBuf>,
+    downloaded: Option<TrackFile>,
     downloading: Option<FileId>,
     cx: &mut Context<TrackSources>,
 ) -> AnyElement {
@@ -332,19 +330,21 @@ fn remark(text: SharedString) -> Div {
 
 #[cfg(test)]
 mod tests {
+    use std::path::PathBuf;
+
     use super::*;
 
     #[test]
     fn a_deleted_file_is_no_longer_downloaded() {
         let downloaded = |file: &str, path: &str| DownloadedFile {
             file: serde_json::from_str(file).unwrap(),
-            path: PathBuf::from(path),
+            at: TrackFile::Path(PathBuf::from(path)),
         };
         let all = [
             downloaded("1", "Subs/Film.fr.srt"),
             downloaded("2", "Subs/Film.en.srt"),
         ];
-        let tracks = [PathBuf::from("Subs/Film.en.srt")];
+        let tracks = [TrackFile::Path(PathBuf::from("Subs/Film.en.srt"))];
         let Known { downloaded } = Known::new(&all, &tracks);
         assert_eq!(downloaded, [all[1].clone()]);
     }
