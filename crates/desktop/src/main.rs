@@ -130,6 +130,7 @@ fn share() {
 fn main() {
     let cli = Cli::parse();
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    engine::follow_log();
     // Before anything reads the disk.
     if let Some(profile) = cli.profile {
         paths::use_profile(profile);
