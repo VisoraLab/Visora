@@ -13,6 +13,7 @@ common = { path = "crates/common" }
 engine = { path = "crates/engine" }
 opensubtitles = { path = "crates/opensubtitles" }
 theme = { path = "crates/theme" }
+ui = { path = "crates/ui" }
 updates = { path = "crates/updates" }
 share = { path = "crates/share" }
 

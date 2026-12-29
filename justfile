@@ -52,7 +52,7 @@ android-release-version-code := if version =~ '^\d{2}\.\d{2}(\.\d{1,2})?$' { rep
 android-version-code := if variant == 'nightly' { '"$(($(git show -s --format=%ct HEAD) / 60))"' } else { android-release-version-code }
 android-version-name := if variant == 'nightly' { version + '-nightly-' + commit } else { version }
 android-app-apk := 'packaging/android/app/build/outputs/apk' / lowercase(android-build-type) / 'app-' + lowercase(android-build-type) + '.apk'
-# The port of the server of `just fake-update`, also in `FAKE_MANIFEST` of crates/app/src/update.rs.
+# The port of the server of `just fake-update`, also in `FAKE_MANIFEST` of crates/ui/src/update.rs.
 fake-update-port := '8899'
 
 default: build
@@ -123,7 +123,7 @@ _android-app-clean:
 [env('VISORA_VARIANT', variant)]
 [env('VISORA_VERSION', version)]
 _android-app-lib abi: (_android-ffmpeg abi)
-    VISORA_BUILD={{ android-version-code }} {{ android-engine-env(abi) }} cargo ndk -t {{ abi }} -P {{ android-min-api }} -o packaging/android/app/src/main/jniLibs rustc -p app --lib --crate-type cdylib {{ profile-flag }} --features '{{ features }}'
+    VISORA_BUILD={{ android-version-code }} {{ android-engine-env(abi) }} cargo ndk -t {{ abi }} -P {{ android-min-api }} -o packaging/android/app/src/main/jniLibs rustc -p mobile --lib --crate-type cdylib {{ profile-flag }} --features '{{ features }}'
 
 # Build the Android app and install it on the phone connected to adb.
 # Pushed compressed, then installed on the phone: `adb install` and Gradle stream the APK as it is,
@@ -155,7 +155,7 @@ android-clippy: *(_android-clippy *split(android-abi))
 [env('ANDROID_HOME', android-sdk)]
 [env('ANDROID_NDK_HOME', android-ndk)]
 _android-clippy abi: (_android-ffmpeg abi)
-    {{ android-engine-env(abi) }} cargo ndk -t {{ abi }} -P {{ android-min-api }} clippy -p engine -p common -p app --all-targets -- -D warnings
+    {{ android-engine-env(abi) }} cargo ndk -t {{ abi }} -P {{ android-min-api }} clippy -p engine -p common -p ui -p mobile --all-targets -- -D warnings
 
 # Serve a fake update to the app built with the feature of the same name (`just features=fake-update
 # android-app`), to try its popup and its download, until stopped. Its notes are the section of
