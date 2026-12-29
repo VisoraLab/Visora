@@ -33,10 +33,21 @@ pub enum Page {
     Zoom,
 }
 
-/// The menu, above the button that opened it.
+/// Where the menu is put, near the button that opened it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Anchor {
+    /// Its bottom at that height from the bottom of the window: above the buttons of
+    /// the video in full screen.
+    Above(Pixels),
+    /// Its top at that height in the window: under the box of the video.
+    Below(Pixels),
+}
+
+/// The menu, at `anchor`.
 pub fn menu(
     view: &PlayerView,
     page: Page,
+    anchor: Anchor,
     window: &Window,
     cx: &mut Context<PlayerView>,
 ) -> Stateful<Div> {
@@ -47,16 +58,21 @@ pub fn menu(
         Page::Zoom => zooms(view, cx),
     };
     // A narrow screen gets a narrower menu, whose names then wrap.
-    let room = window.viewport_size().width - safe.left - safe.right - MARGIN * 2.0;
+    let viewport = window.viewport_size();
+    let room = viewport.width - safe.left - safe.right - MARGIN * 2.0;
     div()
         .id("options")
         .occlude()
         .absolute()
         .right(safe.right + MARGIN)
-        // Above the button that opens it, with a gap.
-        .bottom(safe.bottom + super::controls::above_buttons() + px(12.0))
+        .map(|menu| match anchor {
+            // With a gap from the buttons.
+            Anchor::Above(bottom) => menu.bottom(bottom + px(12.0)).max_h(viewport.height * 0.7),
+            Anchor::Below(top) => menu
+                .top(top)
+                .max_h((viewport.height - top - safe.bottom - MARGIN).max(px(0.0))),
+        })
         .w(WIDTH.min(room))
-        .max_h(window.viewport_size().height * 0.7)
         .overflow_y_scroll()
         .py_1()
         .rounded(px(12.0))

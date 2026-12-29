@@ -1,15 +1,18 @@
-//! The controls over the video: minimize, the title and lock at the top, play in the middle, and
-//! at the bottom the time, the tracks, the options and a thin timeline, which only
-//! moves under a finger that slides from where playback is.
+//! The controls over the video: shrink, the title and lock at the top, play in the
+//! middle, and at the bottom the time, full screen, the tracks, the options and a thin
+//! timeline, which only moves under a finger that slides from where playback is.
+//! Smaller over the video in its box, which has no title: it is under the box.
 
 use gpui::{
-    Context, Div, ElementId, Pixels, Stateful, Window, div, prelude::*, px, relative, rgb, rgba,
+    Context, Div, Edges, ElementId, Pixels, Stateful, Window, div, prelude::*, px, relative, rgb,
+    rgba,
 };
 use ui::controls::glyph;
 use ui::icons::icon;
 use ui::layout;
 
-use super::{PlayerView, touch_area};
+use super::{Placement, PlayerView, touch_area};
+use crate::gesture::Room;
 use crate::java;
 use crate::touch::long_press_area;
 
@@ -17,24 +20,37 @@ use crate::touch::long_press_area;
 pub const BUTTON: Pixels = px(52.0);
 /// The size of the play button, in the middle.
 const PLAY: Pixels = px(88.0);
+/// The same, over the video in its box.
+const SMALL_BUTTON: Pixels = px(40.0);
+const SMALL_PLAY: Pixels = px(64.0);
 /// The height that takes the finger on the timeline, larger than its line.
 const TIMELINE_HEIGHT: Pixels = px(40.0);
+/// The same, at the bottom of the box of the video.
+const SMALL_TIMELINE_HEIGHT: Pixels = px(28.0);
 /// Between the timeline and the bottom of the screen, away from the gestures of the
 /// system.
 const ABOVE_BOTTOM: Pixels = px(20.0);
 
-/// Over the whole video, under the safe area of the screen.
-pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>) -> Div {
-    let safe = window.insets().safe_area;
-    let viewport = window.viewport_size();
-    let landscape = viewport.width > viewport.height;
+/// Over the whole video in `room`: under the safe area of the screen, or over the box.
+pub fn overlay(
+    view: &PlayerView,
+    room: Room,
+    window: &Window,
+    cx: &mut Context<PlayerView>,
+) -> Div {
+    let (safe, button, play_size, above_bottom) = match room {
+        Room::Screen | Room::UprightScreen => {
+            (window.insets().safe_area, BUTTON, PLAY, ABOVE_BOTTOM)
+        }
+        Room::Box => (Edges::default(), SMALL_BUTTON, SMALL_PLAY, Pixels::ZERO),
+    };
     let lock = round_button(
         "lock",
         match view.locked {
             true => icon!("lock"),
             false => icon!("lock-open"),
         },
-        BUTTON,
+        button,
         cx,
         |view, window, cx| view.toggle_lock(window, cx),
     )
@@ -73,7 +89,9 @@ pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>)
         (false, true) => icon!("pause"),
         (false, false) => icon!("play"),
     };
-    let title = view.media.as_ref().map(|media| media.title.clone());
+    let title = (view.media.as_ref())
+        .filter(|_| room != Room::Box)
+        .map(|media| media.title.clone());
     let player = cx.entity().downgrade();
     area.child(
         top_bar()
@@ -81,11 +99,11 @@ pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>)
             .gap_2()
             .child(
                 round_button(
-                    "minimize",
+                    "shrink",
                     icon!("chevron-down"),
-                    BUTTON,
+                    button,
                     cx,
-                    |view, window, cx| view.place(super::Placement::Mini, window, cx),
+                    |view, _, cx| view.put_away(cx),
                 )
                 .bg(rgba(theme::SCRIM)),
             )
@@ -124,7 +142,7 @@ pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>)
     )
     .child(
         div().flex().justify_center().child(
-            round_button("play", play, PLAY, cx, |view, window, cx| {
+            round_button("play", play, play_size, cx, |view, window, cx| {
                 match view.ended {
                     true => view.replay(window, cx),
                     false => view.toggle_play(window, cx),
@@ -138,7 +156,7 @@ pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>)
             .flex()
             .flex_col()
             .px_3()
-            .pb(safe.bottom + ABOVE_BOTTOM)
+            .pb(safe.bottom + above_bottom)
             .child(
                 div()
                     .flex()
@@ -169,17 +187,14 @@ pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>)
                             .gap_3()
                             .child(
                                 round_button(
-                                    "rotation",
-                                    // The phone of the icon lies as the screen does.
-                                    match (landscape, view.rotation_locked) {
-                                        (false, false) => icon!("rotation"),
-                                        (true, false) => icon!("rotation-landscape"),
-                                        (false, true) => icon!("rotation-locked"),
-                                        (true, true) => icon!("rotation-locked-landscape"),
+                                    "full-screen",
+                                    match view.placement {
+                                        Placement::Full(_) => icon!("fullscreen-active"),
+                                        Placement::Watch | Placement::Mini => icon!("fullscreen"),
                                     },
-                                    BUTTON,
+                                    button,
                                     cx,
-                                    |view, window, cx| view.toggle_rotation(window, cx),
+                                    |view, window, cx| view.toggle_full_screen(window, cx),
                                 )
                                 .bg(rgba(theme::SCRIM)),
                             )
@@ -190,7 +205,7 @@ pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>)
                                         Some(_) => icon!("subtitles-active"),
                                         None => icon!("subtitles"),
                                     },
-                                    BUTTON,
+                                    button,
                                     cx,
                                     |view, window, cx| view.toggle_panel(window, cx),
                                 )
@@ -200,7 +215,7 @@ pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>)
                                 round_button(
                                     "options",
                                     icon!("more"),
-                                    BUTTON,
+                                    button,
                                     cx,
                                     |view, window, cx| view.toggle_menu(window, cx),
                                 )
@@ -208,7 +223,7 @@ pub fn overlay(view: &PlayerView, window: &Window, cx: &mut Context<PlayerView>)
                             ),
                     ),
             )
-            .child(timeline(view, done, cx)),
+            .child(timeline(view, done, room, cx)),
     )
 }
 
@@ -245,7 +260,7 @@ pub fn round_button(
 
 /// A thin line, filled up to `done`. A finger moves the position by as much as it
 /// slides, from where playback was: touching it does nothing.
-fn timeline(view: &PlayerView, done: Option<f32>, cx: &mut Context<PlayerView>) -> Div {
+fn timeline(view: &PlayerView, done: Option<f32>, room: Room, cx: &mut Context<PlayerView>) -> Div {
     let entity = cx.entity();
     let scrubbing = view.scrub.is_some();
     let knob = if scrubbing { px(20.0) } else { px(12.0) };
@@ -253,7 +268,10 @@ fn timeline(view: &PlayerView, done: Option<f32>, cx: &mut Context<PlayerView>) 
     let done = done.unwrap_or(0.0);
     div()
         .relative()
-        .h(TIMELINE_HEIGHT)
+        .h(match room {
+            Room::Screen | Room::UprightScreen => TIMELINE_HEIGHT,
+            Room::Box => SMALL_TIMELINE_HEIGHT,
+        })
         .w_full()
         .flex()
         .items_center()

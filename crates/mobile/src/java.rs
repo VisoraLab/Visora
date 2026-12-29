@@ -259,19 +259,26 @@ pub fn set_immersive(immersive: bool) {
 pub enum Rotation {
     /// As the system says, rotation lock included.
     System,
-    /// With the phone, even when the system locks the rotation.
-    Free,
-    /// Not at all, in the orientation the screen had when it was first locked, which
-    /// is kept while the system decides, until it turns freely again.
-    Locked,
+    /// Upright, either way up, even when the system would turn it.
+    Upright,
+    /// Sideways, either way, even when the system locks the rotation.
+    Sideways,
+    /// Upright until the phone is held upright, then as the system says: the screen
+    /// does not turn back sideways in the hands of someone who left full screen.
+    UprightUntilHeld,
+    /// Sideways until the phone is held upright, then as the system says: the library
+    /// stays sideways when the player is minimized from there.
+    SidewaysUntilUpright,
 }
 
 /// Sets how the screen turns with the phone.
 pub fn set_rotation(rotation: Rotation) {
     let code = match rotation {
         Rotation::System => 0,
-        Rotation::Free => 1,
-        Rotation::Locked => 2,
+        Rotation::Upright => 1,
+        Rotation::Sideways => 2,
+        Rotation::UprightUntilHeld => 3,
+        Rotation::SidewaysUntilUpright => 4,
     };
     log_error(call(
         jni_str!("setRotation"),

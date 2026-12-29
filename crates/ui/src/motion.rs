@@ -20,6 +20,8 @@ const QUICK: Duration = Duration::from_millis(100);
 /// The same for what crosses the window, such as the video.
 const GLIDE: Duration = Duration::from_millis(250);
 
+/// For what crosses the whole window while the rest of it changes.
+const SLOW: Duration = Duration::from_millis(400);
 /// One turn of an icon, to show that something was done.
 const TURN: Duration = Duration::from_millis(500);
 
@@ -35,6 +37,16 @@ pub const SPRING: SpringConfig = SpringConfig::new(1200.0, 69.3, 1.0);
 /// Fast at first, to answer the user at once.
 fn ease_out(time: f32) -> f32 {
     1.0 - (1.0 - time).powi(3)
+}
+
+/// How far in its time something that eases out is, from 0 to 1, when it went `amount`
+/// of its way: what follows it at its own pace, not at that of the ease.
+#[cfg_attr(
+    not(target_os = "android"),
+    allow(dead_code, reason = "only the android app uses it")
+)]
+pub fn unease(amount: f32) -> f32 {
+    1.0 - (1.0 - amount.clamp(0.0, 1.0)).cbrt()
 }
 
 /// Fades `element` in when it is first drawn, and again for each new `id`.
@@ -104,6 +116,16 @@ impl Presence {
     /// For what crosses the window, as long as a [`Glide`].
     pub fn wide(shown: bool) -> Self {
         Self::lasting(GLIDE, shown)
+    }
+
+    /// For what crosses the whole window while the rest of it changes, longer, for
+    /// what goes with it to be seen.
+    #[cfg_attr(
+        not(target_os = "android"),
+        allow(dead_code, reason = "only the android app uses it")
+    )]
+    pub fn slow(shown: bool) -> Self {
+        Self::lasting(SLOW, shown)
     }
 
     fn lasting(duration: Duration, shown: bool) -> Self {

@@ -1,6 +1,7 @@
-//! The queue, over the bottom of the video: pulled up by a finger sliding up the
-//! middle, pushed back down by its handle. In landscape, a row of cards with the
-//! picture of each media; in portrait, a list of their names.
+//! The queue: in full screen, over the bottom of the video, pulled up by a finger
+//! sliding up the middle, pushed back down by its handle; upright, under the box of
+//! the video. In landscape, a row of cards with the picture of each media; in
+//! portrait, a list of their names.
 
 use std::cell::Cell;
 use std::path::PathBuf;
@@ -56,38 +57,11 @@ pub fn sheet(
     cx: &mut Context<PlayerView>,
 ) -> Stateful<Div> {
     let safe = window.insets().safe_area;
-    let height = height(window.viewport_size());
-    let queue = &view.state.read(cx).data().queue;
-    let current = queue.current_index();
-    let entries: Vec<PathBuf> = (queue.entries().iter())
-        .map(|entry| entry.path.clone())
-        .collect();
-    let entity = cx.entity();
     let viewport = window.viewport_size();
+    let height = height(viewport);
     let landscape = viewport.width > viewport.height;
-    let items: Vec<AnyElement> = (entries.into_iter().enumerate())
-        .map(|(index, path)| {
-            let playing = current == Some(index);
-            match landscape {
-                true => card(view, index, path, playing, cx),
-                false => row(index, path, playing, cx),
-            }
-        })
-        .collect();
-    let list = div()
-        .id("queue-list")
-        .flex_1()
-        .track_scroll(&view.queue_scroll)
-        .flex()
-        .map(|list| match landscape {
-            true => list
-                .overflow_x_scroll()
-                .gap_3()
-                .pl(safe.left + px(16.0))
-                .pr(safe.right + px(16.0)),
-            false => list.overflow_y_scroll().flex_col(),
-        })
-        .children(items);
+    let entity = cx.entity();
+    let list = list(view, landscape, window, cx);
     div()
         .id("queue")
         .occlude()
@@ -127,6 +101,46 @@ pub fn sheet(
                 ),
         )
         .child(list)
+}
+
+/// The media of the queue, the one that plays marked: a row of cards in `landscape`,
+/// a list of names otherwise.
+pub fn list(
+    view: &PlayerView,
+    landscape: bool,
+    window: &Window,
+    cx: &mut Context<PlayerView>,
+) -> Stateful<Div> {
+    let safe = window.insets().safe_area;
+    let queue = &view.state.read(cx).data().queue;
+    let current = queue.current_index();
+    let entries: Vec<PathBuf> = (queue.entries().iter())
+        .map(|entry| entry.path.clone())
+        .collect();
+    let items: Vec<AnyElement> = (entries.into_iter().enumerate())
+        .map(|(index, path)| {
+            let playing = current == Some(index);
+            match landscape {
+                true => card(view, index, path, playing, cx),
+                false => row(index, path, playing, cx),
+            }
+        })
+        .collect();
+    div()
+        .id("queue-list")
+        .flex_1()
+        .min_h_0()
+        .track_scroll(&view.queue_scroll)
+        .flex()
+        .map(|list| match landscape {
+            true => list
+                .overflow_x_scroll()
+                .gap_3()
+                .pl(safe.left + px(16.0))
+                .pr(safe.right + px(16.0)),
+            false => list.overflow_y_scroll().flex_col(),
+        })
+        .children(items)
 }
 
 /// A media of the queue: its picture, and its name under it.
