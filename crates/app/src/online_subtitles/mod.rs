@@ -132,10 +132,10 @@ impl Request {
     }
 }
 
-/// The subtitles that fit `request`, for `media`, in `languages` (any if
-/// empty). Blocks.
+/// The subtitles that fit `request`, for the media that `hash` reads (see
+/// [`MovieHash`]), in `languages` (any if empty). Blocks.
 pub fn search(
-    media: &Path,
+    hash: impl FnOnce() -> io::Result<Option<MovieHash>>,
     request: &Request,
     languages: &[Language],
 ) -> Result<Vec<Found>, SharedString> {
@@ -146,8 +146,8 @@ pub fn search(
         by_hash,
     } = request;
     let hash = match by_hash {
-        true => MovieHash::of(media)
-            .inspect_err(|e| warn!("cannot hash {}: {e}", media.display()))
+        true => hash()
+            .inspect_err(|e| warn!("cannot hash the media: {e}"))
             .ok()
             .flatten(),
         false => None,
@@ -202,6 +202,15 @@ pub fn download(
     if let Some(known) = known.filter(|known| known.is_file()) {
         return Ok((known, None));
     }
+    let downloaded = fetch(file)?;
+    let path = save(&downloaded, language, media, &subtitle_files::cache())
+        .map_err(|e| format!("cannot write the subtitles: {e}"))?;
+    // As the tracks are known, to tell whether it is one of them.
+    Ok((crate::library::absolute(&path), downloaded.remaining))
+}
+
+/// Downloads `file`, without writing it anywhere. Blocks.
+pub fn fetch(file: FileId) -> Result<Downloaded, SharedString> {
     let client = client()?;
     let session = account::session(false)?;
     let downloaded = match client.download(file, session.as_ref()) {
@@ -217,10 +226,7 @@ pub fn download(
         ) => format!("{e} ({})", account::LIMITS).into(),
         (e, _) => SharedString::from(e.to_string()),
     })?;
-    let path = save(&downloaded, language, media, &subtitle_files::cache())
-        .map_err(|e| format!("cannot write the subtitles: {e}"))?;
-    // As the tracks are known, to tell whether it is one of them.
-    Ok((crate::library::absolute(&path), downloaded.remaining))
+    Ok(downloaded)
 }
 
 /// The languages to search in, for a menu where several can be chosen.

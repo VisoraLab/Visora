@@ -45,6 +45,9 @@ pub enum Origin {
     Embedded(Label),
     /// A separate file.
     File(PathBuf),
+    /// A file read elsewhere, such as on another device, and given by the
+    /// front-end: known by its name.
+    Given(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -243,8 +246,8 @@ impl Subtitles {
     }
 
     pub(crate) fn add(&mut self, file: SubtitleFile) -> TrackId {
-        let SubtitleFile { path, cues } = file;
-        self.push(Origin::File(path), true, cues)
+        let SubtitleFile { origin, cues } = file;
+        self.push(origin, true, cues)
     }
 
     pub(crate) fn tracks(&self) -> impl Iterator<Item = &Track> {
@@ -259,7 +262,11 @@ impl Subtitles {
         let Some((track, cues)) = self.tracks.get_mut(id.0) else {
             return false;
         };
-        if !matches!(track.origin, Origin::File(_)) || self.removed.contains(&id) {
+        let from_file = match &track.origin {
+            Origin::File(_) | Origin::Given(_) => true,
+            Origin::Embedded(_) => false,
+        };
+        if !from_file || self.removed.contains(&id) {
             return false;
         }
         *cues = Cues::default();

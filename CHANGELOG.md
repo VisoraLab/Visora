@@ -19,7 +19,7 @@ that month.
 - Go through the library, the panel over the video, its menus, its popups and the settings with the keyboard on the desktop: Tab and Shift + Tab move from one thing to the next, the arrows move in the grid of the library and in a menu, and Enter opens or chooses what is outlined, or the first result of a search in the library.
 - Run Visora twice with `--profile`, each profile with its own library, history and settings, named in the title of its window.
 - Hold Space, or the button over the video, to play at 2x until you let go, or hold a finger on the video on Android; choose the speed, or turn it off, in the settings.
-- Share your library with your other devices on the desktop, from Share the Library… in the menu: each device asks once to be let in, over an encrypted connection. On the other device, add its id under Stream in the library, browse and search its folders as your own and play its videos. Share from the start with `--share`.
+- Share your library with your other devices on the desktop, from Share the Library… in the menu: each device asks once to be let in, over an encrypted connection. On the other device, add its id under Stream in the library, browse and search its folders as your own, with their pictures and how far you played each video, and play its videos where you left them, on any device, with the tracks you chose. Subtitles you add or download for them are kept with the video on the device that shares it. Share from the start with `--share`.
 - See only the buttons that do something in Recent, without the arrows to go back and forward.
 
 ### Changed

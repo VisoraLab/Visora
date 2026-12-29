@@ -96,7 +96,7 @@ fn default_subtitles(
             let closeness = Variant::closeness(title::variant(label, language).as_ref(), user);
             Some((track.id, is_forced, closeness))
         }
-        Origin::Embedded(_) | Origin::File(_) => None,
+        Origin::Embedded(_) | Origin::File(_) | Origin::Given(_) => None,
     });
     let only_forced = audio == Some(language);
     let chosen = in_language

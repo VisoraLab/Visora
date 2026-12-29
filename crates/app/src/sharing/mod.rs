@@ -12,7 +12,9 @@ mod key;
 mod window;
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use gpui::{AppContext as _, Context, Entity, SharedString, Subscription, Task};
 use log::warn;
@@ -22,8 +24,23 @@ use share::{ClientError, Connecting, Decision, EndpointId, Library, Node, Peer, 
 pub use add_device::{AddDevice, AddDeviceEvent};
 pub use window::ServerWindow;
 
+use crate::choices::Chosen;
+use crate::history::Progress;
+use crate::library::RemotePath;
 use crate::state::State;
 use crate::store::{self, Store};
+use catalog::{Change, LibraryCatalog, Memory};
+
+/// A request that changes what another device remembers, sent after those
+/// before it.
+type Write = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+/// What the device that shares a media remembers of it.
+#[derive(Debug, Clone, Default)]
+pub struct Remembered {
+    pub progress: Option<Progress>,
+    pub chosen: Chosen,
+}
 
 /// Another device, known by its key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,7 +74,16 @@ pub struct Sharing {
     waiting: Vec<async_channel::Sender<Result<Arc<Node>, SharedString>>>,
     /// The connections to the devices whose library is read.
     links: HashMap<EndpointId, Link>,
-    _folders: Subscription,
+    /// What the server reads of the state, a copy kept up to date while the
+    /// library is shared.
+    memory: Arc<Mutex<Memory>>,
+    /// What clients change of it, for the state.
+    changes: async_channel::Sender<Change>,
+    /// What this device tells others that it played, in order.
+    writes: async_channel::Sender<Write>,
+    _state: Subscription,
+    _changes: Task<()>,
+    _writes: Task<()>,
 }
 
 /// The connection to a device whose library is read.
@@ -106,7 +132,7 @@ pub enum Status {
 
 impl Sharing {
     pub fn new(state: Entity<Store<State>>, cx: &mut Context<Self>) -> Self {
-        let folders = cx.observe(&state, |sharing, state, cx| {
+        let observed = cx.observe(&state, |sharing, state, cx| {
             if let (true, Network::On { node, .. }) = (sharing.serving, &sharing.network) {
                 node.set_roots(
                     state
@@ -117,6 +143,22 @@ impl Sharing {
                         .map(Into::into)
                         .collect(),
                 );
+                sharing.copy_memory(cx);
+            }
+        });
+        let (changes, changed) = async_channel::unbounded();
+        let applying = cx.spawn(async move |sharing, cx| {
+            while let Ok(change) = changed.recv().await {
+                let applied = sharing.update(cx, |sharing, cx| sharing.apply(change, cx));
+                if applied.is_err() {
+                    break;
+                }
+            }
+        });
+        let (writes, to_write) = async_channel::unbounded::<Write>();
+        let writing = cx.background_spawn(async move {
+            while let Ok(write) = to_write.recv().await {
+                write.await;
             }
         });
         Self {
@@ -127,8 +169,116 @@ impl Sharing {
             connected: HashMap::new(),
             waiting: Vec::new(),
             links: HashMap::new(),
-            _folders: folders,
+            memory: Arc::default(),
+            changes,
+            writes,
+            _state: observed,
+            _changes: applying,
+            _writes: writing,
         }
+    }
+
+    /// Asks the device that shares `media` how far it was played and what was
+    /// chosen for it: nothing if it cannot tell. Awaited on any executor.
+    pub fn remembered(
+        &mut self,
+        media: &RemotePath,
+        cx: &mut Context<Self>,
+    ) -> impl Future<Output = Remembered> + use<> {
+        let peer = self.peer(media.server, cx);
+        let media = media.clone();
+        async move {
+            let Ok(Ok(peer)) = peer.recv().await else {
+                return Remembered::default();
+            };
+            let told = match peer.remembered(media.root.id, media.path).await {
+                Ok(told) => told,
+                Err(e) => {
+                    warn!("cannot know what {} remembers: {e}", peer.name());
+                    return Remembered::default();
+                }
+            };
+            let chosen = told.chosen.and_then(|chosen| {
+                (serde_json::from_str(&chosen.0))
+                    .inspect_err(|e| warn!("ignoring what {} chose: {e}", peer.name()))
+                    .ok()
+            });
+            Remembered {
+                progress: told.progress.map(Into::into),
+                chosen: chosen.unwrap_or_default(),
+            }
+        }
+    }
+
+    /// Tells the device that shares `media` how far it was played.
+    pub fn record(
+        &mut self,
+        media: &RemotePath,
+        position: f64,
+        duration: f64,
+        cx: &mut Context<Self>,
+    ) {
+        self.write(media, cx, move |peer, media| {
+            peer.record(media.root.id, media.path, position, duration)
+        });
+    }
+
+    /// Tells the device that shares `media` all that is now chosen for it.
+    pub fn choose(&mut self, media: &RemotePath, chosen: &Chosen, cx: &mut Context<Self>) {
+        let json = match serde_json::to_string(chosen) {
+            Ok(json) => share::Chosen(json),
+            Err(e) => {
+                warn!("cannot tell what was chosen: {e}");
+                return;
+            }
+        };
+        self.write(media, cx, move |peer, media| {
+            peer.choose(media.root.id, media.path, json)
+        });
+    }
+
+    /// Sends what `ask` makes to the device of `media`, once those before it
+    /// are sent.
+    fn write(
+        &mut self,
+        media: &RemotePath,
+        cx: &mut Context<Self>,
+        ask: impl FnOnce(Peer, RemotePath) -> share::Pending<()> + Send + 'static,
+    ) {
+        let peer = self.peer(media.server, cx);
+        let media = media.clone();
+        let _ = self.writes.try_send(Box::pin(async move {
+            let Ok(Ok(peer)) = peer.recv().await else {
+                return;
+            };
+            let name = peer.name().to_owned();
+            if let Err(e) = ask(peer, media).await {
+                warn!("cannot tell {name} what was played: {e}");
+            }
+        }));
+    }
+
+    /// Keeps what a client changed in the state.
+    fn apply(&mut self, change: Change, cx: &mut Context<Self>) {
+        store::update(&self.state, cx, |state| match change {
+            Change::Record {
+                media,
+                position,
+                duration,
+            } => state.history.record(&media, position, duration),
+            Change::Choose { media, chosen } => state.choices.set(&media, chosen),
+        });
+        cx.notify(); // the library shows how far it was played
+    }
+
+    /// Gives the server what the state remembers now.
+    fn copy_memory(&self, cx: &gpui::App) {
+        let state = self.state.read(cx).data();
+        let mut memory = self.memory.lock().unwrap_or_else(PoisonError::into_inner);
+        *memory = Memory {
+            history: state.history.clone(),
+            choices: state.choices.clone(),
+        };
     }
 
     pub fn status(&self) -> Status {
@@ -373,6 +523,7 @@ impl Sharing {
 
     /// What is shared: the folders of the library, with the clients let in.
     fn library(&self, cx: &gpui::App) -> Library {
+        self.copy_memory(cx);
         let state = self.state.read(cx).data();
         Library {
             name: device_name(),
@@ -383,7 +534,10 @@ impl Sharing {
                 .iter()
                 .map(|client| client.id)
                 .collect(),
-            catalog: Arc::new(catalog::LibraryCatalog),
+            catalog: Arc::new(LibraryCatalog {
+                memory: self.memory.clone(),
+                changes: self.changes.clone(),
+            }),
         }
     }
 

@@ -1,21 +1,25 @@
 //! Two nodes on this machine: a server and its client.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::node::Network;
 use crate::{
-    Catalog, ClientError, Decision, Kind, Library, Listed, Node, Peer, Refusal, RelPath, SecretKey,
-    ServerEvent,
+    Catalog, Chosen, ClientError, Decision, Kept, Kind, Library, Listed, Node, Peer, Progress,
+    Refusal, RelPath, Remembered, SecretKey, ServerEvent,
 };
 
-/// Every file is a video: the application shows what it wants.
-struct Plain;
+/// Every file is a video: the application shows what it wants. The subtitles
+/// of a video are the files of `Subs` beside it.
+#[derive(Default)]
+struct Plain {
+    remembered: Mutex<HashMap<PathBuf, Remembered>>,
+}
 
 impl Catalog for Plain {
     fn list(&self, folder: &Path) -> io::Result<Vec<Listed>> {
@@ -24,6 +28,47 @@ impl Catalog for Plain {
             .flatten()
             .map(|entry| listed(entry.path()))
             .collect())
+    }
+
+    fn thumbnail(&self, _: &Path) -> Option<Vec<u8>> {
+        None
+    }
+
+    fn remembered(&self, media: &Path) -> Remembered {
+        let remembered = self.remembered.lock().unwrap();
+        remembered.get(media).cloned().unwrap_or_default()
+    }
+
+    fn record(&self, media: &Path, position: f64, duration: f64) {
+        let mut remembered = self.remembered.lock().unwrap();
+        remembered.entry(media.to_owned()).or_default().progress = Some(Progress {
+            position,
+            duration,
+            last_played: 0,
+            watched: false,
+        });
+    }
+
+    fn choose(&self, media: &Path, chosen: Chosen) {
+        let mut remembered = self.remembered.lock().unwrap();
+        remembered.entry(media.to_owned()).or_default().chosen = Some(chosen);
+    }
+
+    fn subtitles(&self, video: &Path) -> Vec<PathBuf> {
+        let folder = video.with_file_name("Subs");
+        let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+        entries.map(|entry| entry.path()).collect()
+    }
+
+    fn keep_subtitles(&self, video: &Path, kept: Kept, bytes: &[u8]) -> io::Result<PathBuf> {
+        let Kept::Chosen { name } = kept else {
+            return Err(io::ErrorKind::Unsupported.into());
+        };
+        let folder = video.with_file_name("Subs");
+        fs::create_dir_all(&folder)?;
+        let path = folder.join(name);
+        fs::write(&path, bytes)?;
+        Ok(path)
     }
 
     fn search(&self, folders: &[PathBuf], query: &str, _: &AtomicBool) -> Vec<Listed> {
@@ -57,6 +102,7 @@ fn listed(path: PathBuf) -> Listed {
         path,
         size: 0,
         modified: None,
+        progress: None,
     }
 }
 
@@ -83,7 +129,7 @@ fn serve(server: &Node, folder: &Path) {
         name: "server".into(),
         roots: vec![folder.to_owned()],
         allowed: HashSet::new(),
-        catalog: Arc::new(Plain),
+        catalog: Arc::new(Plain::default()),
     });
 }
 
@@ -184,6 +230,46 @@ fn a_search_finds_below_a_folder_with_the_path_from_its_root() {
     // What it found can be opened.
     let file = wait(peer.open(root.id, names(&["Series", "S01", "wand E04.mkv"])));
     assert!(file.is_ok());
+}
+
+#[test]
+fn what_a_client_plays_and_keeps_stays_on_the_server() {
+    let folder = tempfile::tempdir().unwrap();
+    fs::write(folder.path().join("film.mkv"), b"...").unwrap();
+    let (server, client) = (node(), node());
+    serve(&server, folder.path());
+    let peer = let_in(&server, &client);
+    let root = wait(peer.roots()).unwrap()[0].id;
+    let film = || names(&["film.mkv"]);
+
+    wait(peer.record(root, film(), 12.0, 60.0)).unwrap();
+    let chosen = Chosen("{}".into());
+    wait(peer.choose(root, film(), chosen.clone())).unwrap();
+    let remembered = wait(peer.remembered(root, film())).unwrap();
+    assert_eq!(
+        remembered.progress.map(|progress| progress.position),
+        Some(12.0)
+    );
+    assert_eq!(remembered.chosen, Some(chosen));
+
+    let kept = Kept::Chosen {
+        name: "film.fr.srt".into(),
+    };
+    let name = wait(peer.keep_subtitles(root, film(), kept, b"text".to_vec())).unwrap();
+    assert_eq!(
+        wait(peer.subtitles(root, film())).unwrap(),
+        std::slice::from_ref(&name)
+    );
+    assert_eq!(
+        wait(peer.read_subtitles(root, film(), name)).unwrap(),
+        b"text"
+    );
+    // Only a file found with the video is read, whatever its name says.
+    let elsewhere = wait(peer.read_subtitles(root, film(), "../film.mkv".into()));
+    assert!(matches!(
+        elsewhere,
+        Err(ClientError::Refusal(Refusal::NotFound))
+    ));
 }
 
 #[cfg(unix)]

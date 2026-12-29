@@ -92,13 +92,32 @@ pub fn keep_with(path: &Path, media: &Path, cache: &Path) -> io::Result<PathBuf>
         return Ok(path.to_owned());
     }
     let bytes = fs::read(path)?;
-    let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-    let extension = path.extension().unwrap_or_default().to_string_lossy();
+    keep_bytes(&name.to_string_lossy(), &bytes, media, cache)
+}
+
+/// Writes a subtitle file named `name`, read elsewhere, where it is found again
+/// with `media`, as [`keep_with`] does. Returns where it was written. Blocks.
+pub fn keep_bytes(name: &str, bytes: &[u8], media: &Path, cache: &Path) -> io::Result<PathBuf> {
+    // Never a folder nor another kind of file, whoever gave the name.
+    let name = Path::new(name)
+        .file_name()
+        .ok_or(io::ErrorKind::InvalidInput)?;
+    if !engine_subtitles::is_subtitle_file(Path::new(name)) {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let stem = Path::new(name)
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy();
+    let extension = Path::new(name)
+        .extension()
+        .unwrap_or_default()
+        .to_string_lossy();
     let name = |n: usize| match n {
         1 => name.to_string_lossy().into_owned(),
         n => format!("{stem}.{n}.{extension}"),
     };
-    write_for(media, cache, name, &bytes)
+    write_for(media, cache, name, bytes)
 }
 
 /// The folder of subtitles of `media`, beside it, and there a folder named

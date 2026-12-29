@@ -14,7 +14,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use engine::subtitles::{SubtitleFile, TrackId};
+use engine::subtitles::TrackId;
 use engine::{AudioTrackId, HwMode, Look, Options, Player, State, VideoFrame};
 use gpui::{
     App, AppContext as _, AppLifecyclePhase, Bounds, ContentMask, Context, Corners, Entity,
@@ -24,7 +24,7 @@ use gpui::{
 };
 use log::{error, info, warn};
 
-use crate::choices::{AudioChoice, Chosen, SubtitleChoice};
+use crate::choices::{AudioChoice, Chosen, SubtitleChoice, TrackFile};
 use crate::framing::{Framing, Placed};
 use crate::history::History;
 use crate::mobile::gesture::{self, DragKind, Gesture, Hold, Recognizer, Side};
@@ -34,7 +34,6 @@ use crate::motion::Presence;
 use crate::settings::{Repeat, Settings};
 use crate::state::State as AppState;
 use crate::store::{self, Store};
-use crate::subtitle_files;
 use crate::subtitles::Subtitles;
 use crate::track_choice::{self, DefaultSubtitles};
 use crate::track_sources::{self, Input, SourcesEvent, TrackSources};
@@ -690,7 +689,10 @@ impl PlayerView {
             path: path.clone(),
             chosen,
         });
-        (self.sources).update(cx, |sources, cx| sources.media_changed(Some(&path), cx));
+        let sources_media = track_sources::Media::Local(path.clone());
+        (self.sources).update(cx, |sources, cx| {
+            sources.media_changed(Some(sources_media), cx)
+        });
         self.choose_subtitles(&path, &settings, window, cx);
         self.show_picture(None, window, cx);
         self.show_controls(window, cx);
@@ -738,7 +740,9 @@ impl PlayerView {
                     wanted.clear();
                 }
             }
-            Some(SubtitleChoice::File(path)) => wanted_file = Some(path.clone()),
+            Some(choice @ (SubtitleChoice::File(_) | SubtitleChoice::Given(_))) => {
+                wanted_file = choice.file();
+            }
             None => {}
         }
         let load_files = subtitles.load_files;
@@ -746,23 +750,8 @@ impl PlayerView {
             return;
         }
         let before = player.subtitle_track();
-        let media = media.to_owned();
-        let files = cx.background_spawn({
-            let (media, wanted_file) = (media.clone(), wanted_file.clone());
-            async move {
-                let open = |path: PathBuf| {
-                    SubtitleFile::open(&path)
-                        .inspect_err(|e| warn!("ignoring subtitles: {e}"))
-                        .ok()
-                };
-                let mut found = match load_files {
-                    true => subtitle_files::found_with(&media, &subtitle_files::cache()),
-                    false => Vec::new(),
-                };
-                found.extend(wanted_file.filter(|file| !found.contains(file)));
-                found.into_iter().filter_map(open).collect::<Vec<_>>()
-            }
-        });
+        let media = track_sources::Media::Local(media.to_owned());
+        let files = cx.background_spawn(media.files(load_files, wanted_file.clone()));
         self.reading = Some(cx.spawn_in(window, async move |view, cx| {
             let files = files.await;
             let _ = view.update(cx, |view, cx| {
@@ -772,8 +761,11 @@ impl PlayerView {
                 let player = &mut media.player;
                 let (mut chosen, mut in_language) = (None, Vec::new());
                 for file in files {
-                    let is_chosen = wanted_file.as_deref() == Some(file.path());
-                    let rank = track_choice::file_rank(file.path(), &media.path, &wanted);
+                    let read = TrackFile::of(file.origin());
+                    let is_chosen = read.is_some() && wanted_file == read;
+                    let rank = (read.as_ref()).and_then(|read| {
+                        track_choice::file_rank(read.as_path(), &media.path, &wanted)
+                    });
                     let track = player.add_subtitles(file);
                     if is_chosen {
                         chosen = Some(track);
@@ -840,8 +832,8 @@ impl PlayerView {
             SourcesEvent::Select(Selection::Subtitles(track)) => {
                 self.select_subtitles(*track, window, cx);
             }
-            SourcesEvent::Downloaded { file, path } => {
-                self.choose(cx, |chosen| chosen.remember_download(*file, path.clone()));
+            SourcesEvent::Downloaded { file, at } => {
+                self.choose(cx, |chosen| chosen.remember_download(*file, at.clone()));
             }
             SourcesEvent::Failed(message) => {
                 error!("{message}");

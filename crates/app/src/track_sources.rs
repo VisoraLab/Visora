@@ -6,19 +6,26 @@
 use std::path::{Path, PathBuf};
 
 use engine::Player;
-use engine::subtitles::{self as engine_subtitles, SubtitleFile, TrackId};
+use engine::subtitles::{SubtitleFile, TrackId};
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, Pixels, Point, ScrollAnchor, SharedString,
     Task, Window, px,
 };
 use log::warn;
-use opensubtitles::FileId;
+use opensubtitles::{FileId, MovieHash};
+use share::{Kept, Peer};
 
+use crate::choices::TrackFile;
+use crate::library::RemotePath;
 use crate::online_subtitles::{self, Answer, Online, Request, RequestField};
 use crate::settings::Settings;
 use crate::store::Store;
 use crate::subtitle_files;
 use crate::tracks::Selection;
+
+/// The largest subtitle file sent to another device: far more than any real
+/// one.
+const MAX_SENT: u64 = 8 * 1024 * 1024;
 
 /// What the user has to act with, which decides what the panel offers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,14 +59,24 @@ impl Input {
     }
 }
 
+/// The media whose subtitles are looked for.
+#[derive(Clone)]
+pub enum Media {
+    /// A file of this machine, whose subtitles lie beside it.
+    Local(PathBuf),
+    /// A file of another device, which keeps its subtitles: those read are
+    /// only kept in memory here.
+    Remote { peer: Peer, path: RemotePath },
+}
+
 /// Sent to the player that keeps the entity.
 pub enum SourcesEvent {
     /// Subtitle files were read: [`TrackSources::take_read`] gives them.
     Read,
     /// The user chose tracks in the panel.
     Select(Selection),
-    /// `file` was downloaded to `path`: to be remembered for the media.
-    Downloaded { file: FileId, path: PathBuf },
+    /// `file` was downloaded and kept `at`: to be remembered for the media.
+    Downloaded { file: FileId, at: TrackFile },
     /// Something the user asked for went wrong.
     Failed(SharedString),
     /// Only with [`Input::KeyboardAndMouse`]: the menu of a track read from a
@@ -75,8 +92,8 @@ pub enum SourcesEvent {
 /// [`add_files`]).
 pub struct Read {
     files: Vec<SubtitleFile>,
-    /// The path of the one to show, if any.
-    show: Option<PathBuf>,
+    /// The file of the one to show, if any.
+    show: Option<TrackFile>,
     merge: Merge,
 }
 
@@ -94,8 +111,8 @@ pub struct TrackSources {
     input: Input,
     /// Where the panel shows the search on the internet.
     anchor: ScrollAnchor,
-    /// The file being played.
-    media: Option<PathBuf>,
+    /// The media being played.
+    media: Option<Media>,
     /// The search on the internet. `None` without a media.
     online: Option<Online>,
     /// How many times the files were looked for again, to show it.
@@ -106,6 +123,65 @@ pub struct TrackSources {
     reading: Vec<Task<()>>,
     /// Those read, until the player takes them.
     read: Vec<Read>,
+}
+
+impl Media {
+    /// Its file as a path, for what only looks at its name: its title, the
+    /// language of its subtitle files.
+    pub fn named(&self) -> PathBuf {
+        match self {
+            Self::Local(path) => path.clone(),
+            Self::Remote { path, .. } => PathBuf::from(path.name()),
+        }
+    }
+
+    /// The subtitle files that go with it, read whole: those found with it
+    /// if `found`, and `wanted`, wherever it is for a file of this machine.
+    /// To be awaited away from the UI thread.
+    pub async fn files(self, found: bool, wanted: Option<TrackFile>) -> Vec<SubtitleFile> {
+        match self {
+            Self::Local(media) => {
+                let mut paths = match found {
+                    true => subtitle_files::found_with(&media, &subtitle_files::cache()),
+                    false => Vec::new(),
+                };
+                // The user may have found it anywhere.
+                let wanted = wanted.as_ref().and_then(TrackFile::path);
+                paths.extend(
+                    wanted
+                        .filter(|file| !paths.iter().any(|p| p == file))
+                        .map(Path::to_owned),
+                );
+                (paths.iter())
+                    .filter_map(|path| {
+                        SubtitleFile::open(path)
+                            .inspect_err(|e| warn!("ignoring subtitles: {e}"))
+                            .ok()
+                    })
+                    .collect()
+            }
+            Self::Remote { peer, path } => {
+                let names = match peer.subtitles(path.root.id, path.path.clone()).await {
+                    Ok(names) => names,
+                    Err(e) => {
+                        warn!("cannot list the subtitles of {}: {e}", path.path);
+                        return Vec::new();
+                    }
+                };
+                let wanted = match &wanted {
+                    Some(TrackFile::Given(name)) => Some(name.as_str()),
+                    Some(TrackFile::Path(_)) | None => None,
+                };
+                let mut files = Vec::new();
+                for name in names {
+                    if found || wanted == Some(name.as_str()) {
+                        files.extend(read_given(&peer, &path, name).await);
+                    }
+                }
+                files
+            }
+        }
+    }
 }
 
 impl TrackSources {
@@ -150,44 +226,40 @@ impl TrackSources {
 
     /// Forgets what was meant for the previous media, whose files would
     /// otherwise be added to the next one. `None` once closed.
-    pub fn media_changed(&mut self, media: Option<&Path>, cx: &mut Context<Self>) {
-        self.media = media.map(Path::to_owned);
-        self.online = media.map(|media| Online::new(Request::guess(media)));
+    pub fn media_changed(&mut self, media: Option<Media>, cx: &mut Context<Self>) {
+        self.online = media
+            .as_ref()
+            .map(|media| Online::new(Request::guess(&media.named())));
+        self.media = media;
         self.reading.clear();
         self.read.clear();
         cx.notify();
     }
 
-    /// Reads a subtitle file and shows it, or tells why it cannot be read. Once
-    /// read, it is copied where it is found again with the media, if it can be.
+    /// Reads a subtitle file of this machine and shows it, or tells why it
+    /// cannot be read. Once read, it is copied where it is found again with
+    /// the media, if it can be: beside it, or on the device that shares it.
     pub fn open(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         let path = crate::library::absolute(&path); // to find it again next time
         let media = self.media.clone();
         let file = cx.background_spawn(async move {
-            let file = SubtitleFile::open(&path)?;
-            let Some(media) = media else {
-                return Ok::<_, engine::Error>(file);
-            };
-            match subtitle_files::keep_with(&path, &media, &subtitle_files::cache()) {
-                Ok(copy) if copy != path => Ok(SubtitleFile::open(&copy)
-                    .inspect_err(|e| warn!("cannot read the copy: {e}"))
-                    .unwrap_or(file)),
-                Ok(_) => Ok(file),
-                Err(e) => {
-                    warn!("cannot copy {} beside the media: {e}", path.display());
-                    Ok(file)
+            match media {
+                None => SubtitleFile::open(&path).map_err(|e| e.to_string().into()),
+                Some(Media::Local(media)) => {
+                    keep_beside(&path, &media).map_err(|e| e.to_string().into())
                 }
+                Some(Media::Remote { peer, path: media }) => send(&path, &peer, &media).await,
             }
         });
         self.reading.push(cx.spawn(async move |sources, cx| {
             let result = file.await;
             let _ = sources.update(cx, |sources, cx| match result {
                 Ok(file) => {
-                    let show = Some(file.path().to_owned());
+                    let show = TrackFile::of(file.origin());
                     let (files, merge) = (vec![file], Merge::Add);
                     sources.done(Read { files, show, merge }, cx);
                 }
-                Err(e) => cx.emit(SourcesEvent::Failed(e.to_string().into())),
+                Err(message) => cx.emit(SourcesEvent::Failed(message)),
             });
         }));
     }
@@ -218,18 +290,25 @@ impl TrackSources {
     /// Reads again in the background the subtitle files of the media and those
     /// of its tracks, `files`, to take the place of all the files read before
     /// (see [`to_read_again`]).
-    pub fn refresh(&mut self, files: Vec<PathBuf>, cx: &mut Context<Self>) {
+    pub fn refresh(&mut self, files: Vec<TrackFile>, cx: &mut Context<Self>) {
         let Some(media) = self.media.clone() else {
             return;
         };
         let files = cx.background_spawn(async move {
-            (to_read_again(&media, &subtitle_files::cache(), files).into_iter())
-                .filter_map(|path| {
-                    SubtitleFile::open(&path)
-                        .inspect_err(|e| warn!("ignoring subtitles: {e}"))
-                        .ok()
-                })
-                .collect::<Vec<_>>()
+            match media {
+                Media::Local(media) => {
+                    let files = files.iter().filter_map(TrackFile::path).map(Path::to_owned);
+                    (to_read_again(&media, &subtitle_files::cache(), files.collect()).into_iter())
+                        .filter_map(|path| {
+                            SubtitleFile::open(&path)
+                                .inspect_err(|e| warn!("ignoring subtitles: {e}"))
+                                .ok()
+                        })
+                        .collect::<Vec<_>>()
+                }
+                // All of them are kept with it.
+                media @ Media::Remote { .. } => media.files(true, None).await,
+            }
         });
         self.reading.push(cx.spawn(async move |sources, cx| {
             let files = files.await;
@@ -250,7 +329,23 @@ impl TrackSources {
         };
         let request = online.request.clone();
         let found = cx.background_spawn(async move {
-            let found = online_subtitles::search(&media, &request, &languages);
+            let found = match media {
+                Media::Local(media) => {
+                    online_subtitles::search(|| MovieHash::of(&media), &request, &languages)
+                }
+                Media::Remote { peer, path } => {
+                    // Reads 128 KiB of it from the device, only if asked.
+                    let file = match request.by_hash {
+                        true => peer.open(path.root.id, path.path.clone()).await.ok(),
+                        false => None,
+                    };
+                    let hash = || match file {
+                        Some(file) => MovieHash::read(file.file.reader()),
+                        None => Ok(None),
+                    };
+                    online_subtitles::search(hash, &request, &languages)
+                }
+            };
             // Free, unlike a download: shown below the results.
             let left = online_subtitles::account::remaining()
                 .inspect_err(|e| warn!("{e}"))
@@ -278,13 +373,13 @@ impl TrackSources {
     }
 
     /// Downloads subtitles found on the internet, then shows them. `known` is
-    /// where they were written before, if they were: they are not downloaded
+    /// where they were kept before, if they were: they are not downloaded
     /// again while they are there.
     pub fn download(
         &mut self,
         file: FileId,
         language: Option<String>,
-        known: Option<PathBuf>,
+        known: Option<TrackFile>,
         cx: &mut Context<Self>,
     ) {
         let (Some(online), Some(media)) = (&mut self.online, self.media.clone()) else {
@@ -294,10 +389,38 @@ impl TrackSources {
             return;
         }
         let downloaded = cx.background_spawn(async move {
-            let (path, left) =
-                online_subtitles::download(file, language.as_deref(), &media, known)?;
-            let read = SubtitleFile::open(&path).map_err(|e| e.to_string())?;
-            Ok::<_, SharedString>((read, left))
+            match media {
+                Media::Local(media) => {
+                    let known = known.as_ref().and_then(TrackFile::path).map(Path::to_owned);
+                    let (path, left) =
+                        online_subtitles::download(file, language.as_deref(), &media, known)?;
+                    let read = SubtitleFile::open(&path).map_err(|e| e.to_string())?;
+                    Ok::<_, SharedString>((read, left))
+                }
+                Media::Remote { peer, path } => {
+                    if let Some(TrackFile::Given(name)) = known
+                        && let Some(read) = read_given(&peer, &path, name).await
+                    {
+                        return Ok((read, None));
+                    }
+                    let downloaded = online_subtitles::fetch(file)?;
+                    let kept = Kept::Downloaded {
+                        name: downloaded.name.clone(),
+                        language,
+                    };
+                    let name = (peer.keep_subtitles(
+                        path.root.id,
+                        path.path,
+                        kept,
+                        downloaded.bytes.clone(),
+                    ))
+                    .await
+                    .map_err(|e| format!("cannot keep the subtitles on {}: {e}", peer.name()))?;
+                    let read =
+                        SubtitleFile::read(name, &downloaded.bytes).map_err(|e| e.to_string())?;
+                    Ok((read, downloaded.remaining))
+                }
+            }
         });
         online.downloading = Some(file);
         online.failure = None;
@@ -311,14 +434,19 @@ impl TrackSources {
                 match result {
                     Ok((read, left)) => {
                         sources.downloads_left = left.or(sources.downloads_left);
-                        let path = read.path().to_owned();
-                        cx.emit(SourcesEvent::Downloaded {
-                            file,
-                            path: path.clone(),
-                        });
+                        let show = TrackFile::of(read.origin());
+                        if let Some(at) = show.clone() {
+                            cx.emit(SourcesEvent::Downloaded { file, at });
+                        }
                         let files = vec![read];
-                        let (show, merge) = (Some(path), Merge::Add);
-                        sources.done(Read { files, show, merge }, cx);
+                        sources.done(
+                            Read {
+                                files,
+                                show,
+                                merge: Merge::Add,
+                            },
+                            cx,
+                        );
                     }
                     Err(message) => online.failure = Some(message),
                 }
@@ -372,10 +500,10 @@ pub fn add_files(player: &mut Player, read: Read) -> Option<TrackId> {
             let mut before = Vec::new();
             let mut shown_file = None;
             for track in player.subtitle_tracks() {
-                if let engine_subtitles::Origin::File(path) = &track.origin {
+                if let Some(file) = TrackFile::of(&track.origin) {
                     before.push(track.id);
                     if shown == Some(track.id) {
-                        shown_file = Some(path.clone());
+                        shown_file = Some(file);
                     }
                 }
             }
@@ -387,9 +515,10 @@ pub fn add_files(player: &mut Player, read: Read) -> Option<TrackId> {
     };
     let mut shown = None;
     for file in files {
-        let is_shown = show.as_deref() == Some(file.path());
+        let read = TrackFile::of(file.origin());
+        let is_shown = read.is_some() && show == read;
         // It may have been read twice meanwhile.
-        let track = match file_track(player, file.path()) {
+        let track = match read.and_then(|read| file_track(player, &read)) {
             Some(track) => track,
             None => player.add_subtitles(file),
         };
@@ -401,23 +530,73 @@ pub fn add_files(player: &mut Player, read: Read) -> Option<TrackId> {
 }
 
 /// The files of the subtitle tracks of `player`, read from files.
-pub fn file_paths(player: Option<&Player>) -> Vec<PathBuf> {
+pub fn files(player: Option<&Player>) -> Vec<TrackFile> {
     let tracks = player.into_iter().flat_map(Player::subtitle_tracks);
-    (tracks.filter_map(|track| match &track.origin {
-        engine_subtitles::Origin::File(path) => Some(path.clone()),
-        engine_subtitles::Origin::Embedded(_) => None,
-    }))
-    .collect()
+    tracks
+        .filter_map(|track| TrackFile::of(&track.origin))
+        .collect()
 }
 
 /// The track of the subtitles of this file, if it is one.
-pub fn file_track(player: &Player, path: &Path) -> Option<TrackId> {
+pub fn file_track(player: &Player, file: &TrackFile) -> Option<TrackId> {
     let mut tracks = player.subtitle_tracks();
-    let track = tracks.find(|track| match &track.origin {
-        engine_subtitles::Origin::File(file) => file == path,
-        engine_subtitles::Origin::Embedded(_) => false,
-    });
+    let track = tracks.find(|track| TrackFile::of(&track.origin).as_ref() == Some(file));
     track.map(|track| track.id)
+}
+
+/// Reads a subtitle file chosen by the user for a media of this machine, and
+/// copies it where it is found again with it. Blocks.
+fn keep_beside(path: &Path, media: &Path) -> Result<SubtitleFile, engine::Error> {
+    let file = SubtitleFile::open(path)?;
+    match subtitle_files::keep_with(path, media, &subtitle_files::cache()) {
+        Ok(copy) if copy != path => Ok(SubtitleFile::open(&copy)
+            .inspect_err(|e| warn!("cannot read the copy: {e}"))
+            .unwrap_or(file)),
+        Ok(_) => Ok(file),
+        Err(e) => {
+            warn!("cannot copy {} beside the media: {e}", path.display());
+            Ok(file)
+        }
+    }
+}
+
+/// Reads a subtitle file chosen by the user for a media of another device, and
+/// sends it to that device, which keeps it with the media: it is then known by
+/// the name it got there. Shown even if it cannot be kept.
+async fn send(path: &Path, peer: &Peer, media: &RemotePath) -> Result<SubtitleFile, SharedString> {
+    let name = (path.file_name().and_then(|name| name.to_str()))
+        .ok_or_else(|| SharedString::from(format!("Cannot send {}", path.display())))?
+        .to_owned();
+    let too_big = std::fs::metadata(path).is_ok_and(|data| data.len() > MAX_SENT);
+    let bytes = match too_big {
+        true => return Err(format!("{name} is too big to be subtitles").into()),
+        false => std::fs::read(path).map_err(|e| format!("Cannot read {name}: {e}"))?,
+    };
+    let file = SubtitleFile::read(name.clone(), &bytes).map_err(|e| e.to_string())?;
+    let kept = Kept::Chosen { name: name.clone() };
+    match peer
+        .keep_subtitles(media.root.id, media.path.clone(), kept, bytes.clone())
+        .await
+    {
+        Ok(kept) if kept == name => Ok(file),
+        Ok(kept) => SubtitleFile::read(kept, &bytes).map_err(|e| e.to_string().into()),
+        Err(e) => {
+            warn!("cannot keep {name} on {}: {e}", peer.name());
+            Ok(file)
+        }
+    }
+}
+
+/// Reads one of the subtitle files that the device of `media` keeps with it.
+async fn read_given(peer: &Peer, media: &RemotePath, name: String) -> Option<SubtitleFile> {
+    let bytes = (peer
+        .read_subtitles(media.root.id, media.path.clone(), name.clone())
+        .await)
+        .inspect_err(|e| warn!("cannot read {name} from {}: {e}", peer.name()))
+        .ok()?;
+    SubtitleFile::read(name, &bytes)
+        .inspect_err(|e| warn!("ignoring subtitles: {e}"))
+        .ok()
 }
 
 /// The subtitle files to read again for `media`: those found with it (see

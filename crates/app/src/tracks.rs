@@ -1,7 +1,5 @@
 //! The audio and the subtitles to choose from.
 
-use std::path::PathBuf;
-
 use engine::subtitles::{Origin, Track, TrackId};
 use engine::{AudioTrack, AudioTrackId, Label, Player, VideoInfo};
 use gpui::{
@@ -10,6 +8,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px, rems, rgb,
 };
 
+use crate::choices::TrackFile;
 use crate::controls::Reachable as _;
 use crate::controls::{button, glyph, turning_button, unavailable};
 use crate::icons::icon;
@@ -223,7 +222,7 @@ fn subtitles(
     for track in list {
         let rows = match &track.origin {
             Origin::Embedded(_) => &mut embedded,
-            Origin::File(_) => &mut files,
+            Origin::File(_) | Origin::Given(_) => &mut files,
         };
         let row = choice(
             ("track", track.id.index()),
@@ -235,7 +234,8 @@ fn subtitles(
         );
         let id = track.id;
         let row = match (&track.origin, input) {
-            (Origin::Embedded(_), _) | (Origin::File(_), Input::Touch) => row,
+            // The file of another device is not to be thrown away from here.
+            (Origin::Embedded(_) | Origin::Given(_), _) | (Origin::File(_), Input::Touch) => row,
             (Origin::File(_), Input::KeyboardAndMouse) => row.on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |_, event: &MouseDownEvent, _, cx| {
@@ -249,11 +249,8 @@ fn subtitles(
         rows.push(row.into_any_element());
     }
     // Read again with those beside the media, for those found elsewhere to stay.
-    let paths: Vec<PathBuf> = (list.iter())
-        .filter_map(|track| match &track.origin {
-            Origin::File(path) => Some(path.clone()),
-            Origin::Embedded(_) => None,
-        })
+    let paths: Vec<TrackFile> = (list.iter())
+        .filter_map(|track| TrackFile::of(&track.origin))
         .collect();
     let (refresh, add) = if can_add {
         let refresh = turning_button(
@@ -365,6 +362,7 @@ pub fn subtitle_name(track: &Track) -> SharedString {
             let name = path.file_name().unwrap_or(path.as_os_str());
             name.to_string_lossy().into_owned().into()
         }
+        Origin::Given(name) => name.clone().into(),
     }
 }
 

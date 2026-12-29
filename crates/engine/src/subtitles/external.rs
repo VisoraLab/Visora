@@ -10,8 +10,8 @@ use encoding_rs::{Encoding, UTF_8};
 use ffmpeg_next::{self as ffmpeg, Packet, format::context::StreamIo, media};
 use log::{debug, warn};
 
-use super::Cues;
 use super::decode::TextDecoder;
+use super::{Cues, Origin};
 use crate::media::{MediaKind, has_extension};
 use crate::{Error, Result};
 
@@ -24,13 +24,27 @@ const MAX_BYTES: u64 = 32 * 1024 * 1024;
 /// A subtitle file, fully read.
 #[derive(Debug)]
 pub struct SubtitleFile {
-    pub(super) path: PathBuf,
+    /// [`Origin::File`] or [`Origin::Given`].
+    pub(super) origin: Origin,
     pub(super) cues: Cues,
 }
 
 impl SubtitleFile {
-    pub fn path(&self) -> &Path {
-        &self.path
+    /// Where it was read from: [`Origin::File`] or [`Origin::Given`].
+    pub fn origin(&self) -> &Origin {
+        &self.origin
+    }
+
+    /// Reads subtitles that the front-end got from elsewhere, such as another
+    /// device, known by their `name`, whose extension says their format: to be
+    /// called away from the UI thread.
+    pub fn read(name: String, bytes: &[u8]) -> Result<Self> {
+        ffmpeg::init().map_err(Error::Init)?;
+        let cues = parse(bytes, &name, Path::new(&name))?;
+        Ok(Self {
+            origin: Origin::Given(name),
+            cues,
+        })
     }
 
     /// Reads the whole file: to be called away from the UI thread.
@@ -44,24 +58,29 @@ impl SubtitleFile {
                 path: path.to_owned(),
                 source,
             })?;
-        let not_subtitles = || Error::NotSubtitles(path.to_owned());
-        if bytes.len() as u64 > MAX_BYTES {
-            return Err(not_subtitles());
-        }
         let name = path.file_name().unwrap_or(path.as_os_str());
-        let name = name.to_string_lossy();
-        let cues = read(&bytes, &name).map_err(|e| {
-            warn!("cannot read {name} as subtitles: {e}");
-            not_subtitles()
-        })?;
-        if cues.0.is_empty() {
-            return Err(not_subtitles());
-        }
+        let cues = parse(&bytes, &name.to_string_lossy(), path)?;
         Ok(Self {
-            path: path.to_owned(),
+            origin: Origin::File(path.to_owned()),
             cues,
         })
     }
+}
+
+/// The cues of a whole file, named `name`, at `path` for the errors.
+fn parse(bytes: &[u8], name: &str, path: &Path) -> Result<Cues> {
+    let not_subtitles = || Error::NotSubtitles(path.to_owned());
+    if bytes.len() as u64 > MAX_BYTES {
+        return Err(not_subtitles());
+    }
+    let cues = read(bytes, name).map_err(|e| {
+        warn!("cannot read {name} as subtitles: {e}");
+        not_subtitles()
+    })?;
+    if cues.0.is_empty() {
+        return Err(not_subtitles());
+    }
+    Ok(cues)
 }
 
 fn read(bytes: &[u8], name: &str) -> std::result::Result<Cues, ffmpeg::Error> {

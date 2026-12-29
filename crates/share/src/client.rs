@@ -15,7 +15,8 @@ use tokio::task::JoinHandle;
 use tokio::time::timeout;
 
 use crate::protocol::{
-    self, Access, Broken, Entry, Found, Refusal, RelPath, Request, Response, Root, RootId,
+    self, Access, Broken, Chosen, Entry, Found, Kept, Refusal, RelPath, Remembered, Request,
+    Response, Root, RootId,
 };
 
 /// How long a read waits before it lets FFmpeg check whether the player is
@@ -160,6 +161,64 @@ impl Peer {
     ) -> Pending<Vec<Found>> {
         let connection = self.connection.clone();
         let request = Request::Search { root, path, query };
+        self.spawn(async move { ask(&connection, &request).await })
+    }
+
+    /// The picture of a media, a JPEG: `None` if it has none.
+    pub fn thumbnail(&self, root: RootId, path: RelPath) -> Pending<Option<Vec<u8>>> {
+        self.ask(Request::Thumbnail { root, path })
+    }
+
+    /// How far the server played a media, and what it chose for it.
+    pub fn remembered(&self, root: RootId, path: RelPath) -> Pending<Remembered> {
+        self.ask(Request::Remembered { root, path })
+    }
+
+    /// Tells the server how far a media was played, for its history.
+    pub fn record(&self, root: RootId, path: RelPath, position: f64, duration: f64) -> Pending<()> {
+        self.ask(Request::Record {
+            root,
+            path,
+            position,
+            duration,
+        })
+    }
+
+    /// Tells the server all that is now chosen for a media.
+    pub fn choose(&self, root: RootId, path: RelPath, chosen: Chosen) -> Pending<()> {
+        self.ask(Request::Choose { root, path, chosen })
+    }
+
+    /// The names of the subtitle files that go with a video.
+    pub fn subtitles(&self, root: RootId, path: RelPath) -> Pending<Vec<String>> {
+        self.ask(Request::Subtitles { root, path })
+    }
+
+    /// One of those, read whole.
+    pub fn read_subtitles(&self, root: RootId, path: RelPath, name: String) -> Pending<Vec<u8>> {
+        self.ask(Request::ReadSubtitles { root, path, name })
+    }
+
+    /// Keeps a subtitle file with a video on the server. Returns the name it
+    /// was given there.
+    pub fn keep_subtitles(
+        &self,
+        root: RootId,
+        path: RelPath,
+        kept: Kept,
+        bytes: Vec<u8>,
+    ) -> Pending<String> {
+        self.ask(Request::KeepSubtitles {
+            root,
+            path,
+            kept,
+            bytes,
+        })
+    }
+
+    /// Sends `request` and waits for its answer.
+    fn ask<T: serde::de::DeserializeOwned + Send + 'static>(&self, request: Request) -> Pending<T> {
+        let connection = self.connection.clone();
         self.spawn(async move { ask(&connection, &request).await })
     }
 
