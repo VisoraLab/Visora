@@ -30,10 +30,13 @@ share-dst := base-dir / 'share'
 bin-dst := base-dir / 'bin' / bin-name
 server-dst := bin-dst + '-server'
 desktop-dst := share-dst / 'applications' / desktop-app-id + '.desktop'
+# The launcher of the server, with its icon in the tray. Flatpak exports it too: its name starts
+# with the id of the app.
+server-desktop-dst := share-dst / 'applications' / desktop-app-id + '.Server.desktop'
 metainfo-dst := share-dst / 'metainfo' / desktop-app-id + '.metainfo.xml'
 icon-dst := share-dst / 'icons/hicolor/scalable/apps' / desktop-app-id + '.svg'
 license-dst := share-dst / 'licenses' / desktop-app-id / 'LICENSE'
-# The launcher and the metainfo of the nightly are those of the release, renamed.
+# The launchers and the metainfo of the nightly are those of the release, renamed.
 linux-rename := if variant == 'nightly' { 'sed -f assets/linux/nightly.sed' } else { 'cat' }
 android-sdk := env('ANDROID_HOME', home_directory() / 'Android' / 'Sdk')
 # Also in `ndkVersion` of packaging/android/*/build.gradle.kts.
@@ -79,6 +82,7 @@ install:
     install -Dm0755 {{ bin-src }} {{ bin-dst }}
     install -Dm0755 {{ server-src }} {{ server-dst }}
     {{ linux-rename }} assets/linux/{{ appid }}.desktop | install -Dm0644 /dev/stdin {{ desktop-dst }}
+    {{ linux-rename }} assets/linux/{{ appid }}.Server.desktop | install -Dm0644 /dev/stdin {{ server-desktop-dst }}
     {{ linux-rename }} assets/linux/{{ appid }}.metainfo.xml | install -Dm0644 /dev/stdin {{ metainfo-dst }}
     install -Dm0644 assets/linux/{{ desktop-app-id }}.svg {{ icon-dst }}
     install -Dm0644 LICENSE {{ license-dst }}
@@ -87,6 +91,7 @@ uninstall:
     rm -f {{ bin-dst }}
     rm -f {{ server-dst }}
     rm -f {{ desktop-dst }}
+    rm -f {{ server-desktop-dst }}
     rm -f {{ metainfo-dst }}
     rm -f {{ icon-dst }}
     rm -f {{ license-dst }}

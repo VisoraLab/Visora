@@ -24,6 +24,7 @@ that month.
 - Add a device on Android by scanning the QR code shown in Share the Library… on the desktop.
 - Open the queue, bookmarks and chapters with L over the library too, while the video plays in the small player.
 - Keep sharing your library once Visora is closed, from an icon in the tray that opens Visora again or stops sharing; share as soon as Visora starts, stop sharing when quitting, or hide the icon, in the Sharing settings.
+- Start sharing your library without opening Visora, from Visora Server in the applications of the Linux desktop, which shows its icon in the tray.
 - Share your library from a machine without a screen with `visora-server`, and let devices in from the command line (`visora-server pending`, `accept`, `forget`).
 - See only the buttons that do something in Recent, without the arrows to go back and forward.
 - Read the library of your other devices on Android, under Stream in the drawer: add a device by pasting its id, browse its folders with their pictures and how far you played each video, and play its videos where you left them, with the tracks you chose and the subtitles it keeps.

@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Visora Server
+GenericName=Media Server
+GenericName[fr]=Serveur multimédia
+Comment=Share your library with your other devices
+Comment[fr]=Partager votre bibliothèque avec vos autres appareils
+Exec=visora-server --tray
+Icon=io.github.VisoraLab.Visora
+Terminal=false
+Categories=AudioVideo;
