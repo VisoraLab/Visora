@@ -3,13 +3,13 @@
 use std::path::PathBuf;
 use std::sync::atomic::AtomicBool;
 
+use common::settings::Sort;
 use gpui::SharedString;
 use log::warn;
 use share::{Peer, RelPath};
 
-use super::address::Address;
+use super::Address;
 use super::listing::{self, Entry};
-use crate::settings::Sort;
 
 /// What to read for a place.
 pub enum Source {

@@ -149,7 +149,7 @@ pub fn title_bar(
                     .gap_1()
                     .child(div().min_w_0().truncate().child(title))
                     // To tell it apart from the windows of the other profiles.
-                    .when_some(crate::paths::profile(), |title, profile| {
+                    .when_some(common::paths::profile(), |title, profile| {
                         title.child(
                             div()
                                 .flex_none()

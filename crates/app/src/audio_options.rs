@@ -1,15 +1,15 @@
 //! The options of the sound, and their part of the panel.
 
+use common::language::Language;
+use common::settings::{AudioSettings, Speakers};
 use gpui::{
     AnyElement, App, Context, Div, IntoElement, ParentElement as _, Styled as _, div,
     prelude::FluentBuilder as _,
 };
 
 use crate::controls::Slider;
-use crate::language::Language;
 use crate::menu::Item;
 use crate::options::{self, Typed, Typing, row, section, separator};
-use crate::settings::{AudioSettings, Speakers};
 use crate::shell::Command;
 use crate::view::PlayerView;
 

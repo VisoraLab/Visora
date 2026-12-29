@@ -5,6 +5,8 @@
 
 use std::path::PathBuf;
 
+use common::settings::Settings;
+use common::state::State;
 use gpui::{
     AnyView, AppContext as _, Context, DispatchPhase, Entity, FocusHandle, IntoElement, Pixels,
     Point, Render, ScrollEvent, ScrollSource, Subscription, Task, TouchPhase, Window, actions,
@@ -26,10 +28,8 @@ use crate::mobile::update::{UpdatePopup, UpdatePopupEvent};
 use crate::motion;
 use crate::online_subtitles::request_form::{RequestForm, RequestFormEvent};
 use crate::online_subtitles::sign_in::{SignIn, SignInEvent};
-use crate::settings::Settings;
 use crate::sharing::{AddDevice, AddDeviceEvent, Sharing};
 use crate::shell::Command;
-use crate::state::State;
 use crate::store::{self, Store};
 use crate::track_sources::{Input, TrackSources};
 use crate::update::{Updater, UpdaterEvent};

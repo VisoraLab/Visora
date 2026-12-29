@@ -155,7 +155,7 @@ android-clippy: *(_android-clippy *split(android-abi))
 [env('ANDROID_HOME', android-sdk)]
 [env('ANDROID_NDK_HOME', android-ndk)]
 _android-clippy abi: (_android-ffmpeg abi)
-    {{ android-engine-env(abi) }} cargo ndk -t {{ abi }} -P {{ android-min-api }} clippy -p engine -p app --all-targets -- -D warnings
+    {{ android-engine-env(abi) }} cargo ndk -t {{ abi }} -P {{ android-min-api }} clippy -p engine -p common -p app --all-targets -- -D warnings
 
 # Serve a fake update to the app built with the feature of the same name (`just features=fake-update
 # android-app`), to try its popup and its download, until stopped. Its notes are the section of

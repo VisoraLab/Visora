@@ -1,5 +1,10 @@
 //! What each page holds.
 
+use common::paths;
+use common::settings::{
+    Arrangement, Color, FontSize, Outline, PictureSettings, Repeat, Settings, Speakers,
+    SubtitleChange, Visualizer, Wheel,
+};
 use gpui::{
     AnyElement, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div, px, rgb,
@@ -17,16 +22,13 @@ use crate::menu::{Item, Shortcut};
 use crate::online_subtitles::account;
 use crate::options::{self, Typing};
 use crate::playback::{SPEEDS, speed_name};
-use crate::settings::{
-    Arrangement, Color, FontSize, Outline, PictureSettings, Repeat, Settings, Speakers,
-    SubtitleChange, Visualizer, Wheel,
-};
 use crate::shell::Command;
 use crate::subtitle_options::{
     DEFAULT_FONT, SubtitleField, SubtitleSlider, colors, fonts, place_of,
 };
 use crate::video_options::ColorField;
-use crate::{online_subtitles, paths};
+
+use crate::online_subtitles;
 
 pub struct Group {
     pub name: SharedString,
@@ -310,7 +312,7 @@ impl Builder<'_, '_> {
         let current = subtitles.font.clone();
         let font = options::dropdown(
             "subtitle-font",
-            subtitles.font.clone().unwrap_or(DEFAULT_FONT.into()),
+            (subtitles.font.clone()).map_or(DEFAULT_FONT.into(), SharedString::from),
             move |cx| fonts(current.as_ref(), cx),
             self.cx,
         );

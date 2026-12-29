@@ -5,14 +5,14 @@
 
 use std::path::PathBuf;
 
+use common::instance::{Request, Requests};
+use common::settings::Settings;
+use common::state::State;
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Subscription, Task, WeakEntity};
 use log::{debug, warn};
 
-use crate::instance::{Request, Requests};
-use crate::settings::Settings;
 use crate::sharing::Sharing;
 use crate::shell::{Shell, Target};
-use crate::state::State;
 use crate::store::Store;
 use crate::tray::{self, Tray};
 use crate::window_bounds;

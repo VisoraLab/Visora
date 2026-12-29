@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use common::settings::{AudioSettings, HOLD_SPEED_STEP, MIN_HOLD_SPEED, Settings};
 use engine::MAX_SPEED;
 use gpui::{AnyElement, Context, SharedString, div, prelude::*, px, rgb};
 
@@ -12,7 +13,6 @@ use crate::icons::icon;
 use crate::mobile::{size, stepper::stepper};
 use crate::online_subtitles::account;
 use crate::playback::speed_name;
-use crate::settings::{AudioSettings, HOLD_SPEED_STEP, MIN_HOLD_SPEED, Settings};
 use crate::update::{Status, Updater};
 
 /// What a tap on − or + adds to the opacity behind the subtitles, in percent.

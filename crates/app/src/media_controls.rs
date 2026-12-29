@@ -7,10 +7,10 @@ mod mpris;
 
 use std::path::PathBuf;
 
+use common::settings::Repeat;
 use gpui::{App, Task};
 
 use crate::media_session::{Command, Session};
-use crate::settings::Repeat;
 
 /// What the controls show. The shell gives it each time the player changes.
 #[derive(Debug, Clone, PartialEq)]

@@ -3,6 +3,8 @@
 
 use std::time::Instant;
 
+use common::paths;
+use common::settings::Repeat;
 use gpui::ForegroundExecutor;
 use log::{debug, warn};
 use mpris_server::zbus;
@@ -11,8 +13,6 @@ use url::Url;
 
 use super::{Request, Shown};
 use crate::media_session::{Command, Session};
-use crate::paths;
-use crate::settings::Repeat;
 
 /// Further than this from where playback should be, in seconds, the position was
 /// moved: the controls are told, to move their progress bar.
@@ -54,10 +54,10 @@ pub async fn serve(
 }
 
 async fn build() -> zbus::Result<Player> {
-    let name = crate::channel::CHANNEL.folder();
+    let name = common::channel::CHANNEL.folder();
     // Another one may run beside it, which already has the name: the installed app
     // beside a debug build, or another profile.
-    let suffix = if cfg!(visora_variant = "debug") || paths::profile().is_some() {
+    let suffix = if common::channel::DEBUG || paths::profile().is_some() {
         format!("{name}.instance{}", std::process::id())
     } else {
         name.to_owned()

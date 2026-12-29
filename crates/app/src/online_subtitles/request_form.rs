@@ -1,16 +1,16 @@
 //! The popup to change what is asked of OpenSubtitles: the title, the season,
 //! the episode, the languages and the hash.
 
+use common::language::Language;
+use common::settings::Settings;
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Pixels,
     Point, Render, Styled as _, Subscription, WeakEntity, Window, px,
 };
 
 use super::{Request, RequestField, language_items, languages_name};
-use crate::language::Language;
 use crate::menu::Item;
 use crate::options::{self, Form, row};
-use crate::settings::Settings;
 use crate::store::Store;
 use crate::text_field::{FieldEvent, TextField};
 use crate::track_sources::TrackSources;
@@ -94,7 +94,7 @@ impl RequestForm {
         };
         for (field, typed) in self.fields() {
             let text = request.text(typed);
-            field.update(cx, |field, cx| field.set_text(text, cx));
+            field.update(cx, |field, cx| field.set_text(text.into(), cx));
         }
         self.title.update(cx, |field, cx| field.focus(window, cx));
         window.request_virtual_keyboard();

@@ -9,6 +9,8 @@ mod pages;
 
 use std::rc::Rc;
 
+use common::settings::Settings;
+use common::state::State;
 use gpui::{
     AnyElement, Context, Entity, EventEmitter, IntoElement, Pixels, Render, ScrollHandle,
     SharedString, Task, Window, div, prelude::*, px, rgb,
@@ -21,8 +23,6 @@ use crate::icons::icon;
 use crate::mobile::size;
 use crate::motion::Presence;
 use crate::preferences::CONFIRM_WITHIN;
-use crate::settings::Settings;
-use crate::state::State;
 use crate::store::{self, Store};
 use crate::update::Updater;
 

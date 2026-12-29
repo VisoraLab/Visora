@@ -8,7 +8,7 @@ use gpui::{
     canvas, div, fill, linear_color_stop, linear_gradient, point, px, relative, rgb, size,
 };
 
-use crate::settings::Visualizer;
+use common::settings::Visualizer;
 
 /// Samples to look at: 43 ms at 48 kHz. More would be late, fewer would mix up
 /// the low notes.

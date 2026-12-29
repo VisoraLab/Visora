@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+use common::settings::{PictureSettings, PlaybackSettings, Settings, SubtitleSettings};
 use engine::VideoInfo;
 use gpui::{
     Context, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _, ScrollAnchor,
@@ -13,7 +14,6 @@ use crate::controls::Reachable as _;
 use crate::icons::icon;
 use crate::playback::{Playback, Sleep};
 use crate::preferences::Page;
-use crate::settings::{PictureSettings, PlaybackSettings, Settings, SubtitleSettings};
 use crate::subtitle_options::SubtitleOptions;
 use crate::track_sources::{Input, TrackSources};
 use crate::tracks::{self, Tracks};
@@ -359,7 +359,7 @@ mod tests {
 
         settings.playback.statistics = true;
         settings.picture.hue = 90;
-        settings.audio.stereo = crate::settings::Speakers::Mono;
+        settings.audio.stereo = common::settings::Speakers::Mono;
         settings.subtitles.offset = 20;
         for tab in [
             SettingsTab::Playback,

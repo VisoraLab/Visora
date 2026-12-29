@@ -14,6 +14,11 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use common::choices::{AudioChoice, Chosen, SubtitleChoice, TrackFile};
+use common::history::{History, Progress};
+use common::settings::{Repeat, Settings};
+use common::state::State as AppState;
+use common::track_choice::{self, DefaultSubtitles};
 use engine::subtitles::TrackId;
 use engine::{AudioTrackId, HwMode, Location, Look, Options, Player, State, VideoFrame};
 use gpui::{
@@ -24,21 +29,16 @@ use gpui::{
 };
 use log::{error, info, warn};
 
-use crate::choices::{AudioChoice, Chosen, SubtitleChoice, TrackFile};
-use crate::framing::{Framing, Placed};
-use crate::history::{History, Progress};
+use crate::framing::{self, Framing, Placed};
 use crate::library::{Address, RemotePath};
 use crate::media_session::{Command, Session};
 use crate::mobile::gesture::{self, DragKind, Gesture, Hold, Recognizer, Side};
 use crate::mobile::java;
 use crate::mobile::touch::{in_system_band, touch_area};
 use crate::motion::Presence;
-use crate::settings::{Repeat, Settings};
 use crate::sharing::Sharing;
-use crate::state::State as AppState;
 use crate::store::{self, Store};
 use crate::subtitles::Subtitles;
-use crate::track_choice::{self, DefaultSubtitles};
 use crate::track_sources::{self, Input, Media as MediaFile, SourcesEvent, TrackSources};
 use crate::tracks::Selection;
 
@@ -1976,7 +1976,7 @@ impl PlayerView {
         let area = video_area(viewport, panel_shown);
         let picture_bottom = self.picture.as_ref().map(|picture| {
             let bounds = Bounds::new(Point::default(), area);
-            let placed = framing.place(picture.size, bounds, window.scale_factor());
+            let placed = framing::place(&framing, picture.size, bounds, window.scale_factor());
             placed.visible.bottom()
         });
         let video_area = div()
@@ -2306,7 +2306,7 @@ fn video(picture: Option<Picture>, framing: Framing) -> impl IntoElement {
             let Placed {
                 picture: area,
                 visible,
-            } = framing.place(size, bounds, window.scale_factor());
+            } = framing::place(&framing, size, bounds, window.scale_factor());
             let mask = ContentMask { bounds: visible };
             window.with_content_mask(Some(mask), |window| match source {
                 Source::Image(image) => {

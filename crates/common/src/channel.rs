@@ -9,6 +9,12 @@ pub enum Channel {
     Nightly,
 }
 
+/// `26.12-release-1a2b3c4`: the release, the variant and the commit (`build.rs`).
+pub const VERSION: &str = env!("VISORA_FULL_VERSION");
+
+/// A debug build, which never updates itself and keeps its own secrets.
+pub const DEBUG: bool = cfg!(visora_variant = "debug");
+
 pub const CHANNEL: Channel = if cfg!(visora_variant = "nightly") {
     Channel::Nightly
 } else {

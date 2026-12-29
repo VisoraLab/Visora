@@ -9,6 +9,7 @@ license = "GPL-3.0-or-later"
 repository = "https://github.com/VisoraLab/Visora"
 
 [workspace.dependencies]
+common = { path = "crates/common" }
 engine = { path = "crates/engine" }
 opensubtitles = { path = "crates/opensubtitles" }
 theme = { path = "crates/theme" }

@@ -6,7 +6,6 @@
 
 use std::sync::Mutex;
 
-use gpui::SharedString;
 use log::warn;
 use opensubtitles::{Rights, Session};
 
@@ -48,7 +47,7 @@ pub fn remember(username: Option<String>) {
 }
 
 /// Opens a session, and keeps the password in the keychain. Blocks.
-pub fn sign_in(username: &str, password: &str) -> Result<SignedIn, SharedString> {
+pub fn sign_in(username: &str, password: &str) -> Result<SignedIn, String> {
     let session = (client()?.sign_in(username, password)).map_err(|e| e.to_string())?;
     let rights = session.rights;
     let kept = keychain(username)
@@ -78,7 +77,7 @@ pub fn sign_out() {
 
 /// The session to download with, `None` if nobody signed in. Opened with the
 /// password of the keychain if there is none yet, or if `renew`. Blocks.
-pub fn session(renew: bool) -> Result<Option<Session>, SharedString> {
+pub fn session(renew: bool) -> Result<Option<Session>, String> {
     let username = match lock().as_ref() {
         None => return Ok(None),
         Some(Account {
@@ -105,7 +104,7 @@ pub fn session(renew: bool) -> Result<Option<Session>, SharedString> {
 
 /// How many files the account may still download today, `None` if nobody
 /// signed in or if it is not told. Does not count as a download. Blocks.
-pub fn remaining() -> Result<Option<u32>, SharedString> {
+pub fn remaining() -> Result<Option<u32>, String> {
     let Some(open) = session(false)? else {
         return Ok(None);
     };
@@ -117,7 +116,7 @@ pub fn remaining() -> Result<Option<u32>, SharedString> {
         },
         remaining => remaining,
     };
-    remaining.map_err(|e| e.to_string().into())
+    remaining.map_err(|e| e.to_string())
 }
 
 /// Who signed in, if someone did.

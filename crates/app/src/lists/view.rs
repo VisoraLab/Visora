@@ -4,6 +4,9 @@ use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
+use common::lists::queue::Entry;
+use common::settings::{Repeat, Settings};
+use common::state::State;
 use engine::Chapter;
 use gpui::{
     AnyElement, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter,
@@ -15,12 +18,9 @@ use gpui::{
 use log::debug;
 
 use super::Bookmarks;
-use super::queue::Entry;
 use crate::controls::{self, button, colored_button, glyph, unavailable};
 use crate::dialog::{self, Wanted};
 use crate::icons::icon;
-use crate::settings::{Repeat, Settings};
-use crate::state::State;
 use crate::store::{self, Store};
 use crate::{layout, library, motion};
 

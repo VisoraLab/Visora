@@ -3,6 +3,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use common::language::Language;
 use gpui::{
     App, Bounds, Context, Div, Entity, InteractiveElement as _, ParentElement as _, Pixels, Point,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, canvas, div,
@@ -12,7 +13,6 @@ use gpui::{
 use crate::controls::Reachable as _;
 use crate::controls::{self, Drags, Slider, glyph};
 use crate::icons::icon;
-use crate::language::Language;
 use crate::menu::Item;
 use crate::shell::Command;
 use crate::subtitle_options::SubtitleField;

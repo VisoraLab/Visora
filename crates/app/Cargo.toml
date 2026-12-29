@@ -22,9 +22,10 @@ path = "src/main.rs"
 fake-update = []
 
 [dependencies]
+common.workspace = true
 engine.workspace = true
 opensubtitles.workspace = true
-theme.workspace = true
+theme = { workspace = true, features = ["gpui"] }
 updates.workspace = true
 share.workspace = true
 gpui.workspace = true
@@ -37,12 +38,10 @@ log.workspace = true
 dirs.workspace = true
 fastrand.workspace = true
 image.workspace = true
-interprocess.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sys-locale.workspace = true
 unicode-segmentation.workspace = true
-zconf.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd.workspace = true

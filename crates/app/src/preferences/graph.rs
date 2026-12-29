@@ -1,5 +1,6 @@
 //! The sliders of the equalizer, and what they do to each note.
 
+use common::settings::Settings;
 use engine::Equalizer;
 use gpui::{
     Bounds, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _, PathBuilder,
@@ -12,7 +13,6 @@ use super::quantity::Quantity;
 use super::{Preferences, Slider, Typed};
 use crate::controls;
 use crate::options::{self, Typing};
-use crate::settings::Settings;
 
 /// Height of the sliders.
 const HEIGHT: Pixels = px(200.0);

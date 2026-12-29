@@ -2,13 +2,14 @@
 //! languages among all.
 
 use std::rc::Rc;
+use std::sync::Arc;
 
+use common::language::Language;
+use common::settings::{Color, FontSize, Outline, Settings, Speakers};
 use gpui::SharedString;
 
-use crate::language::Language;
 use crate::online_subtitles::languages_name;
 use crate::options::Unset;
-use crate::settings::{Color, FontSize, Outline, Settings, Speakers};
 use crate::subtitle_options::DEFAULT_FONT;
 
 /// A setting whose value is chosen on a page of its own.
@@ -67,7 +68,7 @@ impl Choice {
             Self::Speakers => settings.audio.stereo.name().into(),
             Self::AudioLanguage => language_name(settings.audio.language, Unset::Original),
             Self::SubtitleLanguage => language_name(subtitles.language, Unset::System),
-            Self::Font => (subtitles.font.clone()).unwrap_or(DEFAULT_FONT.into()),
+            Self::Font => (subtitles.font.clone()).map_or(DEFAULT_FONT.into(), SharedString::from),
             Self::Size => subtitles.size.name().into(),
             Self::TextColor => color_name(subtitles.color),
             Self::OutlineColor => color_name(subtitles.outline_color),
@@ -96,7 +97,8 @@ impl Choice {
                 })
             }
             Self::Font => {
-                let names = fonts.iter().map(|name| (name.clone(), Some(name.clone())));
+                let names =
+                    (fonts.iter()).map(|name| (name.clone(), Some(Arc::from(name.as_ref()))));
                 checks(
                     std::iter::once((DEFAULT_FONT.into(), None)).chain(names),
                     subtitles.font.clone(),

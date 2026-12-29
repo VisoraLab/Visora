@@ -1,7 +1,8 @@
 //! Known ways to set the equalizer.
 
+use common::settings::EqualizerSettings;
+
 use crate::icons::icon;
-use crate::settings::EqualizerSettings;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Preset {

@@ -1,12 +1,12 @@
 //! The popup of an update: what changed, then the button that downloads it, or
 //! installs it once downloaded.
 
+use common::channel::{CHANNEL, Channel};
 use gpui::{
     Context, Entity, EventEmitter, IntoElement, Render, SharedString, Window, div, prelude::*, px,
     rgb,
 };
 
-use crate::channel::{CHANNEL, Channel};
 use crate::controls::progress;
 use crate::popup;
 use crate::update::{Status, Updater};

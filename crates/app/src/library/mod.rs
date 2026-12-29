@@ -1,39 +1,29 @@
 //! The folders of the user, and what they hold.
 
-mod address;
 pub mod card;
-mod folders;
-pub mod listing;
 pub mod selection;
 pub mod source;
 mod thumbnails;
 mod view;
 
-pub use address::{Address, RemotePath};
 #[cfg(target_os = "android")]
-pub use folders::SHARED_STORAGE;
-pub use folders::{Folders, absolute};
-pub use listing::{media_in, natural};
+pub use common::library::SHARED_STORAGE;
+pub use common::library::{Address, Folders, RemotePath, absolute, listing};
 pub use thumbnails::Thumbnails;
 pub use view::{Display, Library, LibraryEvent, Move, Place};
 
 use std::path::Path;
 use std::sync::Arc;
 
+use common::library::thumbnail_jpeg;
 use gpui::{App, AppContext as _, Context, Entity, RenderImage, SharedString, Task};
 
-use crate::paths;
 use crate::sharing::Sharing;
 
 /// The picture of a media of this machine, as the library shows it. `None` if
 /// there is none. Blocks.
 pub fn thumbnail(media: &Path) -> Option<Arc<RenderImage>> {
     thumbnails::image(&thumbnail_jpeg(media)?)
-}
-
-/// That picture as a JPEG, as the server sends it. Blocks.
-pub fn thumbnail_jpeg(media: &Path) -> Option<Vec<u8>> {
-    thumbnails::jpeg(media, &paths::cache().join("thumbnails"))
 }
 
 /// The picture of a media, made here, or by the device that shares it. Without
@@ -62,8 +52,7 @@ pub fn picture(
 
 /// The name to show for a folder or a file.
 pub fn name(path: &Path) -> SharedString {
-    let name = path.file_name().unwrap_or(path.as_os_str()); // `/` has none
-    name.to_string_lossy().into_owned().into()
+    common::library::name(path).into()
 }
 
 /// Makes the pictures that `thumbnails` wants, a few at a time, and redraws the view

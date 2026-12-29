@@ -3,6 +3,10 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use common::instance::Request;
+use common::language::Language;
+use common::settings::{Change, Repeat, Settings, SortBy, SubtitleChange};
+use common::state::State;
 use engine::subtitles::is_subtitle_file;
 use gpui::{
     AnyView, AnyWindowHandle, App, AppContext as _, Context, Entity, ExternalPaths, FocusHandle,
@@ -18,8 +22,6 @@ use crate::controls::Around;
 use crate::dialog::{self, Wanted};
 use crate::framing::FramingChange;
 use crate::icons::icon;
-use crate::instance::Request;
-use crate::language::Language;
 use crate::library::{self, Address, Display, Library, LibraryEvent, Move, Place, RemotePath};
 use crate::lists::{self, Lists, ListsEvent, Opened};
 use crate::media_controls::{self, MediaControls, Shown};
@@ -32,9 +34,7 @@ use crate::panel::{Tab, TracksTab};
 use crate::pip::{MainWindow, Pip};
 use crate::playback::SleepTimer;
 use crate::preferences::{self, Page, Preferences, PreferencesEvent, Step};
-use crate::settings::{Change, Repeat, Settings, SortBy, SubtitleChange};
 use crate::sharing::{AddDevice, AddDeviceEvent, ServerWindow, Sharing};
-use crate::state::State;
 use crate::store::{self, Store};
 use crate::title_bar::{self, PanelButton};
 use crate::track_sources::{Input, TrackSources};
@@ -330,7 +330,7 @@ impl Shell {
             library_shown: Presence::new(!matches!(target, Some(Target::Media(_)))),
             lists_shown: Presence::new(false),
             preferences_shown: Presence::new(false),
-            bounds: SavedBounds::of(window.window_bounds()),
+            bounds: window_bounds::saved(window.window_bounds()),
             before_fullscreen: None,
             followed: None,
             popup: None,
@@ -400,7 +400,7 @@ impl Shell {
         ];
         if self.pip.is_none() {
             attached.push(cx.observe_window_bounds(window, |shell, window, cx| {
-                shell.bounds.follow(window);
+                window_bounds::follow(&mut shell.bounds, window);
                 if !window.is_fullscreen()
                     && let Some(screen) = shell.before_fullscreen.take()
                 {

@@ -37,11 +37,11 @@ fn android_main(app: AndroidApp) {
         error!("{e:#}");
     }
     if let Some(folder) = app.internal_data_path() {
-        crate::paths::use_android_folder(folder);
+        common::paths::use_android_folder(folder);
     }
     // Before the window exists: these read the disk. A single app runs at a time.
-    let state = crate::state::open(Access::ReadWrite);
-    let settings = crate::settings::open(Access::ReadWrite);
+    let state = common::state::open(Access::ReadWrite);
+    let settings = common::settings::open(Access::ReadWrite);
     gpui_platform::android(app).run(move |cx: &mut App| {
         cx.bind_keys([KeyBinding::new(
             gpui_platform::BACK_KEY,

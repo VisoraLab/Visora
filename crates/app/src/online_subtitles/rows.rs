@@ -1,5 +1,7 @@
 //! The subtitles found on the internet, below the tracks in the panel.
 
+use common::choices::{DownloadedFile, TrackFile};
+use common::language::Language;
 use gpui::{
     AnyElement, App, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
     ParentElement as _, ScrollAnchor, SharedString, Stateful, StatefulInteractiveElement as _,
@@ -8,11 +10,9 @@ use gpui::{
 use opensubtitles::{FileId, Found};
 
 use super::{Answer, Online, Request, language_name, languages_name};
-use crate::choices::{DownloadedFile, TrackFile};
 use crate::controls::Reachable as _;
 use crate::controls::{button, colored_button, glyph};
 use crate::icons::icon;
-use crate::language::Language;
 use crate::motion;
 use crate::tooltip::tooltip;
 use crate::track_sources::{Input, SourcesEvent, TrackSources};
