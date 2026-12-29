@@ -81,6 +81,8 @@ gethostname = "1"
 # The language of the user, on every system.
 sys-locale = "0.3"
 unicode-segmentation = "1"
+# The id of the device as a QR code, for a phone to scan. Only its matrix, drawn by GPUI.
+qrcode = { version = "0.15", default-features = false, features = ["std"] }
 
 # Encrypted connections between two devices, dialed by their public key: the shared library.
 # Its cryptography is `ring`, like that of `ureq`.

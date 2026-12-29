@@ -50,6 +50,8 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.media.app.NotificationCompat.MediaStyle;
 import com.google.androidgamesdk.GameActivity;
+import com.journeyapps.barcodescanner.ScanContract;
+import com.journeyapps.barcodescanner.ScanOptions;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.IOException;
@@ -93,6 +95,10 @@ public class MainActivity extends GameActivity {
     private final ActivityResultLauncher<String[]> subtitlesPicker =
             registerForActivityResult(
                     new ActivityResultContracts.OpenDocument(), this::subtitlesPicked);
+    /** The QR code scanner of ZXing, which asks for the camera itself. */
+    private final ActivityResultLauncher<ScanOptions> scanner =
+            registerForActivityResult(
+                    new ScanContract(), result -> onCodeScanned(result.getContents()));
     private final ActivityResultLauncher<String[]> permissions =
             registerForActivityResult(
                     new ActivityResultContracts.RequestMultiplePermissions(), this::permitted);
@@ -285,6 +291,18 @@ public class MainActivity extends GameActivity {
      */
     public void pickSubtitles() {
         runOnUiThread(() -> subtitlesPicker.launch(new String[] {"*/*"}));
+    }
+
+    /** Opens the camera to read a QR code: the id of a device, shown by the desktop. */
+    public void scanCode() {
+        ScanOptions options =
+                new ScanOptions()
+                        .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                        .setPrompt("Scan the code of the other device")
+                        .setBeepEnabled(false)
+                        // Held as the phone is: the manifest lets its activity turn.
+                        .setOrientationLocked(false);
+        runOnUiThread(() -> scanner.launch(options));
     }
 
     /** Whether the app may read the videos and the music of the shared storage. */
@@ -866,6 +884,9 @@ public class MainActivity extends GameActivity {
 
     /** Gives the answer of the subtitle file picker to Rust. */
     private native void onSubtitlesPicked(String path);
+
+    /** Gives the text of the scanned QR code to Rust, null if the user went back. */
+    private native void onCodeScanned(String text);
 
     /** Tells Rust whether it may now read the shared media. */
     private native void onMediaPermission(boolean granted);

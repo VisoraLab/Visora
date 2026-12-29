@@ -27,6 +27,8 @@ static ACTIVITY: Mutex<Option<Global<JObject<'static>>>> = Mutex::new(None);
 static FOLDER_ANSWER: Mutex<Option<async_channel::Sender<Picked>>> = Mutex::new(None);
 /// Where the answer of the subtitle file picker goes, while one is open.
 static SUBTITLES_ANSWER: Mutex<Option<async_channel::Sender<Option<PathBuf>>>> = Mutex::new(None);
+/// Where the text of the scanned QR code goes, while the scanner is open.
+static SCAN_ANSWER: Mutex<Option<async_channel::Sender<Option<String>>>> = Mutex::new(None);
 /// Where the answer to the media permission goes, while it is asked.
 static PERMISSION_ANSWER: Mutex<Option<async_channel::Sender<bool>>> = Mutex::new(None);
 /// Where the answer to the permission to install packages goes, while it is asked.
@@ -52,6 +54,10 @@ const _: jni::NativeMethod = native_method! {
 const _: jni::NativeMethod = native_method! {
     java_type = "io.github.VisoraLab.Visora.MainActivity",
     extern fn on_subtitles_picked(path: JString) -> void,
+};
+const _: jni::NativeMethod = native_method! {
+    java_type = "io.github.VisoraLab.Visora.MainActivity",
+    extern fn on_code_scanned(text: JString) -> void,
 };
 const _: jni::NativeMethod = native_method! {
     java_type = "io.github.VisoraLab.Visora.MainActivity",
@@ -133,6 +139,15 @@ pub fn pick_subtitles() -> Result<async_channel::Receiver<Option<PathBuf>>> {
     let (sender, receiver) = async_channel::bounded(1);
     *lock(&SUBTITLES_ANSWER) = Some(sender);
     call(jni_str!("pickSubtitles"), jni_sig!(() -> void), &[])?;
+    Ok(receiver)
+}
+
+/// Opens the QR code scanner, which asks for the camera the first time. The
+/// receiver gets the text of the code, or `None` if the user went back.
+pub fn scan_code() -> Result<async_channel::Receiver<Option<String>>> {
+    let (sender, receiver) = async_channel::bounded(1);
+    *lock(&SCAN_ANSWER) = Some(sender);
+    call(jni_str!("scanCode"), jni_sig!(() -> void), &[])?;
     Ok(receiver)
 }
 
@@ -503,6 +518,23 @@ fn on_subtitles_picked<'local>(
     };
     if let Some(answer) = lock(&SUBTITLES_ANSWER).take() {
         let _ = answer.try_send(path);
+    }
+    Ok(())
+}
+
+/// The text of the scanned QR code, or null.
+fn on_code_scanned<'local>(
+    env: &mut Env<'local>,
+    _activity: JObject<'local>,
+    text: JString<'local>,
+) -> jni::errors::Result<()> {
+    let text = if text.is_null() {
+        None
+    } else {
+        Some(text.try_to_string(env)?)
+    };
+    if let Some(answer) = lock(&SCAN_ANSWER).take() {
+        let _ = answer.try_send(text);
     }
     Ok(())
 }
