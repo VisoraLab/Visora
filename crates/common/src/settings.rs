@@ -3,9 +3,9 @@
 use std::fmt;
 use std::rc::Rc;
 use std::str::FromStr;
+use std::sync::Arc;
 
 use engine::{ColorChange, Equalizer, StereoMode};
-use gpui::SharedString;
 use serde::{Deserialize, Serialize};
 
 use crate::language::Language;
@@ -370,7 +370,7 @@ pub struct SubtitleSettings {
     /// `None` for the language of the system.
     pub language: Option<Language>,
     /// `None` for that of the application.
-    pub font: Option<SharedString>,
+    pub font: Option<Arc<str>>,
     pub color: Color,
     pub outline_color: Color,
     /// Pixels above their usual place, or below if negative.
@@ -405,7 +405,7 @@ impl Default for SubtitleSettings {
 #[derive(Debug, Clone, PartialEq)]
 pub enum SubtitleChange {
     Language(Option<Language>),
-    Font(Option<SharedString>),
+    Font(Option<Arc<str>>),
     Color(Color),
     OutlineColor(Color),
     Offset(i32),

@@ -485,7 +485,7 @@ pub fn overlay<V: MenuHost>(menu: &Menu, window: &Window, cx: &mut Context<V>) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::language::Language;
+    use common::language::Language;
 
     #[test]
     fn taking_a_rank_moves_up_those_chosen_after() {

@@ -315,6 +315,7 @@ dependencies = [
  "ashpd",
  "async-channel",
  "clap",
+ "common",
  "dirs",
  "embed-resource",
  "engine",
@@ -324,7 +325,6 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "image",
- "interprocess",
  "jni 0.22.5",
  "keepawake",
  "keyring",
@@ -343,7 +343,6 @@ dependencies = [
  "unicode-segmentation",
  "updates",
  "url",
- "zconf",
 ]
 
 [[package]]
@@ -1048,6 +1047,32 @@ checksum = "4975c25ba6a0c525b83d1595ce81a38c8fdfe494c9d54a16d4b5509c57f8dc22"
 dependencies = [
  "bytes",
  "memchr",
+]
+
+[[package]]
+name = "common"
+version = "0.1.0"
+dependencies = [
+ "android-native-keyring-store",
+ "anyhow",
+ "async-channel",
+ "dirs",
+ "engine",
+ "fastrand",
+ "image",
+ "interprocess",
+ "keyring",
+ "keyring-core",
+ "log",
+ "opensubtitles",
+ "serde",
+ "serde_json",
+ "share",
+ "sys-locale",
+ "tempfile",
+ "theme",
+ "updates",
+ "zconf",
 ]
 
 [[package]]

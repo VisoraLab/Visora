@@ -1,5 +1,7 @@
 //! The audio and the subtitles to choose from.
 
+use common::choices::TrackFile;
+use common::language::Language;
 use engine::subtitles::{Origin, Track, TrackId};
 use engine::{AudioTrack, AudioTrackId, Label, Player, VideoInfo};
 use gpui::{
@@ -8,11 +10,9 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px, rems, rgb,
 };
 
-use crate::choices::TrackFile;
 use crate::controls::Reachable as _;
 use crate::controls::{button, glyph, turning_button, unavailable};
 use crate::icons::icon;
-use crate::language::Language;
 use crate::menu::Item;
 use crate::online_subtitles::Rows;
 use crate::shell::Command;

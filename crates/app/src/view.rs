@@ -7,6 +7,9 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use common::choices::{AudioChoice, Chosen, SubtitleChoice, TrackFile};
+use common::settings::{PlaybackSettings, Settings, Visualizer, Wheel};
+use common::track_choice::{self, DefaultSubtitles};
 use engine::subtitles::{self as engine_subtitles, Timing, TrackId};
 use engine::{Chapter, HwMode, Location, Look, Options, Player, State, VideoFrame};
 use gpui::{
@@ -21,9 +24,8 @@ use log::{error, info, warn};
 
 use crate::audio_options::AudioOptions;
 use crate::awake::Awake;
-use crate::choices::{AudioChoice, Chosen, SubtitleChoice, TrackFile};
 use crate::controls::{self, Drags, Slider, Status, glyph};
-use crate::framing::{Framing, FramingChange, Placed, Zoom};
+use crate::framing::{self, Framing, FramingChange, Placed, Zoom};
 use crate::icons::icon;
 use crate::library::{Address, RemotePath};
 use crate::media_session::Session;
@@ -37,13 +39,11 @@ use crate::playback::{
     Playback, Sleep, SleepTimer, parse_speed, speed_at, speed_name, stepped_speed,
 };
 use crate::preferences::Page;
-use crate::settings::{PlaybackSettings, Settings, Visualizer, Wheel};
 use crate::shell::Command;
 use crate::store::{self, Store};
 use crate::subtitle_options::{Edit, SubtitleOptions};
 use crate::subtitles::Subtitles;
 use crate::text_field::{FieldEvent, TextField};
-use crate::track_choice::{self, DefaultSubtitles};
 use crate::track_sources::{self, Input, Media, SourcesEvent, TrackSources};
 use crate::tracks::{Selection, Tracks};
 use crate::video_options::{ColorField, VideoOptions};
@@ -1862,7 +1862,7 @@ fn video(
                 drawn.set(None);
                 return;
             };
-            let place = framing.place(size, bounds, window.scale_factor());
+            let place = framing::place(&framing, size, bounds, window.scale_factor());
             let placed = glide.map_or(place, |glide| glide.toward(place));
             drawn.set(Some(placed));
             let Placed {

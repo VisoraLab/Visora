@@ -10,6 +10,9 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 
+use common::history::Progress;
+use common::settings::Settings;
+use common::state::State;
 use engine::MediaKind;
 use gpui::{
     AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter, IntoElement, ObjectFit,
@@ -19,7 +22,6 @@ use gpui::{
 use log::error;
 
 use crate::controls::{self, glyph};
-use crate::history::Progress;
 use crate::icons::icon;
 use crate::layout;
 use crate::library::card::{self, Card, Selected, kind_icon};
@@ -31,10 +33,8 @@ use crate::mobile::drawer::Destination;
 use crate::mobile::java::{self, Picked};
 use crate::mobile::size;
 use crate::mobile::touch::long_press_area;
-use crate::settings::Settings;
 use crate::sharing::Sharing;
 use crate::shell::Command;
-use crate::state::State;
 use crate::store::{self, Store};
 use crate::update::{Status, Updater};
 
@@ -631,7 +631,7 @@ impl LibraryView {
             .flex_none()
             .w(width)
             .child(
-                Card::new(entry.kind, entry.name.clone(), width)
+                Card::new(entry.kind, entry.name.clone().into(), width)
                     .image(self.thumbnails.image(&entry.address))
                     .done(done)
                     .selected(self.selected(path)),
@@ -703,7 +703,11 @@ impl LibraryView {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .child(div().line_clamp(2).child(entry.name.clone()))
+                    .child(
+                        div()
+                            .line_clamp(2)
+                            .child(SharedString::from(entry.name.clone())),
+                    )
                     .when_some(detail, |text, detail| {
                         text.child(
                             div()
@@ -978,7 +982,7 @@ impl LibraryView {
                 .map(|address| {
                     let name = match &address {
                         Address::Device(server) => self.sharing.read(cx).device_name(*server, cx),
-                        Address::Local(_) | Address::Remote(_) => address.name(),
+                        Address::Local(_) | Address::Remote(_) => address.name().into(),
                     };
                     (name, address)
                 })

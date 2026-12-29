@@ -18,14 +18,15 @@ use crate::library::listing::{self, Entry, Kind};
 use crate::{library, online_subtitles, subtitle_files};
 
 /// A copy of what the state remembers of the media, which the server reads
-/// away from the UI thread. [`super::Sharing`] keeps it up to date.
+/// away from the UI thread. The `Sharing` of the app keeps it up to
+/// date.
 #[derive(Debug, Default)]
 pub struct Memory {
     pub history: History,
     pub choices: Choices,
 }
 
-/// What a client changed, for [`super::Sharing`] to write in the state.
+/// What a client changed, for the `Sharing` of the app to write in the state.
 #[derive(Debug)]
 pub enum Change {
     Record {

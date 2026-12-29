@@ -7,6 +7,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use common::choices::Chosen;
+use common::history::{History, Progress};
+use common::settings::{Arrangement, LibrarySettings, Settings, Sort, SortBy};
+use common::state::State;
 use gpui::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter,
     InteractiveElement as _, Interpolate as _, IntoElement, MouseButton, NavigationDirection,
@@ -15,26 +19,22 @@ use gpui::{
     Window, div, prelude::FluentBuilder as _, px, rgb, rgba, uniform_list,
 };
 
+use super::Address;
+use super::Folders;
 use super::Thumbnails;
-use super::address::Address;
 use super::card::{self, Card, badge, kind_icon};
-use super::folders::Folders;
 use super::listing::{self, Entry, Kind};
 use super::selection::Selection;
 use super::source::{self, Source};
-use crate::choices::Chosen;
 use crate::controls::{button, colored_button, glyph, unavailable};
 use crate::dialog::{self, Wanted};
-use crate::history::{History, Progress};
 use crate::icons::icon;
 use crate::layout::{self, Grid};
 use crate::menu::Item;
 use crate::motion::{self, Presence};
 use crate::preferences::Page;
-use crate::settings::{Arrangement, LibrarySettings, Settings, Sort, SortBy};
 use crate::sharing::Sharing;
 use crate::shell::Command;
-use crate::state::State;
 use crate::store::{self, Store};
 use crate::text_field::{FieldEvent, TextField};
 use crate::tooltip::tooltip;
@@ -1249,7 +1249,7 @@ impl Library {
             Place::Folder(Address::Device(server)) => {
                 self.sharing.read(cx).device_name(*server, cx)
             }
-            Place::Folder(address) => address.name(),
+            Place::Folder(address) => address.name().into(),
         }
     }
 
@@ -1307,7 +1307,12 @@ impl Library {
                     Some(number) => badge(number).into_any_element(),
                     None => glyph(kind_icon(entry.kind), theme::MUTED).into_any_element(),
                 })
-                .child(div().min_w_0().truncate().child(entry.name.clone()))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .child(SharedString::from(entry.name.clone())),
+                )
                 .into_any_element()
         };
         range.map(line).collect()
@@ -1334,7 +1339,7 @@ impl Library {
                 .flex_none()
                 .w(grid.card)
                 .child(
-                    Card::new(entry.kind, entry.name.clone(), grid.card)
+                    Card::new(entry.kind, entry.name.clone().into(), grid.card)
                         .image(self.thumbnails.image(&entry.address))
                         .done(done)
                         .selected(number.into())

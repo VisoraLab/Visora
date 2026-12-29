@@ -7,6 +7,8 @@ mod undo;
 
 use std::time::Duration;
 
+use common::settings::{EqualizerSettings, PlaybackSettings, Settings};
+use common::state::State;
 use gpui::{
     App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render, ScrollHandle,
@@ -20,9 +22,7 @@ use crate::icons::icon;
 use crate::menu::Item;
 use crate::motion;
 use crate::options::{Form, Typing};
-use crate::settings::{EqualizerSettings, PlaybackSettings, Settings};
 use crate::shell::Command;
-use crate::state::State;
 use crate::store::{self, Store};
 use crate::subtitle_options::{Edit, SubtitleField, SubtitleSlider};
 use crate::text_field::{FieldEvent, TextField};
@@ -780,7 +780,7 @@ impl Render for Preferences {
 mod tests {
     use super::*;
     use crate::equalizer::Preset;
-    use crate::settings::{Repeat, Visualizer};
+    use common::settings::{Repeat, Visualizer};
 
     #[test]
     fn a_page_resets_only_its_settings() {

@@ -1,5 +1,6 @@
 //! The popup to sign in to OpenSubtitles, or out.
 
+use common::state::State;
 use gpui::{
     AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
@@ -9,7 +10,6 @@ use opensubtitles::Rights;
 
 use super::account::{self, SignedIn};
 use crate::controls::Reachable as _;
-use crate::state::State;
 use crate::store::{self, Store};
 use crate::text_field::{FieldEvent, TextField};
 use crate::{options, popup};
@@ -141,7 +141,7 @@ impl SignIn {
                         view.remaining = remaining.and_then(Result::ok).flatten();
                         News::SignedIn(signed)
                     }
-                    Err(e) => News::Failed(e),
+                    Err(e) => News::Failed(e.into()),
                 };
                 cx.notify();
             });
@@ -167,7 +167,7 @@ impl SignIn {
             let _ = view.update(cx, |view, cx| {
                 match remaining {
                     Ok(remaining) => view.remaining = remaining.or(view.remaining),
-                    Err(e) => view.news = News::Failed(e),
+                    Err(e) => view.news = News::Failed(e.into()),
                 }
                 cx.notify();
             });

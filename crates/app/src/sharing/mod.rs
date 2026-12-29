@@ -7,8 +7,6 @@
 //! the library or the player needs them.
 
 mod add_device;
-mod catalog;
-mod key;
 mod window;
 
 use std::collections::HashMap;
@@ -18,48 +16,24 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use gpui::{AppContext as _, Context, Entity, SharedString, Subscription, Task};
 use log::warn;
-use serde::{Deserialize, Serialize};
 use share::{ClientError, Connecting, Decision, EndpointId, Library, Node, Peer, ServerEvent};
 
 pub use add_device::{AddDevice, AddDeviceEvent};
 pub use window::ServerWindow;
 
-use crate::choices::Chosen;
-use crate::history::Progress;
+use common::choices::Chosen;
+use common::sharing::catalog::{Change, LibraryCatalog, Memory};
+use common::sharing::key;
+pub use common::sharing::{Device, Remembered};
+use common::state::State;
+
 use crate::library::RemotePath;
 use crate::library::listing::Entry;
-use crate::state::State;
 use crate::store::{self, Store};
-use catalog::{Change, LibraryCatalog, Memory};
 
 /// A request that changes what another device remembers, sent after those
 /// before it.
 type Write = Pin<Box<dyn Future<Output = ()> + Send>>;
-
-/// What the device that shares a media remembers of it.
-#[derive(Debug, Clone, Default)]
-pub struct Remembered {
-    pub progress: Option<Progress>,
-    pub chosen: Chosen,
-}
-
-/// Another device, known by its key.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Device {
-    pub id: EndpointId,
-    /// What it calls itself.
-    pub name: String,
-}
-
-/// What the app remembers of the shared library.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-#[serde(default)]
-pub struct SharingMemory {
-    /// The clients let in, which are not asked about again.
-    pub clients: Vec<Device>,
-    /// The devices whose library the user added, to read it.
-    pub servers: Vec<Device>,
-}
 
 /// This device on the network, and the clients of its library.
 pub struct Sharing {
@@ -657,7 +631,7 @@ pub fn device_name() -> String {
     let host = crate::mobile::java::device_name().unwrap_or_else(|| "Android".to_owned());
     #[cfg(not(target_os = "android"))]
     let host = gethostname::gethostname().to_string_lossy().into_owned();
-    match crate::paths::profile() {
+    match common::paths::profile() {
         Some(profile) => format!("{host} ({profile})"),
         None => host,
     }

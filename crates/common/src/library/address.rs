@@ -1,8 +1,8 @@
 //! Where an entry of the library is: on this machine, or on another device.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use gpui::SharedString;
 use share::{EndpointId, RelPath, Root};
 
 /// What an entry is, wherever it is: what opens it, what the library knows it
@@ -55,7 +55,7 @@ impl Address {
     }
 
     /// Its last name. A device has none of its own here: the state knows it.
-    pub fn name(&self) -> SharedString {
+    pub fn name(&self) -> Arc<str> {
         match self {
             Self::Local(path) => super::name(path),
             Self::Device(server) => server.fmt_short().to_string().into(),

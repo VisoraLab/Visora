@@ -1,12 +1,12 @@
 //! The settings that are numbers: a slider moves them, and the user can also
 //! type them.
 
+use common::settings::{HOLD_SPEED_STEP, MIN_HOLD_SPEED, Settings};
 use engine::{Equalizer, MAX_SPEED, MAX_VOLUME};
 use gpui::SharedString;
 
 use crate::options::{number, place, value_at};
 use crate::playback::{parse_speed, speed_name};
-use crate::settings::{HOLD_SPEED_STEP, MIN_HOLD_SPEED, Settings};
 use crate::video_options::ColorField;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

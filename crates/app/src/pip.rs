@@ -87,9 +87,9 @@ impl Pip {
         Self {
             shell,
             player,
-            bounds: SavedBounds::of(window.window_bounds()),
+            bounds: window_bounds::saved(window.window_bounds()),
             _bounds: cx.observe_window_bounds(window, |pip, window, _| {
-                pip.bounds.follow(window);
+                window_bounds::follow(&mut pip.bounds, window);
             }),
             main,
         }

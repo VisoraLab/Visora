@@ -8,17 +8,11 @@ mod about;
 mod audio_options;
 mod awake;
 mod background;
-mod channel;
-mod choices;
 mod controls;
 mod dialog;
 mod equalizer;
 mod framing;
-mod history;
 mod icons;
-mod instance;
-mod keychain;
-mod language;
 mod layout;
 mod library;
 mod lists;
@@ -40,18 +34,14 @@ mod on_screen;
 mod online_subtitles;
 mod options;
 mod panel;
-mod paths;
 mod pip;
 mod playback;
 mod popup;
 mod preferences;
-mod settings;
 mod sharing;
 mod shell;
-mod state;
 mod statistics;
 mod store;
-mod subtitle_files;
 mod subtitle_options;
 mod subtitles;
 #[cfg(any(target_os = "linux", target_os = "android"))]
@@ -59,7 +49,6 @@ mod surface;
 mod text_field;
 mod title_bar;
 mod tooltip;
-mod track_choice;
 mod track_sources;
 mod tracks;
 mod trash;
@@ -79,18 +68,19 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use background::Background;
-use channel::CHANNEL;
 use clap::Parser;
+use common::channel::CHANNEL;
+use common::instance::{self, Request, Role};
+use common::{paths, settings, state};
 #[cfg(target_os = "linux")]
 use gpui::WindowDecorations;
 use gpui::{App, AppContext as _, BgraImage, TitlebarOptions, WindowBounds, WindowOptions};
-use instance::{Request, Role};
 use shell::Target;
 use store::Access;
 
 const NAME: &str = CHANNEL.name();
-/// `26.12-release-1a2b3c4`: the release, the variant and the commit (`build.rs`).
-const VERSION: &str = env!("VISORA_FULL_VERSION");
+/// `26.12-release-1a2b3c4`: the release, the variant and the commit.
+const VERSION: &str = common::channel::VERSION;
 /// Also names the launcher and the icon, in `assets/linux`.
 const APP_ID: &str = CHANNEL.app_id();
 const ICON: &[u8] = CHANNEL.icon();

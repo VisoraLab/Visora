@@ -9,7 +9,7 @@ use gpui::{
     px, relative, rgb, rgba,
 };
 
-use crate::settings::{Color, SubtitleSettings};
+use common::settings::{Color, SubtitleSettings};
 
 /// The height of the area for which the sizes below are given.
 const REFERENCE: f32 = 1080.0;

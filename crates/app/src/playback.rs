@@ -2,6 +2,7 @@
 
 use std::time::{Duration, Instant};
 
+use common::settings::{PlaybackSettings, Visualizer};
 use engine::{MAX_SPEED, MIN_SPEED};
 use gpui::{
     AnyElement, Context, Div, IntoElement, ParentElement as _, SharedString, Styled as _, Task,
@@ -12,7 +13,6 @@ use crate::controls::{self, Slider};
 use crate::layout;
 use crate::menu::Item;
 use crate::options::{Typed, Typing, dropdown, number, row, switch_row, typed_field};
-use crate::settings::{PlaybackSettings, Visualizer};
 use crate::shell::Command;
 use crate::view::PlayerView;
 

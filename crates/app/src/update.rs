@@ -10,13 +10,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
+use common::channel::{CHANNEL, Channel};
+use common::settings::Settings;
+use common::state::State;
 use gpui::{AppContext as _, Context, Entity, EventEmitter, SharedString, Task};
 use log::{info, warn};
 use updates::{Arch, Build, Check, Client, Installed, Platform, Progress, Update};
 
-use crate::channel::{CHANNEL, Channel};
-use crate::settings::Settings;
-use crate::state::State;
 use crate::store::{self, Store};
 
 /// How long a check is trusted before the next launch looks again.
@@ -377,7 +377,7 @@ fn installed() -> Option<Installed> {
     let build = if cfg!(feature = "fake-update") {
         // Older than the fake update.
         0
-    } else if cfg!(visora_variant = "debug") {
+    } else if common::channel::DEBUG {
         // The justfile gives it a build too, that of the release.
         return None;
     } else {
@@ -393,7 +393,7 @@ fn installed() -> Option<Installed> {
 /// Where the updates are downloaded: only the last one is kept, until it is
 /// installed.
 fn folder() -> PathBuf {
-    crate::paths::cache().join("updates")
+    common::paths::cache().join("updates")
 }
 
 /// Removes from [`folder`] all but `path` and what a download of it left.

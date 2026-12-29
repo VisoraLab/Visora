@@ -5,6 +5,9 @@
 
 use std::path::{Path, PathBuf};
 
+use common::choices::TrackFile;
+use common::settings::Settings;
+use common::subtitle_files;
 use engine::Player;
 use engine::subtitles::{SubtitleFile, TrackId};
 use gpui::{
@@ -15,12 +18,9 @@ use log::warn;
 use opensubtitles::{FileId, MovieHash};
 use share::{Kept, Peer};
 
-use crate::choices::TrackFile;
 use crate::library::RemotePath;
 use crate::online_subtitles::{self, Answer, Online, Request, RequestField};
-use crate::settings::Settings;
 use crate::store::Store;
-use crate::subtitle_files;
 use crate::tracks::Selection;
 
 /// The largest subtitle file sent to another device: far more than any real
@@ -363,7 +363,7 @@ impl TrackSources {
                 if let Some(online) = &mut sources.online {
                     online.answer = Some(match result {
                         Ok(found) => Answer::Found(found.into()),
-                        Err(message) => Answer::Failed(message),
+                        Err(message) => Answer::Failed(message.into()),
                     });
                 }
                 cx.notify();
@@ -619,7 +619,7 @@ mod tests {
     use opensubtitles::Downloaded;
 
     use super::*;
-    use crate::online_subtitles;
+    use common::online_subtitles;
 
     /// A folder with a video, `Film.mkv`, and the path of the video.
     fn film() -> (tempfile::TempDir, PathBuf) {

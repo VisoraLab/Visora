@@ -1,6 +1,9 @@
 //! The options of subtitles, and their part of the panel.
 
 use engine::subtitles::Timing;
+use std::sync::Arc;
+
+use common::settings::{Color, FontSize, Outline, SubtitleChange, SubtitleSettings};
 use gpui::{
     AnyElement, App, Context, Div, IntoElement, ParentElement as _, SharedString, Styled as _, div,
     prelude::FluentBuilder as _,
@@ -9,7 +12,6 @@ use gpui::{
 use crate::controls::{self, Slider};
 use crate::menu::Item;
 use crate::options::{self, Typed, Typing, number, place, row, section, separator, value_at};
-use crate::settings::{Color, FontSize, Outline, SubtitleChange, SubtitleSettings};
 use crate::shell::Command;
 use crate::view::PlayerView;
 
@@ -215,7 +217,7 @@ impl SubtitleOptions {
         div()
             .child(row("Subtitle Font").child(options::dropdown(
                 "subtitle-font",
-                font.clone().unwrap_or(DEFAULT_FONT.into()),
+                font.clone().map_or(DEFAULT_FONT.into(), SharedString::from),
                 {
                     let current = font.clone();
                     move |cx| fonts(current.as_ref(), cx)
@@ -280,9 +282,10 @@ impl SubtitleOptions {
 /// The font of the application.
 pub const DEFAULT_FONT: &str = "Default";
 
-pub fn fonts(current: Option<&SharedString>, cx: &App) -> Vec<Item> {
+pub fn fonts(current: Option<&Arc<str>>, cx: &App) -> Vec<Item> {
     let choice = |name: SharedString, font: Option<SharedString>| {
-        let checked = font.as_ref() == current;
+        let checked = font.as_deref() == current.map(|current| &**current);
+        let font = font.map(|font| Arc::from(font.as_ref()));
         Item::new(name, Command::Subtitles(SubtitleChange::Font(font))).checked(checked)
     };
     let known = font_names(cx)

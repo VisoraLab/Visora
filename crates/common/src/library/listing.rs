@@ -4,11 +4,11 @@ use std::cmp::Ordering;
 use std::fs::{self, DirEntry};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use engine::MediaKind;
-use gpui::SharedString;
 
 use super::address::{Address, RemotePath};
 use crate::history::{History, Progress};
@@ -38,7 +38,7 @@ impl Kind {
 #[derive(Debug, Clone)]
 pub struct Entry {
     pub address: Address,
-    pub name: SharedString,
+    pub name: Arc<str>,
     pub kind: Kind,
     pub modified: Option<SystemTime>,
     /// In bytes. 0 for a folder.
@@ -71,7 +71,7 @@ impl Entry {
     }
 
     /// A device that shares its library.
-    pub fn device(server: share::EndpointId, name: SharedString) -> Self {
+    pub fn device(server: share::EndpointId, name: Arc<str>) -> Self {
         Self {
             address: Address::Device(server),
             name,

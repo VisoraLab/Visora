@@ -1,5 +1,6 @@
 //! The options of the picture, and their part of the panel.
 
+use common::settings::PictureSettings;
 use engine::{Flip, Orientation, Rotation};
 use gpui::{
     AnyElement, App, Context, Div, IntoElement, ParentElement as _, SharedString, Stateful,
@@ -10,7 +11,6 @@ use crate::controls::{self, Slider};
 use crate::framing::{Framing, FramingChange, Ratio, Zoom};
 use crate::menu::Item;
 use crate::options::{self, Typed, Typing, number, place, row, section, separator, value_at};
-use crate::settings::PictureSettings;
 use crate::shell::Command;
 use crate::view::PlayerView;
 

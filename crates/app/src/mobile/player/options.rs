@@ -2,6 +2,7 @@
 //! repeat, the delays of the sound and of the subtitles, and the statistics. A choice among several
 //! opens a page of its own, with a way back.
 
+use common::settings::Repeat;
 use gpui::{
     AnyElement, Context, Div, ElementId, IntoElement, Pixels, SharedString, Stateful, Window, div,
     prelude::*, px, rgb,
@@ -13,7 +14,6 @@ use crate::framing::Zoom;
 use crate::icons::icon;
 use crate::mobile::{size, stepper};
 use crate::playback::{SPEEDS, speed_name};
-use crate::settings::Repeat;
 use crate::store;
 
 /// What a tap on − or + adds to the delay of the sound, in seconds.
