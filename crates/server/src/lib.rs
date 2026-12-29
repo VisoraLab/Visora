@@ -1,12 +1,15 @@
-//! The server running: a loop over what happens, one thing at a time, on the
-//! main thread. Each source of events has a thread that hands them to it.
+//! The server of the library: shares the folders of the library of a profile
+//! with the devices let in, without any interface. On the desktop, the program
+//! `visora-server` runs it; on Android, the `ShareService`, in a process of
+//! its own. The app talks to it through its socket (`common::sharing::server`).
+//!
+//! It runs as a loop over what happens, one thing at a time, on the thread that
+//! calls [`run`]. Each source of events has a thread that hands them to it.
 
 use std::sync::mpsc::{self, Sender};
 use std::thread;
 
 use anyhow::{Context as _, bail};
-#[cfg(target_os = "linux")]
-use common::launch::{self, Program};
 use common::sharing::catalog::Change;
 use common::sharing::host::{self, Host};
 use common::sharing::key::Key;
@@ -17,8 +20,19 @@ use interprocess::local_socket::Stream;
 use log::{info, warn};
 use share::{Decision, EndpointId, Node, ServerEvent};
 
-#[cfg(target_os = "linux")]
-use crate::tray::{self, Click, Tray};
+/// What shows the user that the library is shared, beside the app: the icon in
+/// the tray, the notification of Android.
+pub trait Show {
+    /// Shows `status`, at once and each time it changes.
+    fn show(&mut self, status: &Status);
+}
+
+/// What shows the server, and what the user chooses there, as the app would
+/// ask it.
+pub struct Indicator {
+    pub show: Box<dyn Show>,
+    pub asks: async_channel::Receiver<Ask>,
+}
 
 /// What the loop handles.
 enum Event {
@@ -30,8 +44,8 @@ enum Event {
     /// The app wrote the state.
     Refreshed,
     Asked(Incoming),
-    #[cfg(target_os = "linux")]
-    Tray(Click),
+    /// Chosen by the user in what shows the server.
+    Chosen(Ask),
 }
 
 /// The server and what it tells.
@@ -42,8 +56,11 @@ struct Server {
     status: Status,
     /// The connections of those that follow the status.
     followers: Vec<Stream>,
-    #[cfg(target_os = "linux")]
-    tray: Option<Tray>,
+    show: Option<Box<dyn Show>>,
+    /// What was shown last, not to show it again.
+    shown: Option<Status>,
+    /// What this device calls itself, for the others.
+    name: String,
 }
 
 /// What the loop does next.
@@ -52,9 +69,9 @@ enum Next {
     Stop,
 }
 
-/// Shares the library until asked to stop. With `tray`, shows an icon in the
-/// tray while it runs. Blocks.
-pub fn run(tray: bool) -> anyhow::Result<()> {
+/// Shares the library under `name` until asked to stop, shown by `indicator`
+/// while it runs. Blocks.
+pub fn run(name: String, indicator: Option<Indicator>) -> anyhow::Result<()> {
     let Some(_lock) = server::claim()? else {
         bail!("the library of this profile is already shared");
     };
@@ -71,24 +88,19 @@ pub fn run(tray: bool) -> anyhow::Result<()> {
         .spawn(move || {
             let _ = started.send(Event::Started(host::start(Key::Server)));
         })?;
-    #[cfg(target_os = "linux")]
-    let tray = tray.then(|| {
-        let (tray, clicks) = Tray::start();
-        forward(clicks, &events, Event::Tray);
-        tray
+    let show = indicator.map(|Indicator { show, asks }| {
+        forward(asks, &events, Event::Chosen);
+        show
     });
-    #[cfg(not(target_os = "linux"))]
-    if tray {
-        warn!("the icon in the tray is only shown under Linux");
-    }
     let mut server = Server {
         state,
         host,
         node: None,
         status: Status::default(),
         followers: Vec::new(),
-        #[cfg(target_os = "linux")]
-        tray,
+        show,
+        shown: None,
+        name,
     };
     server.show();
     info!("starting the network");
@@ -115,7 +127,7 @@ impl Server {
                 let id = node.id();
                 info!("sharing the library as {id}");
                 forward(node.events(), events, Event::Server);
-                node.serve(self.host.library(self.state.data(), device_name()));
+                node.serve(self.host.library(self.state.data(), self.name.clone()));
                 self.node = Some(node);
                 self.status.network = Network::On(id);
                 self.tell();
@@ -138,24 +150,26 @@ impl Server {
                     self.state_changed();
                 }
             }
-            Event::Asked(Incoming { ask, connection }) => return Ok(self.asked(ask, connection)),
-            #[cfg(target_os = "linux")]
-            Event::Tray(Click::Open { activation_token }) => {
-                let env: Vec<_> = (activation_token.into_iter())
-                    .map(|token| ("XDG_ACTIVATION_TOKEN", token))
-                    .collect();
-                if let Err(e) = launch::start(Program::App, &[], &env) {
-                    warn!("{e:#}");
+            Event::Asked(Incoming {
+                ask,
+                mut connection,
+            }) => {
+                let next = self.decide(&ask);
+                if let Err(e) = server::tell(&mut connection, &self.status) {
+                    warn!("cannot answer the app: {e}");
+                } else if ask == Ask::Follow {
+                    self.followers.push(connection);
                 }
+                return Ok(next);
             }
-            #[cfg(target_os = "linux")]
-            Event::Tray(Click::StopSharing) => return Ok(Next::Stop),
+            Event::Chosen(ask) => return Ok(self.decide(&ask)),
         }
         Ok(Next::Go)
     }
 
-    fn asked(&mut self, ask: Ask, mut connection: Stream) -> Next {
-        let next = match ask {
+    /// Does what the app or the user asks.
+    fn decide(&mut self, ask: &Ask) -> Next {
+        let next = match *ask {
             Ask::Status | Ask::Follow => Next::Go,
             Ask::Accept(client) => {
                 self.accept(client);
@@ -176,11 +190,6 @@ impl Server {
             }
             Ask::Stop => Next::Stop,
         };
-        if let Err(e) = server::tell(&mut connection, &self.status) {
-            warn!("cannot answer the app: {e}");
-        } else if ask == Ask::Follow {
-            self.followers.push(connection);
-        }
         if !matches!(ask, Ask::Status | Ask::Follow | Ask::Stop) {
             self.tell();
         }
@@ -212,7 +221,7 @@ impl Server {
         self.host.remember(state);
     }
 
-    /// Tells those that follow, and the tray, what changed.
+    /// Tells those that follow, and what shows the server, what changed.
     fn tell(&mut self) {
         self.status.asking = self.host.asking().to_vec();
         self.status.connected = (self.state.data().sharing.clients.iter())
@@ -226,11 +235,12 @@ impl Server {
     }
 
     fn show(&mut self) {
-        #[cfg(target_os = "linux")]
-        if let Some(tray) = &mut self.tray {
-            tray.show(tray::Shown {
-                connected: self.status.connected.len(),
-            });
+        let Some(show) = &mut self.show else {
+            return;
+        };
+        if self.shown.as_ref() != Some(&self.status) {
+            show.show(&self.status);
+            self.shown = Some(self.status.clone());
         }
     }
 }
@@ -254,9 +264,4 @@ fn forward<T: Send + 'static>(
     if let Err(e) = spawned {
         warn!("cannot follow the events of the server: {e}");
     }
-}
-
-/// What this device calls itself, for the others.
-fn device_name() -> String {
-    common::sharing::device_name(common::sharing::machine_name())
 }

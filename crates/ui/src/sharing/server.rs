@@ -1,21 +1,20 @@
-//! The server of the library, `visora-server`, seen from the app: started when
-//! the user shares, followed while it runs, and told who comes in. It runs on
-//! once the app is closed, and the next app finds it.
+//! The server of the library seen from the app: started when the user shares,
+//! followed while it runs, and told who comes in. It runs on once the app is
+//! closed, and the next app finds it. On the desktop, it is the program
+//! `visora-server`; on Android, the `ShareService`, in a process of its own.
 
-use std::ffi::OsString;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use common::launch::{self, Program};
 use common::settings::Settings;
 use common::sharing::server::{self, Ask, Network};
 use common::state::State;
 use gpui::{App, AppContext as _, Context, Entity, SharedString, Task};
 use log::{debug, warn};
 use share::EndpointId;
-use ui::store::Store;
 
 use super::Device;
+use crate::store::Store;
 
 /// How long a server that was just started has to listen.
 const START_PATIENCE: Duration = Duration::from_secs(10);
@@ -96,11 +95,7 @@ impl Server {
         if self.is_serving() {
             return;
         }
-        let args: Vec<OsString> = match self.settings.read(cx).data().sharing.tray_icon {
-            true => vec!["--tray".into()],
-            false => Vec::new(),
-        };
-        if let Err(e) = launch::start(Program::Server, &args, &[]) {
+        if let Err(e) = launch(self.settings.read(cx).data()) {
             warn!("{e:#}");
             self.status = Status::Failed(format!("{e:#}").into());
             cx.notify();
@@ -191,4 +186,23 @@ impl Server {
             });
         }));
     }
+}
+
+/// Starts the program of the server, beside the app, with an icon in the tray
+/// if the user wants it.
+#[cfg(not(target_os = "android"))]
+fn launch(settings: &Settings) -> anyhow::Result<()> {
+    use common::launch::{self, Program};
+
+    let args: Vec<std::ffi::OsString> = match settings.sharing.tray_icon {
+        true => vec!["--tray".into()],
+        false => Vec::new(),
+    };
+    launch::start(Program::Server, &args, &[])
+}
+
+/// Starts the service of the server, with its notification.
+#[cfg(target_os = "android")]
+fn launch(_: &Settings) -> anyhow::Result<()> {
+    crate::phone::share()
 }

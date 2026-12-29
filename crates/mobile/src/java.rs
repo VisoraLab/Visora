@@ -1,6 +1,6 @@
 //! What the application asks of Java: the system pickers and permissions, the window
-//! (system bars, brightness), the volume, the media session and the installation of
-//! updates.
+//! (system bars, brightness), the volume, the media session, the service that shares
+//! the library and the installation of updates.
 //!
 //! All of it belongs to `MainActivity` (`packaging/android/app`): Rust calls its
 //! methods, and what comes later (the answer of a picker, a button of the
@@ -39,6 +39,9 @@ static INSTALL_ANSWER: Mutex<Option<async_channel::Sender<Installation>>> = Mute
 /// [`picture_in_picture_changes`].
 static PICTURE_IN_PICTURE: LazyLock<(async_channel::Sender<bool>, async_channel::Receiver<bool>)> =
     LazyLock::new(async_channel::unbounded);
+/// The taps on the notification of sharing, for [`sharing_shown`].
+static SHOW_SHARING: LazyLock<(async_channel::Sender<()>, async_channel::Receiver<()>)> =
+    LazyLock::new(async_channel::unbounded);
 /// The buttons of the media session, for [`session_commands`].
 static COMMANDS: LazyLock<(
     async_channel::Sender<Command>,
@@ -76,6 +79,10 @@ const _: jni::NativeMethod = native_method! {
 const _: jni::NativeMethod = native_method! {
     java_type = "io.github.VisoraLab.Visora.MainActivity",
     extern fn on_install_permission(granted: jboolean) -> void,
+};
+const _: jni::NativeMethod = native_method! {
+    java_type = "io.github.VisoraLab.Visora.MainActivity",
+    extern fn on_show_sharing() -> void,
 };
 const _: jni::NativeMethod = native_method! {
     java_type = "io.github.VisoraLab.Visora.MainActivity",
@@ -223,6 +230,19 @@ pub fn install_apk(path: &Path) -> Result<async_channel::Receiver<Installation>>
         Ok(())
     })?;
     Ok(receiver)
+}
+
+/// Starts the service that shares the library, in a process of its own, with its
+/// notification. Nothing if it runs.
+pub fn share() -> Result<()> {
+    call(jni_str!("share"), jni_sig!(() -> void), &[])?;
+    Ok(())
+}
+
+/// Each tap on the notification of sharing, which asks for the page of sharing. There
+/// is a single stream: only one listener is to take from it.
+pub fn sharing_shown() -> async_channel::Receiver<()> {
+    SHOW_SHARING.1.clone()
 }
 
 /// Hides the system bars, until the user swipes them in, or shows them again.
@@ -583,6 +603,15 @@ fn on_picture_in_picture<'local>(
     shown: bool,
 ) -> jni::errors::Result<()> {
     let _ = PICTURE_IN_PICTURE.0.try_send(shown);
+    Ok(())
+}
+
+/// The notification of sharing was tapped.
+fn on_show_sharing<'local>(
+    _env: &mut Env<'local>,
+    _activity: JObject<'local>,
+) -> jni::errors::Result<()> {
+    let _ = SHOW_SHARING.0.try_send(());
     Ok(())
 }
 

@@ -4213,6 +4213,7 @@ dependencies = [
  "jni 0.22.5",
  "log",
  "opensubtitles",
+ "server",
  "share",
  "theme",
  "ui",

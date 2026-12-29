@@ -1,7 +1,8 @@
 //! The root view: the library, its drawer over it and the minimized player, the
 //! player over the whole screen, the settings over everything, and the popups over
 //! them. Follows the queue, the buttons of the media session, and installs the
-//! updates. Keeps the connections to the devices whose library is read.
+//! updates. Keeps the connections to the devices whose library is read, and follows
+//! the server that shares that of the phone.
 
 use std::path::PathBuf;
 
@@ -21,7 +22,7 @@ use ui::menu::{self, Item, Menu, MenuHost};
 use ui::motion;
 use ui::online_subtitles::request_form::{RequestForm, RequestFormEvent};
 use ui::online_subtitles::sign_in::{SignIn, SignInEvent};
-use ui::sharing::{AddDevice, AddDeviceEvent, Sharing};
+use ui::sharing::{AddDevice, AddDeviceEvent, Server, Sharing};
 use ui::store::{self, Store};
 use ui::track_sources::{Input, TrackSources};
 use ui::update::{Updater, UpdaterEvent};
@@ -31,6 +32,7 @@ use crate::java;
 use crate::library::{LibraryEvent, LibraryView};
 use crate::player::{Over, Placement, PlayerEvent, PlayerView};
 use crate::settings::{SettingsEvent, SettingsPage};
+use crate::sharing::{SharingEvent, SharingPage};
 use crate::touch::in_system_band;
 use crate::update::{UpdatePopup, UpdatePopupEvent};
 
@@ -58,11 +60,15 @@ pub struct Shell {
     player: Entity<PlayerView>,
     /// The devices whose library is read.
     sharing: Entity<Sharing>,
+    /// The server that shares the library of the phone, in another process.
+    server: Entity<Server>,
     add_device: Entity<AddDevice>,
     /// Over the library and the minimized player.
     drawer: Drawer,
     /// Over everything, once opened.
     settings_page: Option<(Entity<SettingsPage>, Subscription)>,
+    /// Over everything but the popups, once opened.
+    sharing_page: Option<(Entity<SharingPage>, Subscription)>,
     /// Over the settings.
     popup: Option<Popup>,
     /// Above everything, a popup too.
@@ -78,6 +84,8 @@ pub struct Shell {
     finding: Option<Task<()>>,
     _subscriptions: Vec<Subscription>,
     _commands: Task<()>,
+    /// The taps on the notification of sharing.
+    _sharing_shown: Task<()>,
     /// Follows the window into picture in picture and back.
     _picture_in_picture: Task<()>,
 }
@@ -97,6 +105,10 @@ impl Shell {
         let settings = cx.new(|_| settings);
         ui::motion::apply_motion(&settings, cx);
         let sharing = cx.new(|cx| Sharing::new(state.clone(), cx));
+        let server = cx.new(|cx| Server::new(state.clone(), settings.clone(), cx));
+        if settings.read(cx).data().sharing.automatic {
+            server.update(cx, Server::serve);
+        }
         let library =
             cx.new(|cx| LibraryView::new(state.clone(), settings.clone(), sharing.clone(), cx));
         let player = cx.new(|cx| {
@@ -156,6 +168,15 @@ impl Shell {
                 }
             }
         });
+        let sharing_shown = java::sharing_shown();
+        let sharing_shown = cx.spawn_in(window, async move |shell, cx| {
+            while sharing_shown.recv().await.is_ok() {
+                let shown = shell.update_in(cx, |shell, window, cx| shell.open_sharing(window, cx));
+                if shown.is_err() {
+                    break;
+                }
+            }
+        });
         let picture_in_picture = java::picture_in_picture_changes();
         let picture_in_picture = cx.spawn_in(window, async move |shell, cx| {
             while let Ok(shown) = picture_in_picture.recv().await {
@@ -193,9 +214,11 @@ impl Shell {
             library,
             player,
             sharing,
+            server,
             add_device,
             drawer: Drawer::new(),
             settings_page: None,
+            sharing_page: None,
             popup: None,
             menu: None,
             sign_in,
@@ -206,6 +229,7 @@ impl Shell {
             finding: None,
             _subscriptions: subscriptions,
             _commands: commands,
+            _sharing_shown: sharing_shown,
             _picture_in_picture: picture_in_picture,
         }
     }
@@ -334,6 +358,25 @@ impl Shell {
         cx.notify();
     }
 
+    /// The page that shares the library of the phone, over the rest.
+    fn open_sharing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        while self.popup.is_some() || self.menu.is_some() {
+            self.dismiss_popup(window, cx);
+        }
+        self.drawer.set_open(false);
+        if self.sharing_page.is_none() {
+            let page = cx.new(|cx| SharingPage::new(self.server.clone(), cx));
+            let subscription = cx.subscribe(&page, |shell, _, event, cx| match event {
+                SharingEvent::Closed => {
+                    shell.sharing_page = None;
+                    cx.notify();
+                }
+            });
+            self.sharing_page = Some((page, subscription));
+        }
+        cx.notify();
+    }
+
     fn library_event(
         &mut self,
         _: &Entity<LibraryView>,
@@ -349,6 +392,7 @@ impl Shell {
                 (self.add_device).update(cx, |add_device, cx| add_device.shown(window, cx));
             }
             LibraryEvent::OpenSettings => self.open_settings(window, cx),
+            LibraryEvent::OpenSharing => self.open_sharing(window, cx),
             LibraryEvent::ShowUpdate => self.show_update(cx),
             LibraryEvent::OpenDrawer => {
                 self.drawer.set_open(true);
@@ -469,6 +513,7 @@ impl Shell {
             self.dismiss_popup(window, cx);
         }
         self.settings_page = None;
+        self.sharing_page = None;
         cx.notify();
     }
 
@@ -581,6 +626,7 @@ impl Shell {
         let player = self.player.read(cx);
         let covered = (player.is_active() && player.placement() == Placement::Full)
             || self.settings_page.is_some()
+            || self.sharing_page.is_some()
             || self.popup.is_some()
             || self.menu.is_some();
         let library = self.library.read(cx);
@@ -605,6 +651,10 @@ impl Shell {
         }
         if self.drawer.is_open() {
             self.drawer.set_open(false);
+            cx.notify();
+            return;
+        }
+        if self.sharing_page.take().is_some() {
             cx.notify();
             return;
         }
@@ -694,7 +744,8 @@ impl MenuHost for Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let over = match (self.settings_page.is_some(), self.is_typing(window, cx)) {
+        let page_shown = self.settings_page.is_some() || self.sharing_page.is_some();
+        let over = match (page_shown, self.is_typing(window, cx)) {
             (true, _) => Over::Settings,
             (false, true) => Over::Keyboard,
             (false, false) => Over::Nothing,
@@ -777,6 +828,9 @@ impl Render for Shell {
                 shell.child(div().absolute().inset_0().child(self.player.clone()))
             })
             .when_some(self.settings_page.as_ref(), |shell, (page, _)| {
+                shell.child(div().absolute().inset_0().child(page.clone()))
+            })
+            .when_some(self.sharing_page.as_ref(), |shell, (page, _)| {
                 shell.child(div().absolute().inset_0().child(page.clone()))
             })
             .map(|shell| match &self.popup {

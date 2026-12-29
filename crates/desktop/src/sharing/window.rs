@@ -4,7 +4,7 @@ use common::sharing::server;
 #[cfg(target_os = "linux")]
 use gpui::WindowDecorations;
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, ClipboardItem, Context, Div, ElementId, Entity,
+    AnyElement, App, AppContext as _, Bounds, ClipboardItem, Context, Div, Entity,
     InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, TitlebarOptions, Window,
     WindowBounds, WindowHandle, WindowOptions, div, prelude::FluentBuilder as _, px, rgb, size,
@@ -14,13 +14,13 @@ use ui::controls::COPIED_FOR;
 use ui::controls::{button, glyph};
 use ui::icons::icon;
 use ui::popup::{Emphasis, text_button, wide_button};
-use ui::qr_code::QrCode;
 use ui::tooltip::tooltip;
 
 use common::sharing::server::Network;
 
 use super::Device;
 use super::server::{Server, Status};
+use super::view::{device, id_code, row_id};
 use crate::title_bar;
 
 /// The root of the window.
@@ -108,7 +108,7 @@ impl ServerWindow {
                         "On another device, open Stream in the library and add this id, \
                          or scan this code with the phone.",
                     ))
-                    .children(qr_code(id))
+                    .children(id_code(id))
                     // Copied by a click, as the version in About.
                     .child(
                         div()
@@ -262,64 +262,6 @@ fn header(cx: &mut Context<ServerWindow>) -> Div {
                     .tooltip(tooltip("Close")),
                 ),
         )
-}
-
-/// A device, by its name and the start of its id. `connected` says whether it
-/// is there now, when that means something.
-fn device(name: String, id: EndpointId, connected: Option<bool>) -> Div {
-    let details = match connected {
-        Some(true) => format!("Connected · {}", short(id)),
-        Some(false) => short(id).to_string(),
-        None => short(id).to_string(),
-    };
-    div()
-        .flex()
-        .items_center()
-        .gap_3()
-        .p_2()
-        .rounded(px(6.0))
-        .bg(rgb(theme::SURFACE_200))
-        .when_some(connected, |row, connected| {
-            let color = if connected {
-                theme::GREEN
-            } else {
-                theme::MUTED
-            };
-            row.child(div().flex_none().size_2().rounded_full().bg(rgb(color)))
-        })
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .child(div().truncate().child(name))
-                .child(
-                    div()
-                        .truncate()
-                        .text_xs()
-                        .text_color(rgb(theme::MUTED))
-                        .child(details),
-                ),
-        )
-}
-
-/// The id as a QR code, which the phone scans instead of typing it.
-fn qr_code(id: EndpointId) -> Option<Div> {
-    let code = QrCode::new(&id.to_string(), px(200.0))
-        .inspect_err(|e| log::error!("cannot draw the id as a qr code: {e}"))
-        .ok()?;
-    Some(div().flex().justify_center().child(code))
-}
-
-/// The id of a button of the row of a device.
-fn row_id(name: &str, id: EndpointId) -> ElementId {
-    ElementId::Name(format!("{name}-{id}").into())
-}
-
-/// Enough of an id to tell two devices apart.
-fn short(id: EndpointId) -> SharedString {
-    id.fmt_short().to_string().into()
 }
 
 fn title(text: &'static str) -> Div {

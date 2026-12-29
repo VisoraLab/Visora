@@ -581,7 +581,7 @@ impl Default for UpdateSettings {
     }
 }
 
-/// The library shared with other devices, on the desktop.
+/// The library shared with other devices. Only `automatic` is shown on the phone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SharingSettings {

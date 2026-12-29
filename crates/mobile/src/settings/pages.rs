@@ -235,7 +235,7 @@ impl SettingsPage {
                 self.link(Choice::AudioLanguage, settings, None, cx),
             ],
             Section::Subtitles => self.subtitles(settings, cx),
-            Section::Library => self.library(cx),
+            Section::Library => self.library(settings, cx),
         };
         if section.reset().is_some() {
             rows.push(div().h_4().into_any_element());
@@ -399,7 +399,7 @@ impl SettingsPage {
         ]
     }
 
-    fn library(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn library(&mut self, settings: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let folders: Vec<PathBuf> = (self.state.read(cx).data().folders.iter())
             .map(Path::to_owned)
             .collect();
@@ -455,6 +455,17 @@ impl SettingsPage {
                 .child(add)
                 .into_any_element(),
         );
+        rows.push(heading("Sharing"));
+        rows.push(self.toggle(
+            Toggle {
+                id: "share-on-start",
+                name: "Share When the App Starts",
+                note: Some("With the devices you let in"),
+                on: settings.sharing.automatic,
+                change: |settings| settings.sharing.automatic ^= true,
+            },
+            cx,
+        ));
         rows
     }
 

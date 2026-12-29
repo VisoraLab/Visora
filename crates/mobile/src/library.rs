@@ -5,7 +5,8 @@
 //! that leads to it. A finger held on an entry shows what can be done to it, such as
 //! adding it to the library or the queue, or selecting others with it. A menu in the
 //! top right corner adds a folder or opens the settings. Stream lists the devices
-//! added, whose folders open as those of the phone do.
+//! added, whose folders open as those of the phone do; its menu also shares the
+//! library of the phone.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -56,6 +57,8 @@ pub enum LibraryEvent {
     Stream(RemotePath),
     /// Asks for the id of a device, to read its library.
     AddDevice,
+    /// The page that shares the library of the phone.
+    OpenSharing,
     OpenSettings,
     OpenDrawer,
     /// What the update found changes, and its button to install it.
@@ -845,6 +848,15 @@ impl LibraryView {
                             cx.notify();
                         }),
                     ))
+                    .child(
+                        item("share-library", icon!("streaming"), "Share This Library").on_click(
+                            cx.listener(|view, _, _, cx| {
+                                view.menu_open = false;
+                                cx.emit(LibraryEvent::OpenSharing);
+                                cx.notify();
+                            }),
+                        ),
+                    )
                 }
                 Destination::History => menu,
             })

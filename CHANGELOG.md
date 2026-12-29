@@ -28,6 +28,7 @@ that month.
 - Share your library from a machine without a screen with `visora-server`, and let devices in from the command line (`visora-server pending`, `accept`, `forget`).
 - See only the buttons that do something in Recent, without the arrows to go back and forward.
 - Read the library of your other devices on Android, under Stream in the drawer: add a device by pasting its id, browse its folders with their pictures and how far you played each video, and play its videos where you left them, with the tracks you chose and the subtitles it keeps.
+- Share the library of your phone with your other devices, from Share This Library in the menu of Stream: it stays shared once Visora is closed, its notification lets in the devices that ask or stops sharing, and the phone stays awake while a device reads it. Share as soon as Visora starts in the library settings.
 
 ### Changed
 
