@@ -2,6 +2,7 @@
 //! what its server shows of the folders.
 
 pub mod catalog;
+pub mod host;
 pub mod key;
 
 use serde::{Deserialize, Serialize};
@@ -9,6 +10,7 @@ use share::EndpointId;
 
 use crate::choices::Chosen;
 use crate::history::Progress;
+use crate::paths;
 
 /// What the device that shares a media remembers of it.
 #[derive(Debug, Clone, Default)]
@@ -33,4 +35,72 @@ pub struct SharingMemory {
     pub clients: Vec<Device>,
     /// The devices whose library the user added, to read it.
     pub servers: Vec<Device>,
+}
+
+impl SharingMemory {
+    /// Lets `client` in, now and next time, under the name it gave last.
+    pub fn let_in(&mut self, client: Device) {
+        self.clients.retain(|known| known.id != client.id);
+        self.clients.push(client);
+    }
+
+    /// Lets `client` out: it is asked about again if it comes back.
+    pub fn forget_client(&mut self, client: EndpointId) {
+        self.clients.retain(|known| known.id != client);
+    }
+
+    /// Adds a device to read its library, under the start of its id until it
+    /// tells its name.
+    pub fn add_server(&mut self, server: EndpointId) {
+        if !self.servers.iter().any(|known| known.id == server) {
+            let name = server.fmt_short().to_string();
+            self.servers.push(Device { id: server, name });
+        }
+    }
+
+    pub fn remove_server(&mut self, server: EndpointId) {
+        self.servers.retain(|known| known.id != server);
+    }
+
+    /// Keeps the name that `server` gave.
+    pub fn rename_server(&mut self, server: EndpointId, name: String) {
+        if let Some(known) = self.servers.iter_mut().find(|known| known.id == server) {
+            known.name = name;
+        }
+    }
+}
+
+/// What this device calls itself, for the others: `host`, the name of the
+/// machine, and the profile that runs.
+pub fn device_name(host: String) -> String {
+    match paths::profile() {
+        Some(profile) => format!("{host} ({profile})"),
+        None => host,
+    }
+}
+
+/// The name of the machine. Not on Android, whose host name is `localhost`:
+/// the name of the phone comes from Java.
+#[cfg(not(target_os = "android"))]
+pub fn machine_name() -> String {
+    gethostname::gethostname().to_string_lossy().into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_client_let_in_twice_is_kept_once_under_its_last_name() {
+        let client = share::SecretKey::from_bytes(&[1; 32]).public();
+        let mut memory = SharingMemory::default();
+        for name in ["phone", "new phone"] {
+            memory.let_in(Device {
+                id: client,
+                name: name.to_owned(),
+            });
+        }
+        assert_eq!(memory.clients.len(), 1);
+        assert_eq!(memory.clients[0].name, "new phone");
+    }
 }

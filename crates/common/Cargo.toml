@@ -26,6 +26,7 @@ sys-locale.workspace = true
 zconf.workspace = true
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
+gethostname.workspace = true
 keyring.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
