@@ -1,20 +1,19 @@
-//! What lives without a window: the files of the app, the library shared with
-//! other devices and its icon in the tray. The main window and its [`Shell`]
-//! come and go above it: closing the window while the library is shared leaves
-//! the app running, until the user quits from the tray or stops sharing.
+//! What lives as long as the app: its files, the library of other devices and
+//! the server that shares this one. The main window and its [`Shell`] come and
+//! go above it; the app quits once every window is closed, and the server runs
+//! on, unless the settings say otherwise.
 
 use std::path::PathBuf;
 
 use common::instance::{Request, Requests};
 use common::settings::Settings;
 use common::state::State;
-use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Subscription, Task, WeakEntity};
+use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Task, WeakEntity};
 use log::{debug, warn};
 use ui::store::{self, Store};
 
-use crate::sharing::Sharing;
+use crate::sharing::{Server, Sharing};
 use crate::shell::{Shell, Target};
-use crate::tray::{self, Tray};
 use crate::window_bounds;
 
 /// Owns what the windows share, and opens the main window when asked.
@@ -22,12 +21,11 @@ pub struct Background {
     state: Entity<Store<State>>,
     settings: Entity<Store<Settings>>,
     sharing: Entity<Sharing>,
+    server: Entity<Server>,
     /// That of the main window, or of the picture in picture, while one is open.
     shell: Option<WeakEntity<Shell>>,
     /// The main window is opening: requests wait for it rather than open another.
     opening: Option<Task<()>>,
-    tray: Tray,
-    _events: [Subscription; 2],
 }
 
 impl Background {
@@ -44,14 +42,16 @@ impl Background {
         store::follow(&state, cx);
         store::follow(&settings, cx);
         let sharing = cx.new(|cx| Sharing::new(state.clone(), cx));
-        let events = [
-            cx.observe(&sharing, |background, _, cx| background.sharing_changed(cx)),
-            cx.observe(&settings, |background, _, cx| background.show_tray(cx)),
-        ];
+        let server = cx.new(|cx| Server::new(state.clone(), settings.clone(), cx));
         // Before the windows go: their shell saves what it holds first.
         cx.on_app_quit(|background, cx| {
             background.save(cx);
-            async {}
+            let stopping = background.stop_on_quit(cx);
+            async move {
+                if let Some(stopping) = stopping {
+                    stopping.await;
+                }
+            }
         })
         .detach();
         if let Some(requests) = requests {
@@ -68,26 +68,13 @@ impl Background {
             })
             .detach();
         }
-        let (tray, clicks) = Tray::start(cx);
-        cx.spawn(async move |background, cx| {
-            while let Ok(click) = clicks.recv().await {
-                if background
-                    .update(cx, |background, cx| background.clicked(click, cx))
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        })
-        .detach();
         Self {
             state,
             settings,
             sharing,
+            server,
             shell: None,
             opening: None,
-            tray,
-            _events: events,
         }
     }
 
@@ -103,9 +90,13 @@ impl Background {
         &self.sharing
     }
 
-    /// Shares the library, with or without a window.
+    pub fn server(&self) -> &Entity<Server> {
+        &self.server
+    }
+
+    /// Shares the library: starts the server, which runs on without the app.
     pub fn share(&mut self, cx: &mut Context<Self>) {
-        self.sharing.update(cx, Sharing::serve);
+        self.server.update(cx, Server::serve);
     }
 
     /// Opens the main window, on `target` or the library. Brings it to the
@@ -121,7 +112,6 @@ impl Background {
             let request = Request {
                 open: target.map(|target| target.path().as_os_str().to_owned()),
                 activation_token,
-                share: false,
             };
             Self::give(&shell, request, cx);
             return;
@@ -157,19 +147,9 @@ impl Background {
         cx.activate(true);
     }
 
-    /// The user quits from the interface: the app stays while it shares, unless
-    /// the settings say otherwise.
+    /// The user quits from the interface.
     pub fn quit_interface(&mut self, cx: &mut Context<Self>) {
-        if !self.stays(cx) {
-            cx.quit();
-            return;
-        }
-        // Not now: the window that asks may be updating.
-        cx.defer(|cx| {
-            for window in cx.windows() {
-                let _ = window.update(cx, |_, window, _| window.remove_window());
-            }
-        });
+        cx.quit();
     }
 
     /// Every window is closed.
@@ -183,53 +163,22 @@ impl Background {
         self.shell.as_ref().and_then(WeakEntity::upgrade)
     }
 
-    /// Whether the app has something to do without a window.
-    fn stays(&self, cx: &App) -> bool {
-        self.sharing.read(cx).is_serving() && !self.settings.read(cx).data().sharing.stop_on_quit
-    }
-
-    /// Quits once there is neither a window nor a library to share.
+    /// Quits once there is no window, nor one opening.
     fn leave_if_idle(&mut self, cx: &mut Context<Self>) {
-        if cx.windows().is_empty() && self.opening.is_none() && !self.stays(cx) {
+        if cx.windows().is_empty() && self.opening.is_none() {
             cx.quit();
         }
     }
 
-    fn sharing_changed(&mut self, cx: &mut Context<Self>) {
-        self.show_tray(cx);
-        self.leave_if_idle(cx);
+    /// Stops the server as the app quits, if the user wants it so.
+    fn stop_on_quit(&mut self, cx: &mut Context<Self>) -> Option<Task<()>> {
+        let wanted = self.settings.read(cx).data().sharing.stop_on_quit;
+        (wanted && self.server.read(cx).is_serving())
+            .then(|| self.server.update(cx, |server, cx| server.stop(cx)))
     }
 
-    fn show_tray(&mut self, cx: &mut Context<Self>) {
-        let sharing = self.sharing.read(cx);
-        let shown =
-            (sharing.is_serving() && self.settings.read(cx).data().sharing.tray_icon).then(|| {
-                tray::Shown {
-                    connected: sharing
-                        .clients(cx)
-                        .filter(|(_, connected)| *connected)
-                        .count(),
-                }
-            });
-        self.tray.show(shown, cx);
-    }
-
-    fn clicked(&mut self, click: tray::Click, cx: &mut Context<Self>) {
-        match click {
-            tray::Click::Open { activation_token } => self.open_window(None, activation_token, cx),
-            tray::Click::StopSharing => self.sharing.update(cx, Sharing::stop),
-            tray::Click::Quit => cx.quit(),
-        }
-    }
-
-    /// What another application asks: to share, to open a file or the window.
+    /// What another application asks: to open a file or the window.
     fn requested(&mut self, request: Request, cx: &mut Context<Self>) {
-        if request.share {
-            self.share(cx);
-            if request.open.is_none() {
-                return; // without a window
-            }
-        }
         if let Some(shell) = self.shell() {
             Self::give(&shell, request, cx);
             return;
@@ -237,7 +186,6 @@ impl Background {
         let Request {
             open,
             activation_token,
-            share: _,
         } = request;
         let Some(path) = open else {
             self.open_window(None, activation_token, cx);

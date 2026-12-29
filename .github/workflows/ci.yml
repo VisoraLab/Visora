@@ -88,6 +88,14 @@ jobs:
         run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
+      # The server runs on machines without a screen: nothing of the interface.
+      - name: The server does without GPUI
+        shell: bash
+        run: |
+          if cargo tree -p server -e normal --prefix none | grep -iE '^(gpui|wgpu)'; then
+            echo 'error: the server depends on the interface' >&2
+            exit 1
+          fi
 
   # The Android app and the engine, for x86_64 only: the processor of the emulator, which runs the
   # engine's unit tests. ARM is checked on a phone, with `just android-test`.

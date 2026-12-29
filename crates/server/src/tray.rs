@@ -1,0 +1,183 @@
+//! The icon of the server in the tray of the system, when the app started it:
+//! the way back to the app once it is closed. Its menu opens the app or stops
+//! sharing.
+//!
+//! A StatusNotifierItem on D-Bus (`tray-icon` with `ksni`). Removing it waits
+//! for its D-Bus service to stop, and it cannot change thread: it lives on a
+//! thread of its own.
+
+use std::sync::Arc;
+use std::sync::mpsc::{self, Sender};
+use std::thread;
+
+use common::channel::CHANNEL;
+use common::paths;
+use log::warn;
+use resvg::{tiny_skia, usvg};
+use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
+
+/// The size of the icon, in pixels.
+const SIZE: u32 = 64;
+const OPEN: &str = "open";
+const STOP: &str = "stop";
+
+/// What the icon says.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Shown {
+    /// The devices that read the library now.
+    pub connected: usize,
+}
+
+/// What the user chose in the tray.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Click {
+    /// With the right that Wayland gives to bring a window to the front.
+    Open {
+        activation_token: Option<String>,
+    },
+    StopSharing,
+}
+
+/// The icon, on its thread.
+pub struct Tray {
+    shown: Option<Shown>,
+    updates: Sender<Shown>,
+}
+
+/// The icon in the tray, and the line of its menu that changes.
+struct Built {
+    _icon: TrayIcon,
+    status: MenuItem,
+}
+
+impl Tray {
+    /// Shows nothing yet. What the user chooses comes on the receiver.
+    pub fn start() -> (Self, async_channel::Receiver<Click>) {
+        let (clicks, clicked) = async_channel::unbounded();
+        follow(clicks);
+        let (updates, to_apply) = mpsc::channel::<Shown>();
+        let spawned = thread::Builder::new().name("tray".into()).spawn(move || {
+            let mut built: Option<Built> = None;
+            for shown in to_apply {
+                match &mut built {
+                    Some(built) => built.status.set_text(status(shown)),
+                    None => built = Built::new(shown),
+                }
+            }
+        });
+        if let Err(e) = spawned {
+            warn!("cannot show the icon in the tray: {e}");
+        }
+        let tray = Self {
+            shown: None,
+            updates,
+        };
+        (tray, clicked)
+    }
+
+    /// Shows the icon, with what it says.
+    pub fn show(&mut self, shown: Shown) {
+        if self.shown == Some(shown) {
+            return;
+        }
+        self.shown = Some(shown);
+        if self.updates.send(shown).is_err() {
+            warn!("the icon in the tray has stopped");
+        }
+    }
+}
+
+impl Built {
+    fn new(shown: Shown) -> Option<Self> {
+        let (rgba, width, height) = picture()?;
+        let icon = Icon::from_rgba(rgba, width, height)
+            .inspect_err(|e| warn!("cannot draw the icon in the tray: {e}"))
+            .ok()?;
+        let status = MenuItem::new(status(shown), false, None);
+        let menu = Menu::new();
+        let items = menu.append_items(&[
+            &status,
+            &PredefinedMenuItem::separator(),
+            &MenuItem::with_id(OPEN, format!("Open {}", CHANNEL.name()), true, None),
+            &MenuItem::with_id(STOP, "Stop Sharing", true, None),
+        ]);
+        if let Err(e) = items {
+            warn!("cannot fill the menu of the tray: {e}");
+        }
+        let tray = TrayIconBuilder::new()
+            .with_id(CHANNEL.app_id())
+            .with_title(title())
+            .with_tooltip(format!("{} shares the library", title()))
+            .with_icon(icon)
+            .with_menu(Box::new(menu))
+            .build()
+            .inspect_err(|e| warn!("cannot show the icon in the tray: {e}"))
+            .ok()?;
+        Some(Self {
+            _icon: tray,
+            status,
+        })
+    }
+}
+
+/// Sends what the user chooses in the tray to `clicks`, from any thread.
+fn follow(clicks: async_channel::Sender<Click>) {
+    let menu_clicks = clicks.clone();
+    MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
+        let click = match event.id.0.as_str() {
+            OPEN => Click::Open {
+                activation_token: None,
+            },
+            STOP => Click::StopSharing,
+            _ => return,
+        };
+        let _ = menu_clicks.try_send(click);
+    })));
+    TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
+        if let TrayIconEvent::Click {
+            button: MouseButton::Left,
+            button_state: MouseButtonState::Up,
+            activation_token,
+            ..
+        } = event
+        {
+            let _ = clicks.try_send(Click::Open { activation_token });
+        }
+    }));
+}
+
+/// The icon of the app, in RGBA, with its width and height.
+fn picture() -> Option<(Vec<u8>, u32, u32)> {
+    let options = usvg::Options::default();
+    let tree = usvg::Tree::from_data(CHANNEL.icon(), &options, &usvg::Resolvers::default())
+        .inspect_err(|e| warn!("cannot read the icon: {e}"))
+        .ok()?;
+    let scale = SIZE as f32 / tree.size().width().max(tree.size().height());
+    let mut pixmap = tiny_skia::Pixmap::new(SIZE, SIZE)?;
+    let transform = tiny_skia::Transform::from_scale(scale, scale);
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+    let rgba = (pixmap.pixels().iter())
+        .flat_map(|pixel| {
+            let color = pixel.demultiply();
+            [color.red(), color.green(), color.blue(), color.alpha()]
+        })
+        .collect();
+    Some((rgba, SIZE, SIZE))
+}
+
+/// That of the app, with the profile, to tell it apart from the others.
+fn title() -> String {
+    match paths::profile() {
+        Some(profile) => format!("{} ({profile})", CHANNEL.name()),
+        None => CHANNEL.name().to_owned(),
+    }
+}
+
+fn status(shown: Shown) -> String {
+    match shown.connected {
+        0 => "Shared, no device connected".to_owned(),
+        1 => "Shared with 1 device".to_owned(),
+        n => format!("Shared with {n} devices"),
+    }
+}

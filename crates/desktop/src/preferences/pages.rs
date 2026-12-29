@@ -495,11 +495,11 @@ impl Builder<'_, '_> {
                     self.switch("Stop Sharing When Quitting", |s| {
                         &mut s.sharing.stop_on_quit
                     })
-                    .note("Otherwise, the library stays shared once the window is closed"),
+                    .note("Otherwise, the library stays shared once the app is closed"),
                     self.switch("Icon in the Tray While Sharing", |s| {
                         &mut s.sharing.tray_icon
                     })
-                    .note("To open the app again, stop sharing or quit"),
+                    .note("To open the app again or stop sharing. From the next start of sharing"),
                 ],
             ),
         ]

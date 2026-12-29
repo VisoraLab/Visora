@@ -178,7 +178,9 @@ modules:
         if [ -s opensubtitles-key ]; then export VISORA_OPENSUBTITLES_KEY="$(cat opensubtitles-key)"; fi
         # The justfile reads the commit from git, which the sandbox does not have. Just evaluates
         # it for every recipe, even one that does not use it.
-        just variant=release commit="$(cat commit)" build --offline --locked --package desktop
-        ldd "${CARGO_TARGET_DIR:-target}/release/visora" | grep libavcodec | grep -q ' /app/lib/' \
-          || { echo 'error: visora is not linked to the FFmpeg of /app' >&2; exit 1; }
+        just variant=release commit="$(cat commit)" build --offline --locked --package desktop --package server
+        for program in visora visora-server; do
+          ldd "${CARGO_TARGET_DIR:-target}/release/$program" | grep libavcodec | grep -q ' /app/lib/' \
+            || { echo "error: $program is not linked to the FFmpeg of /app" >&2; exit 1; }
+        done
         just variant=release commit="$(cat commit)" prefix=/app install

@@ -10,6 +10,7 @@ pub mod history;
 pub mod instance;
 pub mod keychain;
 pub mod language;
+pub mod launch;
 pub mod library;
 pub mod lists;
 pub mod online_subtitles;

@@ -942,7 +942,12 @@ impl Shell {
         if shown {
             return;
         }
-        let opening = ServerWindow::open(self.sharing.clone(), cx);
+        let Some(server) =
+            (self.background.upgrade()).map(|background| background.read(cx).server().clone())
+        else {
+            return;
+        };
+        let opening = ServerWindow::open(server, cx);
         cx.spawn(async move |shell, cx| match opening.await {
             Ok(handle) => {
                 let _ = shell.update(cx, |shell, _| shell.sharing_window = Some(handle));
@@ -1382,8 +1387,8 @@ impl Shell {
         }));
     }
 
-    /// Closes the interface. The app quits too, unless it goes on sharing the
-    /// library without a window.
+    /// Closes the interface, and the app with it. The server of the library runs
+    /// on, unless the settings say otherwise.
     fn quit(&mut self, cx: &mut Context<Self>) {
         let background = self.background.clone();
         cx.defer(move |cx| {

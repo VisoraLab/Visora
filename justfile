@@ -23,9 +23,12 @@ commit := `git rev-parse --short=7 HEAD`
 cargo-target-dir := env('CARGO_TARGET_DIR', 'target')
 profile-flag := if variant == 'debug' { '' } else if variant =~ '^(release|nightly)$' { '--release' } else { error('the variant is not debug, release or nightly: ' + variant) }
 bin-src := cargo-target-dir / if variant == 'debug' { 'debug' / name } else { 'release' / name }
+# The server of the library, without any interface, which the app finds beside it under its name.
+server-src := bin-src + '-server'
 base-dir := absolute_path(clean(rootdir / prefix))
 share-dst := base-dir / 'share'
 bin-dst := base-dir / 'bin' / bin-name
+server-dst := bin-dst + '-server'
 desktop-dst := share-dst / 'applications' / desktop-app-id + '.desktop'
 metainfo-dst := share-dst / 'metainfo' / desktop-app-id + '.metainfo.xml'
 icon-dst := share-dst / 'icons/hicolor/scalable/apps' / desktop-app-id + '.svg'
@@ -70,6 +73,7 @@ run *args: build
 
 install:
     install -Dm0755 {{ bin-src }} {{ bin-dst }}
+    install -Dm0755 {{ server-src }} {{ server-dst }}
     {{ linux-rename }} assets/linux/{{ appid }}.desktop | install -Dm0644 /dev/stdin {{ desktop-dst }}
     {{ linux-rename }} assets/linux/{{ appid }}.metainfo.xml | install -Dm0644 /dev/stdin {{ metainfo-dst }}
     install -Dm0644 assets/linux/{{ desktop-app-id }}.svg {{ icon-dst }}
@@ -77,6 +81,7 @@ install:
 
 uninstall:
     rm -f {{ bin-dst }}
+    rm -f {{ server-dst }}
     rm -f {{ desktop-dst }}
     rm -f {{ metainfo-dst }}
     rm -f {{ icon-dst }}

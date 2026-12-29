@@ -63,6 +63,8 @@ mpris-server = "0.11"
 # The icon in the tray while the library is shared: StatusNotifierItem on D-Bus under Linux
 # (ksni, without GTK).
 tray-icon = { version = "0.29", default-features = false, features = ["ksni"] }
+# The icon of the tray of the server, drawn without GPUI.
+resvg = { version = "0.51", default-features = false }
 # The file played, as a URL for the media controls.
 url = "2"
 # The passwords of the user, in the keychain of the system.
