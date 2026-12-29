@@ -13,7 +13,7 @@ use gpui::{
 };
 
 /// Long enough to be seen, too short to be waited for.
-const DURATION: Duration = Duration::from_millis(150);
+const DURATION: Duration = Duration::from_millis(180);
 
 /// For what a tap shows and hides over and over, which must not keep it waiting.
 const QUICK: Duration = Duration::from_millis(100);
@@ -22,7 +22,7 @@ const QUICK: Duration = Duration::from_millis(100);
 const FADE: Duration = Duration::from_millis(200);
 
 /// For what crosses the window, such as the video.
-const GLIDE: Duration = Duration::from_millis(250);
+const GLIDE: Duration = Duration::from_millis(300);
 
 /// For what crosses the whole window while the rest of it changes.
 const SLOW: Duration = Duration::from_millis(400);
@@ -43,9 +43,16 @@ const RELEASED_LEAST: f32 = 0.4;
 /// closely: `VISORA_SLOW_MOTION=10`. Only in a debug build.
 static SLOW_MOTION: LazyLock<f32> = LazyLock::new(|| {
     let factor = cfg!(debug_assertions)
-        .then(|| std::env::var("VISORA_SLOW_MOTION").ok()?.parse::<f32>().ok())
+        .then(|| {
+            std::env::var("VISORA_SLOW_MOTION")
+                .ok()?
+                .parse::<f32>()
+                .ok()
+        })
         .flatten();
-    factor.filter(|factor| factor.is_finite() && *factor > 0.0).unwrap_or(1.0)
+    factor
+        .filter(|factor| factor.is_finite() && *factor > 0.0)
+        .unwrap_or(1.0)
 });
 
 /// For what the user moves from one place to another. Never goes past the end.
