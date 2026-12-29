@@ -32,7 +32,7 @@ use crate::menu::Item;
 use crate::motion::{self, Presence};
 use crate::preferences::Page;
 use crate::settings::{Arrangement, LibrarySettings, Settings, Sort, SortBy};
-use crate::sharing::{LinkStatus, Sharing};
+use crate::sharing::Sharing;
 use crate::shell::Command;
 use crate::state::State;
 use crate::store::{self, Store};
@@ -403,10 +403,7 @@ impl Library {
         let query = self.query(cx);
         let source = match &self.place {
             Place::Devices => {
-                let sharing = self.sharing.read(cx);
-                self.entries = (sharing.devices(cx).iter())
-                    .map(|device| Entry::device(device.id, device.name.clone().into()))
-                    .collect();
+                self.entries = self.sharing.read(cx).device_entries(cx);
                 listing::sort(&mut self.entries, sort);
                 self.reading = None;
                 self.arrived();
@@ -1256,24 +1253,6 @@ impl Library {
         }
     }
 
-    /// How the connection to the device of `address` goes, while it holds
-    /// back its entries.
-    fn link_note(&self, address: &Address, cx: &App) -> Option<SharedString> {
-        let server = address.server()?;
-        let sharing = self.sharing.read(cx);
-        match sharing.link(server)? {
-            LinkStatus::Connecting => Some("Connecting…".into()),
-            LinkStatus::Waiting => Some(
-                format!(
-                    "Waiting for {} to let this device in…",
-                    sharing.device_name(server, cx)
-                )
-                .into(),
-            ),
-            LinkStatus::Connected(_) | LinkStatus::Failed => None,
-        }
-    }
-
     fn cursor_on(&self, index: usize) -> bool {
         self.cursor == Some(Cursor { index, shown: true })
     }
@@ -1515,9 +1494,9 @@ impl Render for Library {
         let found_nothing = !self.query(cx).is_empty();
         let note = match (&self.message, &self.place) {
             (Some(message), _) => Some((message.clone(), theme::DANGER)),
-            (None, Place::Folder(address)) if self.reading.is_some() => {
-                self.link_note(address, cx).map(|note| (note, theme::MUTED))
-            }
+            (None, Place::Folder(address)) if self.reading.is_some() => (address.server())
+                .and_then(|server| self.sharing.read(cx).link_note(server, cx))
+                .map(|note| (note, theme::MUTED)),
             (None, _) if self.reading.is_some() || !self.entries.is_empty() => None,
             (None, _) if found_nothing => Some(("Nothing found".into(), theme::MUTED)),
             (None, Place::Root) => Some(("Add a folder to see it here".into(), theme::MUTED)),

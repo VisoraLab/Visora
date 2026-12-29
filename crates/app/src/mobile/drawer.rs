@@ -36,16 +36,19 @@ pub enum Destination {
     Library,
     /// Every media played, the last one first.
     History,
+    /// The devices whose library the user added.
+    Stream,
 }
 
 impl Destination {
-    const ALL: [Self; 3] = [Self::Home, Self::Library, Self::History];
+    const ALL: [Self; 4] = [Self::Home, Self::Library, Self::History, Self::Stream];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Home => "Home",
             Self::Library => "Library",
             Self::History => "History",
+            Self::Stream => "Stream",
         }
     }
 
@@ -54,6 +57,7 @@ impl Destination {
             Self::Home => icon!("home"),
             Self::Library => icon!("folder"),
             Self::History => icon!("recent"),
+            Self::Stream => icon!("streaming"),
         }
     }
 }

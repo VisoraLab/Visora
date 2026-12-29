@@ -305,6 +305,22 @@ pub fn copy_text(text: &str) {
     }));
 }
 
+/// The text in the clipboard, which GPUI cannot reach yet on Android.
+pub fn pasted_text() -> Option<String> {
+    call_string(jni_str!("pastedText"))
+        .inspect_err(|e| error!("cannot read the clipboard: {e:#}"))
+        .ok()
+        .flatten()
+}
+
+/// What the user named the phone, or else its model.
+pub fn device_name() -> Option<String> {
+    call_string(jni_str!("deviceName"))
+        .inspect_err(|e| error!("cannot read the name of the phone: {e:#}"))
+        .ok()
+        .flatten()
+}
+
 /// Goes back to what was on screen before the app, which keeps running: GameActivity takes
 /// the back key from the system, whatever GPUI does with it.
 pub fn go_back() {
@@ -422,6 +438,18 @@ fn call(
             JValueOwned::Float(value) => JValueOwned::Float(value),
             _ => JValueOwned::Void,
         })
+    })
+}
+
+/// Calls a method of the activity that takes nothing and returns a string, or null.
+fn call_string(name: &JNIStr) -> Result<Option<String>> {
+    with_activity(|env, activity| {
+        let value = env.call_method(activity, name, jni_sig!(() -> java.lang.String), &[])?;
+        let text = env.cast_local::<JString>(value.l()?)?;
+        if text.is_null() {
+            return Ok(None);
+        }
+        Ok(Some(text.try_to_string(env)?))
     })
 }
 

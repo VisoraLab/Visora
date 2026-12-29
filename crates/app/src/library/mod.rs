@@ -5,7 +5,7 @@ pub mod card;
 mod folders;
 pub mod listing;
 pub mod selection;
-mod source;
+pub mod source;
 mod thumbnails;
 mod view;
 

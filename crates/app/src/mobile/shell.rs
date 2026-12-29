@@ -1,7 +1,7 @@
 //! The root view: the library, its drawer over it and the minimized player, the
 //! player over the whole screen, the settings over everything, and the popups over
 //! them. Follows the queue, the buttons of the media session, and installs the
-//! updates.
+//! updates. Keeps the connections to the devices whose library is read.
 
 use std::path::PathBuf;
 
@@ -12,6 +12,7 @@ use gpui::{
 };
 use log::warn;
 
+use crate::library::{Address, RemotePath};
 use crate::lists::{self, Opened};
 use crate::media_session;
 use crate::menu::{self, Item, Menu, MenuHost};
@@ -26,6 +27,7 @@ use crate::motion;
 use crate::online_subtitles::request_form::{RequestForm, RequestFormEvent};
 use crate::online_subtitles::sign_in::{SignIn, SignInEvent};
 use crate::settings::Settings;
+use crate::sharing::{AddDevice, AddDeviceEvent, Sharing};
 use crate::shell::Command;
 use crate::state::State;
 use crate::store::{self, Store};
@@ -44,6 +46,8 @@ enum Popup {
     Request,
     /// What a new build changes, and its button to install it.
     Update,
+    /// Asks for the id of a device whose library to read.
+    AddDevice,
 }
 
 pub struct Shell {
@@ -52,6 +56,9 @@ pub struct Shell {
     settings: Entity<Store<Settings>>,
     library: Entity<LibraryView>,
     player: Entity<PlayerView>,
+    /// The devices whose library is read.
+    sharing: Entity<Sharing>,
+    add_device: Entity<AddDevice>,
     /// Over the library and the minimized player.
     drawer: Drawer,
     /// Over everything, once opened.
@@ -89,8 +96,13 @@ impl Shell {
         let state = cx.new(|_| state);
         let settings = cx.new(|_| settings);
         crate::shell::apply_motion(&settings, cx);
-        let library = cx.new(|cx| LibraryView::new(state.clone(), settings.clone(), cx));
-        let player = cx.new(|cx| PlayerView::new(state.clone(), settings.clone(), window, cx));
+        let sharing = cx.new(|cx| Sharing::new(state.clone(), cx));
+        let library =
+            cx.new(|cx| LibraryView::new(state.clone(), settings.clone(), sharing.clone(), cx));
+        let player = cx.new(|cx| {
+            PlayerView::new(state.clone(), settings.clone(), sharing.clone(), window, cx)
+        });
+        let add_device = cx.new(AddDevice::new);
         let sign_in = cx.new(|cx| SignIn::new(state.clone(), cx));
         let request_form = cx.new(|cx| RequestForm::new(settings.clone(), cx));
         let updater = cx.new(|_| Updater::new(state.clone(), settings.clone()));
@@ -107,6 +119,7 @@ impl Shell {
                 },
             ),
             cx.subscribe_in(&request_form, window, Self::request_form_event),
+            cx.subscribe_in(&add_device, window, Self::add_device_event),
             cx.subscribe(&updater, Self::updater_event),
             cx.subscribe_in(
                 &update_popup,
@@ -179,6 +192,8 @@ impl Shell {
             settings,
             library,
             player,
+            sharing,
+            add_device,
             drawer: Drawer::new(),
             settings_page: None,
             popup: None,
@@ -227,12 +242,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         store::update(&self.state, cx, |state| state.queue.select(&path));
-        // They may be about the previous media.
-        self.menu = None;
-        if let Some(Popup::Request) = self.popup {
-            self.popup = None;
-            self.request_form.update(cx, |form, _| form.forget());
-        }
+        self.close_media_popups(cx);
         let player = self.player.read(cx);
         let placement = placement
             .or_else(|| player.is_active().then(|| player.placement()))
@@ -245,6 +255,26 @@ impl Shell {
         });
     }
 
+    /// Plays a media of another device over the library, alone: the queue is about the
+    /// phone.
+    fn stream(&mut self, media: RemotePath, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_media_popups(cx);
+        self.player.update(cx, |player, cx| {
+            player.stream(media, Placement::Full, window, cx)
+        });
+        self.library
+            .update(cx, |library, cx| library.set_mini_below(false, cx));
+    }
+
+    /// Closes what may be about the previous media.
+    fn close_media_popups(&mut self, cx: &mut Context<Self>) {
+        self.menu = None;
+        if let Some(Popup::Request) = self.popup {
+            self.popup = None;
+            self.request_form.update(cx, |form, _| form.forget());
+        }
+    }
+
     /// Plays the first of `paths` that is still there.
     fn step(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(path) = paths.into_iter().find(|path| path.exists()) {
@@ -252,7 +282,11 @@ impl Shell {
         }
     }
 
+    /// Nothing follows a media of another device.
     fn next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.player.read(cx).media().is_none() {
+            return;
+        }
         let data = self.state.read(cx).data();
         let repeat = self.settings.read(cx).data().repeat;
         let paths = data.queue.after(repeat).map(PathBuf::from).collect();
@@ -260,6 +294,9 @@ impl Shell {
     }
 
     fn previous(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.player.read(cx).media().is_none() {
+            return;
+        }
         let data = self.state.read(cx).data();
         let repeat = self.settings.read(cx).data().repeat;
         let paths = data.queue.before(repeat).map(PathBuf::from).collect();
@@ -300,6 +337,11 @@ impl Shell {
     ) {
         match event {
             LibraryEvent::Play(path) => self.play(path.clone(), window, cx),
+            LibraryEvent::Stream(media) => self.stream(media.clone(), window, cx),
+            LibraryEvent::AddDevice => {
+                self.popup = Some(Popup::AddDevice);
+                (self.add_device).update(cx, |add_device, cx| add_device.shown(window, cx));
+            }
             LibraryEvent::OpenSettings => self.open_settings(window, cx),
             LibraryEvent::ShowUpdate => self.show_update(cx),
             LibraryEvent::OpenDrawer => {
@@ -341,6 +383,9 @@ impl Shell {
             PlayerEvent::OpenSettings => self.open_settings(window, cx),
             PlayerEvent::SignIn => self.show_sign_in(window, cx),
             PlayerEvent::EditRequest(sources) => self.show_request(sources, window, cx),
+            PlayerEvent::Recorded { media, progress } => self.library.update(cx, |library, cx| {
+                library.show_progress(media, *progress, cx)
+            }),
         }
         cx.notify();
     }
@@ -379,11 +424,34 @@ impl Shell {
         }
     }
 
+    fn add_device_event(
+        &mut self,
+        _: &Entity<AddDevice>,
+        event: &AddDeviceEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            AddDeviceEvent::Added(server) => {
+                let server = *server;
+                (self.sharing).update(cx, |sharing, cx| sharing.add_device(server, cx));
+                self.dismiss_popup(window, cx);
+                (self.library).update(cx, |library, cx| {
+                    library.show(Destination::Stream, cx);
+                    library.open(Address::Device(server), cx);
+                });
+            }
+            AddDeviceEvent::Close => self.dismiss_popup(window, cx),
+            AddDeviceEvent::Typed => window.focus(&self.focus, cx),
+        }
+    }
+
     /// A field of a popup has the keys, for the soft keyboard.
     fn is_typing(&self, window: &Window, cx: &gpui::App) -> bool {
         match self.popup {
             Some(Popup::SignIn) => self.sign_in.read(cx).is_typing(window, cx),
             Some(Popup::Request) => self.request_form.read(cx).is_typing(window, cx),
+            Some(Popup::AddDevice) => self.add_device.read(cx).is_typing(window, cx),
             Some(Popup::Update) | None => false,
         }
     }
@@ -588,6 +656,9 @@ impl MenuHost for Shell {
             Command::SelectMore(path) => {
                 (self.library).update(cx, |library, cx| library.select_more(path, cx));
             }
+            Command::RemoveDevice(server) => {
+                (self.sharing).update(cx, |sharing, cx| sharing.remove_device(server, cx));
+            }
             command => warn!("{command:?} is not available on android"),
         }
     }
@@ -715,6 +786,11 @@ impl Render for Shell {
                 Some(Popup::Update) => shell.child(centered(
                     "update-rises",
                     self.update_popup.clone().into(),
+                    cx,
+                )),
+                Some(Popup::AddDevice) => shell.child(centered(
+                    "add-device-rises",
+                    self.add_device.clone().into(),
                     cx,
                 )),
             })
