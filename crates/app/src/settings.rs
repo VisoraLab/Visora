@@ -32,6 +32,7 @@ pub struct Settings {
     pub audio: AudioSettings,
     pub subtitles: SubtitleSettings,
     pub updates: UpdateSettings,
+    pub sharing: SharingSettings,
 }
 
 /// Changes any of the [`Settings`].
@@ -578,6 +579,29 @@ pub struct UpdateSettings {
 impl Default for UpdateSettings {
     fn default() -> Self {
         Self { automatic: true }
+    }
+}
+
+/// The library shared with other devices, on the desktop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SharingSettings {
+    /// Shares the library as soon as the app starts.
+    pub automatic: bool,
+    /// Closing the window stops sharing. Without it, the app goes on sharing
+    /// without a window.
+    pub stop_on_quit: bool,
+    /// An icon in the tray while the library is shared.
+    pub tray_icon: bool,
+}
+
+impl Default for SharingSettings {
+    fn default() -> Self {
+        Self {
+            automatic: false,
+            stop_on_quit: false,
+            tray_icon: true,
+        }
     }
 }
 

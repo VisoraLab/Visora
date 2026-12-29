@@ -90,6 +90,7 @@ impl Builder<'_, '_> {
             Page::Subtitles => self.subtitles(),
             Page::Controls => self.controls(),
             Page::Library => self.library(),
+            Page::Sharing => self.sharing(),
         };
         let groups = groups.into_iter().map(|(name, lines)| Group {
             name: name.into(),
@@ -472,6 +473,31 @@ impl Builder<'_, '_> {
                     self.shortcut("Undo in the Equalizer", &[Shortcut::Secondary("Z")]),
                     self.shortcut("Redo in the Equalizer", &[Shortcut::SecondaryShift("Z")]),
                     self.shortcut("Quit", &[Shortcut::Secondary("Q")]),
+                ],
+            ),
+        ]
+    }
+
+    fn sharing(&mut self) -> Vec<(&'static str, Vec<Line>)> {
+        vec![
+            (
+                "Start",
+                vec![
+                    self.switch("Share When the App Starts", |s| &mut s.sharing.automatic)
+                        .note("With the devices you let in"),
+                ],
+            ),
+            (
+                "Window",
+                vec![
+                    self.switch("Stop Sharing When Quitting", |s| {
+                        &mut s.sharing.stop_on_quit
+                    })
+                    .note("Otherwise, the library stays shared once the window is closed"),
+                    self.switch("Icon in the Tray While Sharing", |s| {
+                        &mut s.sharing.tray_icon
+                    })
+                    .note("To open the app again, stop sharing or quit"),
                 ],
             ),
         ]

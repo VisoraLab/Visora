@@ -281,6 +281,11 @@ impl Sharing {
         };
     }
 
+    /// The user wants the library shared, even while the network starts.
+    pub fn is_serving(&self) -> bool {
+        self.serving
+    }
+
     pub fn status(&self) -> Status {
         match (&self.network, self.serving) {
             (Network::Failed(error), _) => Status::Failed(error.clone()),
