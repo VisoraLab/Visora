@@ -1,5 +1,6 @@
 //! The window where the user shares the library, and decides who comes in.
 
+use common::sharing::server;
 #[cfg(target_os = "linux")]
 use gpui::WindowDecorations;
 use gpui::{
@@ -15,23 +16,23 @@ use ui::icons::icon;
 use ui::popup::{Emphasis, text_button, wide_button};
 use ui::tooltip::tooltip;
 
-use super::{Device, Sharing, Status};
+use common::sharing::server::Network;
+
+use super::Device;
+use super::server::{Server, Status};
 use crate::title_bar;
 
 /// The root of the window.
 pub struct ServerWindow {
-    sharing: Entity<Sharing>,
+    server: Entity<Server>,
     /// The id was copied: the window says so, for a moment.
     copied: Option<Task<()>>,
-    _sharing: Subscription,
+    _server: Subscription,
 }
 
 impl ServerWindow {
     /// Opens the window in the middle of the screen.
-    pub fn open(
-        sharing: Entity<Sharing>,
-        cx: &mut App,
-    ) -> Task<anyhow::Result<WindowHandle<Self>>> {
+    pub fn open(server: Entity<Server>, cx: &mut App) -> Task<anyhow::Result<WindowHandle<Self>>> {
         let bounds = Bounds::centered(None, size(px(440.0), px(560.0)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -48,8 +49,8 @@ impl ServerWindow {
         };
         cx.open_window(options, move |_, cx| {
             cx.new(|cx| Self {
-                _sharing: cx.observe(&sharing, |_, _, cx| cx.notify()),
-                sharing,
+                _server: cx.observe(&server, |_, _, cx| cx.notify()),
+                server,
                 copied: None,
             })
         })
@@ -69,22 +70,36 @@ impl ServerWindow {
 
     /// Starting or stopping, and the id to give to the others.
     fn server(&self, cx: &mut Context<Self>) -> Div {
-        let status = self.sharing.read(cx).status();
+        let status = self.server.read(cx).status().clone();
         let start = || {
             wide_button("Start Sharing", true).on_click(cx.listener(|window, _, _, cx| {
-                window.sharing.update(cx, Sharing::serve);
+                window.server.update(cx, Server::serve);
             }))
         };
         let section = div().flex().flex_col().gap_3();
+        let failed = |section: Div, error: SharedString| {
+            section
+                .child(div().text_color(rgb(theme::DANGER)).child(error))
+                .child(start())
+        };
         match status {
             Status::Off => section.child(start()),
-            Status::Starting => section
+            Status::Starting
+            | Status::Running(server::Status {
+                network: Network::Starting,
+                ..
+            }) => section
                 .child(muted("Starting…"))
                 .child(wide_button("Start Sharing", false)),
-            Status::Failed(error) => section
-                .child(div().text_color(rgb(theme::DANGER)).child(error))
-                .child(start()),
-            Status::Serving(id) => {
+            Status::Failed(error) => failed(section, error),
+            Status::Running(server::Status {
+                network: Network::Failed(error),
+                ..
+            }) => failed(section, error.into()),
+            Status::Running(server::Status {
+                network: Network::On(id),
+                ..
+            }) => {
                 let copied = self.copied.is_some();
                 section
                     .child(title("This device"))
@@ -111,31 +126,31 @@ impl ServerWindow {
                                 })),
                             ),
                     )
-                    .child(wide_button("Stop Sharing", true).on_click(
-                        cx.listener(|window, _, _, cx| window.sharing.update(cx, Sharing::stop)),
-                    ))
+                    .child(wide_button("Stop Sharing", true).on_click(cx.listener(
+                        |window, _, _, cx| {
+                            window
+                                .server
+                                .update(cx, |server, cx| server.stop(cx).detach());
+                        },
+                    )))
             }
         }
     }
 
     /// The devices that wait for the user to let them in.
     fn asking(&self, cx: &mut Context<Self>) -> Option<Div> {
-        let asking = self.sharing.read(cx).asking().to_vec();
+        let asking = self.server.read(cx).asking().to_vec();
         if asking.is_empty() {
             return None;
         }
         let rows = asking.into_iter().map(|Device { id, name }| {
             let refuse = text_button(row_id("refuse", id), "Refuse", Emphasis::Secondary, true)
                 .on_click(cx.listener(move |window, _, _, cx| {
-                    window
-                        .sharing
-                        .update(cx, |sharing, cx| sharing.refuse(id, cx));
+                    window.server.update(cx, |server, cx| server.refuse(id, cx));
                 }));
             let accept = text_button(row_id("accept", id), "Accept", Emphasis::Primary, true)
                 .on_click(cx.listener(move |window, _, _, cx| {
-                    window
-                        .sharing
-                        .update(cx, |sharing, cx| sharing.accept(id, cx));
+                    window.server.update(cx, |server, cx| server.accept(id, cx));
                 }));
             device(name, id, None)
                 .child(div().flex().gap_2().child(refuse).child(accept))
@@ -153,7 +168,7 @@ impl ServerWindow {
 
     /// The devices let in before, which come in without asking.
     fn clients(&self, cx: &mut Context<Self>) -> Div {
-        let clients: Vec<(Device, bool)> = (self.sharing.read(cx).clients(cx))
+        let clients: Vec<(Device, bool)> = (self.server.read(cx).clients(cx))
             .map(|(client, connected)| (client.clone(), connected))
             .collect();
         let rows: Vec<AnyElement> = clients
@@ -164,9 +179,7 @@ impl ServerWindow {
                     icon!("remove"),
                     cx,
                     move |window, _, cx| {
-                        window
-                            .sharing
-                            .update(cx, |sharing, cx| sharing.forget(id, cx));
+                        window.server.update(cx, |server, cx| server.forget(id, cx));
                     },
                 )
                 .tooltip(tooltip("Forget: it will have to ask again"));

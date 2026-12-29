@@ -23,7 +23,6 @@ mod shell;
 mod subtitle_options;
 mod title_bar;
 mod trash;
-mod tray;
 mod video_options;
 mod view;
 mod visualizer;
@@ -36,6 +35,7 @@ use std::sync::Arc;
 use background::Background;
 use clap::Parser;
 use common::instance::{self, Request, Role};
+use common::launch::{self, Program};
 use common::{paths, settings, state};
 #[cfg(target_os = "linux")]
 use gpui::WindowDecorations;
@@ -53,7 +53,8 @@ struct Cli {
     /// Keep the files of this profile apart, to run beside the others
     #[arg(long)]
     profile: Option<paths::Profile>,
-    /// Share the library with the devices let in, without opening the window
+    /// Share the library with the devices let in, without opening the window:
+    /// starts the server
     #[arg(long)]
     share: bool,
     /// Ignored: systems can give several files at once, and an error would not
@@ -111,6 +112,19 @@ fn window_options(bounds: WindowBounds, cx: &App) -> WindowOptions {
     }
 }
 
+/// Starts the server of the library, which runs on without the app, with its
+/// icon in the tray if the settings want one.
+fn share() {
+    let tray = settings::open(Access::ReadOnly).data().sharing.tray_icon;
+    let args: Vec<OsString> = match tray {
+        true => vec!["--tray".into()],
+        false => Vec::new(),
+    };
+    if let Err(e) = launch::start(Program::Server, &args, &[]) {
+        eprintln!("error: {e:#}");
+    }
+}
+
 /// Opens the application, with the file or the folder given on the command
 /// line, and returns once it is closed.
 fn main() {
@@ -120,6 +134,12 @@ fn main() {
     if let Some(profile) = cli.profile {
         paths::use_profile(profile);
     }
+    if cli.share {
+        share();
+        if cli.path.is_none() {
+            return; // without a window
+        }
+    }
     // Before the window exists: these read the disk.
     let target = cli.path.map(|path| Target::at(&path));
     let request = Request {
@@ -127,7 +147,6 @@ fn main() {
         // GPUI removes it from the environment.
         activation_token: (std::env::var("XDG_ACTIVATION_TOKEN").ok())
             .filter(|token| !token.is_empty()),
-        share: cli.share,
     };
     // The lock is held until the very end, once everything is saved.
     let (_lock, requests, access) = match instance::claim(&paths::state(), &request) {
@@ -148,7 +167,6 @@ fn main() {
         let Request {
             open: _,
             activation_token,
-            share,
         } = request;
         let automatic = settings.data().sharing.automatic;
         let background = cx.new(|cx| Background::new(state, settings, requests, cx));
@@ -162,13 +180,10 @@ fn main() {
         })
         .detach();
         background.update(cx, |background, cx| {
-            if share || automatic {
+            if automatic {
                 background.share(cx);
             }
-            // `--share` alone shares without a window.
-            if !share || target.is_some() {
-                background.open_window(target, activation_token, cx);
-            }
+            background.open_window(target, activation_token, cx);
         });
     });
 }

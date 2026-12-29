@@ -1,0 +1,30 @@
+[package]
+name = "server"
+description = "The process that shares the library with other devices, without any interface"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "visora-server"
+path = "src/main.rs"
+
+[dependencies]
+common.workspace = true
+share.workspace = true
+anyhow.workspace = true
+async-channel.workspace = true
+clap.workspace = true
+env_logger.workspace = true
+interprocess.workspace = true
+log.workspace = true
+
+# The icon in the tray, a StatusNotifierItem on D-Bus: the other systems want it on
+# the thread of an event loop, which the server does not have.
+[target.'cfg(target_os = "linux")'.dependencies]
+resvg.workspace = true
+tray-icon.workspace = true
+
+[lints]
+workspace = true

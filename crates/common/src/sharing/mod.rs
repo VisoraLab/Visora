@@ -4,6 +4,7 @@
 pub mod catalog;
 pub mod host;
 pub mod key;
+pub mod server;
 
 use serde::{Deserialize, Serialize};
 use share::EndpointId;

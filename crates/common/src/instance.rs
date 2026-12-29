@@ -24,6 +24,8 @@ const RETRY: Duration = Duration::from_millis(50);
 /// Longest request read, in bytes. A path is written as a list of numbers.
 const MAX_REQUEST: u64 = 1 << 20;
 const TAKEN: &str = "taken\n";
+/// That of the lock and of the socket of the application.
+const NAME: &str = "instance";
 
 /// What a second application asks the first.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,8 +36,6 @@ pub struct Request {
     /// Given by Wayland to the application the user starts: the right to bring
     /// a window to the front.
     pub activation_token: Option<String>,
-    /// To share the library. Without `open`, no window opens.
-    pub share: bool,
 }
 
 /// A request from another application, which waits for [`Self::take`]. If this
@@ -123,9 +123,9 @@ fn lock(folder: &Path) -> Result<File, TryLockError> {
     Ok(file)
 }
 
-/// Where the first application listens. Others in the same `folder` find the
-/// same name.
-fn socket_name(folder: &Path) -> io::Result<Name<'static>> {
+/// Where the process named `name` (`instance`, `server`) listens. Others in
+/// the same `folder` find the same name.
+pub(crate) fn socket_name(folder: &Path, name: &str) -> io::Result<Name<'static>> {
     #[cfg(windows)]
     {
         use std::hash::{DefaultHasher, Hash as _, Hasher as _};
@@ -135,13 +135,13 @@ fn socket_name(folder: &Path) -> io::Result<Name<'static>> {
         // Pipes are not files: the name has to tell the folders apart.
         let mut hasher = DefaultHasher::new();
         folder.hash(&mut hasher);
-        format!("visora-{:016x}", hasher.finish()).to_ns_name::<GenericNamespaced>()
+        format!("visora-{name}-{:016x}", hasher.finish()).to_ns_name::<GenericNamespaced>()
     }
     #[cfg(not(windows))]
     {
         use interprocess::local_socket::{GenericFilePath, ToFsName as _};
 
-        (folder.join("instance.sock")).to_fs_name::<GenericFilePath>()
+        (folder.join(format!("{name}.sock"))).to_fs_name::<GenericFilePath>()
     }
 }
 
@@ -149,7 +149,7 @@ fn socket_name(folder: &Path) -> io::Result<Name<'static>> {
 /// called with the lock: this replaces the socket of a previous process.
 fn listen(folder: &Path) -> io::Result<Requests> {
     let listener: Listener = ListenerOptions::new()
-        .name(socket_name(folder)?)
+        .name(socket_name(folder, NAME)?)
         .try_overwrite(true)
         // By then, it may be the socket of the next process.
         .reclaim_name(false)
@@ -196,7 +196,7 @@ fn receive(stream: Stream, requests: &async_channel::Sender<Received>) -> anyhow
 
 /// Gives `request` to the first application. An error if it did not take it.
 fn forward(folder: &Path, request: &Request, patience: Duration) -> anyhow::Result<()> {
-    let name = socket_name(folder)?;
+    let name = socket_name(folder, NAME)?;
     let mut line = serde_json::to_string(request)?;
     line.push('\n');
     let (done, answer) = mpsc::channel();
@@ -232,7 +232,6 @@ mod tests {
         Request {
             open: Some(path),
             activation_token: Some("token".into()),
-            share: true,
         }
     }
 

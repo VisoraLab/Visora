@@ -1,6 +1,6 @@
 //! This device as the server of its library, without any interface: what it
-//! shares, the clients that ask or are in, and what they change. The app and
-//! the server both drive it, each on its own executor.
+//! shares, the clients that ask or are in, and what they change. Driven by
+//! the process `visora-server`.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -8,8 +8,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use share::{EndpointId, Library, Node, ServerEvent};
 
+use super::Device;
 use super::catalog::{Change, LibraryCatalog, Memory};
-use super::{Device, key};
+use super::key::{self, Key};
 use crate::state::State;
 
 /// What the server of this device reads and hears. The state stays with its
@@ -130,9 +131,9 @@ pub fn roots(state: &State) -> Vec<PathBuf> {
     state.folders.iter().map(Into::into).collect()
 }
 
-/// Starts the network, with the key of this device. Blocks.
-pub fn start() -> anyhow::Result<Node> {
-    let key = key::load()?;
+/// Starts the network, with one of the keys of this device. Blocks.
+pub fn start(key: Key) -> anyhow::Result<Node> {
+    let key = key::load(key)?;
     Ok(Node::start(key)?)
 }
 

@@ -1,10 +1,9 @@
-//! The library shared with other devices (see the `share` crate).
+//! The library of other devices, read through the network (see the `share`
+//! crate). This device shares its own from another process, `visora-server`.
 //!
-//! The network starts the first time it is needed, with the key of this device
-//! from the keychain. Serving is the user's choice, in the window of the desktop, and
-//! lasts while the app runs. The clients let in are remembered in the state,
-//! as the devices whose library the user added, which it connects to once
-//! the library or the player needs them.
+//! The network starts the first time it is needed, with a key of this device
+//! from the keychain. The devices whose library the user added are remembered
+//! in the state, and connected to once the library or the player needs them.
 
 mod add_device;
 
@@ -13,15 +12,15 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use gpui::{AppContext as _, Context, Entity, SharedString, Subscription, Task};
+use gpui::{AppContext as _, Context, Entity, SharedString, Task};
 use log::warn;
-use share::{ClientError, Connecting, Decision, EndpointId, Node, Peer, ServerEvent};
+use share::{ClientError, Connecting, EndpointId, Node, Peer};
 
 pub use add_device::{AddDevice, AddDeviceEvent};
 
 use common::choices::Chosen;
-use common::sharing::catalog::Change;
-use common::sharing::host::{self, Host};
+use common::sharing::host;
+use common::sharing::key::Key;
 pub use common::sharing::{Device, Remembered};
 use common::state::State;
 
@@ -29,26 +28,27 @@ use crate::library::RemotePath;
 use crate::library::listing::Entry;
 use crate::store::{self, Store};
 
+/// The key that the app reads with. The server of the desktop is on the network
+/// with that of the device; the phone does not share, and reads with it.
+#[cfg(target_os = "android")]
+const KEY: Key = Key::Server;
+#[cfg(not(target_os = "android"))]
+const KEY: Key = Key::Reader;
+
 /// A request that changes what another device remembers, sent after those
 /// before it.
 type Write = Pin<Box<dyn Future<Output = ()> + Send>>;
 
-/// This device on the network, and the clients of its library.
+/// This device on the network, as a reader of the library of others.
 pub struct Sharing {
     state: Entity<Store<State>>,
     network: Network,
-    /// The user wants the library shared. Applied once the network is on.
-    serving: bool,
-    /// What the server reads, and the clients that ask or are in.
-    host: Host,
     /// Those that wait for the network to start.
     waiting: Vec<async_channel::Sender<Result<Arc<Node>, SharedString>>>,
     /// The connections to the devices whose library is read.
     links: HashMap<EndpointId, Link>,
     /// What this device tells others that it played, in order.
     writes: async_channel::Sender<Write>,
-    _state: Subscription,
-    _changes: Task<()>,
     _writes: Task<()>,
 }
 
@@ -79,41 +79,11 @@ enum Network {
     Starting {
         _started: Task<()>,
     },
-    On {
-        node: Arc<Node>,
-        _events: Task<()>,
-    },
-    Failed(SharedString),
-}
-
-/// What [`ServerWindow`] shows of the network.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Status {
-    Off,
-    Starting,
-    /// Shared, with the id that others dial.
-    Serving(EndpointId),
-    Failed(SharedString),
+    On(Arc<Node>),
 }
 
 impl Sharing {
     pub fn new(state: Entity<Store<State>>, cx: &mut Context<Self>) -> Self {
-        let observed = cx.observe(&state, |sharing, state, cx| {
-            if let (true, Network::On { node, .. }) = (sharing.serving, &sharing.network) {
-                let state = state.read(cx).data();
-                node.set_roots(host::roots(state));
-                sharing.host.remember(state);
-            }
-        });
-        let (host, changed) = Host::new();
-        let applying = cx.spawn(async move |sharing, cx| {
-            while let Ok(change) = changed.recv().await {
-                let applied = sharing.update(cx, |sharing, cx| sharing.apply(change, cx));
-                if applied.is_err() {
-                    break;
-                }
-            }
-        });
         let (writes, to_write) = async_channel::unbounded::<Write>();
         let writing = cx.background_spawn(async move {
             while let Ok(write) = to_write.recv().await {
@@ -123,13 +93,9 @@ impl Sharing {
         Self {
             state,
             network: Network::Off,
-            serving: false,
-            host,
             waiting: Vec::new(),
             links: HashMap::new(),
             writes,
-            _state: observed,
-            _changes: applying,
             _writes: writing,
         }
     }
@@ -214,38 +180,6 @@ impl Sharing {
         }));
     }
 
-    /// Keeps what a client changed in the state.
-    fn apply(&mut self, change: Change, cx: &mut Context<Self>) {
-        store::update(&self.state, cx, move |state| change.apply(state));
-        cx.notify(); // the library shows how far it was played
-    }
-
-    /// The user wants the library shared, even while the network starts.
-    pub fn is_serving(&self) -> bool {
-        self.serving
-    }
-
-    pub fn status(&self) -> Status {
-        match (&self.network, self.serving) {
-            (Network::Failed(error), _) => Status::Failed(error.clone()),
-            (Network::Starting { .. }, true) => Status::Starting,
-            (Network::On { node, .. }, true) => Status::Serving(node.id()),
-            (_, _) => Status::Off,
-        }
-    }
-
-    pub fn asking(&self) -> &[Device] {
-        self.host.asking()
-    }
-
-    /// The clients let in, and whether each is connected now.
-    pub fn clients<'a>(&'a self, cx: &'a gpui::App) -> impl Iterator<Item = (&'a Device, bool)> {
-        let clients = &self.state.read(cx).data().sharing.clients;
-        clients
-            .iter()
-            .map(|client| (client, self.host.is_connected(client.id)))
-    }
-
     /// The network, once it is on: started now if it is not. Awaited on any
     /// executor.
     pub fn node(
@@ -254,11 +188,11 @@ impl Sharing {
     ) -> async_channel::Receiver<Result<Arc<Node>, SharedString>> {
         let (send, receive) = async_channel::bounded(1);
         match &self.network {
-            Network::On { node, .. } => {
+            Network::On(node) => {
                 let _ = send.try_send(Ok(node.clone()));
             }
             Network::Starting { .. } => self.waiting.push(send),
-            Network::Off | Network::Failed(_) => {
+            Network::Off => {
                 self.waiting.push(send);
                 self.start(cx);
             }
@@ -421,69 +355,8 @@ impl Sharing {
         cx.notify();
     }
 
-    /// Shares the library, starting the network if needed.
-    pub fn serve(&mut self, cx: &mut Context<Self>) {
-        self.serving = true;
-        match &self.network {
-            Network::On { node, .. } => node.serve(self.library(cx)),
-            Network::Off | Network::Failed(_) => self.start(cx),
-            Network::Starting { .. } => {}
-        }
-        cx.notify();
-    }
-
-    /// Lets every client go. The network stays on, for the library of others.
-    pub fn stop(&mut self, cx: &mut Context<Self>) {
-        self.serving = false;
-        if let Network::On { node, .. } = &self.network {
-            node.stop_serving();
-        }
-        self.host.clear();
-        cx.notify();
-    }
-
-    /// Lets the client in, now and next time.
-    pub fn accept(&mut self, client: EndpointId, cx: &mut Context<Self>) {
-        let Some(device) = self.host.take_asking(client) else {
-            return;
-        };
-        store::update(&self.state, cx, move |state| {
-            state.sharing.let_in(device.clone())
-        });
-        self.answer(client, Decision::Accept);
-        cx.notify();
-    }
-
-    pub fn refuse(&mut self, client: EndpointId, cx: &mut Context<Self>) {
-        self.host.take_asking(client);
-        self.answer(client, Decision::Refuse);
-        cx.notify();
-    }
-
-    /// Lets the client out, to be asked about again if it comes back.
-    pub fn forget(&mut self, client: EndpointId, cx: &mut Context<Self>) {
-        store::update(&self.state, cx, move |state| {
-            state.sharing.forget_client(client)
-        });
-        if let Network::On { node, .. } = &self.network {
-            node.forget(client);
-        }
-        cx.notify();
-    }
-
-    fn answer(&self, client: EndpointId, decision: Decision) {
-        if let Network::On { node, .. } = &self.network {
-            node.answer(client, decision);
-        }
-    }
-
-    /// What is shared: the folders of the library, with the clients let in.
-    fn library(&self, cx: &gpui::App) -> share::Library {
-        self.host.library(self.state.read(cx).data(), device_name())
-    }
-
     fn start(&mut self, cx: &mut Context<Self>) {
-        let started = cx.background_spawn(async { host::start() });
+        let started = cx.background_spawn(async { host::start(KEY) });
         let started = cx.spawn(async move |sharing, cx| {
             let started = started.await;
             let _ = sharing.update(cx, |sharing, cx| sharing.started(started, cx));
@@ -500,8 +373,8 @@ impl Sharing {
                 for waiting in self.waiting.drain(..) {
                     let _ = waiting.try_send(Err(error.clone()));
                 }
-                self.network = Network::Failed(error);
-                self.serving = false;
+                // Tried again by the next one that needs it.
+                self.network = Network::Off;
                 cx.notify();
                 return;
             }
@@ -509,27 +382,7 @@ impl Sharing {
         for waiting in self.waiting.drain(..) {
             let _ = waiting.try_send(Ok(node.clone()));
         }
-        let events = node.events();
-        let events = cx.spawn(async move |sharing, cx| {
-            while let Ok(event) = events.recv().await {
-                let handled = sharing.update(cx, |sharing, cx| sharing.handle(event, cx));
-                if handled.is_err() {
-                    return;
-                }
-            }
-        });
-        if self.serving {
-            node.serve(self.library(cx));
-        }
-        self.network = Network::On {
-            node,
-            _events: events,
-        };
-        cx.notify();
-    }
-
-    fn handle(&mut self, event: ServerEvent, cx: &mut Context<Self>) {
-        self.host.handle(event);
+        self.network = Network::On(node);
         cx.notify();
     }
 }
