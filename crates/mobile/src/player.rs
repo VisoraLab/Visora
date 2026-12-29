@@ -224,8 +224,9 @@ pub struct PlayerView {
     /// While the minimized player is pulled up, how far it is from minimized to over
     /// the whole window, from 0 to 1.
     raising: Option<f32>,
-    /// The single tap waiting to know whether it is a double one.
-    pending_tap: Option<Task<()>>,
+    /// After a single tap, which showed or hid the controls at once, whether they were
+    /// shown before it, until it is too late for a second tap to make it a double one.
+    pending_tap: Option<(bool, Task<()>)>,
     /// Makes the finger on the video held, if it stays still.
     pending_hold: Option<Task<()>>,
     /// Plays faster while the finger is held.
@@ -501,7 +502,7 @@ impl PlayerView {
             locked: false,
             panel: None,
             panel_shown: Presence::wide(false),
-            controls_presence: Presence::quick(true),
+            controls_presence: Presence::fade(true),
             panel_drag: None,
             panel_tab: Tab::Subtitles,
             full: Presence::slow(false),
@@ -1824,17 +1825,22 @@ impl PlayerView {
                 self.hide_queue(cx);
             }
             Gesture::Tap { count: 1, .. } => {
-                // Unless a second tap makes it a double one.
-                self.pending_tap = Some(cx.spawn_in(window, async move |view, cx| {
+                // At once: a second tap, making it a double one, puts them back.
+                let before = self.controls.shown;
+                self.toggle_controls(window, cx);
+                let forget = cx.spawn_in(window, async move |view, cx| {
                     cx.background_executor().timer(gesture::MULTI_TAP).await;
-                    let _ = view.update_in(cx, |view, window, cx| {
-                        view.pending_tap = None;
-                        view.toggle_controls(window, cx);
-                    });
-                }));
+                    let _ = view.update(cx, |view, _| view.pending_tap = None);
+                });
+                self.pending_tap = Some((before, forget));
             }
             Gesture::Tap { side, count } => {
-                self.pending_tap = None;
+                // Back as before the first tap, fading.
+                if let Some((before, _)) = self.pending_tap.take()
+                    && before != self.controls.shown
+                {
+                    self.toggle_controls(window, cx);
+                }
                 let sign = if side == Side::Left { -1.0 } else { 1.0 };
                 self.seek_by(sign * TAP_SEEK, window, cx);
                 let seconds = (count - 1) as f64 * TAP_SEEK;
