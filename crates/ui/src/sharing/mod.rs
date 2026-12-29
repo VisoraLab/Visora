@@ -1,11 +1,14 @@
 //! The library of other devices, read through the network (see the `share`
-//! crate). This device shares its own from another process, `visora-server`.
+//! crate). This device shares its own from another process, the server, which
+//! [`Server`] starts and follows.
 //!
 //! The network starts the first time it is needed, with a key of this device
 //! from the keychain. The devices whose library the user added are remembered
 //! in the state, and connected to once the library or the player needs them.
 
 mod add_device;
+pub mod server;
+pub mod view;
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -17,6 +20,7 @@ use log::warn;
 use share::{ClientError, Connecting, EndpointId, Node, Peer};
 
 pub use add_device::{AddDevice, AddDeviceEvent};
+pub use server::Server;
 
 use common::choices::Chosen;
 use common::sharing::host;
@@ -27,13 +31,6 @@ use common::state::State;
 use crate::library::RemotePath;
 use crate::library::listing::Entry;
 use crate::store::{self, Store};
-
-/// The key that the app reads with. The server of the desktop is on the network
-/// with that of the device; the phone does not share, and reads with it.
-#[cfg(target_os = "android")]
-const KEY: Key = Key::Server;
-#[cfg(not(target_os = "android"))]
-const KEY: Key = Key::Reader;
 
 /// A request that changes what another device remembers, sent after those
 /// before it.
@@ -356,7 +353,7 @@ impl Sharing {
     }
 
     fn start(&mut self, cx: &mut Context<Self>) {
-        let started = cx.background_spawn(async { host::start(KEY) });
+        let started = cx.background_spawn(async { host::start(Key::Reader) });
         let started = cx.spawn(async move |sharing, cx| {
             let started = started.await;
             let _ = sharing.update(cx, |sharing, cx| sharing.started(started, cx));

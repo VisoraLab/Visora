@@ -1,10 +1,8 @@
-//! The server of the library: shares the folders of the library of a profile
-//! with the devices let in, without any interface. The app starts it when the
-//! user shares, and it runs on once the app is closed; it also runs alone, on a
-//! machine without a screen. The app and the command line talk to it through
-//! its socket (`common::sharing::server`).
+//! The server of the library on the desktop: the app starts it when the user
+//! shares, and it runs on once the app is closed; it also runs alone, on a
+//! machine without a screen. The command line talks to it through its socket
+//! (`common::sharing::server`), as the app does.
 
-mod run;
 #[cfg(target_os = "linux")]
 mod tray;
 
@@ -19,7 +17,7 @@ use share::EndpointId;
 
 /// What is logged without `RUST_LOG`: what the server does, and only the
 /// problems of the network, whose crates tell each packet at `info`.
-const LOG_FILTER: &str = "warn,visora_server=info,common=info,share=info";
+const LOG_FILTER: &str = "warn,server=info,visora_server=info,common=info,share=info";
 
 /// Shares the library with the devices let in.
 #[derive(Debug, Parser)]
@@ -61,7 +59,7 @@ fn main() -> ExitCode {
         paths::use_profile(profile);
     }
     let result = match cli.command {
-        None => run::run(cli.tray),
+        None => ::server::run(device_name(), indicator(cli.tray)),
         Some(command) => order(command),
     };
     match result {
@@ -92,6 +90,31 @@ fn order(command: Command) -> anyhow::Result<()> {
         print_pending(&status);
     }
     Ok(())
+}
+
+/// The icon in the tray, if asked.
+#[cfg(target_os = "linux")]
+fn indicator(tray: bool) -> Option<::server::Indicator> {
+    tray.then(|| {
+        let (tray, asks) = tray::Tray::start();
+        ::server::Indicator {
+            show: Box::new(tray),
+            asks,
+        }
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn indicator(tray: bool) -> Option<::server::Indicator> {
+    if tray {
+        log::warn!("the icon in the tray is only shown under Linux");
+    }
+    None
+}
+
+/// What this device calls itself, for the others.
+fn device_name() -> String {
+    common::sharing::device_name(common::sharing::machine_name())
 }
 
 fn print_pending(status: &Status) {

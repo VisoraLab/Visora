@@ -11,7 +11,9 @@ use std::sync::mpsc::{self, Sender};
 use std::thread;
 
 use common::channel::CHANNEL;
+use common::launch::{self, Program};
 use common::paths;
+use common::sharing::server::{Ask, Status};
 use log::warn;
 use resvg::{tiny_skia, usvg};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
@@ -24,19 +26,9 @@ const STOP: &str = "stop";
 
 /// What the icon says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Shown {
+struct Shown {
     /// The devices that read the library now.
-    pub connected: usize,
-}
-
-/// What the user chose in the tray.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Click {
-    /// With the right that Wayland gives to bring a window to the front.
-    Open {
-        activation_token: Option<String>,
-    },
-    StopSharing,
+    connected: usize,
 }
 
 /// The icon, on its thread.
@@ -52,10 +44,11 @@ struct Built {
 }
 
 impl Tray {
-    /// Shows nothing yet. What the user chooses comes on the receiver.
-    pub fn start() -> (Self, async_channel::Receiver<Click>) {
-        let (clicks, clicked) = async_channel::unbounded();
-        follow(clicks);
+    /// Shows nothing yet. What the user asks the server comes on the receiver;
+    /// the app is opened by the tray itself.
+    pub fn start() -> (Self, async_channel::Receiver<Ask>) {
+        let (asks, asked) = async_channel::unbounded();
+        follow(asks);
         let (updates, to_apply) = mpsc::channel::<Shown>();
         let spawned = thread::Builder::new().name("tray".into()).spawn(move || {
             let mut built: Option<Built> = None;
@@ -73,11 +66,16 @@ impl Tray {
             shown: None,
             updates,
         };
-        (tray, clicked)
+        (tray, asked)
     }
+}
 
+impl ::server::Show for Tray {
     /// Shows the icon, with what it says.
-    pub fn show(&mut self, shown: Shown) {
+    fn show(&mut self, status: &Status) {
+        let shown = Shown {
+            connected: status.connected.len(),
+        };
         if self.shown == Some(shown) {
             return;
         }
@@ -121,18 +119,17 @@ impl Built {
     }
 }
 
-/// Sends what the user chooses in the tray to `clicks`, from any thread.
-fn follow(clicks: async_channel::Sender<Click>) {
-    let menu_clicks = clicks.clone();
+/// Opens the app, or sends to `asks` what the user asks the server in the
+/// tray, from any thread.
+fn follow(asks: async_channel::Sender<Ask>) {
     MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
-        let click = match event.id.0.as_str() {
-            OPEN => Click::Open {
-                activation_token: None,
-            },
-            STOP => Click::StopSharing,
-            _ => return,
-        };
-        let _ = menu_clicks.try_send(click);
+        match event.id.0.as_str() {
+            OPEN => open_app(None),
+            STOP => {
+                let _ = asks.try_send(Ask::Stop);
+            }
+            _ => {}
+        }
     })));
     TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
         if let TrayIconEvent::Click {
@@ -142,9 +139,19 @@ fn follow(clicks: async_channel::Sender<Click>) {
             ..
         } = event
         {
-            let _ = clicks.try_send(Click::Open { activation_token });
+            open_app(activation_token);
         }
     }));
+}
+
+/// With the right that Wayland gives to bring a window to the front.
+fn open_app(activation_token: Option<String>) {
+    let env: Vec<_> = (activation_token.into_iter())
+        .map(|token| ("XDG_ACTIVATION_TOKEN", token))
+        .collect();
+    if let Err(e) = launch::start(Program::App, &[], &env) {
+        warn!("{e:#}");
+    }
 }
 
 /// The icon of the app, in RGBA, with its width and height.

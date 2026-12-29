@@ -64,7 +64,7 @@ import java.util.Map;
  * The activity of the application. GameActivity loads libvisora.so (the android.app.lib_name
  * of the manifest), whose android_main runs GPUI; everything else is in Rust, apart from what
  * only Java can do: the pickers and the permissions, the window, the volume, the media
- * session and the installation of updates. Every public method is called by Rust (app/src/mobile/java.rs), from any thread.
+ * session, the service that shares the library and the installation of updates. Every public method is called by Rust (app/src/mobile/java.rs), from any thread.
  */
 public class MainActivity extends GameActivity {
     private static final String TAG = "visora";
@@ -76,6 +76,8 @@ public class MainActivity extends GameActivity {
     private static final String ACTION_CLOSE = "io.github.VisoraLab.Visora.CLOSE";
     /** Opens the activity from the notification, to show the player over the whole window. */
     private static final String ACTION_SHOW_PLAYER = "io.github.VisoraLab.Visora.SHOW_PLAYER";
+    /** Opens the activity from the notification of sharing, to show its page. */
+    static final String ACTION_SHOW_SHARING = "io.github.VisoraLab.Visora.SHOW_SHARING";
     /** Sent by the package installer once it has installed an update, or not. */
     private static final String ACTION_INSTALLED = "io.github.VisoraLab.Visora.INSTALLED";
 
@@ -266,6 +268,10 @@ public class MainActivity extends GameActivity {
                 new IntentFilter(ACTION_INSTALLED),
                 ContextCompat.RECEIVER_NOT_EXPORTED);
         receiving = true;
+        // Opened by a tap on the notification of sharing, the app not running.
+        if (ACTION_SHOW_SHARING.equals(getIntent().getAction())) {
+            onShowSharing();
+        }
     }
 
     @Override
@@ -679,8 +685,12 @@ public class MainActivity extends GameActivity {
 
     /** What the user named the phone in its settings, or else its model: shown to other devices. */
     public String deviceName() {
-        String name = Settings.Global.getString(getContentResolver(), Settings.Global.DEVICE_NAME);
-        return name == null || name.isEmpty() ? Build.MODEL : name;
+        return ShareService.deviceName(this);
+    }
+
+    /** Starts the service that shares the library, in a process of its own. */
+    public void share() {
+        ShareService.start(this);
     }
 
     /**
@@ -697,6 +707,9 @@ public class MainActivity extends GameActivity {
         super.onNewIntent(intent);
         if (ACTION_SHOW_PLAYER.equals(intent.getAction())) {
             onSessionCommand(COMMAND_SHOW, 0);
+        }
+        if (ACTION_SHOW_SHARING.equals(intent.getAction())) {
+            onShowSharing();
         }
     }
 
@@ -902,4 +915,7 @@ public class MainActivity extends GameActivity {
 
     /** Gives the answer of the package installer to Rust: a STATUS_ of PackageInstaller. */
     private native void onInstallStatus(int status, String message);
+
+    /** Tells Rust that the notification of sharing was tapped, to show its page. */
+    private native void onShowSharing();
 }

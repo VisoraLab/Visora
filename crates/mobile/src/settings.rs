@@ -24,7 +24,7 @@ use ui::update::Updater;
 
 use self::choices::{Choice, Mark};
 use self::pages::Section;
-use crate::size;
+use crate::{page, size};
 
 /// How far the page below moves to the left while another slides over it, as a
 /// share of the width.
@@ -198,32 +198,15 @@ impl SettingsPage {
             .pr(safe.right)
             .bg(rgb(theme::SURFACE_100))
             .text_color(rgb(theme::INK))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap_1()
-                    .h(size::BAR)
-                    .px_1()
-                    .child(
-                        div()
-                            .id("back")
-                            .size(size::TOUCH)
-                            .rounded_full()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .active(|style| style.bg(rgb(theme::SURFACE_300)))
-                            .on_click(cx.listener(move |page, _, _, cx| match first {
-                                true => cx.emit(SettingsEvent::Closed),
-                                false => {
-                                    page.back(cx);
-                                }
-                            }))
-                            .child(glyph(icon!("arrow-left"), theme::INK).size(size::ICON)),
-                    )
-                    .child(div().flex_1().min_w_0().truncate().text_xl().child(title)),
-            )
+            .child(page::bar(
+                title,
+                cx.listener(move |page, _, _, cx| match first {
+                    true => cx.emit(SettingsEvent::Closed),
+                    false => {
+                        page.back(cx);
+                    }
+                }),
+            ))
             .child(
                 div()
                     .id(id)

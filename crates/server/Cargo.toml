@@ -6,6 +6,10 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+# The loop of the server, also run by the `ShareService` of Android, in a process of its own.
+[lib]
+path = "src/lib.rs"
+
 [[bin]]
 name = "visora-server"
 path = "src/main.rs"

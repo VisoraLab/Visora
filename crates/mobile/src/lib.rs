@@ -15,9 +15,15 @@ mod java;
 #[cfg(target_os = "android")]
 mod library;
 #[cfg(target_os = "android")]
+mod page;
+#[cfg(target_os = "android")]
 mod player;
 #[cfg(target_os = "android")]
 mod settings;
+#[cfg(target_os = "android")]
+mod share_service;
+#[cfg(target_os = "android")]
+mod sharing;
 #[cfg(target_os = "android")]
 mod shell;
 #[cfg(target_os = "android")]
@@ -72,6 +78,7 @@ fn android_main(app: AndroidApp) {
         pasted_text: java::pasted_text,
         pick_subtitles: java::pick_subtitles,
         scan_code: java::scan_code,
+        share: java::share,
     });
     if let Some(folder) = app.internal_data_path() {
         common::paths::use_android_folder(folder);

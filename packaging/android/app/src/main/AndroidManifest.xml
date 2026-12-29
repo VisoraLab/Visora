@@ -18,6 +18,11 @@
     <!-- The QR code of another device, its id, read by the scanner of ZXing. A phone without
          a camera still installs the app, and pastes the id. -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- The service that shares the library, in front so that the system lets it run, and the
+         phone and its Wi-Fi kept awake while a device reads it, screen off. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-feature
         android:name="android.hardware.camera.any"
         android:required="false" />
@@ -51,6 +56,17 @@
             android:name="com.journeyapps.barcodescanner.CaptureActivity"
             android:screenOrientation="fullSensor"
             tools:replace="screenOrientation" />
+        <!-- Shares the library, in a process of its own: closing the app, or a crash of it, does
+             not stop sharing. None of the other types of service says what it does. -->
+        <service
+            android:name=".ShareService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:process=":share">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Shares the media library of the phone with the other devices of the user, which stream it over an encrypted connection." />
+        </service>
         <!-- Opens the app again once it replaced itself with its update. -->
         <receiver
             android:name=".UpdatedReceiver"

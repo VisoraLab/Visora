@@ -16,6 +16,7 @@ theme = { path = "crates/theme" }
 ui = { path = "crates/ui" }
 updates = { path = "crates/updates" }
 share = { path = "crates/share" }
+server = { path = "crates/server" }
 
 ffmpeg-next = "9.1"
 crossbeam-channel = "0.5"
