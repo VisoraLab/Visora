@@ -171,6 +171,8 @@ pub struct PlayerView {
     queue_presence: Presence,
     /// While a finger pulls the queue, how much of it is shown, from 0 to 1.
     queue_drag: Option<f32>,
+    /// While a finger slides down on the queue, how far it went.
+    queue_push: Option<Pixels>,
     /// The pictures of the media of the queue, for its cards.
     queue_thumbnails: HashMap<PathBuf, Arc<RenderImage>>,
     queue_thumbnailing: Option<Task<()>>,
@@ -509,6 +511,7 @@ impl PlayerView {
             queue_shown: false,
             queue_presence: Presence::wide(false),
             queue_drag: None,
+            queue_push: None,
             queue_thumbnails: HashMap::new(),
             queue_thumbnailing: None,
             queue_scroll: ScrollHandle::new(),
@@ -1404,6 +1407,7 @@ impl PlayerView {
         if let Some(shown) = self.queue_drag.take() {
             self.queue_presence.release(self.queue_shown, shown);
         }
+        self.queue_push = None;
         self.pulling = None;
         if let Some(swelled) = self.swelling.take() {
             self.swell.release(false, swelled);
@@ -2082,7 +2086,8 @@ impl PlayerView {
         cx.notify();
     }
 
-    /// A drag of the handle of the queue, which follows the finger: down closes it.
+    /// A finger on the shade over the video while the queue is open: the queue follows
+    /// it down, and closes past `queue::CLOSE_AT`, or at a tap.
     pub(super) fn queue_dragged(
         &mut self,
         event: &TouchDragEvent,
@@ -2097,8 +2102,9 @@ impl PlayerView {
             TouchPhase::Started | TouchPhase::Moved => self.queue_drag = Some(shown),
             TouchPhase::Ended => {
                 self.queue_drag = None;
-                // A tap on the handle closes it too.
-                let close = down > px(24.0) || down.abs() < px(12.0);
+                let moved = event.position - event.start_position;
+                let tapped = moved.x.abs() < px(12.0) && moved.y.abs() < px(12.0);
+                let close = shown < 1.0 - queue::CLOSE_AT || tapped;
                 self.queue_presence.release(!close, shown);
                 if close {
                     self.queue_shown = false;
@@ -2110,6 +2116,59 @@ impl PlayerView {
             }
         }
         cx.notify();
+    }
+
+    /// A finger scrolling the queue, whose `bounds` they are: once it slides down, at
+    /// the top of the list upright, it pushes the queue down instead. Says whether it
+    /// took the scroll.
+    pub(super) fn queue_pushed(
+        &mut self,
+        event: &ScrollEvent,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if event.source != ScrollSource::Touch {
+            return false;
+        }
+        let delta = event.delta.pixel_delta(window.line_height());
+        let height = queue::height(window.viewport_size());
+        let shown = |pushed: Pixels| (1.0 - pushed.max(px(0.0)) / height).clamp(0.0, 1.0);
+        match (self.queue_push, event.touch_phase) {
+            (_, TouchPhase::Started) => {
+                self.queue_push = None;
+                let at_top = is_sideways(window) || self.queue_scroll.offset().y >= px(-1.0);
+                let down = delta.x == Pixels::ZERO && delta.y > Pixels::ZERO;
+                if !(self.queue_shown && at_top && down && bounds.contains(&event.position)) {
+                    return false;
+                }
+                self.queue_push = Some(delta.y);
+                self.queue_drag = Some(shown(delta.y));
+            }
+            (Some(pushed), TouchPhase::Moved) => {
+                let pushed = pushed + delta.y;
+                self.queue_push = Some(pushed);
+                self.queue_drag = Some(shown(pushed));
+            }
+            (Some(pushed), TouchPhase::Ended) => {
+                let pushed = pushed + delta.y;
+                self.queue_push = None;
+                self.queue_drag = None;
+                let close = shown(pushed) < 1.0 - queue::CLOSE_AT;
+                self.queue_presence.release(!close, shown(pushed));
+                if close {
+                    self.queue_shown = false;
+                }
+            }
+            (Some(pushed), TouchPhase::Cancelled) => {
+                self.queue_push = None;
+                self.queue_drag = None;
+                self.queue_presence.release(true, shown(pushed));
+            }
+            (None, _) => return false,
+        }
+        cx.notify();
+        true
     }
 
     /// A finger sliding over what is under the box of the video, whose `bounds` they
@@ -2290,6 +2349,7 @@ impl PlayerView {
     pub(super) fn hide_queue(&mut self, cx: &mut Context<Self>) {
         self.queue_shown = false;
         self.queue_drag = None;
+        self.queue_push = None;
         cx.notify();
     }
 
@@ -2593,6 +2653,9 @@ impl PlayerView {
             Some(shown) => shown,
             None => (self.queue_presence).follow(self.queue_shown, window, cx),
         };
+        // Also while a finger holds it all the way down: what follows the finger must
+        // see it let go.
+        let queue_drawn = queue_shown > 0.0 || self.queue_drag.is_some();
         let view = cx.entity();
         let touches = self.touches.clone();
         let framing = self
@@ -2679,10 +2742,13 @@ impl PlayerView {
                         .child(message),
                 )
             })
+            // Under the queue, which keeps only the title of the controls over it. The
+            // buttons are gone as soon as it starts to rise, and back only at the end.
             .when(controls_shown > 0.0, |area| {
-                area.child(
-                    controls::overlay(self, Room::Screen, window, cx).opacity(controls_shown),
-                )
+                let buttons = 1.0 - (queue_shown / queue::BUTTONS_GONE).clamp(0.0, 1.0);
+                let shown = controls_shown * buttons;
+                let title = !queue_drawn;
+                area.child(controls::overlay(self, Room::Screen, title, window, cx).opacity(shown))
             })
             .when_some(self.level, |area, level| {
                 area.child(level.render(touches.gauge.clone(), view.clone()))
@@ -2697,15 +2763,13 @@ impl PlayerView {
                         .child(ui::statistics::overlay(player)),
                 )
             })
-            .when(queue_shown > 0.0, |area| {
-                area.child(queue::shade(queue_shown, cx))
-                    .child(queue::sheet(
-                        self,
-                        touches.queue.clone(),
-                        queue_shown,
-                        window,
-                        cx,
-                    ))
+            .when(queue_drawn, |area| {
+                area.child(queue::shade(queue_shown, touches.queue.clone(), cx))
+                    .child(queue::sheet(self, queue_shown, window, cx))
+                    .child(
+                        controls::title_bar(self, Room::Screen, window, cx)
+                            .opacity(controls_shown.max(queue_shown)),
+                    )
             });
         let player = div()
             .id("player")
@@ -2861,7 +2925,9 @@ impl PlayerView {
                 )
             })
             .when(controls_shown > 0.0, |area| {
-                area.child(controls::overlay(self, Room::Box, window, cx).opacity(controls_shown))
+                area.child(
+                    controls::overlay(self, Room::Box, true, window, cx).opacity(controls_shown),
+                )
             })
             .when_some(self.level, |area, level| {
                 area.child(level.render(touches.gauge.clone(), view.clone()))

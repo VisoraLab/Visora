@@ -1,6 +1,6 @@
 //! The queue: in full screen, over the bottom of the video, pulled up by a finger
-//! sliding up the middle, pushed back down by its handle; upright, under the box of
-//! the video. In landscape, a row of cards with the picture of each media; in
+//! sliding up the middle, pushed back down by a finger sliding down anywhere; upright,
+//! under the box of the video. In landscape, a row of cards with the picture of each media; in
 //! portrait, a list of their names.
 
 use std::cell::Cell;
@@ -8,8 +8,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Context, Div, ObjectFit, Pixels, Stateful, Window, div, img, prelude::*, px, rgb,
-    rgba,
+    AnyElement, Context, DispatchPhase, Div, Hsla, ObjectFit, Pixels, ScrollEvent, Stateful,
+    TouchPhase, Window, canvas, div, img, linear_color_stop, linear_gradient, prelude::*, px,
+    relative, rgb, rgba,
 };
 use ui::controls::glyph;
 use ui::icons::icon;
@@ -19,39 +20,72 @@ use crate::size;
 
 /// The width of a card, and of its picture.
 const CARD_WIDTH: Pixels = px(224.0);
-/// The height of the handle, at the top of the sheet.
-const HANDLE_HEIGHT: Pixels = px(40.0);
+
+/// How far down a finger must push the queue to close it, in fraction of its height.
+pub const CLOSE_AT: f32 = 0.3;
+/// How far the queue rises before the buttons of the controls are gone, in fraction of
+/// its way: they are back only as it ends going down.
+pub const BUTTONS_GONE: f32 = 0.3;
+/// How dark the shade is at the top of the screen, under the title; in the middle,
+/// where the video is still to be seen; and at the bottom, under the names of the
+/// cards.
+const SHADE_TOP: u8 = 0xC0;
+const SHADE_MIDDLE: u8 = 0x80;
+const SHADE_BOTTOM: u8 = 0xE6;
 
 /// The height of a row of the list, in portrait.
 const ROW_HEIGHT: Pixels = size::TOUCH;
 
-/// The height of the sheet once open, in a window of `viewport`. In landscape: the
-/// handle, a picture in 16:9, two lines of name and the margins. In portrait, a list
-/// over most of the screen.
+/// The height of the sheet once open, in a window of `viewport`. In landscape: a
+/// picture in 16:9, two lines of name and the margins. In portrait, a list over most
+/// of the screen.
 pub fn height(viewport: gpui::Size<Pixels>) -> Pixels {
     match viewport.width > viewport.height {
-        true => (HANDLE_HEIGHT + CARD_WIDTH * 9.0 / 16.0 + px(84.0)).min(viewport.height * 0.8),
+        true => (CARD_WIDTH * 9.0 / 16.0 + px(84.0)).min(viewport.height * 0.8),
         false => viewport.height * 0.6,
     }
 }
 
 /// Darkens the video under the sheet as much as it is open, `shown` from 0 to 1, and
-/// takes its touches: a tap closes the queue.
-pub fn shade(shown: f32, cx: &mut Context<PlayerView>) -> Stateful<Div> {
+/// takes its touches: a tap closes the queue, a finger sliding down pushes it down.
+pub fn shade(shown: f32, finger: Rc<Cell<bool>>, cx: &mut Context<PlayerView>) -> Div {
+    let entity = cx.entity();
     div()
-        .id("queue-shade")
-        .occlude()
         .absolute()
         .inset_0()
-        .bg(rgba(theme::SCRIM))
-        .opacity(shown)
-        .on_click(cx.listener(|view, _, _, cx| view.hide_queue(cx)))
+        // Darker at the top and the bottom, where the title and the cards are read.
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .flex()
+                .flex_col()
+                .opacity(shown)
+                .child(div().w_full().h(relative(0.5)).bg(linear_gradient(
+                    180.0,
+                    linear_color_stop(dark(SHADE_TOP), 0.0),
+                    linear_color_stop(dark(SHADE_MIDDLE), 1.0),
+                )))
+                .child(div().w_full().h(relative(0.5)).bg(linear_gradient(
+                    180.0,
+                    linear_color_stop(dark(SHADE_MIDDLE), 0.0),
+                    linear_color_stop(dark(SHADE_BOTTOM), 1.0),
+                ))),
+        )
+        .child(
+            touch_area(finger, move |event, _, window, cx| {
+                entity.update(cx, |view, cx| view.queue_dragged(event, window, cx));
+            })
+            .absolute()
+            .inset_0(),
+        )
 }
 
-/// The sheet, risen by `shown`, from 0 to 1, with the handle that closes it.
+/// The queue, risen by `shown`, from 0 to 1: sideways, cards right over the video;
+/// upright, a list on a sheet. A finger sliding down on it pushes it down; along it,
+/// it scrolls it.
 pub fn sheet(
     view: &PlayerView,
-    handle: Rc<Cell<bool>>,
     shown: f32,
     window: &Window,
     cx: &mut Context<PlayerView>,
@@ -73,32 +107,37 @@ pub fn sheet(
         .flex()
         .flex_col()
         .pb(safe.bottom)
-        .rounded_t(px(16.0))
-        .bg(rgb(theme::SURFACE_200))
+        .pt_4()
+        // Sideways, right over the video; upright, a list on a sheet.
+        .when(!landscape, |sheet| {
+            sheet.rounded_t(px(16.0)).bg(rgb(theme::SURFACE_200))
+        })
         .text_color(rgb(theme::INK))
+        // Before the cards, which would scroll.
         .child(
-            div()
-                .relative()
-                .flex_none()
-                .h(HANDLE_HEIGHT)
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .child(
-                    div()
-                        .w(px(48.0))
-                        .h(px(5.0))
-                        .rounded(px(2.0))
-                        .bg(rgb(theme::MUTED)),
-                )
-                .child(
-                    touch_area(handle, move |event, _, window, cx| {
-                        entity.update(cx, |view, cx| view.queue_dragged(event, window, cx));
-                    })
-                    .absolute()
-                    .inset_0(),
-                ),
+            canvas(
+                |_, _, _| {},
+                move |bounds, (), window, _| {
+                    let view = entity.downgrade();
+                    window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                        if phase != DispatchPhase::Capture {
+                            return;
+                        }
+                        let taken = view
+                            .update(cx, |view, cx| view.queue_pushed(event, bounds, window, cx))
+                            .unwrap_or(false);
+                        if taken {
+                            cx.stop_propagation();
+                            // What the finger pushed does not fling.
+                            if event.touch_phase == TouchPhase::Ended {
+                                window.prevent_default();
+                            }
+                        }
+                    });
+                },
+            )
+            .absolute()
+            .inset_0(),
         )
         .child(list)
 }
@@ -181,8 +220,10 @@ fn card(
                 .items_center()
                 .justify_center()
                 .bg(rgb(theme::SURFACE_300))
-                .when(playing, |frame| {
-                    frame.border_2().border_color(rgb(theme::BRAND))
+                // A thin line around it, to be told from the video.
+                .map(|frame| match playing {
+                    true => frame.border_2().border_color(rgb(theme::BRAND)),
+                    false => frame.border(px(0.5)).border_color(rgb(theme::INK)),
                 })
                 .child(picture),
         )
@@ -231,6 +272,11 @@ fn row(index: usize, path: PathBuf, playing: bool, cx: &mut Context<PlayerView>)
                 .child(name),
         )
         .into_any_element()
+}
+
+/// The color of the scrim, `alpha` opaque.
+fn dark(alpha: u8) -> Hsla {
+    rgba(theme::SCRIM & !0xff | u32::from(alpha)).into()
 }
 
 /// Plays the media at `path`, and closes the queue.
