@@ -35,6 +35,9 @@ desktop-dst := share-dst / 'applications' / desktop-app-id + '.desktop'
 server-desktop-dst := share-dst / 'applications' / desktop-app-id + '.Server.desktop'
 metainfo-dst := share-dst / 'metainfo' / desktop-app-id + '.metainfo.xml'
 icon-dst := share-dst / 'icons/hicolor/scalable/apps' / desktop-app-id + '.svg'
+# Tells the system which app opens each type of file, for "Open With": Flatpak does it itself when
+# it installs the app.
+refresh-mime := if prefix == '/app' { '' } else { 'update-desktop-database ' + share-dst / 'applications' + ' || true' }
 license-dst := share-dst / 'licenses' / desktop-app-id / 'LICENSE'
 # The launchers and the metainfo of the nightly are those of the release, renamed.
 linux-rename := if variant == 'nightly' { 'sed -f assets/linux/nightly.sed' } else { 'cat' }
@@ -86,6 +89,7 @@ install:
     {{ linux-rename }} assets/linux/{{ appid }}.metainfo.xml | install -Dm0644 /dev/stdin {{ metainfo-dst }}
     install -Dm0644 assets/linux/{{ desktop-app-id }}.svg {{ icon-dst }}
     install -Dm0644 LICENSE {{ license-dst }}
+    {{ refresh-mime }}
 
 uninstall:
     rm -f {{ bin-dst }}
@@ -95,6 +99,7 @@ uninstall:
     rm -f {{ metainfo-dst }}
     rm -f {{ icon-dst }}
     rm -f {{ license-dst }}
+    {{ refresh-mime }}
 
 test:
     cargo test --workspace
