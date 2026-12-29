@@ -49,6 +49,8 @@ image = { version = "0.25", default-features = false, features = ["jpeg"] }
 dirs = "6"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# Files replaced at once, never seen half written.
+atomicwrites = "0.4"
 # Blocking HTTP, with rustls: no TLS library of the system to depend on. Its
 # cryptography is `ring`, which builds anywhere without CMake (not aws-lc).
 ureq = { version = "3", default-features = false, features = ["gzip", "rustls-no-provider", "rustls-webpki-roots"] }
@@ -79,7 +81,6 @@ gethostname = "1"
 # The language of the user, on every system.
 sys-locale = "0.3"
 unicode-segmentation = "1"
-zconf = { version = "0.1.4-rc.2", default-features = false, features = ["json"] }
 
 # Encrypted connections between two devices, dialed by their public key: the shared library.
 # Its cryptography is `ring`, like that of `ureq`.

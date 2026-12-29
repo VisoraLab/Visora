@@ -22,8 +22,8 @@ log.workspace = true
 # `rc`: names shared without a copy, as `Arc<str>`.
 serde = { workspace = true, features = ["rc"] }
 serde_json.workspace = true
+atomicwrites.workspace = true
 sys-locale.workspace = true
-zconf.workspace = true
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 gethostname.workspace = true

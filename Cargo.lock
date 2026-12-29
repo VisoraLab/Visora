@@ -1016,6 +1016,7 @@ dependencies = [
  "android-native-keyring-store",
  "anyhow",
  "async-channel",
+ "atomicwrites",
  "dirs",
  "engine",
  "fastrand",
@@ -1033,7 +1034,6 @@ dependencies = [
  "tempfile",
  "theme",
  "updates",
- "zconf",
 ]
 
 [[package]]
@@ -8808,19 +8808,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2da34e7164b75d803c3197b86e6cf61b874106fbd472c5082575a8bc5fbd0907"
 dependencies = [
  "serde",
-]
-
-[[package]]
-name = "zconf"
-version = "0.1.4-rc.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0084137efb991d51fd88a14780951f04164e64b20cbd78286500e536c6b785b9"
-dependencies = [
- "anyhow",
- "atomicwrites",
- "log",
- "serde",
- "serde_json",
 ]
 
 [[package]]
