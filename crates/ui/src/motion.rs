@@ -31,6 +31,10 @@ const SPIN: Duration = Duration::from_millis(900);
 /// How far below its place something starts.
 const RISE: Pixels = px(8.0);
 
+/// The least of its time something let go by a finger takes to go the rest of its
+/// way, in fraction of a whole change.
+const RELEASED_LEAST: f32 = 0.4;
+
 /// For what the user moves from one place to another. Never goes past the end.
 pub const SPRING: SpringConfig = SpringConfig::new(1200.0, 69.3, 1.0);
 
@@ -82,6 +86,9 @@ pub fn risen<E: Styled>(element: E, shown: f32) -> E {
 /// How much of something is shown, which is still drawn while it disappears.
 pub struct Presence {
     duration: Duration,
+    /// How long the last change lasts: `duration`, or less for the rest of the way
+    /// from where a finger let go.
+    lasts: Duration,
     shown: bool,
     /// How much of it was shown at the last change.
     from: f32,
@@ -121,6 +128,7 @@ impl Presence {
     fn lasting(duration: Duration, shown: bool) -> Self {
         Self {
             duration,
+            lasts: duration,
             shown,
             from: 0.0,
             changed: None,
@@ -141,6 +149,11 @@ impl Presence {
         self.shown = shown;
         self.from = amount.clamp(0.0, 1.0);
         self.changed = Some(Instant::now());
+        // As fast as a whole change for what is left of the way, but not too short
+        // to be seen.
+        let end = if shown { 1.0 } else { 0.0 };
+        let left = (end - self.from).abs().max(RELEASED_LEAST);
+        self.lasts = self.duration.mul_f32(left);
     }
 
     /// To be called for each picture of the window, with what is wanted. Returns
@@ -161,8 +174,9 @@ impl Presence {
             self.from = self.at(now); // from where it is, even on its way
             self.shown = shown;
             self.changed = Some(now);
+            self.lasts = self.duration;
         }
-        if (self.changed).is_some_and(|changed| now.duration_since(changed) >= self.duration) {
+        if (self.changed).is_some_and(|changed| now.duration_since(changed) >= self.lasts) {
             self.changed = None;
         }
         self.at(now)
@@ -188,7 +202,7 @@ impl Presence {
         let Some(changed) = self.changed else {
             return end;
         };
-        let time = now.duration_since(changed).as_secs_f32() / self.duration.as_secs_f32();
+        let time = now.duration_since(changed).as_secs_f32() / self.lasts.as_secs_f32();
         self.from + (end - self.from) * ease(time.min(1.0))
     }
 }
