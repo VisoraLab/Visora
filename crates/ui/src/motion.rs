@@ -39,16 +39,6 @@ fn ease_out(time: f32) -> f32 {
     1.0 - (1.0 - time).powi(3)
 }
 
-/// How far in its time something that eases out is, from 0 to 1, when it went `amount`
-/// of its way: what follows it at its own pace, not at that of the ease.
-#[cfg_attr(
-    not(target_os = "android"),
-    allow(dead_code, reason = "only the android app uses it")
-)]
-pub fn unease(amount: f32) -> f32 {
-    1.0 - (1.0 - amount.clamp(0.0, 1.0)).cbrt()
-}
-
 /// Fades `element` in when it is first drawn, and again for each new `id`.
 pub fn appear<E: Styled + IntoElement + 'static>(
     id: impl Into<ElementId>,
@@ -178,13 +168,28 @@ impl Presence {
         self.at(now)
     }
 
+    /// How much of it is shown, at the pace of time rather than that of the ease, from
+    /// where it last started: for what follows it at its own pace. Read after `follow`.
+    #[cfg_attr(
+        not(target_os = "android"),
+        allow(dead_code, reason = "only the android app uses it")
+    )]
+    pub fn paced(&self) -> f32 {
+        self.moved(Instant::now(), |time| time)
+    }
+
     fn at(&self, now: Instant) -> f32 {
+        self.moved(now, ease_out)
+    }
+
+    /// Where it is at `now`, its time made a way by `ease`.
+    fn moved(&self, now: Instant, ease: fn(f32) -> f32) -> f32 {
         let end = if self.shown { 1.0 } else { 0.0 };
         let Some(changed) = self.changed else {
             return end;
         };
         let time = now.duration_since(changed).as_secs_f32() / self.duration.as_secs_f32();
-        self.from + (end - self.from) * ease_out(time.min(1.0))
+        self.from + (end - self.from) * ease(time.min(1.0))
     }
 }
 
