@@ -7,6 +7,7 @@
 mod about;
 mod audio_options;
 mod awake;
+mod background;
 mod channel;
 mod choices;
 mod controls;
@@ -62,6 +63,7 @@ mod track_choice;
 mod track_sources;
 mod tracks;
 mod trash;
+mod tray;
 #[cfg_attr(
     not(target_os = "android"),
     allow(dead_code, reason = "only Android installs its updates so far")
@@ -76,14 +78,14 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use background::Background;
 use channel::CHANNEL;
 use clap::Parser;
-use gpui::TaskExt as _;
 #[cfg(target_os = "linux")]
 use gpui::WindowDecorations;
 use gpui::{App, AppContext as _, BgraImage, TitlebarOptions, WindowBounds, WindowOptions};
 use instance::{Request, Role};
-use shell::{Shell, Target};
+use shell::Target;
 use store::Access;
 
 const NAME: &str = CHANNEL.name();
@@ -102,7 +104,7 @@ struct Cli {
     /// Keep the files of this profile apart, to run beside the others
     #[arg(long)]
     profile: Option<paths::Profile>,
-    /// Share the library with the devices let in, from the start
+    /// Share the library with the devices let in, without opening the window
     #[arg(long)]
     share: bool,
     /// Ignored: systems can give several files at once, and an error would not
@@ -123,16 +125,23 @@ fn window_title() -> String {
 /// The icon of the window, which only X11 takes from us: Windows reads it from
 /// the executable, Wayland from the launcher (`assets/linux`).
 fn window_icon(cx: &App) -> Option<Arc<BgraImage>> {
+    let (width, height, pixels) = icon_bgra(2.0, cx)?;
+    BgraImage::from_bgra(width, height, pixels)
+        .ok()
+        .map(Arc::new)
+}
+
+/// The icon of the app, `scale` times its size (64 px): its width, its height
+/// and its pixels in BGRA.
+fn icon_bgra(scale: f32, cx: &App) -> Option<(u32, u32, Vec<u8>)> {
     let image = cx
         .svg_renderer()
-        .render_single_frame(ICON, 2.0)
+        .render_single_frame(ICON, scale)
         .inspect_err(|e| log::warn!("cannot draw the icon: {e}"))
         .ok()?;
     let size = image.size(0);
     let pixels = image.as_bytes(0)?.to_vec();
-    BgraImage::from_bgra(size.width.0 as u32, size.height.0 as u32, pixels)
-        .ok()
-        .map(Arc::new)
+    Some((size.width.0 as u32, size.height.0 as u32, pixels))
 }
 
 /// Those of the main window.
@@ -169,6 +178,7 @@ pub fn run() {
         // GPUI removes it from the environment.
         activation_token: (std::env::var("XDG_ACTIVATION_TOKEN").ok())
             .filter(|token| !token.is_empty()),
+        share: cli.share,
     };
     // The lock is held until the very end, once everything is saved.
     let (_lock, requests, access) = match instance::claim(&paths::state(), &request) {
@@ -183,25 +193,34 @@ pub fn run() {
     gpui_platform::application().run(move |cx: &mut App| {
         // Letters are shortcuts: the player hides the cursor with its bars.
         cx.set_cursor_hide_mode(gpui::CursorHideMode::Never);
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                cx.quit();
+        // Not once the last window closes: the background decides, as it may go
+        // on sharing the library.
+        cx.set_quit_mode(gpui::QuitMode::Explicit);
+        let Request {
+            open: _,
+            activation_token,
+            share,
+        } = request;
+        let automatic = settings.data().sharing.automatic;
+        let background = cx.new(|cx| Background::new(state, settings, requests, cx));
+        cx.on_window_closed({
+            let background = background.clone();
+            move |cx, _| {
+                if cx.windows().is_empty() {
+                    background.update(cx, Background::windows_closed);
+                }
             }
         })
         .detach();
-
-        let saved = (state.data().window).filter(|_| settings.data().window.remember_bounds);
-        let options = window_options(window_bounds::initial(saved, cx), cx);
-        let share = cli.share;
-        cx.open_window(options, move |window, cx| {
-            let shell = cx.new(|cx| Shell::new(target, requests, state, settings, window, cx));
-            if share {
-                shell.update(cx, Shell::share_library);
+        background.update(cx, |background, cx| {
+            if share || automatic {
+                background.share(cx);
             }
-            shell
-        })
-        .detach_and_log_err(cx);
-        cx.activate(true);
+            // `--share` alone shares without a window.
+            if !share || target.is_some() {
+                background.open_window(target, activation_token, cx);
+            }
+        });
     });
 }
 

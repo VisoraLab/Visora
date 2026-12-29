@@ -8,15 +8,17 @@ use gpui::{
     AnyView, AnyWindowHandle, App, AppContext as _, Context, Entity, ExternalPaths, FocusHandle,
     InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent, Modifiers, MouseButton,
     ParentElement as _, Pixels, Point, Render, SharedString, StyleRefinement, Styled as _,
-    Subscription, Task, Window, WindowHandle, div, prelude::FluentBuilder as _, px, rgb,
+    Subscription, Task, WeakEntity, Window, WindowHandle, div, prelude::FluentBuilder as _, px,
+    rgb,
 };
 use log::{error, warn};
 
+use crate::background::Background;
 use crate::controls::Around;
 use crate::dialog::{self, Wanted};
 use crate::framing::FramingChange;
 use crate::icons::icon;
-use crate::instance::{Received, Requests};
+use crate::instance::Request;
 use crate::language::Language;
 use crate::library::{self, Address, Display, Library, LibraryEvent, Move, Place, RemotePath};
 use crate::lists::{self, Lists, ListsEvent, Opened};
@@ -252,6 +254,8 @@ pub struct Shell {
     sharing_window: Option<WindowHandle<ServerWindow>>,
     /// What plays, shown by the system outside the app.
     media_controls: MediaControls,
+    /// What lives without a window, which owns the files and the sharing.
+    background: WeakEntity<Background>,
     /// The window where the shell or the picture in picture is.
     window: AnyWindowHandle,
     _events: [Subscription; 3],
@@ -260,22 +264,24 @@ pub struct Shell {
 }
 
 impl Shell {
-    /// Without a `target`, shows the library. `requests` are those of the
-    /// applications started later.
+    /// Without a `target`, shows the library.
     pub fn new(
         target: Option<Target>,
-        requests: Option<Requests>,
-        state: Store<State>,
-        settings: Store<Settings>,
+        background: &Entity<Background>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        let state = cx.new(|_| state);
-        let settings = cx.new(|_| settings);
+        let (state, settings, sharing) = {
+            let background = background.read(cx);
+            (
+                background.state().clone(),
+                background.settings().clone(),
+                background.sharing().clone(),
+            )
+        };
         let player = cx.new(|cx| PlayerView::new(settings.clone(), window, cx));
-        let sharing = cx.new(|cx| Sharing::new(state.clone(), cx));
         let library =
             cx.new(|cx| Library::new(state.clone(), settings.clone(), sharing.clone(), cx));
         let lists = cx.new(|cx| Lists::new(state.clone(), settings.clone(), cx));
@@ -340,34 +346,16 @@ impl Shell {
             pip: None,
             sharing,
             sharing_window: None,
+            background: background.downgrade(),
             media_controls,
             window: window.window_handle(),
             _events: events,
             attached: Vec::new(),
         };
         shell.attach(window, cx);
-        // The window closes, or the application quits: both may come first.
+        // The window closes. When the application quits, the background asks
+        // first, before it closes the files.
         cx.on_release(|shell, cx| shell.save(cx)).detach();
-        cx.on_app_quit(|shell, cx| {
-            shell.save(cx);
-            async {}
-        })
-        .detach();
-        if let Some(requests) = requests {
-            // In whichever window there is then.
-            cx.spawn(async move |shell, cx| {
-                while let Ok(received) = requests.recv().await {
-                    let Ok(window) = shell.read_with(cx, |shell, _| shell.window) else {
-                        break; // the application quits
-                    };
-                    let shell = shell.clone();
-                    let _ = window.update(cx, |_, window, cx| {
-                        shell.update(cx, |shell, cx| shell.requested(received, window, cx))
-                    });
-                }
-            })
-            .detach();
-        }
         // In whichever window there is then, too.
         cx.spawn(async move |shell, cx| {
             while let Ok(request) = media_requests.recv().await {
@@ -468,7 +456,7 @@ impl Shell {
                 Command::Previous => self.previous(window, cx),
                 Command::Show => window.activate_window(),
             },
-            Request::Quit => cx.quit(),
+            Request::Quit => self.quit(cx),
             Request::Volume(volume) => {
                 player.update(cx, |p, cx| p.set_volume(volume, false, window, cx))
             }
@@ -565,8 +553,8 @@ impl Shell {
         }
     }
 
-    /// Writes what is not yet, just before the end.
-    fn save(&mut self, cx: &mut App) {
+    /// Writes what is not yet, before the window closes or the app quits.
+    pub fn save(&mut self, cx: &mut App) {
         self.remember_pip(cx);
         let position = self.player.read(cx).position();
         self.library.update(cx, |library, cx| {
@@ -583,9 +571,12 @@ impl Shell {
                     state.window = Some(bounds);
                 });
             }
-            state.close();
         });
-        self.settings.update(cx, |settings, _| settings.close());
+    }
+
+    /// Where it is now: the main window, or the picture in picture.
+    pub fn window(&self) -> AnyWindowHandle {
+        self.window
     }
 
     fn show(&mut self, screen: Screen, window: &mut Window, cx: &mut Context<Self>) {
@@ -1232,7 +1223,7 @@ impl Shell {
             Command::Settings(page) => self.show_preferences(page, window, cx),
             Command::ClearHistory => self.library.update(cx, Library::clear_history),
             Command::About => self.show_about(cx),
-            Command::Quit => cx.quit(),
+            Command::Quit => self.quit(cx),
         }
     }
 
@@ -1479,9 +1470,13 @@ impl Shell {
         }));
     }
 
-    /// Shares the library, as Start Sharing does in its window.
-    pub fn share_library(&mut self, cx: &mut Context<Self>) {
-        self.sharing.update(cx, Sharing::serve);
+    /// Closes the interface. The app quits too, unless it goes on sharing the
+    /// library without a window.
+    fn quit(&mut self, cx: &mut Context<Self>) {
+        let background = self.background.clone();
+        cx.defer(move |cx| {
+            let _ = background.update(cx, Background::quit_interface);
+        });
     }
 
     fn show_add_device(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1525,8 +1520,9 @@ impl Shell {
     }
 
     /// The user started the application again: this window answers instead.
-    fn requested(&mut self, received: Received, window: &mut Window, cx: &mut Context<Self>) {
-        let request = received.take();
+    /// What another application asks, or the tray: to bring the window to the
+    /// front, and to open a file.
+    pub fn requested(&mut self, request: Request, window: &mut Window, cx: &mut Context<Self>) {
         match request.activation_token {
             Some(token) => window.activate_window_with_token(token),
             None => window.activate_window(),
@@ -1593,7 +1589,7 @@ impl Shell {
                 "o" if event.is_held => {}
                 "o" if keystroke.modifiers.shift => self.ask_folder(window, cx),
                 "o" => self.ask_files(window, cx),
-                "q" => cx.quit(),
+                "q" => self.quit(cx),
                 "h" if !event.is_held => self.toggle_recent(window, cx),
                 "left" | "right" if self.screen != Screen::Library => {
                     let long = f64::from(self.settings.read(cx).data().controls.long_skip);
@@ -1777,7 +1773,7 @@ impl Shell {
         let keystroke = &event.keystroke;
         if keystroke.modifiers.secondary(cx) {
             if keystroke.key == "q" {
-                cx.quit();
+                self.quit(cx);
             }
             return;
         }
@@ -1819,7 +1815,7 @@ impl Shell {
                 preferences.focus_search(window, cx);
             }),
             "," if secondary => self.hide_preferences(window, cx),
-            "q" if secondary => cx.quit(),
+            "q" if secondary => self.quit(cx),
             _ if self.preferences.read(cx).is_typing(window, cx) => {}
             // Any letter goes on with the search, from wherever Tab went.
             key if let Some(typed) = keystroke.key_char.as_deref()

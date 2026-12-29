@@ -55,6 +55,7 @@ url.workspace = true
 keepawake.workspace = true
 keyring.workspace = true
 trash.workspace = true
+tray-icon.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
 android_logger.workspace = true

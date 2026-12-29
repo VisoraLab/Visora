@@ -23,7 +23,7 @@ packaging/
 Le sens des dépendances est strict, ne jamais créer d'arête inverse :
 
 ```
-app  → engine, gpui, theme, opensubtitles, updates, share, keyring (keyring-core et android-native-keyring-store sous Android), jni et android_logger (Android)
+app  → engine, gpui, theme, opensubtitles, updates, share, tray-icon, keyring (keyring-core et android-native-keyring-store sous Android), jni et android_logger (Android)
 theme → gpui
 opensubtitles → ureq
 updates → ureq, sha2
@@ -53,6 +53,7 @@ engine → ffmpeg, cpal, jni et ndk (Android)
 - **Ligne de commande** : `clap` (`derive`).
 - **Langue de l'utilisateur** (sous-titres par défaut) : `sys-locale`.
 - **Instance unique** : `interprocess` (socket Unix, ou tube nommé sous Windows).
+- **Icône du tray** (pendant le partage) : `tray-icon`, avec son backend `ksni` sous Linux (StatusNotifierItem sur D-Bus, sans GTK). Rien sous Android.
 - **Écran allumé pendant la lecture** : `keepawake` (GPUI n'empêche que la mise en veille, pas l'extinction de l'écran). Rien sous Android, où ce serait à la fenêtre (`FLAG_KEEP_SCREEN_ON`).
 
 ## Architecture du moteur (modèle `ffplay`)
@@ -69,6 +70,7 @@ engine → ffmpeg, cpal, jni et ndk (Android)
 
 ## Architecture de l'application
 
+- `background.rs` : ce qui vit sans fenêtre : `state`, `settings`, `Sharing` et l'icône du tray (`tray.rs`). Il ouvre la fenêtre principale, dont le `Shell` naît et meurt avec elle, et reçoit les requêtes des autres instances. Fermer la fenêtre, ou Quit dans l'app, laisse l'app tourner tant qu'elle partage (sauf `sharing.stop_on_quit`) ; seul Quit du tray, ou la fin du partage sans fenêtre, la quitte. `--share` partage sans ouvrir de fenêtre. Il ferme les fichiers à la fin, après avoir fait écrire au `Shell` ce qu'il tient. `tray.rs` : sous Linux, l'icône vit sur un thread à elle, car la retirer attend son service D-Bus.
 - `shell.rs` : la vue racine. Place le lecteur et la library selon `Screen`, reçoit le clavier, les fichiers déposés et les commandes du menu. Les deux autres vues ne se connaissent pas : elles lui envoient des événements (`PlayerEvent`, `LibraryEvent`).
 - `view.rs` : le lecteur, en grand ou en miniature (`Placement`).
 - `panel.rs` : le panneau au-dessus de la vidéo et ses onglets : options de lecture (`playback.rs`), pistes (`tracks.rs`).

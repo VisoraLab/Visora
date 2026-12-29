@@ -34,6 +34,8 @@ pub struct Request {
     /// Given by Wayland to the application the user starts: the right to bring
     /// a window to the front.
     pub activation_token: Option<String>,
+    /// To share the library. Without `open`, no window opens.
+    pub share: bool,
 }
 
 /// A request from another application, which waits for [`Self::take`]. If this
@@ -230,6 +232,7 @@ mod tests {
         Request {
             open: Some(path),
             activation_token: Some("token".into()),
+            share: true,
         }
     }
 

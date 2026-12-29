@@ -51,6 +51,7 @@ pub enum Page {
     Subtitles,
     Controls,
     Library,
+    Sharing,
 }
 
 impl Page {
@@ -61,7 +62,7 @@ impl Page {
             "Media",
             &[Self::Playback, Self::Video, Self::Audio, Self::Subtitles],
         ),
-        ("System", &[Self::Controls, Self::Library]),
+        ("System", &[Self::Controls, Self::Library, Self::Sharing]),
     ];
 
     fn all() -> impl Iterator<Item = Self> {
@@ -79,6 +80,7 @@ impl Page {
             Self::Subtitles => "Subtitles",
             Self::Controls => "Controls",
             Self::Library => "Library",
+            Self::Sharing => "Sharing",
         }
     }
 
@@ -116,6 +118,7 @@ impl Page {
                 settings.library.folders_panel = library.folders_panel;
                 settings.library.recent = library.recent;
             },
+            Self::Sharing => |settings| settings.sharing = Default::default(),
         })
     }
 
@@ -130,6 +133,7 @@ impl Page {
             Self::Subtitles => icon!("subtitles"),
             Self::Controls => icon!("hotkeys"),
             Self::Library => icon!("folder"),
+            Self::Sharing => icon!("streaming"),
         }
     }
 }

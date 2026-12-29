@@ -339,6 +339,7 @@ dependencies = [
  "tempfile",
  "theme",
  "trash",
+ "tray-icon",
  "unicode-segmentation",
  "updates",
  "url",
@@ -1309,6 +1310,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "crossbeam-queue"
+version = "0.3.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "03e8bd762f7479489c70ed6c768ddca99d7296857de437a68dcb2a94365b3fae"
+dependencies = [
+ "crossbeam-utils",
+]
+
+[[package]]
 name = "crossbeam-utils"
 version = "0.8.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1634,6 +1644,12 @@ name = "downcast-rs"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
+
+[[package]]
+name = "dpi"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d8b14ccef22fc6f5a8f4d7d768562a182c04ce9a3b3157b91390b52ddfdf1a76"
 
 [[package]]
 name = "dunce"
@@ -2390,7 +2406,6 @@ dependencies = [
 [[package]]
 name = "gpui"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=visora#404da3bf6562b796cdf064ba5445450563ab3a4d"
 dependencies = [
  "accesskit",
  "anyhow",
@@ -2454,7 +2469,6 @@ dependencies = [
 [[package]]
 name = "gpui-macros"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=visora#404da3bf6562b796cdf064ba5445450563ab3a4d"
 dependencies = [
  "heck",
  "proc-macro2",
@@ -2465,7 +2479,6 @@ dependencies = [
 [[package]]
 name = "gpui_derive_refineable"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=visora#404da3bf6562b796cdf064ba5445450563ab3a4d"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2475,7 +2488,6 @@ dependencies = [
 [[package]]
 name = "gpui_http_client"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=visora#404da3bf6562b796cdf064ba5445450563ab3a4d"
 dependencies = [
  "anyhow",
  "bytes",
@@ -2491,7 +2503,6 @@ dependencies = [
 [[package]]
 name = "gpui_platform"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=visora#404da3bf6562b796cdf064ba5445450563ab3a4d"
 dependencies = [
  "anyhow",
  "console_error_panic_hook",
@@ -2507,7 +2518,6 @@ dependencies = [
 [[package]]
 name = "gpui_platform_android"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=visora#404da3bf6562b796cdf064ba5445450563ab3a4d"
 dependencies = [
  "android-activity",
  "anyhow",
@@ -2525,7 +2535,6 @@ dependencies = [
 [[package]]
 name = "gpui_platform_apple"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=visora#404da3bf6562b796cdf064ba5445450563ab3a4d"
 dependencies = [
  "anyhow",
  "async-task",
@@ -2557,7 +2566,6 @@ dependencies = [
 [[package]]
 name = "gpui_platform_ios"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=visora#404da3bf6562b796cdf064ba5445450563ab3a4d"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -2579,7 +2587,6 @@ dependencies = [
 [[package]]
 name = "gpui_platform_linux"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=visora#404da3bf6562b796cdf064ba5445450563ab3a4d"
 dependencies = [
  "accesskit",
  "accesskit_unix",
@@ -2621,7 +2628,6 @@ dependencies = [
 [[package]]
 name = "gpui_platform_macos"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=visora#404da3bf6562b796cdf064ba5445450563ab3a4d"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -2661,7 +2667,6 @@ dependencies = [
 [[package]]
 name = "gpui_platform_web"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=visora#404da3bf6562b796cdf064ba5445450563ab3a4d"
 dependencies = [
  "anyhow",
  "async-channel",
@@ -2690,7 +2695,6 @@ dependencies = [
 [[package]]
 name = "gpui_platform_windows"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=visora#404da3bf6562b796cdf064ba5445450563ab3a4d"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -2720,7 +2724,6 @@ dependencies = [
 [[package]]
 name = "gpui_refineable"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=visora#404da3bf6562b796cdf064ba5445450563ab3a4d"
 dependencies = [
  "gpui_derive_refineable",
 ]
@@ -2728,7 +2731,6 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_d3d11"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=visora#404da3bf6562b796cdf064ba5445450563ab3a4d"
 dependencies = [
  "anyhow",
  "etagere",
@@ -2743,7 +2745,6 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_metal"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=visora#404da3bf6562b796cdf064ba5445450563ab3a4d"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
@@ -2765,7 +2766,6 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_wgpu"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=visora#404da3bf6562b796cdf064ba5445450563ab3a4d"
 dependencies = [
  "anyhow",
  "ash",
@@ -2796,7 +2796,6 @@ dependencies = [
 [[package]]
 name = "gpui_scheduler"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=visora#404da3bf6562b796cdf064ba5445450563ab3a4d"
 dependencies = [
  "async-task",
  "backtrace",
@@ -2811,7 +2810,6 @@ dependencies = [
 [[package]]
 name = "gpui_shared_string"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=visora#404da3bf6562b796cdf064ba5445450563ab3a4d"
 dependencies = [
  "schemars",
  "serde",
@@ -2821,7 +2819,6 @@ dependencies = [
 [[package]]
 name = "gpui_sum_tree"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=visora#404da3bf6562b796cdf064ba5445450563ab3a4d"
 dependencies = [
  "heapless",
  "rayon",
@@ -2830,7 +2827,6 @@ dependencies = [
 [[package]]
 name = "gpui_util"
 version = "0.3.0"
-source = "git+https://github.com/VisoraLab/gpui?branch=visora#404da3bf6562b796cdf064ba5445450563ab3a4d"
 dependencies = [
  "anyhow",
  "log",
@@ -3780,6 +3776,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "keyboard-types"
+version = "0.8.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0fbe853b403ae61a04233030ae8a79d94975281ed9770a1f9e246732b534b28d"
+dependencies = [
+ "bitflags",
+ "serde",
+]
+
+[[package]]
 name = "keyring"
 version = "4.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3816,6 +3822,26 @@ name = "khronos_api"
 version = "3.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
+
+[[package]]
+name = "ksni"
+version = "0.3.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5a8d7f1e0780c380123b30566c46f273a42612eb54b607724ed99a6f7dedb332"
+dependencies = [
+ "arc-swap",
+ "async-executor",
+ "async-io",
+ "async-lock",
+ "crossbeam-queue",
+ "futures-channel",
+ "futures-lite",
+ "futures-util",
+ "pastey",
+ "serde",
+ "task-local",
+ "zbus 5.19.0",
+]
 
 [[package]]
 name = "kurbo"
@@ -4194,6 +4220,26 @@ dependencies = [
  "serde",
  "trait-variant",
  "zbus 6.8.0",
+]
+
+[[package]]
+name = "muda"
+version = "0.22.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a5073c48b89ec3e90a41614d8cce4872454709a1247ff1dd7e78796fd7ff6343"
+dependencies = [
+ "block2 0.6.2",
+ "crossbeam-channel",
+ "dpi",
+ "keyboard-types",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-foundation 0.3.2",
+ "objc2-ui-kit",
+ "png",
+ "thiserror 2.0.21",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6715,6 +6761,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "task-local"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2972044a9e5e448a506a7ff6f0d03b566d8ef4cd6918a58fc59835a0f8666626"
+dependencies = [
+ "pin-project-lite",
+]
+
+[[package]]
 name = "tauri-winrt-notification"
 version = "0.8.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7178,6 +7233,25 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "urlencoding",
  "windows",
+]
+
+[[package]]
+name = "tray-icon"
+version = "0.29.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c6f6f00d909e03460178f4cefdaf7e92bd1ce0d4dff2316c525631ee673da5ed"
+dependencies = [
+ "crossbeam-channel",
+ "ksni",
+ "muda",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
+ "objc2-foundation 0.3.2",
+ "png",
+ "thiserror 2.0.21",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

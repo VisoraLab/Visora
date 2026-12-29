@@ -58,6 +58,9 @@ trash = { version = "5", default-features = false, features = ["coinit_apartment
 ashpd = { version = "0.14", default-features = false, features = ["async-io", "trash"] }
 # What plays, shown by the desktop (MPRIS, on D-Bus), with the zbus of ashpd.
 mpris-server = "0.11"
+# The icon in the tray while the library is shared: StatusNotifierItem on D-Bus under Linux
+# (ksni, without GTK).
+tray-icon = { version = "0.29", default-features = false, features = ["ksni"] }
 # The file played, as a URL for the media controls.
 url = "2"
 # The passwords of the user, in the keychain of the system.
