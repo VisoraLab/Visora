@@ -79,9 +79,14 @@ const SWELL: f32 = 0.1;
 /// How far the video must be moved from its box toward the whole upright window to go
 /// over the whole screen, or back, in fraction of the way.
 const GROW_AT: f32 = 0.15;
-/// When, in the time of the way down to minimized, what is around the video is gone:
-/// then the black over the library fades. The way up does the same, backward.
-const CONTENT_GONE: f32 = 0.5;
+/// When, in the time of the way to or from minimized, what the player leaves is gone
+/// under black: the queue on the way down, the library on the way up.
+const LEFT_GONE: f32 = 0.12;
+/// When, in the same time, what it goes to starts to show: soon after `LEFT_GONE`, for
+/// a little black between the two.
+const REACHED_FROM: f32 = 0.14;
+/// When it is all shown, before the video arrives.
+const REACHED_SHOWN: f32 = 0.85;
 /// How much of the height under the status bar the box of the video takes at most,
 /// for a video taller than wide.
 const BOX_TALLEST: f32 = 0.6;
@@ -200,11 +205,12 @@ pub struct PlayerView {
     /// Whether the finger that drags the video out of full screen went down first:
     /// it then only counts down, not to come back past where it started.
     drag_down: Option<bool>,
-    /// Where the player was before it was minimized: raised, it goes back there.
-    minimized_from: Placement,
     /// The player glides down to minimized, still drawn raised: it is minimized once
     /// there.
     leaving: bool,
+    /// Which way the player last started to go between minimized and raised: what it
+    /// leaves fades out first, whichever way it then turns.
+    heading: Heading,
     /// While the video is dragged down, how far it is from minimized: 1 over the
     /// whole window, 0 minimized.
     minimizing: Option<f32>,
@@ -235,6 +241,13 @@ pub struct PlayerView {
     /// What is over the video in full screen, as the window was last made for it.
     over: Over,
     _subscriptions: Vec<Subscription>,
+}
+
+/// Which way the player goes between minimized and raised.
+#[derive(Clone, Copy)]
+enum Heading {
+    Down,
+    Up,
 }
 
 /// What covers the video in full screen, which the window must make room for.
@@ -511,8 +524,8 @@ impl PlayerView {
             expanding: None,
             pulling: None,
             drag_down: None,
-            minimized_from: Placement::Watch,
             leaving: false,
+            heading: Heading::Up,
             time_left: false,
             finger: (px(0.0), px(0.0)),
             system_touch: false,
@@ -753,9 +766,6 @@ impl PlayerView {
                 self.swelling = None;
                 self.expanding = None;
                 self.pulling = None;
-                if changed {
-                    self.minimized_from = before;
-                }
                 self.leave_screen();
             }
         }
@@ -780,23 +790,15 @@ impl PlayerView {
         self.panel = None;
         self.queue_shown = false;
         self.leaving = true;
+        self.heading = Heading::Down;
         cx.notify();
     }
 
-    /// Raises the minimized player in its box, or over the whole screen sideways if it
-    /// was minimized from there.
+    /// Raises the minimized player in its box, or over the whole screen if the window
+    /// is sideways.
     fn raise(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.place(self.raised_to(), window, cx);
-    }
-
-    /// Where the minimized player goes once raised.
-    fn raised_to(&self) -> Placement {
-        match self.minimized_from {
-            Placement::Full(Turn::Sideways) => Placement::Full(Turn::Sideways),
-            Placement::Full(Turn::Upright | Turn::System) | Placement::Watch | Placement::Mini => {
-                Placement::Watch
-            }
-        }
+        self.heading = Heading::Up;
+        self.place(raised_to(window), window, cx);
     }
 
     /// The finger let go of the video `expansion` of the way from its box, 0, to the
@@ -1919,6 +1921,7 @@ impl PlayerView {
                 let (start, now) = self.finger;
                 let full = self.full_under(start, now, window);
                 self.minimizing = Some(full);
+                self.heading = Heading::Down;
                 if done {
                     self.minimizing = None;
                     // On from where the finger left the video.
@@ -2177,6 +2180,7 @@ impl PlayerView {
             TouchPhase::Moved => {
                 if self.raising.is_some() || up.abs() > px(12.0) {
                     self.raising = Some(raised);
+                    self.heading = Heading::Up;
                 }
             }
             TouchPhase::Ended => {
@@ -2344,11 +2348,10 @@ impl PlayerView {
                 between(self.video_box(window), whole, motion.expansion)
             }
             Placement::Full(_) | Placement::Watch => full_screen,
-            // Raised where it was.
-            Placement::Mini => match self.raised_to() {
-                Placement::Full(_) => full_screen,
-                Placement::Watch | Placement::Mini if is_sideways(window) => full_screen,
-                Placement::Watch | Placement::Mini => self.video_box(window),
+            // Raised as the window is turned.
+            Placement::Mini => match raised_to(window) {
+                Placement::Full(_) | Placement::Mini => full_screen,
+                Placement::Watch => self.video_box(window),
             },
         }
     }
@@ -2367,10 +2370,18 @@ impl PlayerView {
     }
 
     /// Whether the player is drawn as a page, with the video in its box, or on its way
-    /// from there to the whole upright window, as `motion` says.
+    /// from there to the whole upright window, as `motion` says, or from minimized to
+    /// its box.
     fn in_page(&self, motion: Motion, window: &Window) -> bool {
         let growing = self.placement == Placement::Full(Turn::Upright) && motion.expansion < 1.0;
-        !is_sideways(window) && (self.placement == Placement::Watch || growing)
+        !is_sideways(window)
+            && (self.placement == Placement::Watch || growing || self.rises_to_page(window))
+    }
+
+    /// Whether the minimized player, pulled up or falling back, is drawn on its way to
+    /// or from its box, with the queue under it.
+    fn rises_to_page(&self, window: &Window) -> bool {
+        self.placement == Placement::Mini && raised_to(window) == Placement::Watch
     }
 
     /// The box of the video, upright: under the status bar, as wide as the window, and
@@ -2485,19 +2496,29 @@ impl PlayerView {
                 self.expanded.follow(upright, window, cx)
             }
         };
-        // How far toward minimized it is, in time: as the finger goes, or at the pace
-        // of the animation rather than that of its ease.
-        let down = match (self.minimizing, self.leaving) {
-            (Some(_), _) => 1.0 - full,
-            (None, true) => ui::motion::unease(1.0 - full),
-            (None, false) => 1.0 - ui::motion::unease(full),
+        // How far raised it is, in time: as the finger goes, or at the pace of the
+        // animation rather than that of its ease.
+        let raised = match self.minimizing.or(self.raising) {
+            Some(_) => full,
+            None => self.full.paced(),
+        };
+        // How far it went since it left where it was.
+        let went = match self.heading {
+            Heading::Down => 1.0 - raised,
+            Heading::Up => raised,
+        };
+        let left = (went / LEFT_GONE).clamp(0.0, 1.0);
+        let reached = ((went - REACHED_FROM) / (REACHED_SHOWN - REACHED_FROM)).clamp(0.0, 1.0);
+        let (content, black) = match self.heading {
+            Heading::Down => (1.0 - left, 1.0 - reached),
+            Heading::Up => (reached, left),
         };
         let motion = Motion {
             full,
             swelled,
             expansion,
-            content: (1.0 - down / CONTENT_GONE).clamp(0.0, 1.0),
-            black: ((1.0 - down) / (1.0 - CONTENT_GONE)).clamp(0.0, 1.0),
+            content,
+            black,
         };
         // The controls fade in once the video is still.
         if motion.moving() {
@@ -2525,13 +2546,16 @@ impl PlayerView {
             .id("player-gliding")
             .size_full()
             .relative()
-            .child(
-                self.mini_bar(full, window, cx)
-                    .absolute()
-                    .left_0()
-                    .bottom_0()
-                    .w_full(),
-            )
+            // Minimized, it draws its own bar.
+            .when(self.placement != Placement::Mini, |this| {
+                this.child(
+                    self.mini_bar(full, window, cx)
+                        .absolute()
+                        .left_0()
+                        .bottom_0()
+                        .w_full(),
+                )
+            })
             .when(!page, |this| {
                 this.child(
                     div()
@@ -3019,6 +3043,9 @@ impl PlayerView {
         let rise = viewport.height - self.mini_height(window);
         // Closed while minimized: it closes as the video glides down.
         let panel = self.panel_shown.follow(self.panel.is_some(), window, cx);
+        // On its way to its box, the page with the queue comes up around the video.
+        let page = (full > 0.0 && self.rises_to_page(window))
+            .then(|| self.render_raised(full, window, cx));
         div()
             .id("mini-player")
             .relative()
@@ -3035,21 +3062,25 @@ impl PlayerView {
                         .top(-rise)
                         .w_full()
                         .h(viewport.height)
-                        .child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .bg(rgb(theme::VIDEO_BACKDROP))
-                                .opacity(full),
-                        )
-                        .child(self.gliding_video(
-                            Motion {
-                                full,
-                                ..Motion::STILL
-                            },
-                            panel,
-                            window,
-                        )),
+                        .map(|this| match page {
+                            Some(page) => this.child(page),
+                            None => this
+                                .child(
+                                    div()
+                                        .absolute()
+                                        .inset_0()
+                                        .bg(rgb(theme::VIDEO_BACKDROP))
+                                        .opacity(full),
+                                )
+                                .child(self.gliding_video(
+                                    Motion {
+                                        full,
+                                        ..Motion::STILL
+                                    },
+                                    panel,
+                                    window,
+                                )),
+                        }),
                 )
             })
     }
@@ -3186,6 +3217,15 @@ impl Render for PlayerView {
             }
             Placement::Mini => self.render_mini(full, window, cx).into_any_element(),
         }
+    }
+}
+
+/// Where the minimized player goes once raised: as the window is turned now, in full
+/// screen sideways, in its box upright.
+fn raised_to(window: &Window) -> Placement {
+    match is_sideways(window) {
+        true => Placement::Full(Turn::Sideways),
+        false => Placement::Watch,
     }
 }
 
