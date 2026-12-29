@@ -62,6 +62,20 @@ impl AddDevice {
         self.field.read(cx).is_focused(window)
     }
 
+    /// Puts the id that the user copied in the field: too long to type on a phone,
+    /// whose clipboard GPUI cannot reach yet.
+    #[cfg(target_os = "android")]
+    fn paste(&mut self, cx: &mut Context<Self>) {
+        let Some(text) = crate::mobile::java::pasted_text() else {
+            return;
+        };
+        let text = text.trim().to_owned();
+        self.field
+            .update(cx, |field, cx| field.set_text(text.into(), cx));
+        self.invalid = None;
+        cx.notify();
+    }
+
     fn add(&mut self, cx: &mut Context<Self>) {
         let typed = self.field.read(cx).text().trim().to_owned();
         match EndpointId::from_str(&typed) {
@@ -91,10 +105,26 @@ impl Render for AddDevice {
             (self.invalid.clone())
                 .map(|invalid| div().text_color(rgb(theme::DANGER)).child(invalid)),
         )
+        .children(paste_button(cx))
         .child(
             popup::wide_button("Add", true).on_click(cx.listener(|view, _, _, cx| {
                 view.add(cx);
             })),
         )
+    }
+}
+
+/// Puts what the user copied in the field, on a phone. The desktop pastes with
+/// its keys.
+fn paste_button(cx: &mut Context<AddDevice>) -> Option<impl IntoElement + use<>> {
+    #[cfg(target_os = "android")]
+    return Some(
+        popup::text_button("paste", "Paste", popup::Emphasis::Secondary, true)
+            .on_click(cx.listener(|view, _, _, cx| view.paste(cx))),
+    );
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = cx;
+        None::<gpui::Div>
     }
 }

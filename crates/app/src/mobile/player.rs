@@ -15,7 +15,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use engine::subtitles::TrackId;
-use engine::{AudioTrackId, HwMode, Look, Options, Player, State, VideoFrame};
+use engine::{AudioTrackId, HwMode, Location, Look, Options, Player, State, VideoFrame};
 use gpui::{
     App, AppContext as _, AppLifecyclePhase, Bounds, ContentMask, Context, Corners, Entity,
     EventEmitter, HardwareBufferFrame, ImageFrame, IntoElement, Pixels, Point, Render, RenderImage,
@@ -26,18 +26,20 @@ use log::{error, info, warn};
 
 use crate::choices::{AudioChoice, Chosen, SubtitleChoice, TrackFile};
 use crate::framing::{Framing, Placed};
-use crate::history::History;
+use crate::history::{History, Progress};
+use crate::library::{Address, RemotePath};
 use crate::media_session::{Command, Session};
 use crate::mobile::gesture::{self, DragKind, Gesture, Hold, Recognizer, Side};
 use crate::mobile::java;
 use crate::mobile::touch::{in_system_band, touch_area};
 use crate::motion::Presence;
 use crate::settings::{Repeat, Settings};
+use crate::sharing::Sharing;
 use crate::state::State as AppState;
 use crate::store::{self, Store};
 use crate::subtitles::Subtitles;
 use crate::track_choice::{self, DefaultSubtitles};
-use crate::track_sources::{self, Input, SourcesEvent, TrackSources};
+use crate::track_sources::{self, Input, Media as MediaFile, SourcesEvent, TrackSources};
 use crate::tracks::Selection;
 
 use self::level::{Level, LevelKind};
@@ -87,6 +89,8 @@ const SCRUB_SEEKS: Duration = Duration::from_millis(120);
 pub struct PlayerView {
     state: Entity<Store<AppState>>,
     settings: Entity<Store<Settings>>,
+    /// Keeps how far a media of another device was played, and what was chosen for it.
+    sharing: Entity<Sharing>,
     /// What plays. `None` once closed.
     media: Option<Media>,
     opening: Option<Task<()>>,
@@ -236,6 +240,11 @@ pub enum PlayerEvent {
     SignIn,
     /// Shows the popup to change the request of these sources.
     EditRequest(Entity<TrackSources>),
+    /// The device that shares `media` was told how far it was played.
+    Recorded {
+        media: Address,
+        progress: Option<Progress>,
+    },
 }
 
 /// The media being played.
@@ -247,9 +256,10 @@ struct Faster {
 
 struct Media {
     player: Player,
-    path: PathBuf,
+    /// A file of the phone, or of another device.
+    source: MediaFile,
     title: SharedString,
-    /// The name of its folder.
+    /// The name of its folder, or of the device that shares it.
     folder: SharedString,
     /// What the user chose for it, remembered for next time.
     chosen: Chosen,
@@ -257,7 +267,7 @@ struct Media {
 
 /// How to play a media once opened.
 struct Wanted {
-    path: PathBuf,
+    source: MediaFile,
     /// Where to start, in seconds. `None` for the start.
     position: Option<f64>,
     chosen: Chosen,
@@ -318,6 +328,7 @@ impl PlayerView {
     pub fn new(
         state: Entity<Store<AppState>>,
         settings: Entity<Store<Settings>>,
+        sharing: Entity<Sharing>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -336,6 +347,7 @@ impl PlayerView {
         Self {
             state,
             settings,
+            sharing,
             media: None,
             opening: None,
             message: None,
@@ -401,9 +413,12 @@ impl PlayerView {
         self.save_position(cx);
     }
 
-    /// The media that plays or is opening.
+    /// The file of the phone that plays. `None` for that of another device.
     pub fn media(&self) -> Option<&Path> {
-        self.media.as_ref().map(|media| media.path.as_path())
+        match &self.media.as_ref()?.source {
+            MediaFile::Local(path) => Some(path),
+            MediaFile::Remote { .. } => None,
+        }
     }
 
     /// There is something to show: a media, one being opened, or why it failed.
@@ -427,49 +442,116 @@ impl PlayerView {
     ) {
         self.stop(cx);
         self.message = None;
-        let settings = self.settings.read(cx).data();
-        let position = (settings.history.resume)
+        let position = (self.settings.read(cx).data().history.resume)
             .then(|| self.state.read(cx).data().history.resume_at(&path))
             .flatten();
-        let hw = match settings.video.hardware {
+        let chosen = self.state.read(cx).data().choices.of(&path);
+        info!("opening {}", path.display());
+        let wanted = Wanted {
+            source: MediaFile::Local(path.clone()),
+            position,
+            chosen,
+            paused,
+        };
+        self.opening = Some(self.open_at(Location::File(path), wanted, window, cx));
+        self.place(placement, window, cx);
+        cx.notify();
+    }
+
+    /// Plays a media of another device, from where it was left there, with what was
+    /// chosen for it there. Asks the device for it first.
+    pub fn stream(
+        &mut self,
+        path: RemotePath,
+        placement: Placement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.stop(cx);
+        self.message = None;
+        let resume = self.settings.read(cx).data().history.resume;
+        let (peer, remembered) = (self.sharing).update(cx, |sharing, cx| {
+            (sharing.peer(path.server, cx), sharing.remembered(&path, cx))
+        });
+        info!("opening {} of another device", path.path);
+        self.opening = Some(cx.spawn_in(window, async move |view, cx| {
+            let peer = match peer.recv().await {
+                Ok(Ok(peer)) => peer,
+                Ok(Err(message)) => {
+                    let _ = view.update(cx, |view, cx| view.cannot_open(message, cx));
+                    return;
+                }
+                Err(_) => return,
+            };
+            let remembered = remembered.await;
+            let file = peer.open(path.root.id, path.path.clone()).await;
+            let _ = view.update_in(cx, |view, window, cx| {
+                let file = match file {
+                    Ok(file) => file,
+                    Err(e) => {
+                        error!("cannot open {}: {e}", path.path);
+                        let message = format!("cannot open this file: {e}");
+                        view.cannot_open(message.into(), cx);
+                        return;
+                    }
+                };
+                let wanted = Wanted {
+                    position: remembered
+                        .progress
+                        .filter(|_| resume)
+                        .and_then(|progress| progress.resume_at()),
+                    source: MediaFile::Remote { peer, path },
+                    chosen: remembered.chosen,
+                    paused: false,
+                };
+                // Replaces this task, which ends here.
+                view.opening = Some(view.open_at(Location::Remote(file), wanted, window, cx));
+            });
+        }));
+        self.place(placement, window, cx);
+        cx.notify();
+    }
+
+    /// Opens `location` in the background, then plays it as `wanted`.
+    fn open_at(
+        &mut self,
+        location: Location,
+        wanted: Wanted,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Task<()> {
+        let hw = match self.settings.read(cx).data().video.hardware {
             true => HwMode::Auto,
             false => HwMode::Disabled,
         };
-        let chosen = self.state.read(cx).data().choices.of(&path);
-        info!("opening {}", path.display());
-        let opening = cx.background_spawn({
-            let path = path.clone();
-            // Pictures decoded by MediaCodec stay in GPU memory: see `surface.rs`.
-            let options = Options {
-                hw,
-                gpu_pictures: true,
-                ..Options::default()
-            };
-            async move { Player::open_with(&path, options) }
-        });
-        self.opening = Some(cx.spawn_in(window, async move |view, cx| {
+        // Pictures decoded by MediaCodec stay in GPU memory: see `surface.rs`.
+        let options = Options {
+            hw,
+            gpu_pictures: true,
+            ..Options::default()
+        };
+        let opening = cx.background_spawn(async move { Player::open_with(location, options) });
+        cx.spawn_in(window, async move |view, cx| {
             let result = opening.await;
             let _ = view.update_in(cx, |view, window, cx| {
                 view.opening = None;
                 match result {
-                    Ok(player) => {
-                        let wanted = Wanted {
-                            path,
-                            position,
-                            chosen,
-                            paused,
-                        };
-                        view.start(player, wanted, window, cx);
-                    }
+                    Ok(player) => view.start(player, wanted, window, cx),
                     Err(e) => {
-                        error!("cannot open {}: {e}", path.display());
+                        let named = wanted.source.named();
+                        error!("cannot open {}: {e}", named.display());
                         view.message = Some(format!("cannot open this file: {e}").into());
                     }
                 }
                 cx.notify();
             });
-        }));
-        self.place(placement, window, cx);
+        })
+    }
+
+    /// Says why the media could not be opened, in place of the player.
+    fn cannot_open(&mut self, message: SharedString, cx: &mut Context<Self>) {
+        self.opening = None;
+        self.message = Some(message);
         cx.notify();
     }
 
@@ -649,7 +731,7 @@ impl PlayerView {
         cx: &mut Context<Self>,
     ) {
         let Wanted {
-            path,
+            source,
             position,
             chosen,
             paused,
@@ -683,30 +765,36 @@ impl PlayerView {
         }
         self.saved = position.unwrap_or(0.0);
         self.ended = false;
+        let (title, folder) = match &source {
+            MediaFile::Local(path) => (
+                crate::library::name(path),
+                (path.parent())
+                    .map(crate::library::name)
+                    .unwrap_or_default(),
+            ),
+            MediaFile::Remote { peer, path } => (path.name().into(), peer.name().to_owned().into()),
+        };
         self.media = Some(Media {
             player,
-            title: crate::library::name(&path),
-            folder: (path.parent())
-                .map(crate::library::name)
-                .unwrap_or_default(),
-            path: path.clone(),
+            source: source.clone(),
+            title,
+            folder,
             chosen,
         });
-        let sources_media = track_sources::Media::Local(path.clone());
         (self.sources).update(cx, |sources, cx| {
-            sources.media_changed(Some(sources_media), cx)
+            sources.media_changed(Some(source.clone()), cx)
         });
-        self.choose_subtitles(&path, &settings, window, cx);
+        self.choose_subtitles(source, &settings, window, cx);
         self.show_picture(None, window, cx);
         self.show_controls(window, cx);
         self.tick(window, cx);
     }
 
     /// Shows the subtitles chosen for `media`, or those in the language the user
-    /// wants, and adds the files beside it.
+    /// wants, and adds the files found with it.
     fn choose_subtitles(
         &mut self,
-        media: &Path,
+        media: MediaFile,
         settings: &Settings,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -753,7 +841,7 @@ impl PlayerView {
             return;
         }
         let before = player.subtitle_track();
-        let media = track_sources::Media::Local(media.to_owned());
+        let named = media.named();
         let files = cx.background_spawn(media.files(load_files, wanted_file.clone()));
         self.reading = Some(cx.spawn_in(window, async move |view, cx| {
             let files = files.await;
@@ -766,9 +854,8 @@ impl PlayerView {
                 for file in files {
                     let read = TrackFile::of(file.origin());
                     let is_chosen = read.is_some() && wanted_file == read;
-                    let rank = (read.as_ref()).and_then(|read| {
-                        track_choice::file_rank(read.as_path(), &media.path, &wanted)
-                    });
+                    let rank = (read.as_ref())
+                        .and_then(|read| track_choice::file_rank(read.as_path(), &named, &wanted));
                     let track = player.add_subtitles(file);
                     if is_chosen {
                         chosen = Some(track);
@@ -897,9 +984,19 @@ impl PlayerView {
         };
         let before = media.chosen.clone();
         change(&mut media.chosen);
-        if media.chosen != before {
-            let (path, chosen) = (media.path.clone(), media.chosen.clone());
-            store::update(&self.state, cx, |state| state.choices.set(&path, chosen));
+        if media.chosen == before {
+            return;
+        }
+        match &media.source {
+            MediaFile::Local(path) => {
+                let (path, chosen) = (path.clone(), media.chosen.clone());
+                store::update(&self.state, cx, |state| state.choices.set(&path, chosen));
+            }
+            MediaFile::Remote { path, .. } if self.settings.read(cx).data().history.remember => {
+                let (path, chosen) = (path.clone(), media.chosen.clone());
+                (self.sharing).update(cx, |sharing, cx| sharing.choose(&path, &chosen, cx));
+            }
+            MediaFile::Remote { .. } => {}
         }
     }
 
@@ -955,7 +1052,8 @@ impl PlayerView {
         }
     }
 
-    /// Writes the position of the media in the history.
+    /// Writes the position of the media in the history, or tells it to the device that
+    /// shares it.
     fn save_position(&mut self, cx: &mut Context<Self>) {
         let Some(media) = &self.media else {
             return;
@@ -964,14 +1062,29 @@ impl PlayerView {
         self.saved = position;
         let (Some(duration), true) = (
             media.player.info().duration,
-            self.settings.read(cx).data().history.remember && History::accepts(&media.path),
+            self.settings.read(cx).data().history.remember,
         ) else {
             return;
         };
-        let path = media.path.clone();
-        store::update(&self.state, cx, |state| {
-            state.history.record(&path, position, duration)
-        });
+        match &media.source {
+            MediaFile::Local(path) if History::accepts(path) => {
+                let path = path.clone();
+                store::update(&self.state, cx, |state| {
+                    state.history.record(&path, position, duration)
+                });
+            }
+            MediaFile::Local(_) => {}
+            MediaFile::Remote { path, .. } => {
+                let path = path.clone();
+                (self.sharing).update(cx, |sharing, cx| {
+                    sharing.record(&path, position, duration, cx)
+                });
+                cx.emit(PlayerEvent::Recorded {
+                    media: Address::Remote(path),
+                    progress: Progress::played(position, duration),
+                });
+            }
+        }
     }
 
     /// Saves the position, and drops the media.

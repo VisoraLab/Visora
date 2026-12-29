@@ -646,6 +646,26 @@ public class MainActivity extends GameActivity {
     }
 
     /**
+     * The text in the clipboard, or null. Android lets only the app in front read it, and
+     * shows that it was read.
+     */
+    public String pastedText() {
+        ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+        ClipData clip = clipboard.getPrimaryClip();
+        if (clip == null || clip.getItemCount() == 0) {
+            return null;
+        }
+        CharSequence text = clip.getItemAt(0).coerceToText(this);
+        return text == null ? null : text.toString();
+    }
+
+    /** What the user named the phone in its settings, or else its model: shown to other devices. */
+    public String deviceName() {
+        String name = Settings.Global.getString(getContentResolver(), Settings.Global.DEVICE_NAME);
+        return name == null || name.isEmpty() ? Build.MODEL : name;
+    }
+
+    /**
      * Goes back to what was on screen before the app, which keeps running, as Android does
      * since version 12. GameActivity takes the back key from the system, which never sees it,
      * so the app calls this when it has nothing to close.

@@ -4,9 +4,11 @@
 //! media played, as lines. A folder shows what it holds, as lines too, under the path
 //! that leads to it. A finger held on an entry shows what can be done to it, such as
 //! adding it to the library or the queue, or selecting others with it. A menu in the
-//! top right corner adds a folder or opens the settings.
+//! top right corner adds a folder or opens the settings. Stream lists the devices
+//! added, whose folders open as those of the phone do.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
 
 use engine::MediaKind;
 use gpui::{
@@ -14,20 +16,23 @@ use gpui::{
     Pixels, Point, Render, ScrollHandle, SharedString, Stateful, Task, Window, div, img,
     prelude::*, px, rgb,
 };
-use log::{error, warn};
+use log::error;
 
 use crate::controls::{self, glyph};
+use crate::history::Progress;
 use crate::icons::icon;
 use crate::layout;
 use crate::library::card::{self, Card, Selected, kind_icon};
 use crate::library::listing::{self, Entry, Kind};
-use crate::library::{self, Thumbnails, selection::Selection};
+use crate::library::source::{self, Source};
+use crate::library::{self, Address, RemotePath, Thumbnails, selection::Selection};
 use crate::menu::Item;
 use crate::mobile::drawer::Destination;
 use crate::mobile::java::{self, Picked};
 use crate::mobile::size;
 use crate::mobile::touch::long_press_area;
 use crate::settings::Settings;
+use crate::sharing::Sharing;
 use crate::shell::Command;
 use crate::state::State;
 use crate::store::{self, Store};
@@ -47,6 +52,10 @@ const MARGIN: Pixels = px(16.0);
 pub enum LibraryEvent {
     /// Plays this media.
     Play(PathBuf),
+    /// Plays this media of another device.
+    Stream(RemotePath),
+    /// Asks for the id of a device, to read its library.
+    AddDevice,
     OpenSettings,
     OpenDrawer,
     /// What the update found changes, and its button to install it.
@@ -78,12 +87,15 @@ impl Section {
 pub struct LibraryView {
     state: Entity<Store<State>>,
     settings: Entity<Store<Settings>>,
+    /// The devices, and the connections to them.
+    sharing: Entity<Sharing>,
     /// The page of the drawer the user browses from.
     destination: Destination,
-    /// `None` for the page of `destination`.
-    folder: Option<PathBuf>,
+    /// `None` for the page of `destination`. A folder of the phone, or a device or one
+    /// of its folders.
+    folder: Option<Address>,
     /// Where the user was before, to go back to: `None` for the page of `destination`.
-    previous: Vec<Option<PathBuf>>,
+    previous: Vec<Option<Address>>,
     /// Shows the end of the path of `folder`.
     crumbs_scroll: ScrollHandle,
     /// What `folder` holds, sorted.
@@ -121,6 +133,7 @@ impl LibraryView {
     pub fn new(
         state: Entity<Store<State>>,
         settings: Entity<Store<Settings>>,
+        sharing: Entity<Sharing>,
         cx: &mut Context<Self>,
     ) -> Self {
         // The progress of the media, what was played and the folders.
@@ -129,9 +142,12 @@ impl LibraryView {
             cx.notify();
         })
         .detach();
+        // The devices, their names, and how the connection to them goes.
+        cx.observe(&sharing, |_, _, cx| cx.notify()).detach();
         let mut view = Self {
             state,
             settings,
+            sharing,
             destination: Destination::Home,
             folder: None,
             previous: Vec::new(),
@@ -272,7 +288,7 @@ impl LibraryView {
         let scrolls = match (&self.folder, self.destination) {
             (Some(_), _) => vec![&self.crumbs_scroll],
             (None, Destination::Home) => vec![&self.recent_scroll],
-            (None, Destination::Library | Destination::History) => Vec::new(),
+            (None, Destination::Library | Destination::History | Destination::Stream) => Vec::new(),
         };
         !(scrolls.into_iter())
             .any(|scroll| scroll.bounds().contains(&at) && scroll.offset().x < Pixels::ZERO)
@@ -299,8 +315,22 @@ impl LibraryView {
         true
     }
 
+    /// Shows at once how far a media of another device was played, which that device
+    /// keeps.
+    pub fn show_progress(
+        &mut self,
+        media: &Address,
+        progress: Option<Progress>,
+        cx: &mut Context<Self>,
+    ) {
+        for entry in (self.entries.iter_mut()).filter(|entry| entry.address == *media) {
+            entry.shared_progress = progress;
+            cx.notify();
+        }
+    }
+
     /// Shows what `folder` holds, and remembers where the user was to go back there.
-    fn open(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
+    pub fn open(&mut self, folder: Address, cx: &mut Context<Self>) {
         if self.folder.as_ref() == Some(&folder) {
             return;
         }
@@ -309,26 +339,31 @@ impl LibraryView {
     }
 
     /// Shows what `folder` holds, or the page of the destination.
-    fn go(&mut self, folder: Option<PathBuf>, cx: &mut Context<Self>) {
+    fn go(&mut self, folder: Option<Address>, cx: &mut Context<Self>) {
         self.selection.clear();
         self.thumbnails.retry();
         self.entries.clear();
         self.error = None;
         if let Some(folder) = &folder {
-            self.crumbs_scroll
-                .scroll_to_item(crumbs(folder).len().saturating_sub(1));
+            let last = self.crumbs(folder, cx).len().saturating_sub(1);
+            self.crumbs_scroll.scroll_to_item(last);
         }
         self.folder = folder.clone();
         self.reading = folder.map(|folder| {
             let sort = self.settings.read(cx).data().library.sort;
-            let reading = cx.background_spawn({
-                let folder = folder.clone();
-                async move {
-                    listing::read(&folder).map(|mut entries| {
-                        listing::sort(&mut entries, sort);
-                        entries
-                    })
+            let source = match &folder {
+                Address::Local(path) => Source::Folder(path.clone()),
+                Address::Device(server) | Address::Remote(RemotePath { server, .. }) => {
+                    let server = *server;
+                    Source::Shared {
+                        peer: (self.sharing).update(cx, |sharing, cx| sharing.peer(server, cx)),
+                        at: folder.clone(),
+                    }
                 }
+            };
+            // Nothing searches: there is nothing to stop.
+            let reading = cx.background_spawn(async move {
+                source::read(source, "", sort, &AtomicBool::new(false)).await
             });
             cx.spawn(async move |view, cx| {
                 let result = reading.await;
@@ -336,10 +371,7 @@ impl LibraryView {
                     view.reading = None;
                     match result {
                         Ok(entries) => view.entries = entries,
-                        Err(e) => {
-                            warn!("cannot read {}: {e}", folder.display());
-                            view.error = Some(format!("cannot read this folder: {e}").into());
-                        }
+                        Err(message) => view.error = Some(message),
                     }
                     cx.notify();
                 });
@@ -417,7 +449,7 @@ impl LibraryView {
                         if !view.can_read {
                             view.ask_permission(cx);
                         }
-                        view.open(folder, cx);
+                        view.open(Address::Local(folder), cx);
                     }
                     Picked::Nothing => cx.notify(),
                     Picked::Elsewhere => {
@@ -431,37 +463,44 @@ impl LibraryView {
         cx.notify();
     }
 
-    /// Opens the entry, or changes the selection while there is one.
+    /// Opens the entry, or changes the selection while there is one: only the files of
+    /// the phone can be selected.
     fn tapped(&mut self, entry: &Entry, cx: &mut Context<Self>) {
-        let Some(path) = entry.address.local() else {
-            return; // the phone does not read other devices yet
-        };
         if !self.selection.is_empty() {
-            self.selection.toggle(path);
-            cx.notify();
+            if let Some(path) = entry.address.local() {
+                self.selection.toggle(path);
+                cx.notify();
+            }
             return;
         }
-        match entry.kind.is_folder() {
-            true => self.open(path.to_owned(), cx),
-            false => cx.emit(LibraryEvent::Play(path.to_owned())),
+        match (&entry.address, entry.kind.is_folder()) {
+            (address, true) => self.open(address.clone(), cx),
+            (Address::Local(path), false) => cx.emit(LibraryEvent::Play(path.clone())),
+            (Address::Remote(media), false) => cx.emit(LibraryEvent::Stream(media.clone())),
+            (Address::Device(_), false) => {}
         }
     }
 
     /// Shows what can be done to the entry, or selects it too while there is a
-    /// selection.
+    /// selection. What is done to a file of another device is done on that device.
     fn held(&mut self, entry: &Entry, window: &Window, cx: &mut Context<Self>) {
-        let Some(path) = entry.address.local() else {
-            return;
+        let at = window.mouse_position();
+        let path = match &entry.address {
+            Address::Local(path) => path,
+            Address::Device(server) if self.selection.is_empty() => {
+                let remove = Item::new("Remove Device", Command::RemoveDevice(*server));
+                let items = vec![remove.icon(icon!("remove"))];
+                cx.emit(LibraryEvent::Menu { items, at });
+                return;
+            }
+            Address::Device(_) | Address::Remote(_) => return,
         };
         if self.selection.is_empty() {
             self.held = Some(path.to_owned());
             cx.notify();
-            let folder = entry.kind.is_folder().then_some(path);
-            let items = self.items(&[path.to_owned()], folder, cx);
-            cx.emit(LibraryEvent::Menu {
-                items,
-                at: window.mouse_position(),
-            });
+            let folder = entry.kind.is_folder().then_some(path.as_path());
+            let items = self.items(std::slice::from_ref(path), folder, cx);
+            cx.emit(LibraryEvent::Menu { items, at });
         } else if self.selection.number(path).is_none() {
             self.selection.toggle(path);
             cx.notify();
@@ -708,6 +747,7 @@ impl LibraryView {
 
     /// Lines one above the other. Out of a folder, they say where each entry is: the
     /// folder itself, or the one that holds the media.
+    /// A device says how the connection to it goes.
     fn list(&self, entries: &[Entry], cx: &mut Context<Self>) -> Div {
         let in_folder = self.folder.is_some();
         let lines = (entries.iter().enumerate()).map(|(index, entry)| {
@@ -716,9 +756,12 @@ impl LibraryView {
                 true => path,
                 false => path.and_then(Path::parent),
             };
-            let detail = place
-                .filter(|_| !in_folder)
-                .map(|place| shown_path(place).into());
+            let detail = match &entry.address {
+                Address::Device(server) => self.sharing.read(cx).link_note(*server, cx),
+                Address::Local(_) | Address::Remote(_) => place
+                    .filter(|_| !in_folder)
+                    .map(|place| shown_path(place).into()),
+            };
             self.line(index, entry, detail, cx)
         });
         div()
@@ -778,11 +821,21 @@ impl LibraryView {
             .bg(rgb(theme::SURFACE_200))
             .border_1()
             .border_color(rgb(theme::BORDER))
-            .when(self.destination != Destination::History, |menu| {
-                menu.child(
+            .map(|menu| match self.destination {
+                Destination::Home | Destination::Library => menu.child(
                     item("add-folder", icon!("new-folder"), "Add Folder to Library")
                         .on_click(cx.listener(|view, _, _, cx| view.add_folder(cx))),
-                )
+                ),
+                Destination::Stream => {
+                    menu.child(item("add-device", icon!("add"), "Add a Device").on_click(
+                        cx.listener(|view, _, _, cx| {
+                            view.menu_open = false;
+                            cx.emit(LibraryEvent::AddDevice);
+                            cx.notify();
+                        }),
+                    ))
+                }
+                Destination::History => menu,
             })
             .child(
                 item("open-settings", icon!("settings"), "Settings").on_click(cx.listener(
@@ -845,7 +898,7 @@ impl LibraryView {
                     },
                 ));
         };
-        let crumbs = crumbs(folder);
+        let crumbs = self.crumbs(folder, cx);
         let last = crumbs.len().saturating_sub(1);
         let back = icon_button("back", icon!("arrow-left"), cx, |view, cx| {
             view.back(cx);
@@ -906,14 +959,36 @@ impl LibraryView {
                 let recent = &self.history[..self.history.len().min(RECENT_SHOWN)];
                 recent.iter().collect()
             }
-            (None, Destination::Library) => Vec::new(),
+            (None, Destination::Library | Destination::Stream) => Vec::new(),
             (None, Destination::History) => self.history.iter().collect(),
         };
         let media = (shown.into_iter())
             .filter(|entry| !entry.kind.is_folder())
             .map(|entry| &entry.address);
         self.thumbnails.want(media);
-        library::make_thumbnails(self, |view| &mut view.thumbnails, None, cx);
+        let sharing = self.sharing.clone();
+        library::make_thumbnails(self, |view| &mut view.thumbnails, Some(&sharing), cx);
+    }
+
+    /// The folders that lead to `folder`, itself included, with their names: from the
+    /// storage of the phone, or else from the root, or from the device.
+    fn crumbs(&self, folder: &Address, cx: &gpui::App) -> Vec<(SharedString, Address)> {
+        let Address::Local(path) = folder else {
+            let mut crumbs: Vec<_> = std::iter::successors(Some(folder.clone()), Address::parent)
+                .map(|address| {
+                    let name = match &address {
+                        Address::Device(server) => self.sharing.read(cx).device_name(*server, cx),
+                        Address::Local(_) | Address::Remote(_) => address.name(),
+                    };
+                    (name, address)
+                })
+                .collect();
+            crumbs.reverse();
+            return crumbs;
+        };
+        (local_crumbs(path).into_iter())
+            .map(|(name, path)| (name, Address::Local(path)))
+            .collect()
     }
 }
 
@@ -932,13 +1007,24 @@ impl Render for LibraryView {
                     .map(Entry::folder)
                     .collect()
             }
+            (None, Destination::Stream) => self.sharing.read(cx).device_entries(cx),
             (Some(_), _) | (None, Destination::History) => Vec::new(),
         };
         let entries = match (&self.folder, self.destination) {
             (Some(_), _) => &self.entries,
-            (None, Destination::Home | Destination::Library) => &folders,
+            (None, Destination::Home | Destination::Library | Destination::Stream) => &folders,
             (None, Destination::History) => &self.history,
         };
+        // Only the folders of the phone need the permission.
+        let local = match &self.folder {
+            Some(folder) => folder.local().is_some(),
+            None => self.destination != Destination::Stream,
+        };
+        // While the device holds back what it shares.
+        let waiting = (self.reading.as_ref())
+            .and(self.folder.as_ref())
+            .and_then(Address::server)
+            .and_then(|server| self.sharing.read(cx).link_note(server, cx));
         let empty = entries.is_empty() && self.reading.is_none();
         let nothing = match (&self.folder, self.destination) {
             (Some(_), _) => "Nothing to play here.",
@@ -946,6 +1032,9 @@ impl Render for LibraryView {
                 "Add a folder to the library with the menu in the top right corner."
             }
             (None, Destination::History) => "Nothing played yet.",
+            (None, Destination::Stream) => {
+                "Add a device with the menu in the top right corner to read the library it shares."
+            }
         };
         let note = |text: SharedString, color: u32| {
             div()
@@ -956,7 +1045,7 @@ impl Render for LibraryView {
                 .child(text)
         };
         let id: SharedString = match &self.folder {
-            Some(folder) => format!("entries-{}", folder.display()).into(),
+            Some(folder) => format!("entries-{folder:?}").into(),
             None => self.destination.name().into(),
         };
         let banner = at_home.then(|| self.update_banner(cx)).flatten();
@@ -966,7 +1055,7 @@ impl Render for LibraryView {
             .overflow_y_scroll()
             .pb(MARGIN)
             .children(banner)
-            .when(!self.can_read, |content| {
+            .when(!self.can_read && local, |content| {
                 content.child(
                     div()
                         .mx_4()
@@ -995,6 +1084,9 @@ impl Render for LibraryView {
             })
             .when_some(self.error.clone(), |content, error| {
                 content.child(note(error, theme::DANGER))
+            })
+            .when_some(waiting, |content, waiting| {
+                content.child(note(waiting, theme::MUTED))
             })
             .when(at_home && !self.history.is_empty(), |content| {
                 let row = self.row(
@@ -1055,7 +1147,7 @@ fn shown_path(path: &Path) -> String {
 
 /// The folders that lead to `folder`, itself included, with their names: from the
 /// storage of the phone, or else from the root.
-fn crumbs(folder: &Path) -> Vec<(SharedString, PathBuf)> {
+fn local_crumbs(folder: &Path) -> Vec<(SharedString, PathBuf)> {
     let start = match folder.starts_with(library::SHARED_STORAGE) {
         true => Path::new(library::SHARED_STORAGE),
         false => Path::new("/"),

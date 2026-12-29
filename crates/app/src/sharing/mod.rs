@@ -27,6 +27,7 @@ pub use window::ServerWindow;
 use crate::choices::Chosen;
 use crate::history::Progress;
 use crate::library::RemotePath;
+use crate::library::listing::Entry;
 use crate::state::State;
 use crate::store::{self, Store};
 use catalog::{Change, LibraryCatalog, Memory};
@@ -366,6 +367,29 @@ impl Sharing {
         self.links.get(&server).map(|link| &link.status)
     }
 
+    /// The devices added, as entries of the library.
+    pub fn device_entries(&self, cx: &gpui::App) -> Vec<Entry> {
+        (self.devices(cx).iter())
+            .map(|device| Entry::device(device.id, device.name.clone().into()))
+            .collect()
+    }
+
+    /// How the connection to `server` goes, while it holds back what the
+    /// device shares.
+    pub fn link_note(&self, server: EndpointId, cx: &gpui::App) -> Option<SharedString> {
+        match self.link(server)? {
+            LinkStatus::Connecting => Some("Connecting…".into()),
+            LinkStatus::Waiting => Some(
+                format!(
+                    "Waiting for {} to let this device in…",
+                    self.device_name(server, cx)
+                )
+                .into(),
+            ),
+            LinkStatus::Connected(_) | LinkStatus::Failed => None,
+        }
+    }
+
     /// The connection to `server`, opened if there is none, or if it failed or
     /// closed. Awaited on any executor; the error is said to the user.
     pub fn peer(
@@ -626,8 +650,12 @@ fn capitalized(text: &str) -> String {
 }
 
 /// What this device calls itself, for the others: the name of the machine, and
-/// the profile that runs.
+/// the profile that runs. On Android, whose host name is `localhost`, the name
+/// that the user gave the phone.
 pub fn device_name() -> String {
+    #[cfg(target_os = "android")]
+    let host = crate::mobile::java::device_name().unwrap_or_else(|| "Android".to_owned());
+    #[cfg(not(target_os = "android"))]
     let host = gethostname::gethostname().to_string_lossy().into_owned();
     match crate::paths::profile() {
         Some(profile) => format!("{host} ({profile})"),
