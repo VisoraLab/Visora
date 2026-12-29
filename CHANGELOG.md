@@ -44,7 +44,7 @@ that month.
 - Close the library beside the video, or the queue, with Escape, as the panel over the video.
 - Change the speed without the video stopping for a moment, from the panel or by holding Space.
 - Play or pause with Space when you let go of it, rather than when you press it, now that holding it plays faster; the same for a click on the video.
-- See the video glide into the small player card on the desktop, and out of it back to its place, the card fading in and out, with the library drawn whole while it grows or shrinks.
+- See the video glide into the small player card on the desktop, and out of it back to its place, the card fading in, with the library drawn whole while it grows or shrinks.
 
 ### Fixed
 

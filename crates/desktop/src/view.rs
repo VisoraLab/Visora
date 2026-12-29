@@ -13,12 +13,12 @@ use common::track_choice::{self, DefaultSubtitles};
 use engine::subtitles::{self as engine_subtitles, Timing, TrackId};
 use engine::{Chapter, HwMode, Location, Look, Options, Player, State, VideoFrame};
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, ContentMask, Context, Corners, Div, Entity,
-    EventEmitter, FocusHandle, HoverListenerMode, ImageFrame, InteractiveElement as _, IntoElement,
-    KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _,
-    Pixels, Point, Render, RenderImage, ScrollDelta, ScrollEvent, SharedString, Size,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, anchored, canvas,
-    deferred, div, prelude::FluentBuilder as _, px, rgb, rgba, size,
+    AnyElement, App, AppContext as _, ContentMask, Context, Corners, Div, Entity, EventEmitter,
+    FocusHandle, HoverListenerMode, ImageFrame, InteractiveElement as _, IntoElement, KeyDownEvent,
+    KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Point,
+    Render, RenderImage, ScrollDelta, ScrollEvent, SharedString, Size,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, canvas, deferred,
+    div, prelude::FluentBuilder as _, px, rgb, rgba, size,
 };
 use log::{error, info, warn};
 use ui::command::Command;
@@ -263,10 +263,6 @@ pub struct PlayerView {
     /// The picture is on its way to its place in another [`Placement`], or in
     /// the window that enters or leaves the full screen.
     glide: Option<Glide<Placed>>,
-    /// Where the card of [`Placement::Mini`] was last drawn, in the window.
-    mini_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
-    /// How much of the card is still seen once the picture left it.
-    mini_left: Presence,
     /// Whether the window was in full screen, and where its inside was on the
     /// screen, when its bounds last changed.
     was_fullscreen: bool,
@@ -348,8 +344,6 @@ impl PlayerView {
             bar: Presence::new(true),
             drawn: Rc::default(),
             glide: None,
-            mini_drawn: Rc::default(),
-            mini_left: Presence::new(false),
             was_fullscreen: window.is_fullscreen(),
             content_origin: on_screen::content_origin(window, cx),
             hides_ui: false,
@@ -529,11 +523,6 @@ impl PlayerView {
         let has_picture = self.picture.is_some() || self.cover.is_some();
         if placement != self.placement && has_picture && same_window {
             self.glide = self.drawn.get().map(Glide::new);
-        }
-        // The card fades out where it was, under the picture that leaves it.
-        match (self.placement, placement) {
-            (Placement::Mini, Placement::Main) => self.mini_left = Presence::new(true),
-            _ => self.mini_left.jump(false),
         }
         self.placement = placement;
         match placement {
@@ -2037,7 +2026,6 @@ impl Drags for PlayerView {
 
 impl PlayerView {
     fn render_main(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let left_mini = self.left_mini(window, cx);
         let settings = self.settings(cx);
         self.drawing
             .update(settings.visualizer, self.player.as_ref());
@@ -2094,21 +2082,13 @@ impl PlayerView {
                     .left(if fullscreen { Pixels::ZERO } else { FRAME })
                     .right(if fullscreen { Pixels::ZERO } else { FRAME })
                     .bg(rgb(theme::SURFACE_100))
-                    .map(|area| {
-                        let video = video(
-                            self.picture.clone().or_else(|| self.cover()),
-                            self.chosen.framing,
-                            self.glide,
-                            self.drawn.clone(),
-                        );
-                        // On its way, over the card it leaves.
-                        match self.glide {
-                            Some(_) => area.child(deferred(video).with_priority(1)),
-                            None => area.child(video),
-                        }
-                    }),
+                    .child(video(
+                        self.picture.clone().or_else(|| self.cover()),
+                        self.chosen.framing,
+                        self.glide,
+                        self.drawn.clone(),
+                    )),
             )
-            .children(left_mini)
             .when(!fullscreen, |area| {
                 // Pictures have square corners: this covers them, in the
                 // colour of the window around.
@@ -2335,18 +2315,7 @@ impl PlayerView {
                             })),
                     ),
             );
-        let drawn = self.mini_drawn.clone();
         self.mini_card(picture, cx)
-            .relative()
-            // Where it fades out once the picture leaves it.
-            .child(
-                canvas(
-                    move |bounds, _, _| drawn.set(Some(bounds)),
-                    |_, (), _, _| (),
-                )
-                .absolute()
-                .size_full(),
-            )
             .id("mini")
             .group("mini")
             .occlude()
@@ -2355,15 +2324,6 @@ impl PlayerView {
             // Fades in under the picture, which glides into it.
             .map(|card| motion::appear("mini-appears", card))
             .into_any_element()
-    }
-
-    /// The card of [`Placement::Mini`] fading out where it was, empty, under the
-    /// picture that leaves it.
-    fn left_mini(&mut self, window: &Window, cx: &App) -> Option<AnyElement> {
-        let seen = self.mini_left.follow(false, window, cx);
-        let bounds = self.mini_drawn.get().filter(|_| seen > 0.0)?;
-        let card = self.mini_card(div(), cx).opacity(seen);
-        Some(deferred(anchored().position(bounds.origin).child(card)).into_any_element())
     }
 }
 
