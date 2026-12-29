@@ -12,18 +12,18 @@ mod window;
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use gpui::{AppContext as _, Context, Entity, SharedString, Subscription, Task};
 use log::warn;
-use share::{ClientError, Connecting, Decision, EndpointId, Library, Node, Peer, ServerEvent};
+use share::{ClientError, Connecting, Decision, EndpointId, Node, Peer, ServerEvent};
 
 pub use add_device::{AddDevice, AddDeviceEvent};
 pub use window::ServerWindow;
 
 use common::choices::Chosen;
-use common::sharing::catalog::{Change, LibraryCatalog, Memory};
-use common::sharing::key;
+use common::sharing::catalog::Change;
+use common::sharing::host::{self, Host};
 pub use common::sharing::{Device, Remembered};
 use common::state::State;
 
@@ -41,19 +41,12 @@ pub struct Sharing {
     network: Network,
     /// The user wants the library shared. Applied once the network is on.
     serving: bool,
-    /// Unknown clients that want in, the first first.
-    asking: Vec<Device>,
-    /// The clients in now, with the names they gave.
-    connected: HashMap<EndpointId, String>,
+    /// What the server reads, and the clients that ask or are in.
+    host: Host,
     /// Those that wait for the network to start.
     waiting: Vec<async_channel::Sender<Result<Arc<Node>, SharedString>>>,
     /// The connections to the devices whose library is read.
     links: HashMap<EndpointId, Link>,
-    /// What the server reads of the state, a copy kept up to date while the
-    /// library is shared.
-    memory: Arc<Mutex<Memory>>,
-    /// What clients change of it, for the state.
-    changes: async_channel::Sender<Change>,
     /// What this device tells others that it played, in order.
     writes: async_channel::Sender<Write>,
     _state: Subscription,
@@ -109,19 +102,12 @@ impl Sharing {
     pub fn new(state: Entity<Store<State>>, cx: &mut Context<Self>) -> Self {
         let observed = cx.observe(&state, |sharing, state, cx| {
             if let (true, Network::On { node, .. }) = (sharing.serving, &sharing.network) {
-                node.set_roots(
-                    state
-                        .read(cx)
-                        .data()
-                        .folders
-                        .iter()
-                        .map(Into::into)
-                        .collect(),
-                );
-                sharing.copy_memory(cx);
+                let state = state.read(cx).data();
+                node.set_roots(host::roots(state));
+                sharing.host.remember(state);
             }
         });
-        let (changes, changed) = async_channel::unbounded();
+        let (host, changed) = Host::new();
         let applying = cx.spawn(async move |sharing, cx| {
             while let Ok(change) = changed.recv().await {
                 let applied = sharing.update(cx, |sharing, cx| sharing.apply(change, cx));
@@ -140,12 +126,9 @@ impl Sharing {
             state,
             network: Network::Off,
             serving: false,
-            asking: Vec::new(),
-            connected: HashMap::new(),
+            host,
             waiting: Vec::new(),
             links: HashMap::new(),
-            memory: Arc::default(),
-            changes,
             writes,
             _state: observed,
             _changes: applying,
@@ -235,25 +218,8 @@ impl Sharing {
 
     /// Keeps what a client changed in the state.
     fn apply(&mut self, change: Change, cx: &mut Context<Self>) {
-        store::update(&self.state, cx, |state| match change {
-            Change::Record {
-                media,
-                position,
-                duration,
-            } => state.history.record(&media, position, duration),
-            Change::Choose { media, chosen } => state.choices.set(&media, chosen),
-        });
+        store::update(&self.state, cx, |state| change.apply(state));
         cx.notify(); // the library shows how far it was played
-    }
-
-    /// Gives the server what the state remembers now.
-    fn copy_memory(&self, cx: &gpui::App) {
-        let state = self.state.read(cx).data();
-        let mut memory = self.memory.lock().unwrap_or_else(PoisonError::into_inner);
-        *memory = Memory {
-            history: state.history.clone(),
-            choices: state.choices.clone(),
-        };
     }
 
     /// The user wants the library shared, even while the network starts.
@@ -271,7 +237,7 @@ impl Sharing {
     }
 
     pub fn asking(&self) -> &[Device] {
-        &self.asking
+        self.host.asking()
     }
 
     /// The clients let in, and whether each is connected now.
@@ -279,7 +245,7 @@ impl Sharing {
         let clients = &self.state.read(cx).data().sharing.clients;
         clients
             .iter()
-            .map(|client| (client, self.connected.contains_key(&client.id)))
+            .map(|client| (client, self.host.is_connected(client.id)))
     }
 
     /// The network, once it is on: started now if it is not. Awaited on any
@@ -318,21 +284,13 @@ impl Sharing {
     /// Adds a device to read its library, under the start of its id until it
     /// tells its name.
     pub fn add_device(&mut self, server: EndpointId, cx: &mut Context<Self>) {
-        store::update(&self.state, cx, |state| {
-            let servers = &mut state.sharing.servers;
-            if !servers.iter().any(|known| known.id == server) {
-                let name = server.fmt_short().to_string();
-                servers.push(Device { id: server, name });
-            }
-        });
+        store::update(&self.state, cx, |state| state.sharing.add_server(server));
         cx.notify();
     }
 
     /// Forgets a device, and closes the connection to it.
     pub fn remove_device(&mut self, server: EndpointId, cx: &mut Context<Self>) {
-        store::update(&self.state, cx, |state| {
-            state.sharing.servers.retain(|known| known.id != server);
-        });
+        store::update(&self.state, cx, |state| state.sharing.remove_server(server));
         self.links.remove(&server);
         cx.notify();
     }
@@ -452,10 +410,7 @@ impl Sharing {
             Ok(peer) => {
                 let name = peer.name().to_owned();
                 store::update(&self.state, cx, |state| {
-                    let servers = &mut state.sharing.servers;
-                    if let Some(known) = servers.iter_mut().find(|known| known.id == server) {
-                        known.name = name;
-                    }
+                    state.sharing.rename_server(server, name);
                 });
                 LinkStatus::Connected(peer)
             }
@@ -481,37 +436,29 @@ impl Sharing {
         if let Network::On { node, .. } = &self.network {
             node.stop_serving();
         }
-        self.asking.clear();
-        self.connected.clear();
+        self.host.clear();
         cx.notify();
     }
 
     /// Lets the client in, now and next time.
     pub fn accept(&mut self, client: EndpointId, cx: &mut Context<Self>) {
-        let Some(index) = self.asking.iter().position(|device| device.id == client) else {
+        let Some(device) = self.host.take_asking(client) else {
             return;
         };
-        let device = self.asking.remove(index);
-        store::update(&self.state, cx, |state| {
-            let clients = &mut state.sharing.clients;
-            clients.retain(|known| known.id != client);
-            clients.push(device);
-        });
+        store::update(&self.state, cx, |state| state.sharing.let_in(device));
         self.answer(client, Decision::Accept);
         cx.notify();
     }
 
     pub fn refuse(&mut self, client: EndpointId, cx: &mut Context<Self>) {
-        self.asking.retain(|device| device.id != client);
+        self.host.take_asking(client);
         self.answer(client, Decision::Refuse);
         cx.notify();
     }
 
     /// Lets the client out, to be asked about again if it comes back.
     pub fn forget(&mut self, client: EndpointId, cx: &mut Context<Self>) {
-        store::update(&self.state, cx, |state| {
-            state.sharing.clients.retain(|known| known.id != client);
-        });
+        store::update(&self.state, cx, |state| state.sharing.forget_client(client));
         if let Network::On { node, .. } = &self.network {
             node.forget(client);
         }
@@ -525,30 +472,12 @@ impl Sharing {
     }
 
     /// What is shared: the folders of the library, with the clients let in.
-    fn library(&self, cx: &gpui::App) -> Library {
-        self.copy_memory(cx);
-        let state = self.state.read(cx).data();
-        Library {
-            name: device_name(),
-            roots: state.folders.iter().map(Into::into).collect(),
-            allowed: state
-                .sharing
-                .clients
-                .iter()
-                .map(|client| client.id)
-                .collect(),
-            catalog: Arc::new(LibraryCatalog {
-                memory: self.memory.clone(),
-                changes: self.changes.clone(),
-            }),
-        }
+    fn library(&self, cx: &gpui::App) -> share::Library {
+        self.host.library(self.state.read(cx).data(), device_name())
     }
 
     fn start(&mut self, cx: &mut Context<Self>) {
-        let started = cx.background_spawn(async {
-            let key = key::load()?;
-            anyhow::Ok(Node::start(key)?)
-        });
+        let started = cx.background_spawn(async { host::start() });
         let started = cx.spawn(async move |sharing, cx| {
             let started = started.await;
             let _ = sharing.update(cx, |sharing, cx| sharing.started(started, cx));
@@ -594,22 +523,7 @@ impl Sharing {
     }
 
     fn handle(&mut self, event: ServerEvent, cx: &mut Context<Self>) {
-        match event {
-            ServerEvent::Asks { client, device } => {
-                self.asking.retain(|asking| asking.id != client);
-                self.asking.push(Device {
-                    id: client,
-                    name: device,
-                });
-            }
-            ServerEvent::Connected { client, device } => {
-                self.connected.insert(client, device);
-            }
-            ServerEvent::Disconnected { client } => {
-                self.connected.remove(&client);
-                self.asking.retain(|asking| asking.id != client);
-            }
-        }
+        self.host.handle(event);
         cx.notify();
     }
 }
@@ -623,16 +537,13 @@ fn capitalized(text: &str) -> String {
     }
 }
 
-/// What this device calls itself, for the others: the name of the machine, and
-/// the profile that runs. On Android, whose host name is `localhost`, the name
-/// that the user gave the phone.
+/// What this device calls itself, for the others (see
+/// [`common::sharing::device_name`]). On Android, the name that the user gave
+/// the phone.
 pub fn device_name() -> String {
     #[cfg(target_os = "android")]
     let host = crate::mobile::java::device_name().unwrap_or_else(|| "Android".to_owned());
     #[cfg(not(target_os = "android"))]
-    let host = gethostname::gethostname().to_string_lossy().into_owned();
-    match common::paths::profile() {
-        Some(profile) => format!("{host} ({profile})"),
-        None => host,
-    }
+    let host = common::sharing::machine_name();
+    common::sharing::device_name(host)
 }

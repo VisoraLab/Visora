@@ -50,7 +50,6 @@ url.workspace = true
 
 # No Android backend for these. Android names the phone through Java.
 [target.'cfg(not(target_os = "android"))'.dependencies]
-gethostname.workspace = true
 keepawake.workspace = true
 keyring.workspace = true
 trash.workspace = true
