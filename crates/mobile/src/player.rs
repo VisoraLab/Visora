@@ -197,6 +197,10 @@ pub struct PlayerView {
     swell: Presence,
     /// While a finger swells or shrinks the video, how far.
     swelling: Option<f32>,
+    /// Where a finger let the shrunk video go, out of full screen while the window is
+    /// sideways: it stays there until the window turned upright, for the screen to turn
+    /// with that picture rather than with the video back over the whole screen.
+    held_swell: Option<f32>,
     /// How far the video is from its box, 0, to over the whole upright window, 1.
     expanded: Presence,
     /// While a finger moves the video between its box and the whole upright window,
@@ -524,6 +528,7 @@ impl PlayerView {
             turning_upright: false,
             swell: Presence::quick(false),
             swelling: None,
+            held_swell: None,
             expanded: Presence::wide(false),
             expanding: None,
             pulling: None,
@@ -768,6 +773,7 @@ impl PlayerView {
                 self.queue_shown = false;
                 self.minimizing = None;
                 self.swelling = None;
+                self.held_swell = None;
                 self.expanding = None;
                 self.pulling = None;
                 self.leave_screen();
@@ -866,8 +872,12 @@ impl PlayerView {
         self.swelling = None;
         match placement {
             Some(placement) => {
-                self.swell.jump(false);
                 self.place(placement, window, cx);
+                // Full screen is still drawn until the window turned upright.
+                match self.turning_upright {
+                    true => self.held_swell = Some(swelled),
+                    false => self.swell.jump(false),
+                }
             }
             None => self.swell.release(false, swelled),
         }
@@ -958,6 +968,9 @@ impl PlayerView {
         let sideways = is_sideways(window);
         if !sideways {
             self.turning_upright = false;
+            if self.held_swell.take().is_some() {
+                self.swell.jump(false);
+            }
         }
         match self.placement {
             Placement::Watch if sideways && !self.turning_upright => {
@@ -2557,7 +2570,7 @@ impl PlayerView {
                     area.child(Subtitles::new(cues, subtitle_settings, viewport.height))
                 });
         }
-        let swelled = match self.swelling {
+        let swelled = match self.swelling.or(self.held_swell) {
             Some(swelled) => swelled,
             None => self.swell.follow(false, window, cx),
         };
