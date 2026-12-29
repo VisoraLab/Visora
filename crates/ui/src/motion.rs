@@ -40,14 +40,14 @@ const RISE: Pixels = px(8.0);
 const RELEASED_LEAST: f32 = 0.4;
 
 /// How many times slower than they should the animations play, to look at them
-/// closely: `VISORA_SLOW_MOTION=10`. Only in a debug build.
+/// closely: `VISORA_SLOW_MOTION=10` at launch, or else when it was compiled, for
+/// Android, where the app has no environment of its own. Only in a debug build.
 static SLOW_MOTION: LazyLock<f32> = LazyLock::new(|| {
+    let launched = std::env::var("VISORA_SLOW_MOTION").ok();
     let factor = cfg!(debug_assertions)
         .then(|| {
-            std::env::var("VISORA_SLOW_MOTION")
-                .ok()?
-                .parse::<f32>()
-                .ok()
+            let factor = launched.as_deref().or(option_env!("VISORA_SLOW_MOTION"))?;
+            factor.parse::<f32>().ok()
         })
         .flatten();
     factor
