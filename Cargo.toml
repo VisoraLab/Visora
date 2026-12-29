@@ -56,6 +56,10 @@ sha2 = "0.11"
 trash = { version = "5", default-features = false, features = ["coinit_apartmentthreaded", "freedesktop"] }
 # The same files from a sandbox (Flatpak), through the trash portal. GPUI already uses it.
 ashpd = { version = "0.14", default-features = false, features = ["async-io", "trash"] }
+# What plays, shown by the desktop (MPRIS, on D-Bus), with the zbus of ashpd.
+mpris-server = "0.11"
+# The file played, as a URL for the media controls.
+url = "2"
 # The passwords of the user, in the keychain of the system.
 keyring = "4"
 # The same on Android, where `keyring` has no store: SharedPreferences encrypted by a key of the

@@ -21,6 +21,8 @@ mod language;
 mod layout;
 mod library;
 mod lists;
+mod media_controls;
+mod media_session;
 mod menu;
 #[cfg(target_os = "android")]
 mod mobile;

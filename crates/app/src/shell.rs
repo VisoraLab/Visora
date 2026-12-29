@@ -20,6 +20,8 @@ use crate::instance::{Received, Requests};
 use crate::language::Language;
 use crate::library::{self, Address, Display, Library, LibraryEvent, Move, Place, RemotePath};
 use crate::lists::{self, Lists, ListsEvent, Opened};
+use crate::media_controls::{self, MediaControls, Shown};
+use crate::media_session;
 use crate::menu::{self, Item, Menu, Shortcut};
 use crate::motion::{self, Presence};
 use crate::online_subtitles::request_form::{RequestForm, RequestFormEvent};
@@ -248,9 +250,11 @@ pub struct Shell {
     sharing: Entity<Sharing>,
     /// Where the user decides who reads the library, while it is open.
     sharing_window: Option<WindowHandle<ServerWindow>>,
+    /// What plays, shown by the system outside the app.
+    media_controls: MediaControls,
     /// The window where the shell or the picture in picture is.
     window: AnyWindowHandle,
-    _events: [Subscription; 2],
+    _events: [Subscription; 3],
     /// Those that end with [`Self::window`].
     attached: Vec<Subscription>,
 }
@@ -289,12 +293,18 @@ impl Shell {
         }
         let events = [
             // For the buttons of the bottom bar.
-            cx.observe(&state, |_, _, cx| cx.notify()),
-            cx.observe(&settings, |_, settings, cx| {
-                apply_motion(&settings, cx);
+            cx.observe(&state, |shell, _, cx| {
+                shell.show_media_controls(cx);
                 cx.notify();
             }),
+            cx.observe(&settings, |shell, settings, cx| {
+                apply_motion(&settings, cx);
+                shell.show_media_controls(cx);
+                cx.notify();
+            }),
+            cx.observe(&player, |shell, _, cx| shell.show_media_controls(cx)),
         ];
+        let (media_controls, media_requests) = MediaControls::start(cx);
         apply_motion(&settings, cx);
         let mut shell = Self {
             focus,
@@ -330,6 +340,7 @@ impl Shell {
             pip: None,
             sharing,
             sharing_window: None,
+            media_controls,
             window: window.window_handle(),
             _events: events,
             attached: Vec::new(),
@@ -357,6 +368,20 @@ impl Shell {
             })
             .detach();
         }
+        // In whichever window there is then, too.
+        cx.spawn(async move |shell, cx| {
+            while let Ok(request) = media_requests.recv().await {
+                let Ok(window) = shell.read_with(cx, |shell, _| shell.window) else {
+                    break;
+                };
+                let shell = shell.clone();
+                let _ = window.update(cx, |_, window, cx| {
+                    shell.update(cx, |shell, cx| shell.media_request(request, window, cx))
+                });
+            }
+        })
+        .detach();
+        shell.show_media_controls(cx);
         match target {
             Some(target) => shell.open(target, window, cx),
             None => {
@@ -401,6 +426,60 @@ impl Shell {
             .update(cx, |player, cx| player.attach(window, cx));
         self.preferences
             .update(cx, |preferences, cx| preferences.attach(window, cx));
+    }
+
+    /// Tells the system what plays, if that changed.
+    fn show_media_controls(&mut self, cx: &mut Context<Self>) {
+        let player = self.player.read(cx);
+        let repeat = self.repeat(cx);
+        let queue = &self.state.read(cx).data().queue;
+        let shown = Shown {
+            session: player.session(),
+            media: player.media().map(Path::to_owned),
+            can_next: queue.after(repeat).next().is_some(),
+            can_previous: queue.before(repeat).next().is_some(),
+            volume: f64::from(player.heard_volume()),
+            repeat,
+        };
+        self.media_controls.show(shown);
+    }
+
+    /// What the user asks from the media controls of the system.
+    fn media_request(
+        &mut self,
+        request: media_controls::Request,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use media_controls::Request;
+        use media_session::Command;
+        let player = self.player.clone();
+        match request {
+            Request::Player(command) => match command {
+                Command::Play => player.update(cx, |p, cx| p.set_playing(true, window, cx)),
+                Command::Pause => player.update(cx, |p, cx| p.set_playing(false, window, cx)),
+                Command::Toggle => player.update(cx, |p, cx| p.toggle_play(window, cx)),
+                Command::Seek(position) => {
+                    player.update(cx, |p, cx| p.seek_to(position, window, cx))
+                }
+                Command::SeekBy(delta) => player.update(cx, |p, cx| p.seek_by(delta, window, cx)),
+                Command::Stop => self.stop(window, cx),
+                Command::Next => self.next(window, cx),
+                Command::Previous => self.previous(window, cx),
+                Command::Show => window.activate_window(),
+            },
+            Request::Quit => cx.quit(),
+            Request::Volume(volume) => {
+                player.update(cx, |p, cx| p.set_volume(volume, false, window, cx))
+            }
+            Request::Repeat(repeat) => {
+                store::update(&self.settings, cx, |settings| settings.repeat = repeat)
+            }
+            Request::Speed(speed) => {
+                let speed = speed.clamp(engine::MIN_SPEED, engine::MAX_SPEED);
+                player.update(cx, |p, cx| p.set_speed(speed, window, cx))
+            }
+        }
     }
 
     /// Takes the keys of the window where it is shown.

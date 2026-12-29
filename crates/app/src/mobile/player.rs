@@ -27,8 +27,9 @@ use log::{error, info, warn};
 use crate::choices::{AudioChoice, Chosen, SubtitleChoice, TrackFile};
 use crate::framing::{Framing, Placed};
 use crate::history::History;
+use crate::media_session::{Command, Session};
 use crate::mobile::gesture::{self, DragKind, Gesture, Hold, Recognizer, Side};
-use crate::mobile::java::{self, Command};
+use crate::mobile::java;
 use crate::mobile::touch::{in_system_band, touch_area};
 use crate::motion::Presence;
 use crate::settings::{Repeat, Settings};
@@ -178,7 +179,7 @@ pub struct PlayerView {
     /// That of the window, chosen during this playback. `None` for that of the system.
     brightness: Option<f32>,
     /// What the media session shows.
-    session: Option<java::Session>,
+    session: Option<Session>,
     /// The screen is kept on.
     awake: bool,
     /// What is over the video in full screen, as the window was last made for it.
@@ -540,7 +541,9 @@ impl PlayerView {
         match command {
             Command::Play => self.set_playing(true, window, cx),
             Command::Pause => self.set_playing(false, window, cx),
+            Command::Toggle => self.toggle_play(window, cx),
             Command::Seek(position) => self.seek_to(position, window, cx),
+            Command::SeekBy(delta) => self.seek_by(delta, window, cx),
             Command::Stop => self.close(window, cx),
             Command::Next => cx.emit(PlayerEvent::Next),
             Command::Previous => cx.emit(PlayerEvent::Previous),
@@ -1071,7 +1074,7 @@ impl PlayerView {
         let Some(media) = &self.media else {
             return;
         };
-        let session = java::Session {
+        let session = Session {
             title: media.title.to_string(),
             subtitle: media.folder.to_string(),
             duration: media.player.info().duration.unwrap_or(0.0),

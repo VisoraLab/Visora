@@ -47,6 +47,8 @@ zconf.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd.workspace = true
+mpris-server.workspace = true
+url.workspace = true
 
 # No Android backend for these.
 [target.'cfg(not(target_os = "android"))'.dependencies]
