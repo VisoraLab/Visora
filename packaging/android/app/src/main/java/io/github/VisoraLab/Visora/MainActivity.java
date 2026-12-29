@@ -32,9 +32,8 @@ import android.support.v4.media.session.MediaSessionCompat;
 import android.support.v4.media.session.PlaybackStateCompat;
 import android.util.Log;
 import android.util.Rational;
-import android.view.Display;
 import android.view.KeyEvent;
-import android.view.Surface;
+import android.view.OrientationEventListener;
 import android.view.View;
 import android.view.ViewTreeObserver;
 import android.view.WindowManager;
@@ -116,8 +115,14 @@ public class MainActivity extends GameActivity {
     /** How long to wait for the window to be laid out again before turning the screen anyway. */
     private static final long LAYOUT_TIMEOUT_MS = 250;
 
-    /** The orientation the screen keeps while locked, or unspecified when it is not. */
-    private int lockedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+    /** Within that many degrees of upright, the phone is held upright. */
+    private static final int UPRIGHT_WITHIN = 30;
+
+    /**
+     * Gives the rotation back to the system once the phone is held upright, after the screen was
+     * kept from turning as the phone does: see {@link #setRotation}. Null when it does not wait.
+     */
+    private OrientationEventListener untilUpright;
     /**
      * Waits for the window to be laid out with its new attributes, while it is not yet: see
      * {@link #changeAttributes}. Null otherwise.
@@ -283,6 +288,7 @@ public class MainActivity extends GameActivity {
         }
         NotificationManagerCompat.from(this).cancel(NOTIFICATION);
         session.release();
+        stopWaitingUpright();
         super.onDestroy();
     }
 
@@ -449,31 +455,77 @@ public class MainActivity extends GameActivity {
     }
 
     /**
-     * How the screen turns: 0 as the system says, with its rotation lock; 1 with the phone,
-     * whatever the system says; 2 not, in the orientation it had when it was first locked,
-     * kept while the system decides, until 1.
+     * How the screen turns: 0 as the system says, with its rotation lock; 1 upright, either way up,
+     * whatever the system says; 2 sideways, either way, the same; 3 upright until the phone is held
+     * upright, then as the system says, so that the screen does not turn back sideways in the hands
+     * of someone who left full screen; 4 sideways until the phone is held upright, then as the
+     * system says, so that the library stays sideways when the player is minimized from there.
      */
     public void setRotation(int rotation) {
         runOnUiThread(
                 () -> {
+                    stopWaitingUpright();
                     int orientation;
                     switch (rotation) {
                         case 1:
-                            lockedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
-                            orientation = ActivityInfo.SCREEN_ORIENTATION_FULL_SENSOR;
+                        case 3:
+                            orientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT;
                             break;
                         case 2:
-                            if (lockedOrientation == ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED) {
-                                lockedOrientation = currentOrientation();
-                            }
-                            orientation = lockedOrientation;
+                        case 4:
+                            orientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE;
                             break;
                         default:
                             orientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
                     }
+                    if (rotation == 3 || rotation == 4) {
+                        waitUpright();
+                    }
                     int requested = orientation;
                     afterLayout(() -> setRequestedOrientation(requested));
                 });
+    }
+
+    /** Gives the rotation back to the system as soon as the phone is held upright. */
+    private void waitUpright() {
+        untilUpright =
+                new OrientationEventListener(this) {
+                    @Override
+                    public void onOrientationChanged(int degrees) {
+                        // Lying flat, it is neither way.
+                        if (degrees == ORIENTATION_UNKNOWN || !isUpright(degrees)) {
+                            return;
+                        }
+                        stopWaitingUpright();
+                        afterLayout(
+                                () ->
+                                        setRequestedOrientation(
+                                                ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED));
+                    }
+                };
+        if (untilUpright.canDetectOrientation()) {
+            untilUpright.enable();
+        } else {
+            // Without a sensor, the system does not turn the screen by itself either.
+            untilUpright = null;
+            afterLayout(() -> setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED));
+        }
+    }
+
+    private void stopWaitingUpright() {
+        if (untilUpright != null) {
+            untilUpright.disable();
+            untilUpright = null;
+        }
+    }
+
+    /**
+     * Whether a phone turned by {@code degrees} from its natural orientation is upright, either way
+     * up, for a phone whose natural orientation is upright.
+     */
+    private static boolean isUpright(int degrees) {
+        int fromUpright = Math.min(degrees % 180, 180 - degrees % 180);
+        return fromUpright <= UPRIGHT_WITHIN;
     }
 
     /**
@@ -520,24 +572,6 @@ public class MainActivity extends GameActivity {
         afterLayout.clear();
         for (Runnable then : waiting) {
             then.run();
-        }
-    }
-
-    /** The orientation the screen has, for a phone whose natural one is portrait. */
-    private int currentOrientation() {
-        Display display =
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-                        ? getDisplay()
-                        : getWindowManager().getDefaultDisplay();
-        switch (display.getRotation()) {
-            case Surface.ROTATION_90:
-                return ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE;
-            case Surface.ROTATION_180:
-                return ActivityInfo.SCREEN_ORIENTATION_REVERSE_PORTRAIT;
-            case Surface.ROTATION_270:
-                return ActivityInfo.SCREEN_ORIENTATION_REVERSE_LANDSCAPE;
-            default:
-                return ActivityInfo.SCREEN_ORIENTATION_PORTRAIT;
         }
     }
 

@@ -35,14 +35,28 @@ pub enum Side {
 /// What a drag changes, decided once the finger has moved far enough.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DragKind {
-    /// Up or down on the left.
+    /// Up or down on the left of the screen.
     Brightness,
-    /// Up or down on the right.
+    /// Up or down on the right of the screen.
     Volume,
-    /// Down in the middle.
-    Minimize,
-    /// Up in the middle.
+    /// Down in the middle of the screen, or anywhere on a box, or up too in the middle
+    /// of an upright screen: the player shrinks.
+    Shrink,
+    /// Up on a box: the video goes over the whole screen.
+    Grow,
+    /// Up in the middle of the screen.
     Queue,
+}
+
+/// Where the video is, which says what its drags change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Room {
+    /// Over the whole screen: its sides change the brightness and the volume.
+    Screen,
+    /// The same, upright: up in the middle goes back to the box, as down.
+    UprightScreen,
+    /// In a box above the rest: up or down anywhere.
+    Box,
 }
 
 /// Where a drag is.
@@ -89,6 +103,7 @@ pub struct Recognizer {
 #[derive(Debug, Clone, Copy)]
 struct Touch {
     start: Point<Pixels>,
+    room: Room,
     /// `None` while it may still be a tap, or if the drag means nothing.
     kind: Option<DragKind>,
     /// It moved too far to be a tap.
@@ -105,9 +120,11 @@ struct Tap {
 }
 
 impl Recognizer {
-    pub fn start(&mut self, at: Point<Pixels>) {
+    /// A finger came down at `at`, on a video in `room`.
+    pub fn start(&mut self, at: Point<Pixels>, room: Room) {
         self.touch = Some(Touch {
             start: at,
+            room,
             kind: None,
             moved: false,
             held: false,
@@ -133,7 +150,7 @@ impl Recognizer {
         let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
         if !touch.moved && dx.hypot(dy) > SLOP {
             touch.moved = true;
-            touch.kind = kind(touch.start, dx, dy, size);
+            touch.kind = kind(touch.start, touch.room, dx, dy, size);
         }
         let kind = touch.kind?;
         Some(Gesture::Drag {
@@ -205,17 +222,27 @@ fn zone(x: Pixels, width: Pixels) -> Zone {
     }
 }
 
-/// What a drag from `start` that first moved by `dx`, `dy` changes.
-fn kind(start: Point<Pixels>, dx: f32, dy: f32, size: Size<Pixels>) -> Option<DragKind> {
+/// What a drag from `start` in `room` that first moved by `dx`, `dy` changes.
+fn kind(
+    start: Point<Pixels>,
+    room: Room,
+    dx: f32,
+    dy: f32,
+    size: Size<Pixels>,
+) -> Option<DragKind> {
     if dy.abs() <= dx.abs() {
         return None; // sideways: nothing yet
     }
-    match zone(start.x, size.width) {
-        Zone::Left => Some(DragKind::Brightness),
-        Zone::Right => Some(DragKind::Volume),
-        Zone::Middle if dy > 0.0 => Some(DragKind::Minimize),
-        Zone::Middle => Some(DragKind::Queue),
-    }
+    let down = dy > 0.0;
+    Some(match (room, zone(start.x, size.width)) {
+        (Room::Box, _) if down => DragKind::Shrink,
+        (Room::Box, _) => DragKind::Grow,
+        (Room::Screen | Room::UprightScreen, Zone::Left) => DragKind::Brightness,
+        (Room::Screen | Room::UprightScreen, Zone::Right) => DragKind::Volume,
+        (Room::UprightScreen, Zone::Middle) => DragKind::Shrink,
+        (Room::Screen, Zone::Middle) if down => DragKind::Shrink,
+        (Room::Screen, Zone::Middle) => DragKind::Queue,
+    })
 }
 
 fn travel(start: Point<Pixels>, at: Point<Pixels>, size: Size<Pixels>) -> f32 {
@@ -235,8 +262,12 @@ mod tests {
     }
 
     fn drag(from: Point<Pixels>, to: Point<Pixels>) -> Option<Gesture> {
+        drag_in(Room::Screen, from, to)
+    }
+
+    fn drag_in(room: Room, from: Point<Pixels>, to: Point<Pixels>) -> Option<Gesture> {
         let mut recognizer = Recognizer::default();
-        recognizer.start(from);
+        recognizer.start(from, room);
         recognizer.moved(to, SCREEN);
         recognizer.ended(to, SCREEN, Instant::now())
     }
@@ -246,7 +277,7 @@ mod tests {
         let mut recognizer = Recognizer::default();
         let now = Instant::now();
         let mut tap = |x, after| {
-            recognizer.start(at(x, 200.0));
+            recognizer.start(at(x, 200.0), Room::Screen);
             recognizer.ended(at(x, 200.0), SCREEN, now + after)
         };
         let ms = Duration::from_millis;
@@ -277,7 +308,7 @@ mod tests {
         );
         assert_eq!(
             kind(drag(at(450.0, 20.0), at(450.0, 150.0))),
-            Some(DragKind::Minimize)
+            Some(DragKind::Shrink)
         );
         assert_eq!(
             kind(drag(at(450.0, 390.0), at(450.0, 250.0))),
@@ -285,13 +316,58 @@ mod tests {
         );
         assert_eq!(
             kind(drag(at(200.0, 200.0), at(200.0, 300.0))),
-            Some(DragKind::Minimize),
+            Some(DragKind::Shrink),
             "the middle is wider than a third"
         );
         assert_eq!(
             kind(drag(at(100.0, 200.0), at(300.0, 210.0))),
             None,
             "sideways"
+        );
+    }
+
+    #[test]
+    fn a_box_has_no_sides() {
+        let kind = |from, to| match drag_in(Room::Box, from, to) {
+            Some(Gesture::Drag { kind, .. }) => Some(kind),
+            _ => None,
+        };
+        assert_eq!(
+            kind(at(100.0, 300.0), at(100.0, 200.0)),
+            Some(DragKind::Grow),
+            "on the left"
+        );
+        assert_eq!(
+            kind(at(800.0, 100.0), at(800.0, 200.0)),
+            Some(DragKind::Shrink),
+            "on the right"
+        );
+        assert_eq!(
+            kind(at(450.0, 300.0), at(450.0, 200.0)),
+            Some(DragKind::Grow)
+        );
+        assert_eq!(kind(at(100.0, 200.0), at(300.0, 210.0)), None, "sideways");
+    }
+
+    #[test]
+    fn an_upright_screen_has_no_queue() {
+        let kind = |from, to| match drag_in(Room::UprightScreen, from, to) {
+            Some(Gesture::Drag { kind, .. }) => Some(kind),
+            _ => None,
+        };
+        assert_eq!(
+            kind(at(450.0, 300.0), at(450.0, 200.0)),
+            Some(DragKind::Shrink),
+            "up"
+        );
+        assert_eq!(
+            kind(at(450.0, 100.0), at(450.0, 200.0)),
+            Some(DragKind::Shrink),
+            "down"
+        );
+        assert_eq!(
+            kind(at(100.0, 300.0), at(100.0, 200.0)),
+            Some(DragKind::Brightness)
         );
     }
 
@@ -309,9 +385,9 @@ mod tests {
     fn a_held_finger_is_neither_a_tap_nor_a_drag() {
         let mut recognizer = Recognizer::default();
         let now = Instant::now();
-        recognizer.start(at(800.0, 200.0));
+        recognizer.start(at(800.0, 200.0), Room::Screen);
         recognizer.ended(at(800.0, 200.0), SCREEN, now);
-        recognizer.start(at(800.0, 200.0));
+        recognizer.start(at(800.0, 200.0), Room::Screen);
         assert_eq!(recognizer.hold(), Some(Gesture::Hold(Hold::Started)));
         assert_eq!(recognizer.hold(), None, "once");
         assert_eq!(recognizer.moved(at(800.0, 100.0), SCREEN), None);
@@ -319,7 +395,7 @@ mod tests {
             recognizer.ended(at(800.0, 100.0), SCREEN, now),
             Some(Gesture::Hold(Hold::Ended))
         );
-        recognizer.start(at(800.0, 200.0));
+        recognizer.start(at(800.0, 200.0), Room::Screen);
         assert_eq!(
             recognizer.ended(at(800.0, 200.0), SCREEN, now),
             Some(Gesture::Tap {
@@ -329,7 +405,7 @@ mod tests {
             "the hold between them breaks the count"
         );
         // A drag is not held, even if it stops.
-        recognizer.start(at(800.0, 200.0));
+        recognizer.start(at(800.0, 200.0), Room::Screen);
         recognizer.moved(at(800.0, 100.0), SCREEN);
         assert_eq!(recognizer.hold(), None);
     }
@@ -338,12 +414,12 @@ mod tests {
     fn a_drag_is_not_a_tap() {
         let mut recognizer = Recognizer::default();
         let now = Instant::now();
-        recognizer.start(at(800.0, 200.0));
+        recognizer.start(at(800.0, 200.0), Room::Screen);
         recognizer.ended(at(800.0, 200.0), SCREEN, now);
-        recognizer.start(at(800.0, 200.0));
+        recognizer.start(at(800.0, 200.0), Room::Screen);
         recognizer.moved(at(800.0, 100.0), SCREEN);
         recognizer.ended(at(800.0, 100.0), SCREEN, now);
-        recognizer.start(at(800.0, 200.0));
+        recognizer.start(at(800.0, 200.0), Room::Screen);
         assert_eq!(
             recognizer.ended(at(800.0, 200.0), SCREEN, now),
             Some(Gesture::Tap {

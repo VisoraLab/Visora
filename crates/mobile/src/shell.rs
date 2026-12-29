@@ -259,7 +259,7 @@ impl Shell {
                 });
             }
         }));
-        self.start(path, Some(Placement::Full), window, cx);
+        self.start(path, Some(Placement::Watch), window, cx);
     }
 
     /// Plays a media of the queue, which becomes the current one, at `placement` or
@@ -279,7 +279,7 @@ impl Shell {
         let player = self.player.read(cx);
         let placement = placement
             .or_else(|| player.is_active().then(|| player.placement()))
-            .unwrap_or(Placement::Full);
+            .unwrap_or(Placement::Watch);
         self.player.update(cx, |player, cx| {
             player.open(path, false, placement, window, cx)
         });
@@ -293,7 +293,7 @@ impl Shell {
     fn stream(&mut self, media: RemotePath, window: &mut Window, cx: &mut Context<Self>) {
         self.close_media_popups(cx);
         self.player.update(cx, |player, cx| {
-            player.stream(media, Placement::Full, window, cx)
+            player.stream(media, Placement::Watch, window, cx)
         });
         self.library
             .update(cx, |library, cx| library.set_mini_below(false, cx));
@@ -627,7 +627,7 @@ impl Shell {
             return false;
         }
         let player = self.player.read(cx);
-        let covered = (player.is_active() && player.placement() == Placement::Full)
+        let covered = (player.is_active() && player.placement() != Placement::Mini)
             || self.settings_page.is_some()
             || self.sharing_page.is_some()
             || self.popup.is_some()
@@ -669,10 +669,10 @@ impl Shell {
             return;
         }
         let player = self.player.read(cx);
-        if player.is_active() && player.placement() == Placement::Full {
+        if player.is_active() && player.placement() != Placement::Mini {
             self.player.update(cx, |player, cx| {
                 if !player.back(cx) {
-                    player.place(Placement::Mini, window, cx);
+                    player.shrink(window, cx);
                 }
             });
             return;
@@ -827,9 +827,10 @@ impl Render for Shell {
                 .absolute()
                 .inset_0()
             })
-            .when(placement == Some(Placement::Full), |shell| {
-                shell.child(div().absolute().inset_0().child(self.player.clone()))
-            })
+            .when(
+                placement.is_some_and(|placement| placement != Placement::Mini),
+                |shell| shell.child(div().absolute().inset_0().child(self.player.clone())),
+            )
             .when_some(self.settings_page.as_ref(), |shell, (page, _)| {
                 shell.child(div().absolute().inset_0().child(page.clone()))
             })

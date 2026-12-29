@@ -1,6 +1,7 @@
-//! The panel of the tracks, beside the video, which shrinks to leave it room: a
-//! column on its right when the phone is held sideways, below it otherwise. A tab for the
-//! subtitles, one for the audio, as on the desktop.
+//! The panel of the tracks, beside the video in full screen, which shrinks to leave
+//! it room: a column on its right when the phone is held sideways, below it otherwise;
+//! over the queue under the box of the video. A tab for the subtitles, one for the
+//! audio, as on the desktop.
 
 use std::cell::Cell;
 
@@ -35,6 +36,32 @@ pub enum Tab {
     Audio,
 }
 
+/// Where the panel is, and how much room it takes once open.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Place {
+    /// On the right of the video in full screen, sideways: its width.
+    Beside(Pixels),
+    /// Under the video: in full screen upright, or under its box. Its height.
+    Under(Pixels),
+}
+
+impl Place {
+    /// In full screen, in a window of `viewport`.
+    pub fn of(landscape: bool, viewport: Size<Pixels>) -> Self {
+        match landscape {
+            true => Self::Beside(extent(true, viewport)),
+            false => Self::Under(extent(false, viewport)),
+        }
+    }
+
+    /// Its width beside the video, or its height under it.
+    pub fn extent(self) -> Pixels {
+        match self {
+            Self::Beside(extent) | Self::Under(extent) => extent,
+        }
+    }
+}
+
 impl KeptRow {
     /// To be called for each frame, before the list is laid out, with the index of the
     /// row in this one: if it moved, it is put back at the same distance from the top.
@@ -57,17 +84,16 @@ impl KeptRow {
     }
 }
 
-/// The panel, on `tab`. `shown`, from 0 to 1, slides it in, from the right or from
-/// the bottom, while the video shrinks.
+/// The panel, on `tab`, at `place`. `shown`, from 0 to 1, slides it in, from the
+/// right or from the bottom.
 pub fn panel(
     view: &PlayerView,
     tab: Tab,
-    landscape: bool,
+    place: Place,
     shown: f32,
     window: &Window,
     cx: &mut Context<PlayerView>,
 ) -> Stateful<Div> {
-    let viewport = window.viewport_size();
     let safe = window.insets().safe_area;
     let TrackRows { rows, online } = rows(view, tab, cx);
     view.kept_row.keep(online, &view.tracks_scroll);
@@ -109,15 +135,13 @@ pub fn panel(
         .track_scroll(&view.tracks_scroll)
         .p_2()
         .children(rows);
-    let width = extent(true, viewport);
-    let height = extent(false, viewport);
     let content = div()
         .flex()
         .flex_col()
         .bg(rgb(theme::SURFACE_200))
         .text_color(rgb(theme::INK))
-        .map(|panel| match landscape {
-            true => panel
+        .map(|panel| match place {
+            Place::Beside(width) => panel
                 .flex_none()
                 .h_full()
                 .w(width)
@@ -126,7 +150,7 @@ pub fn panel(
                 .pr(safe.right)
                 .border_l_1()
                 .border_color(rgb(theme::BORDER)),
-            false => panel
+            Place::Under(height) => panel
                 .flex_none()
                 .w_full()
                 .h(height)
@@ -156,10 +180,10 @@ pub fn panel(
         )
         .child(list);
     let area = div().id("tracks").occlude().overflow_hidden();
-    match landscape {
+    match place {
         // Its content keeps its width: only what is seen of it grows.
-        true => area.flex_none().h_full().w(width * shown).child(content),
-        false => area.flex_none().w_full().h(height * shown).child(content),
+        Place::Beside(width) => area.flex_none().h_full().w(width * shown).child(content),
+        Place::Under(height) => area.flex_none().w_full().h(height * shown).child(content),
     }
 }
 
