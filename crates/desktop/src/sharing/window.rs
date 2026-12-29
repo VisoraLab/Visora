@@ -106,24 +106,25 @@ impl ServerWindow {
                     .child(muted(
                         "On another device, open Stream in the library and add this id.",
                     ))
+                    // Copied by a click, as the version in About.
                     .child(
                         div()
-                            .flex()
-                            .items_center()
-                            .gap_2()
+                            .id("id")
                             .p_2()
                             .rounded(px(6.0))
                             .bg(rgb(theme::SURFACE_200))
-                            .child(div().flex_1().min_w_0().truncate().child(id.to_string()))
+                            .cursor_pointer()
+                            .hover(|style| style.bg(rgb(theme::SURFACE_300)))
+                            .on_click(cx.listener(move |window, _, _, cx| window.copy(id, cx)))
+                            .tooltip(tooltip("Click to Copy"))
                             .child(
-                                button("copy", icon!("link"), cx, move |window, _, cx| {
-                                    window.copy(id, cx)
-                                })
-                                .tooltip(tooltip(if copied {
-                                    "Copied"
-                                } else {
-                                    "Copy"
-                                })),
+                                div()
+                                    .truncate()
+                                    .when(copied, |text| text.text_color(rgb(theme::MUTED)))
+                                    .child(match copied {
+                                        true => SharedString::from("Copied"),
+                                        false => id.to_string().into(),
+                                    }),
                             ),
                     )
                     .child(wide_button("Stop Sharing", true).on_click(cx.listener(
