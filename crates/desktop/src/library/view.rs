@@ -1508,6 +1508,10 @@ impl Render for Library {
             )),
         };
         let navigate = |direction| MouseButton::Navigate(direction);
+        let sections = match self.display {
+            Display::Panel => RAIL_WIDTH,
+            Display::Full => SIDEBAR_WIDTH,
+        };
         div()
             .size_full()
             .flex()
@@ -1524,16 +1528,16 @@ impl Render for Library {
                 navigate(NavigationDirection::Forward),
                 cx.listener(|library, _, _, cx| library.forward(cx)),
             )
+            .relative()
             .child(self.sections(window, cx))
             .child(
                 div()
-                    .flex_none()
-                    // Its final width: the sections push it as they grow.
-                    .w(self.width(window)
-                        - match self.display {
-                            Display::Panel => RAIL_WIDTH,
-                            Display::Full => SIDEBAR_WIDTH,
-                        })
+                    // At its final place and width while the sections grow or shrink
+                    // beside it, under it: it is never cut.
+                    .absolute()
+                    .top_0()
+                    .left(sections)
+                    .w(self.width(window) - sections)
                     .h_full()
                     .rounded(theme::CORNER)
                     .bg(rgb(theme::SURFACE_100))

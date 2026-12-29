@@ -13,12 +13,12 @@ use common::track_choice::{self, DefaultSubtitles};
 use engine::subtitles::{self as engine_subtitles, Timing, TrackId};
 use engine::{Chapter, HwMode, Location, Look, Options, Player, State, VideoFrame};
 use gpui::{
-    AnyElement, App, AppContext as _, ContentMask, Context, Corners, Entity, EventEmitter,
-    FocusHandle, HoverListenerMode, ImageFrame, InteractiveElement as _, IntoElement, KeyDownEvent,
-    KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _, Pixels, Point,
-    Render, RenderImage, ScrollDelta, ScrollEvent, SharedString, Size,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, canvas, div,
-    prelude::FluentBuilder as _, px, rgb, rgba, size,
+    AnyElement, App, AppContext as _, Bounds, ContentMask, Context, Corners, Div, Entity,
+    EventEmitter, FocusHandle, HoverListenerMode, ImageFrame, InteractiveElement as _, IntoElement,
+    KeyDownEvent, KeyUpEvent, MouseButton, MouseDownEvent, MouseMoveEvent, ParentElement as _,
+    Pixels, Point, Render, RenderImage, ScrollDelta, ScrollEvent, SharedString, Size,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, anchored, canvas,
+    deferred, div, prelude::FluentBuilder as _, px, rgb, rgba, size,
 };
 use log::{error, info, warn};
 use ui::command::Command;
@@ -198,8 +198,11 @@ pub struct PlayerView {
     address: Option<Address>,
     /// Without a media, the title is that of what the user may resume.
     can_resume: bool,
-    /// The picture of what the user may resume, from the library.
+    /// The picture of what the user may resume, from the library. Kept while it
+    /// opens, until its first picture.
     cover: Option<Arc<RenderImage>>,
+    /// What the user may resume, whose picture is [`Self::cover`].
+    offered: Option<PathBuf>,
     /// How much of it was played, from 0 to 1, if it is known.
     offered_done: Option<f32>,
     /// Reads it. Playing something else cancels it.
@@ -260,6 +263,10 @@ pub struct PlayerView {
     /// The picture is on its way to its place in another [`Placement`], or in
     /// the window that enters or leaves the full screen.
     glide: Option<Glide<Placed>>,
+    /// Where the card of [`Placement::Mini`] was last drawn, in the window.
+    mini_drawn: Rc<Cell<Option<Bounds<Pixels>>>>,
+    /// How much of the card is still seen once the picture left it.
+    mini_left: Presence,
     /// Whether the window was in full screen, and where its inside was on the
     /// screen, when its bounds last changed.
     was_fullscreen: bool,
@@ -314,6 +321,7 @@ impl PlayerView {
             address: None,
             can_resume: false,
             cover: None,
+            offered: None,
             offered_done: None,
             covering: None,
             title: ui::app_info::NAME.into(),
@@ -340,6 +348,8 @@ impl PlayerView {
             bar: Presence::new(true),
             drawn: Rc::default(),
             glide: None,
+            mini_drawn: Rc::default(),
+            mini_left: Presence::new(false),
             was_fullscreen: window.is_fullscreen(),
             content_origin: on_screen::content_origin(window, cx),
             hides_ui: false,
@@ -444,6 +454,7 @@ impl PlayerView {
             self.offered_done = done;
             self.set_names(path);
             self.drop_cover(cx);
+            self.offered = Some(path.to_owned());
             let path = path.to_owned();
             let reading = cx.background_spawn(async move { crate::library::thumbnail(&path) });
             self.covering = Some(cx.spawn(async move |view, cx| {
@@ -461,6 +472,7 @@ impl PlayerView {
     /// Forgets the picture of what the user could resume, and frees it.
     fn drop_cover(&mut self, cx: &mut Context<Self>) {
         self.covering = None;
+        self.offered = None;
         if let Some(cover) = self.cover.take() {
             cx.drop_image(cover, None);
         }
@@ -514,8 +526,14 @@ impl PlayerView {
     pub fn set_placement(&mut self, placement: Placement, cx: &mut Context<Self>) {
         // From one window to another, the picture would come from elsewhere.
         let same_window = ![placement, self.placement].contains(&Placement::Pip);
-        if placement != self.placement && self.picture.is_some() && same_window {
+        let has_picture = self.picture.is_some() || self.cover.is_some();
+        if placement != self.placement && has_picture && same_window {
             self.glide = self.drawn.get().map(Glide::new);
+        }
+        // The card fades out where it was, under the picture that leaves it.
+        match (self.placement, placement) {
+            (Placement::Mini, Placement::Main) => self.mini_left = Presence::new(true),
+            _ => self.mini_left.jump(false),
         }
         self.placement = placement;
         match placement {
@@ -671,7 +689,11 @@ impl PlayerView {
     ) {
         self.message = None;
         self.can_resume = false;
-        self.drop_cover(cx);
+        // Shown until its first picture, to glide from the small card to there.
+        let resumed = matches!(&opened, Opened::File(path) if self.offered.as_ref() == Some(path));
+        if !resumed {
+            self.drop_cover(cx);
+        }
         let hw = match self.settings.read(cx).data().video.hardware {
             true => HwMode::Auto,
             false => HwMode::Disabled,
@@ -700,6 +722,7 @@ impl PlayerView {
                     Err(e) => {
                         error!("cannot open {location}: {e}");
                         view.message = Some(e.to_string().into());
+                        view.drop_cover(cx);
                     }
                 }
                 view.opening = None;
@@ -1095,6 +1118,9 @@ impl PlayerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if picture.is_some() {
+            self.drop_cover(cx); // the media shows itself
+        }
         if let Some(old) = std::mem::replace(&mut self.picture, picture) {
             match old.source {
                 Source::Image(image) => cx.drop_image(image, Some(window)),
@@ -1849,6 +1875,11 @@ impl PlayerView {
     }
 }
 
+/// Height of the picture in the card of [`Placement::Mini`], for a 16:9 video.
+fn mini_picture_height() -> Pixels {
+    (MINI_WIDTH - FRAME * 2.0) * (9.0 / 16.0)
+}
+
 /// Size of a picture once its pixels are square.
 fn display_size(width: u32, height: u32, pixel_aspect: f64) -> Size<f32> {
     size(width as f32 * pixel_aspect as f32, height as f32)
@@ -2006,6 +2037,7 @@ impl Drags for PlayerView {
 
 impl PlayerView {
     fn render_main(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        let left_mini = self.left_mini(window, cx);
         let settings = self.settings(cx);
         self.drawing
             .update(settings.visualizer, self.player.as_ref());
@@ -2062,13 +2094,21 @@ impl PlayerView {
                     .left(if fullscreen { Pixels::ZERO } else { FRAME })
                     .right(if fullscreen { Pixels::ZERO } else { FRAME })
                     .bg(rgb(theme::SURFACE_100))
-                    .child(video(
-                        self.picture.clone(),
-                        self.chosen.framing,
-                        self.glide,
-                        self.drawn.clone(),
-                    )),
+                    .map(|area| {
+                        let video = video(
+                            self.picture.clone().or_else(|| self.cover()),
+                            self.chosen.framing,
+                            self.glide,
+                            self.drawn.clone(),
+                        );
+                        // On its way, over the card it leaves.
+                        match self.glide {
+                            Some(_) => area.child(deferred(video).with_priority(1)),
+                            None => area.child(video),
+                        }
+                    }),
             )
+            .children(left_mini)
             .when(!fullscreen, |area| {
                 // Pictures have square corners: this covers them, in the
                 // colour of the window around.
@@ -2200,13 +2240,13 @@ impl PlayerView {
         })
     }
 
-    /// The video, how far it is, and its name. A click goes back to it.
-    fn render_mini(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// The frame of the card of [`Placement::Mini`] around `picture`, with how far
+    /// the media is and its name.
+    fn mini_card(&self, picture: Div, cx: &App) -> Div {
         let (name, color) = match &self.message {
             Some(message) => (message.clone(), theme::DANGER),
             None => (self.title.clone(), theme::INK),
         };
-        // Fades in over the picture, which comes from above.
         let about = div()
             .flex()
             .flex_col()
@@ -2226,12 +2266,7 @@ impl PlayerView {
                         .child(div().min_w_0().truncate().child(folder)),
                 )
             });
-        let height = (MINI_WIDTH - FRAME * 2.0) * (9.0 / 16.0);
-        let cues = self.player.as_ref().map_or(&[][..], Player::subtitles);
-        let looks = &self.settings.read(cx).data().subtitles;
         div()
-            .id("mini")
-            .group("mini")
             .w(MINI_WIDTH)
             .p(FRAME)
             .flex()
@@ -2242,60 +2277,93 @@ impl PlayerView {
             .border_color(rgb(theme::BORDER))
             .bg(rgb(theme::SURFACE_200))
             .text_sm()
-            .occlude()
-            .cursor_pointer()
-            .on_click(cx.listener(|_, _, _, cx| cx.emit(PlayerEvent::Expand)))
             .child(
-                div()
+                picture
                     .relative()
                     .w_full()
-                    .h(height)
+                    .h(mini_picture_height())
                     .overflow_hidden()
                     .flex()
                     .items_center()
                     .justify_center()
-                    .bg(rgb(theme::SURFACE_100))
-                    .map(|area| match self.picture.clone().or_else(|| self.cover()) {
-                        Some(picture) => {
-                            let framing = Framing {
-                                zoom: Zoom::Fit,
-                                ..self.chosen.framing
-                            };
-                            area.child(video(
-                                Some(picture),
-                                framing,
-                                self.glide,
-                                self.drawn.clone(),
-                            ))
-                        }
-                        None => area.child(glyph(icon!("music"), theme::MUTED).size(px(40.0))),
-                    })
-                    // They wait for the picture to be in place.
-                    .when(!cues.is_empty() && self.glide.is_none(), |area| {
-                        area.child(Subtitles::new(cues, looks, height).scaled(MINI_SUBTITLES))
-                    })
+                    .bg(rgb(theme::SURFACE_100)),
+            )
+            .child(about)
+    }
+
+    /// The video, how far it is, and its name. A click goes back to it.
+    fn render_mini(&self, cx: &mut Context<Self>) -> AnyElement {
+        let height = mini_picture_height();
+        let cues = self.player.as_ref().map_or(&[][..], Player::subtitles);
+        let looks = &self.settings.read(cx).data().subtitles;
+        let picture = div()
+            .map(|area| match self.picture.clone().or_else(|| self.cover()) {
+                Some(picture) => {
+                    let framing = Framing {
+                        zoom: Zoom::Fit,
+                        ..self.chosen.framing
+                    };
+                    let video = video(Some(picture), framing, self.glide, self.drawn.clone());
+                    // On its way, it comes from outside the card, over the rest.
+                    match self.glide {
+                        Some(_) => area.child(deferred(video)),
+                        None => area.child(video),
+                    }
+                }
+                None => area.child(glyph(icon!("music"), theme::MUTED).size(px(40.0))),
+            })
+            // They wait for the picture to be in place.
+            .when(!cues.is_empty() && self.glide.is_none(), |area| {
+                area.child(Subtitles::new(cues, looks, height).scaled(MINI_SUBTITLES))
+            })
+            .child(
+                div()
+                    .absolute()
+                    .top_1()
+                    .right_1()
+                    .rounded(px(6.0))
+                    .bg(rgba(theme::PANEL))
+                    .invisible()
+                    .group_hover("mini", |style| style.visible())
                     .child(
                         div()
-                            .absolute()
-                            .top_1()
-                            .right_1()
-                            .rounded(px(6.0))
-                            .bg(rgba(theme::PANEL))
-                            .invisible()
-                            .group_hover("mini", |style| style.visible())
-                            .child(
-                                div()
-                                    .id("close-media")
-                                    .child(glyph(icon!("close"), theme::INK))
-                                    .on_click(cx.listener(|view, _, window, cx| {
-                                        cx.stop_propagation();
-                                        view.close(window, cx);
-                                    })),
-                            ),
+                            .id("close-media")
+                            .child(glyph(icon!("close"), theme::INK))
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                cx.stop_propagation();
+                                view.close(window, cx);
+                            })),
                     ),
+            );
+        let drawn = self.mini_drawn.clone();
+        self.mini_card(picture, cx)
+            .relative()
+            // Where it fades out once the picture leaves it.
+            .child(
+                canvas(
+                    move |bounds, _, _| drawn.set(Some(bounds)),
+                    |_, (), _, _| (),
+                )
+                .absolute()
+                .size_full(),
             )
-            .child(motion::appear("mini-appears", about))
+            .id("mini")
+            .group("mini")
+            .occlude()
+            .cursor_pointer()
+            .on_click(cx.listener(|_, _, _, cx| cx.emit(PlayerEvent::Expand)))
+            // Fades in under the picture, which glides into it.
+            .map(|card| motion::appear("mini-appears", card))
             .into_any_element()
+    }
+
+    /// The card of [`Placement::Mini`] fading out where it was, empty, under the
+    /// picture that leaves it.
+    fn left_mini(&mut self, window: &Window, cx: &App) -> Option<AnyElement> {
+        let seen = self.mini_left.follow(false, window, cx);
+        let bounds = self.mini_drawn.get().filter(|_| seen > 0.0)?;
+        let card = self.mini_card(div(), cx).opacity(seen);
+        Some(deferred(anchored().position(bounds.origin).child(card)).into_any_element())
     }
 }
 

@@ -1853,14 +1853,24 @@ impl Render for Shell {
 
         let library = (library_shown > 0.0).then(|| {
             let (covered, width) = (self.library).update(cx, |library, cx| {
-                (library.covered(window, cx), library.width(window))
+                let width = library.width(window);
+                match self.screen {
+                    // Beside the player at once, for the edge between them to stay
+                    // where it is while the video glides there.
+                    Screen::Player { .. } => (width, width),
+                    Screen::Library => (library.covered(window, cx), width),
+                }
             });
             div()
                 .flex_none()
                 .relative()
                 .w(covered * library_shown)
                 .h_full()
-                .overflow_hidden()
+                // Beside the player, which it must not cover. Alone, it is drawn
+                // whole as it grows: nothing is on its right.
+                .when(self.screen != Screen::Library, |area| {
+                    area.overflow_hidden()
+                })
                 .bg(rgb(theme::SURFACE_100))
                 .child(
                     div()
