@@ -431,7 +431,8 @@ impl Lists {
                 line.child(time(layout::short_time(duration)))
             })
             .on_click(cx.listener(move |lists, event: &ClickEvent, _, cx| {
-                if event.click_count() == 2 {
+                // The second click of a double click would play it again.
+                if event.click_count() == 1 {
                     cx.emit(ListsEvent::Play(path.clone()));
                 }
                 lists.selected_entry = Some(path.clone());

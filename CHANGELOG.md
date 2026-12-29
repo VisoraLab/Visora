@@ -29,6 +29,7 @@ that month.
 
 ### Changed
 
+- Play a media of the queue with a single click.
 - Find a subtitle file you added by hand with the video next time: it is copied to the `Subs` folder beside it, in a folder named like the episode for a series, as subtitles downloaded from OpenSubtitles now are. Where that folder cannot be written, as often on Android, both are kept in a folder of the app for that video, read with it every time.
 - Recognize Visora by its logo in the Android notification and status bar.
 - Read larger subtitles on Android with the phone upright, just under the video rather than at the bottom of the screen.

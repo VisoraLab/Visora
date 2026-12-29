@@ -1292,6 +1292,10 @@ impl Shell {
     ) {
         match event {
             ListsEvent::Play(path) => {
+                // One click also selects it, to remove it.
+                if self.player.read(cx).media() == Some(path.as_path()) {
+                    return;
+                }
                 let selected = path.clone();
                 store::update(&self.state, cx, move |state| state.queue.select(&selected));
                 self.start(path.clone(), window, cx);
