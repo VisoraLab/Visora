@@ -6390,6 +6390,7 @@ dependencies = [
  "async-channel",
  "clap",
  "common",
+ "engine",
  "env_logger",
  "interprocess",
  "log",

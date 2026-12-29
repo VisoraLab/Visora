@@ -46,6 +46,7 @@ engine → ffmpeg, cpal, jni et ndk (Android)
 ## Stack
 
 - **Décodage, démuxage** : FFmpeg via `ffmpeg-next` (version alignée sur FFmpeg 9.x). C'est l'essentiel de ce que VLC utilise lui-même pour décoder.
+- **Messages de FFmpeg** : il écrit seul sur la sortie d'erreur chaque problème d'un fichier abîmé, qu'il passe pourtant. `engine::follow_log`, appelé par chaque programme une fois son logger en place, ne le laisse écrire que si `RUST_LOG` le demande (`ffmpeg=debug` : ses avertissements et erreurs, `ffmpeg=trace` : tout).
 - **Conversion** : `swscale` (vidéo, vers RGBA/BGRA) et `swresample` (audio, vers le format de la carte son), fournis par FFmpeg.
 - **Sortie audio** : `cpal`.
 - **Java, sous Android** : `jni`, pour lire l'intent qui a lancé l'app et donner la JVM à FFmpeg.

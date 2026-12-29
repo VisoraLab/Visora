@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 common.workspace = true
+engine.workspace = true
 share.workspace = true
 anyhow.workspace = true
 async-channel.workspace = true

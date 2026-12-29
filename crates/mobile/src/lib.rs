@@ -53,6 +53,7 @@ fn android_main(app: AndroidApp) {
             .with_max_level(LevelFilter::Info)
             .with_tag("visora"),
     );
+    engine::follow_log();
     if let Err(e) = java::init(&app) {
         error!("{e:#}");
     }
