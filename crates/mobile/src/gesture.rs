@@ -8,9 +8,12 @@ use gpui::{Pixels, Point, Size};
 
 /// Further than that, a touch is a drag and not a tap.
 const SLOP: f32 = 12.0;
-/// Two taps closer in time than that are counted together: a single tap waits that
-/// long to know whether it is a double one.
-pub const MULTI_TAP: Duration = Duration::from_millis(220);
+/// Two taps closer in time than that are counted together: what a single tap did is
+/// undone that long after it, if it was a double one.
+pub const MULTI_TAP: Duration = Duration::from_millis(300);
+/// After a double tap, which seeks, the next tap on the same side seeks again if it
+/// comes before that: longer, for a finger that taps on to seek further.
+const SEEKING_TAP: Duration = Duration::from_millis(600);
 /// Held still that long, a finger is held rather than a tap.
 pub const HOLD_AFTER: Duration = Duration::from_millis(400);
 /// The width of each side, in fraction of the width: the middle is wider, as the
@@ -119,6 +122,16 @@ struct Tap {
     count: u32,
 }
 
+impl Tap {
+    /// How long the next tap has to be counted with this one.
+    fn window(self) -> Duration {
+        match self.count {
+            1 => MULTI_TAP,
+            _ => SEEKING_TAP,
+        }
+    }
+}
+
 impl Recognizer {
     /// A finger came down at `at`, on a video in `room`.
     pub fn start(&mut self, at: Point<Pixels>, room: Room) {
@@ -185,7 +198,7 @@ impl Recognizer {
             false => Side::Right,
         };
         let count = match self.last_tap {
-            Some(tap) if tap.side == side && now.duration_since(tap.at) <= MULTI_TAP => {
+            Some(tap) if tap.side == side && now.duration_since(tap.at) <= tap.window() => {
                 tap.count + 1
             }
             _ => 1,
@@ -286,10 +299,29 @@ mod tests {
             other => panic!("not a tap: {other:?}"),
         };
         assert_eq!(count(tap(800.0, ms(0))), 1);
-        assert_eq!(count(tap(800.0, ms(200))), 2);
-        assert_eq!(count(tap(800.0, ms(400))), 3, "each tap seeks again");
-        assert_eq!(count(tap(100.0, ms(500))), 1, "another side starts again");
+        assert_eq!(count(tap(800.0, ms(150))), 2);
+        assert_eq!(count(tap(800.0, ms(300))), 3, "each tap seeks again");
+        assert_eq!(count(tap(100.0, ms(400))), 1, "another side starts again");
         assert_eq!(count(tap(100.0, ms(1000))), 1, "too late");
+    }
+
+    #[test]
+    fn taps_after_a_double_one_have_longer_to_seek_again() {
+        let mut recognizer = Recognizer::default();
+        let now = Instant::now();
+        let mut tap = |after| {
+            recognizer.start(at(800.0, 200.0), Room::Screen);
+            match recognizer.ended(at(800.0, 200.0), SCREEN, now + after) {
+                Some(Gesture::Tap { count, .. }) => count,
+                other => panic!("not a tap: {other:?}"),
+            }
+        };
+        let ms = Duration::from_millis;
+        assert_eq!(tap(ms(0)), 1);
+        assert_eq!(tap(ms(500)), 1, "too late for a double tap");
+        assert_eq!(tap(ms(700)), 2);
+        assert_eq!(tap(ms(1200)), 3, "seeking on");
+        assert_eq!(tap(ms(2000)), 1, "too late even then");
     }
 
     #[test]

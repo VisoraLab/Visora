@@ -17,7 +17,10 @@ const DURATION: Duration = Duration::from_millis(150);
 /// For what a tap shows and hides over and over, which must not keep it waiting.
 const QUICK: Duration = Duration::from_millis(100);
 
-/// The same for what crosses the window, such as the video.
+/// For what shows over the video and hides at a tap, long enough to be seen fading.
+const FADE: Duration = Duration::from_millis(200);
+
+/// For what crosses the window, such as the video.
 const GLIDE: Duration = Duration::from_millis(250);
 
 /// For what crosses the whole window while the rest of it changes.
@@ -108,6 +111,15 @@ impl Presence {
     )]
     pub fn quick(shown: bool) -> Self {
         Self::lasting(QUICK, shown)
+    }
+
+    /// For what a tap shows and hides over the video, which fades where it is.
+    #[cfg_attr(
+        not(target_os = "android"),
+        allow(dead_code, reason = "only the android app uses it")
+    )]
+    pub fn fade(shown: bool) -> Self {
+        Self::lasting(FADE, shown)
     }
 
     /// For what crosses the window, as long as a [`Glide`].
