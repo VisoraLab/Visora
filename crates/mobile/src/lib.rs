@@ -41,6 +41,11 @@ use ui::phone::{self, Phone};
 #[cfg(target_os = "android")]
 use ui::store::Access;
 
+/// What is logged: what the app does, and only the problems of the network,
+/// whose crates tell each packet at `info`. The app is the crate `visora`.
+#[cfg(target_os = "android")]
+const LOG_FILTER: &str = "warn,visora=info,ui=info,common=info,share=info,engine=info";
+
 /// Called by Android, through `android-activity`, on a thread of its own.
 #[cfg(target_os = "android")]
 #[allow(unsafe_code)]
@@ -51,6 +56,11 @@ fn android_main(app: AndroidApp) {
     android_logger::init_once(
         android_logger::Config::default()
             .with_max_level(LevelFilter::Info)
+            .with_filter(
+                android_logger::FilterBuilder::new()
+                    .parse(LOG_FILTER)
+                    .build(),
+            )
             .with_tag("visora"),
     );
     engine::follow_log();
