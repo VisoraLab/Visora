@@ -19,6 +19,8 @@ use jni::sys::{jint, jlong};
 use jni::{Env, JavaVM, jni_sig, jni_str, native_method};
 use log::error;
 
+use crate::media_session::{Command, Session};
+
 /// The activity, kept for as long as the process: Android runs a single one.
 static ACTIVITY: Mutex<Option<Global<JObject<'static>>>> = Mutex::new(None);
 /// Where the answer of the folder picker goes, while one is open.
@@ -85,21 +87,6 @@ pub enum Picked {
     Elsewhere,
 }
 
-/// A button of the notification, of the lock screen or of a headset.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Command {
-    Play,
-    Pause,
-    /// To this position, in seconds.
-    Seek(f64),
-    /// The notification was swiped away.
-    Stop,
-    Next,
-    Previous,
-    /// The notification was tapped: the player comes over the whole window.
-    Show,
-}
-
 /// What the package installer did with an update, when the app is still there to
 /// hear it: once installed, the process is gone.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,19 +96,6 @@ pub enum Installation {
     Refused,
     /// Why, as the system tells it.
     Failed(String),
-}
-
-/// What the media session shows.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Session {
-    pub title: String,
-    /// The folder of the media, under the title.
-    pub subtitle: String,
-    /// In seconds, like `position`.
-    pub duration: f64,
-    pub position: f64,
-    pub playing: bool,
-    pub speed: f64,
 }
 
 /// Keeps the activity of `app`, and lets FFmpeg call Java, which it needs to read a

@@ -26,6 +26,7 @@ use crate::controls::{self, Drags, Slider, Status, glyph};
 use crate::framing::{Framing, FramingChange, Placed, Zoom};
 use crate::icons::icon;
 use crate::library::{Address, RemotePath};
+use crate::media_session::Session;
 use crate::menu::Item;
 use crate::motion::{self, Glide, Presence};
 use crate::on_screen;
@@ -398,6 +399,23 @@ impl PlayerView {
             media: self.address.clone()?,
             position: player.position(Instant::now()),
             duration: player.info().duration?,
+        })
+    }
+
+    /// What the system shows of the media, `None` without one.
+    pub fn session(&self) -> Option<Session> {
+        let player = self.player.as_ref()?;
+        Some(Session {
+            title: self.title.to_string(),
+            subtitle: self
+                .folder
+                .as_ref()
+                .map(ToString::to_string)
+                .unwrap_or_default(),
+            duration: player.info().duration.unwrap_or(0.0),
+            position: player.position(Instant::now()),
+            playing: self.is_playing(),
+            speed: player.speed(),
         })
     }
 
@@ -1260,6 +1278,13 @@ impl PlayerView {
         })
     }
 
+    /// Without a media, playing resumes what the user may resume.
+    pub fn set_playing(&mut self, playing: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if playing != self.is_playing() {
+            self.toggle_play(window, cx);
+        }
+    }
+
     pub fn toggle_play(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.player.is_none() && self.opening.is_none() {
             cx.emit(PlayerEvent::Resume);
@@ -1294,6 +1319,11 @@ impl PlayerView {
     /// From 0 to 1, or more if the user allowed it.
     pub fn volume(&self) -> f32 {
         self.volume
+    }
+
+    /// As heard: 0 when muted.
+    pub fn heard_volume(&self) -> f32 {
+        if self.muted { 0.0 } else { self.volume }
     }
 
     pub fn set_volume(
@@ -1416,7 +1446,7 @@ impl PlayerView {
     }
 
     /// Also applies to the next media.
-    fn set_speed(&mut self, speed: f64, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn set_speed(&mut self, speed: f64, window: &mut Window, cx: &mut Context<Self>) {
         self.speed = speed;
         self.command(window, cx, |player| player.set_speed(speed));
         cx.notify();

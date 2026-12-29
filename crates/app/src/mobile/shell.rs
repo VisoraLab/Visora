@@ -13,6 +13,7 @@ use gpui::{
 use log::warn;
 
 use crate::lists::{self, Opened};
+use crate::media_session;
 use crate::menu::{self, Item, Menu, MenuHost};
 use crate::mobile::drawer::{Destination, Drawer, Panel};
 use crate::mobile::java;
@@ -130,7 +131,7 @@ impl Shell {
         let commands = cx.spawn_in(window, async move |shell, cx| {
             while let Ok(command) = commands.recv().await {
                 let played = shell.update_in(cx, |shell, window, cx| {
-                    if command == java::Command::Show {
+                    if command == media_session::Command::Show {
                         shell.uncover_player(window, cx);
                     }
                     shell

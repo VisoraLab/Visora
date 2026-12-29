@@ -41,4 +41,5 @@ sed -e 's/^id: io\.github\.VisoraLab\.Visora$/id: io.github.VisoraLab.Visora.Nig
   -e 's/^branch: stable$/branch: nightly/' \
   -e 's/^command: visora$/command: visora-nightly/' \
   -e 's/variant=release/variant=nightly/g' \
+  -e 's/org\.mpris\.MediaPlayer2\.visora$/org.mpris.MediaPlayer2.visora-nightly/' \
   "$HERE/io.github.VisoraLab.Visora.yaml" > "$HERE/io.github.VisoraLab.Visora.Nightly.yaml"
