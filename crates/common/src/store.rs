@@ -1,13 +1,21 @@
-//! Files that follow what the application changes in them.
+//! Files that follow what the application changes in them, shared by the
+//! processes of a profile: the app and its server write the same files.
 
 use std::fmt::Debug;
-use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::fs::{self, File};
+use std::iter;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, SystemTime};
 
 use log::{debug, error};
 use serde::{Serialize, de::DeserializeOwned};
 use zconf::{ConfigManager, Json};
+
+/// How often the file is looked at, for what another process wrote in it.
+const LOOK_EVERY: Duration = Duration::from_secs(1);
 
 /// Whether changes reach the file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -18,13 +26,34 @@ pub enum Access {
 }
 
 /// Data and its JSON file. The only way to change one also writes the other,
-/// from a thread: the interface never waits for the disk. Dropping it waits for
-/// the last change to be written.
+/// from a thread: the interface never waits for the disk. Another process may
+/// write the same file: each change is applied again to what the file holds
+/// when it is written, and what the other wrote comes back with [`Store::refresh`].
+/// Dropping it waits for the last change to be written.
 pub struct Store<T> {
     data: T,
-    /// What to write. `None` once closed, or if nothing is written.
-    changes: Option<Sender<T>>,
+    /// Changes not yet in a copy read back from the writer, by number.
+    pending: Vec<(u64, Change<T>)>,
+    /// The number of the last change.
+    last: u64,
+    /// Where changes go to be written. `None` once closed, or if nothing is written.
+    changes: Option<Sender<(u64, Change<T>)>>,
+    fresh: Arc<Mutex<Option<Fresh<T>>>>,
+    /// Told when another process changed the file.
+    refreshed: async_channel::Receiver<()>,
     writer: Option<JoinHandle<()>>,
+}
+
+/// A change of the data: applied in memory, then again to what the file
+/// holds when it is written, and again in memory over a copy from the file.
+type Change<T> = Arc<dyn Fn(&mut T) + Send + Sync>;
+
+/// What the writer last left in the file.
+struct Fresh<T> {
+    /// The data, if another process changed it since it was last taken.
+    data: Option<T>,
+    /// The number of the last change of this store that it holds.
+    applied: u64,
 }
 
 impl<T> Store<T>
@@ -35,37 +64,81 @@ where
     pub fn open(path: PathBuf, access: Access) -> Self {
         let file = ConfigManager::<T, Json>::new(path);
         let data = file.data().clone();
+        let fresh = Arc::new(Mutex::new(None));
+        let (tell, refreshed) = async_channel::bounded(1);
+        let mut store = Self {
+            data,
+            pending: Vec::new(),
+            last: 0,
+            changes: None,
+            fresh: fresh.clone(),
+            refreshed,
+            writer: None,
+        };
         if access == Access::ReadOnly {
-            return Self {
-                data,
-                changes: None,
-                writer: None,
-            };
+            return store;
         }
         let (changes, to_write) = channel();
-        let writer = thread::Builder::new()
+        store.writer = thread::Builder::new()
             .name("store".into())
-            .spawn(move || write(file, &to_write))
+            .spawn(move || write(file, &to_write, &fresh, &tell))
             .inspect_err(|e| error!("nothing will be saved: {e}"))
             .ok();
-        Self {
-            data,
-            changes: Some(changes),
-            writer,
+        if store.writer.is_some() {
+            store.changes = Some(changes);
         }
+        store
     }
 
     pub fn data(&self) -> &T {
         &self.data
     }
 
-    pub fn update<R>(&mut self, change: impl FnOnce(&mut T) -> R) -> R {
+    /// Changes the data, then the file. `change` may be applied again later,
+    /// to what another process wrote in the meantime.
+    pub fn update<R>(&mut self, change: impl Fn(&mut T) -> R + Send + Sync + 'static) -> R {
+        self.refresh();
         let result = change(&mut self.data);
-        let sent = (self.changes.as_ref()).is_some_and(|to| to.send(self.data.clone()).is_ok());
-        if !sent {
+        let Some(changes) = &self.changes else {
+            debug!("a change will not be saved");
+            return result;
+        };
+        self.last += 1;
+        let change: Change<T> = Arc::new(move |data| {
+            change(data);
+        });
+        if changes.send((self.last, change.clone())).is_ok() {
+            self.pending.push((self.last, change));
+        } else {
             debug!("a change will not be saved");
         }
         result
+    }
+
+    /// Takes what another process wrote in the file since the last time, with
+    /// the changes of this store that are not written yet. Whether the data changed.
+    pub fn refresh(&mut self) -> bool {
+        let fresh = (self.fresh.lock())
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        let Some(Fresh { data, applied }) = fresh else {
+            return false;
+        };
+        self.pending.retain(|(number, _)| *number > applied);
+        let Some(mut data) = data else {
+            return false;
+        };
+        for (_, change) in &self.pending {
+            change(&mut data);
+        }
+        self.data = data;
+        true
+    }
+
+    /// Receives a message each time [`Store::refresh`] would bring what
+    /// another process wrote.
+    pub fn refreshed(&self) -> async_channel::Receiver<()> {
+        self.refreshed.clone()
     }
 }
 
@@ -87,15 +160,158 @@ impl<T> Drop for Store<T> {
     }
 }
 
-fn write<T>(mut file: ConfigManager<T, Json>, changes: &Receiver<T>)
+/// Writes the changes as they come, each time over what the file holds, and
+/// reads it again when another process wrote it.
+fn write<T>(
+    mut file: ConfigManager<T, Json>,
+    changes: &Receiver<(u64, Change<T>)>,
+    fresh: &Mutex<Option<Fresh<T>>>,
+    tell: &async_channel::Sender<()>,
+) where
+    T: Clone + Serialize + DeserializeOwned,
+{
+    let lock = lock_path(file.path());
+    // When the file was last read or written here: another time is another process.
+    let mut seen = modified(file.path());
+    let mut applied = 0;
+    loop {
+        let external = match changes.recv_timeout(LOOK_EVERY) {
+            Ok(first) => {
+                // Those that came during the last write are written together.
+                let batch: Vec<_> = iter::once(first).chain(changes.try_iter()).collect();
+                let _lock = locked(&lock);
+                // Under the lock: nobody writes between this reading and the writing.
+                let external = modified(file.path()) != seen && reload(&mut file);
+                for (number, change) in &batch {
+                    file.update_without_write(|data| change(data));
+                    applied = *number;
+                }
+                if let Err(e) = file.update_with_err(|_| {}) {
+                    error!("cannot write {}: {e:#}", file.path().display());
+                }
+                seen = modified(file.path());
+                external
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                let now = modified(file.path());
+                if now == seen {
+                    continue;
+                }
+                seen = now;
+                reload(&mut file)
+            }
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        let mut fresh = fresh.lock().unwrap_or_else(PoisonError::into_inner);
+        // Another process wrote what has not been taken yet: what the file holds now has it too.
+        let external = external || fresh.as_ref().is_some_and(|fresh| fresh.data.is_some());
+        *fresh = Some(Fresh {
+            data: external.then(|| file.data().clone()),
+            applied,
+        });
+        drop(fresh);
+        if external {
+            let _ = tell.try_send(()); // full: a message is already waiting
+        }
+    }
+}
+
+/// Reads the file again. Whether it could: an unreadable file keeps the data
+/// known here, which replaces it at the next change.
+fn reload<T>(file: &mut ConfigManager<T, Json>) -> bool
 where
     T: Serialize + DeserializeOwned,
 {
-    for change in changes {
-        // Those that came during the last write: only the end result counts.
-        let change = changes.try_iter().last().unwrap_or(change);
-        if let Err(e) = file.update_with_err(|data| *data = change) {
-            error!("cannot write {}: {e:#}", file.path().display());
+    if !file.path().exists() {
+        return false;
+    }
+    file.reload_with_err()
+        .inspect_err(|e| error!("cannot read {}: {e:#}", file.path().display()))
+        .is_ok()
+}
+
+/// When the file was last written, `None` if it is not there.
+fn modified(path: &Path) -> Option<SystemTime> {
+    fs::metadata(path).and_then(|data| data.modified()).ok()
+}
+
+/// The file locked by the process that writes `path`: `state.json.lock` for `state.json`.
+fn lock_path(path: &Path) -> PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_owned();
+    name.push(".lock");
+    path.with_file_name(name)
+}
+
+/// Takes the lock, waiting for the other process to write. Released when dropped.
+/// Without it, the file is written all the same.
+fn locked(path: &Path) -> Option<File> {
+    let file = (path.parent().map_or(Ok(()), fs::create_dir_all))
+        .and_then(|()| {
+            File::options()
+                .create(true)
+                .write(true)
+                .truncate(false)
+                .open(path)
+        })
+        .and_then(|file| file.lock().map(|()| file));
+    file.inspect_err(|e| error!("cannot lock {}: {e}", path.display()))
+        .ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use serde::Deserialize;
+
+    use super::*;
+
+    #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+    struct Data {
+        app: u32,
+        server: u32,
+    }
+
+    /// Waits for the other process to be seen, at most as long as a test may wait.
+    fn wait_for_refresh(store: &mut Store<Data>) {
+        let refreshed = store.refreshed();
+        let start = Instant::now();
+        while !store.refresh() {
+            assert!(start.elapsed() < Duration::from_secs(10), "never refreshed");
+            let _ = refreshed.recv_blocking();
         }
+    }
+
+    #[test]
+    fn two_processes_lose_none_of_their_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        let mut app = Store::<Data>::open(path.clone(), Access::ReadWrite);
+        let mut server = Store::<Data>::open(path.clone(), Access::ReadWrite);
+        for _ in 0..20 {
+            app.update(|data| data.app += 1);
+            server.update(|data| data.server += 1);
+        }
+        drop(app);
+        drop(server);
+
+        let data = Store::<Data>::open(path, Access::ReadOnly).data.clone();
+        assert_eq!((data.app, data.server), (20, 20));
+    }
+
+    #[test]
+    fn what_another_process_writes_comes_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        let mut app = Store::<Data>::open(path.clone(), Access::ReadWrite);
+        let mut server = Store::<Data>::open(path, Access::ReadWrite);
+
+        server.update(|data| data.server = 7);
+        server.close();
+        wait_for_refresh(&mut app);
+        assert_eq!(app.data().server, 7);
+
+        app.update(|data| data.app = 3);
+        assert_eq!((app.data().app, app.data().server), (3, 7));
     }
 }

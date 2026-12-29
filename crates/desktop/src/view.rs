@@ -1396,9 +1396,9 @@ impl PlayerView {
     pub fn change_settings(
         &mut self,
         cx: &mut Context<Self>,
-        change: impl FnOnce(&mut PlaybackSettings),
+        change: impl Fn(&mut PlaybackSettings) + Send + Sync + 'static,
     ) {
-        store::update(&self.settings, cx, |settings| {
+        store::update(&self.settings, cx, move |settings| {
             change(&mut settings.playback)
         });
     }
@@ -1412,7 +1412,7 @@ impl PlayerView {
     /// Puts back everything that a tab of the panel shows, except the track.
     pub fn reset(&mut self, tab: SettingsTab, window: &mut Window, cx: &mut Context<Self>) {
         self.stop_typing(window, cx);
-        store::update(&self.settings, cx, |settings| tab.reset(settings));
+        store::update(&self.settings, cx, move |settings| tab.reset(settings));
         match tab {
             SettingsTab::Playback => {
                 self.set_sleep_timer(None, window, cx);
@@ -1485,7 +1485,9 @@ impl PlayerView {
         field.set(&mut changed, value);
         // Sliders often stay on the same value.
         if changed != current {
-            store::update(&self.settings, cx, |settings| settings.picture = changed);
+            store::update(&self.settings, cx, move |settings| {
+                settings.picture = changed
+            });
         }
     }
 
@@ -1518,7 +1520,9 @@ impl PlayerView {
                 change.apply(&mut changed);
                 // Sliders often stay on the same value.
                 if changed != *current {
-                    store::update(&self.settings, cx, |settings| settings.subtitles = changed);
+                    store::update(&self.settings, cx, move |settings| {
+                        settings.subtitles = changed.clone()
+                    });
                     cx.notify();
                 }
             }

@@ -103,7 +103,7 @@ pub enum Command {
 }
 
 impl Command {
-    pub fn change(change: impl Fn(&mut Settings) + 'static) -> Self {
+    pub fn change(change: impl Fn(&mut Settings) + Send + Sync + 'static) -> Self {
         Self::Change(Change::new(change))
     }
 }

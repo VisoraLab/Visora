@@ -245,7 +245,11 @@ impl Preferences {
         cx.notify();
     }
 
-    fn change(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
+    fn change(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl Fn(&mut Settings) + Send + Sync + 'static,
+    ) {
         store::update(&self.settings, cx, change);
     }
 
@@ -266,7 +270,7 @@ impl Preferences {
             Step::Redo => self.equalizer.redo(),
         };
         if let Some(value) = value.copied() {
-            self.change(cx, |settings| settings.audio.equalizer = value);
+            self.change(cx, move |settings| settings.audio.equalizer = value);
         }
     }
 
@@ -276,7 +280,7 @@ impl Preferences {
         quantity.set(&mut changed, value);
         // Sliders often stay on the same value.
         if quantity.text(&changed) != quantity.text(current) {
-            self.change(cx, |settings| *settings = changed);
+            self.change(cx, move |settings| *settings = changed.clone());
         }
     }
 
@@ -288,7 +292,7 @@ impl Preferences {
         let mut changed = current.clone();
         change.apply(&mut changed);
         if changed != *current {
-            self.change(cx, |settings| settings.subtitles = changed);
+            self.change(cx, move |settings| settings.subtitles = changed.clone());
         }
     }
 
@@ -565,7 +569,7 @@ impl Preferences {
                 .cursor_pointer()
                 .reachable()
                 .on_click(cx.listener(move |view, _, _, cx| {
-                    view.change(cx, |settings| {
+                    view.change(cx, move |settings| {
                         let value = place(settings);
                         *value = !*value;
                     });

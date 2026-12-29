@@ -83,7 +83,7 @@ mod tests {
             }
         });
         for position in [10.0, 20.0, 30.0] {
-            state.update(|state| state.history.record(film, position, 100.0));
+            state.update(move |state| state.history.record(film, position, 100.0));
         }
         drop(state);
 

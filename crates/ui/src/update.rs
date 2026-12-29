@@ -368,7 +368,9 @@ impl Updater {
             return;
         };
         let build = update.build;
-        store::update(&self.state, cx, |state| state.updates.skipped = Some(build));
+        store::update(&self.state, cx, move |state| {
+            state.updates.skipped = Some(build)
+        });
         cx.notify();
     }
 }

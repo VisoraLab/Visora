@@ -1,7 +1,6 @@
 //! The pages where one value of a setting is chosen among several, or several
 //! languages among all.
 
-use std::rc::Rc;
 use std::sync::Arc;
 
 use common::language::Language;
@@ -43,7 +42,7 @@ pub struct Choosable {
     pub mark: Mark,
     /// The colour itself, beside its name.
     pub swatch: Option<Color>,
-    pub change: Rc<dyn Fn(&mut Settings)>,
+    pub change: Arc<dyn Fn(&mut Settings) + Send + Sync>,
 }
 
 impl Choice {
@@ -131,7 +130,7 @@ impl Choice {
                             .map(|rank| rank + 1),
                     ),
                     swatch: None,
-                    change: Rc::new(move |settings: &mut Settings| {
+                    change: Arc::new(move |settings: &mut Settings| {
                         settings.subtitles.toggle_search_language(language)
                     }),
                 });
@@ -142,7 +141,7 @@ impl Choice {
 }
 
 /// One line per value, the current one checked.
-fn checks<T: Clone + PartialEq + 'static>(
+fn checks<T: Clone + PartialEq + Send + Sync + 'static>(
     values: impl IntoIterator<Item = (SharedString, T)>,
     current: T,
     set: fn(&mut Settings, T),
@@ -151,7 +150,7 @@ fn checks<T: Clone + PartialEq + 'static>(
         name,
         mark: Mark::Check(value == current),
         swatch: None,
-        change: Rc::new(move |settings: &mut Settings| set(settings, value.clone())),
+        change: Arc::new(move |settings: &mut Settings| set(settings, value.clone())),
     });
     lines.collect()
 }
@@ -178,7 +177,7 @@ fn colors(current: Color, set: fn(&mut Settings, Color)) -> Vec<Choosable> {
             name: name.into(),
             mark: Mark::Check(color == current),
             swatch: Some(color),
-            change: Rc::new(move |settings: &mut Settings| set(settings, color)),
+            change: Arc::new(move |settings: &mut Settings| set(settings, color)),
         }
     });
     lines.collect()

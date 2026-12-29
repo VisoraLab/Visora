@@ -515,7 +515,7 @@ impl Library {
     fn toggle_arrangement(&mut self, cx: &mut Context<Self>) {
         let other = self.arrangement(cx).other();
         let (place, display) = (self.place.clone(), self.display);
-        store::update(&self.settings, cx, |settings| {
+        store::update(&self.settings, cx, move |settings| {
             *arrangement_of(&mut settings.library, &place, display) = other;
         });
         self.scroll = UniformListScrollHandle::default();
@@ -523,7 +523,7 @@ impl Library {
     }
 
     pub fn sort_by(&mut self, by: SortBy, cx: &mut Context<Self>) {
-        store::update(&self.settings, cx, |settings| {
+        store::update(&self.settings, cx, move |settings| {
             settings.library.sort = Sort {
                 by,
                 reversed: false,
@@ -548,7 +548,11 @@ impl Library {
     }
 
     /// Also shows the change, if the user is looking at what was played.
-    fn change_history(&mut self, change: impl FnOnce(&mut State), cx: &mut Context<Self>) {
+    fn change_history(
+        &mut self,
+        change: impl Fn(&mut State) + Send + Sync + 'static,
+        cx: &mut Context<Self>,
+    ) {
         let shown = (self.place == Place::Recent).then(|| self.recent(cx));
         store::update(&self.state, cx, change);
         if shown.is_some_and(|shown| shown != self.recent(cx)) {
@@ -579,10 +583,13 @@ impl Library {
             return;
         }
         match &at.media {
-            Address::Local(media) if History::accepts(media) => self.change_history(
-                |state| (state.history).record(media, at.position, at.duration),
-                cx,
-            ),
+            Address::Local(media) if History::accepts(media) => {
+                let (media, position, duration) = (media.to_owned(), at.position, at.duration);
+                self.change_history(
+                    move |state| (state.history).record(&media, position, duration),
+                    cx,
+                );
+            }
             Address::Remote(media) => {
                 self.sharing.update(cx, |sharing, cx| {
                     sharing.record(media, at.position, at.duration, cx);
@@ -606,8 +613,9 @@ impl Library {
         }
         match media {
             Address::Local(media) if History::accepts(media) => {
-                store::update(&self.state, cx, |state| {
-                    state.choices.set(media, chosen.clone());
+                let (media, chosen) = (media.to_owned(), chosen.clone());
+                store::update(&self.state, cx, move |state| {
+                    state.choices.set(&media, chosen.clone());
                 });
             }
             Address::Remote(media) => {
@@ -629,8 +637,9 @@ impl Library {
     }
 
     pub fn mark_watched(&mut self, media: &[PathBuf], cx: &mut Context<Self>) {
+        let media = media.to_vec();
         self.change_history(
-            |state| (media.iter()).for_each(|path| state.history.mark_watched(path)),
+            move |state| (media.iter()).for_each(|path| state.history.mark_watched(path)),
             cx,
         );
         self.clear_selection(cx);
@@ -639,8 +648,9 @@ impl Library {
     /// Forgets that they were played, where the user stopped and what was chosen
     /// for them.
     pub fn forget(&mut self, media: &[PathBuf], cx: &mut Context<Self>) {
+        let media = media.to_vec();
         self.change_history(
-            |state| media.iter().for_each(|path| state.forget_played(path)),
+            move |state| media.iter().for_each(|path| state.forget_played(path)),
             cx,
         );
         self.clear_selection(cx);
@@ -727,16 +737,21 @@ impl Library {
             self.show_error("Cannot add a folder with such a name".into(), cx);
             return;
         }
-        self.change_folders(|folders| folders.add(folder), cx);
+        self.change_folders(move |folders| folders.add(folder.clone()), cx);
     }
 
     /// Forgets a folder. The disk is not touched.
     pub fn remove(&mut self, folder: &Path, cx: &mut Context<Self>) {
-        self.change_folders(|folders| folders.remove(folder), cx);
+        let folder = folder.to_owned();
+        self.change_folders(move |folders| folders.remove(&folder), cx);
     }
 
-    fn change_folders(&mut self, change: impl FnOnce(&mut Folders), cx: &mut Context<Self>) {
-        store::update(&self.state, cx, |state| change(&mut state.folders));
+    fn change_folders(
+        &mut self,
+        change: impl Fn(&mut Folders) + Send + Sync + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        store::update(&self.state, cx, move |state| change(&mut state.folders));
         if self.place == Place::Root {
             self.refresh(cx);
         }

@@ -445,7 +445,10 @@ impl LibraryView {
                 view.asking = None;
                 match answer {
                     Picked::Folder(folder) => {
-                        store::update(&view.state, cx, |state| state.folders.add(folder.clone()));
+                        store::update(&view.state, cx, {
+                            let folder = folder.clone();
+                            move |state| state.folders.add(folder.clone())
+                        });
                         if !view.can_read {
                             view.ask_permission(cx);
                         }
@@ -569,13 +572,16 @@ impl LibraryView {
 
     /// Adds `folder` to the library. The disk is not touched.
     pub fn add(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
-        store::update(&self.state, cx, |state| state.folders.add(folder));
+        store::update(&self.state, cx, move |state| {
+            state.folders.add(folder.clone())
+        });
         cx.notify();
     }
 
     /// Forgets `folder`. The disk is not touched.
     pub fn remove(&mut self, folder: &Path, cx: &mut Context<Self>) {
-        store::update(&self.state, cx, |state| state.folders.remove(folder));
+        let folder = folder.to_owned();
+        store::update(&self.state, cx, move |state| state.folders.remove(&folder));
         cx.notify();
     }
 
@@ -596,8 +602,8 @@ impl LibraryView {
             let media = reading.await;
             let _ = view.update(cx, |view, cx| {
                 view.enqueuing = None;
-                store::update(&view.state, cx, |state| {
-                    media.into_iter().for_each(|path| state.queue.add(path));
+                store::update(&view.state, cx, move |state| {
+                    media.iter().for_each(|path| state.queue.add(path.clone()));
                 });
             });
         }));
@@ -607,7 +613,8 @@ impl LibraryView {
     /// Forgets that the media were played, where the user stopped and what was
     /// chosen for them. The files stay.
     pub fn forget(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
-        store::update(&self.state, cx, |state| {
+        let paths = paths.to_vec();
+        store::update(&self.state, cx, move |state| {
             paths.iter().for_each(|path| state.forget_played(path));
         });
         self.selection.clear();

@@ -212,7 +212,10 @@ impl Shell {
 
     /// Plays a media of the library over it, with its series in the queue.
     fn play(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let opened = store::update(&self.state, cx, |state| state.queue.open(&path));
+        let opened = store::update(&self.state, cx, {
+            let path = path.clone();
+            move |state| state.queue.open(&path)
+        });
         let siblings = cx.background_spawn({
             let path = path.clone();
             async move { lists::siblings(&path) }
@@ -222,9 +225,9 @@ impl Shell {
             async move |shell, cx| {
                 let siblings = siblings.await;
                 let _ = shell.update(cx, |shell, cx| {
-                    store::update(&shell.state, cx, |state| match opened {
-                        Opened::New => state.queue.set_series(&path, siblings),
-                        Opened::Known => state.queue.extend_series(siblings),
+                    store::update(&shell.state, cx, move |state| match opened {
+                        Opened::New => state.queue.set_series(&path, siblings.clone()),
+                        Opened::Known => state.queue.extend_series(siblings.clone()),
                     });
                 });
             }
@@ -241,7 +244,10 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        store::update(&self.state, cx, |state| state.queue.select(&path));
+        store::update(&self.state, cx, {
+            let path = path.clone();
+            move |state| state.queue.select(&path)
+        });
         self.close_media_popups(cx);
         let player = self.player.read(cx);
         let placement = placement
@@ -636,7 +642,7 @@ impl MenuHost for Shell {
     fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
         match command {
             Command::ToggleSearchLanguage(language) => {
-                store::update(&self.settings, cx, |settings| {
+                store::update(&self.settings, cx, move |settings| {
                     settings.subtitles.toggle_search_language(language);
                 });
             }

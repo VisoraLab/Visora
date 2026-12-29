@@ -429,7 +429,9 @@ impl SettingsPage {
                 let folder = folder.clone();
                 move |page, _, _, cx| {
                     let folder = folder.clone();
-                    ui::store::update(&page.state, cx, |state| state.folders.add(folder));
+                    ui::store::update(&page.state, cx, move |state| {
+                        state.folders.add(folder.clone())
+                    });
                 }
             }));
             folder_row(("default", index), &folder)
@@ -503,7 +505,7 @@ impl SettingsPage {
         row(id)
             .child(named(name, note))
             .child(stepper(id, shown, true, cx, move |page, sign, _, cx| {
-                page.change(cx, |settings| change(settings, sign as i32));
+                page.change(cx, move |settings| change(settings, sign as i32));
             }))
             .into_any_element()
     }
@@ -558,7 +560,10 @@ impl SettingsPage {
                     .justify_center()
                     .active(|style| style.bg(rgb(theme::SURFACE_300)))
                     .on_click(cx.listener(move |page, _, _, cx| {
-                        ui::store::update(&page.state, cx, |state| state.folders.remove(&folder));
+                        let folder = folder.clone();
+                        ui::store::update(&page.state, cx, move |state| {
+                            state.folders.remove(&folder)
+                        });
                     }))
                     .child(glyph(icon!("remove"), theme::MUTED).size(size::ROW_ICON)),
             )

@@ -565,7 +565,7 @@ impl Builder<'_, '_> {
     }
 
     /// A menu of values.
-    fn choice<T: Copy + PartialEq + 'static, const N: usize>(
+    fn choice<T: Copy + PartialEq + Send + Sync + 'static, const N: usize>(
         &mut self,
         id: &'static str,
         name: &'static str,
@@ -588,7 +588,7 @@ impl Builder<'_, '_> {
     }
 
     /// A few values side by side.
-    fn segments<T: Copy + PartialEq + 'static, const N: usize>(
+    fn segments<T: Copy + PartialEq + Send + Sync + 'static, const N: usize>(
         &mut self,
         name: &'static str,
         choices: [(&'static str, T); N],
@@ -597,7 +597,7 @@ impl Builder<'_, '_> {
         let current = *place(&mut self.settings);
         let choices = choices.map(|(name, value)| (name, value == current, (value, place)));
         let segments = options::segments(choices, self.cx, |view, (value, place), _, cx| {
-            view.change(cx, |settings| *place(settings) = value);
+            view.change(cx, move |settings| *place(settings) = value);
         });
         Line::beside(name, segments.w_full())
     }
