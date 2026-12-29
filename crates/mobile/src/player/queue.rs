@@ -8,9 +8,9 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Context, DispatchPhase, Div, Hsla, ObjectFit, Pixels, ScrollEvent, Stateful,
-    TouchPhase, Window, canvas, div, img, linear_color_stop, linear_gradient, prelude::*, px,
-    relative, rgb, rgba,
+    AnyElement, Context, DispatchPhase, Div, Hsla, ObjectFit, Pixels, ScrollEvent, ScrollHandle,
+    Stateful, TouchPhase, Window, canvas, div, img, linear_color_stop, linear_gradient, point,
+    prelude::*, px, relative, rgb, rgba,
 };
 use ui::controls::glyph;
 use ui::icons::icon;
@@ -20,6 +20,8 @@ use crate::size;
 
 /// The width of a card, and of its picture.
 const CARD_WIDTH: Pixels = px(224.0);
+/// Between two cards.
+const CARD_GAP: Pixels = px(12.0);
 
 /// How far down a finger must push the queue to close it, in fraction of its height.
 pub const CLOSE_AT: f32 = 0.3;
@@ -174,12 +176,22 @@ pub fn list(
         .map(|list| match landscape {
             true => list
                 .overflow_x_scroll()
-                .gap_3()
+                .gap(CARD_GAP)
                 .pl(safe.left + px(16.0))
                 .pr(safe.right + px(16.0)),
             false => list.overflow_y_scroll().flex_col(),
         })
         .children(items)
+}
+
+/// Scrolls the queue to the media at `index`: sideways, its card first on the left;
+/// upright, its row in sight. Also before the queue was ever drawn: the cards all have
+/// the same width, and GPUI keeps the offset within the list.
+pub fn scroll_to(scroll: &ScrollHandle, index: usize, sideways: bool) {
+    match sideways {
+        true => scroll.set_offset(point(-(CARD_WIDTH + CARD_GAP) * index as f32, px(0.0))),
+        false => scroll.scroll_to_item(index),
+    }
 }
 
 /// A media of the queue: its picture, and its name under it.

@@ -1980,13 +1980,14 @@ impl PlayerView {
                     gesture::Phase::Moved => {
                         if self.queue_drag.is_none() {
                             self.load_queue_thumbnails(cx);
+                            self.scroll_queue_to_current(window, cx);
                         }
                         self.queue_drag = Some(shown);
                     }
                     gesture::Phase::Ended if travel > QUEUE_AT => {
                         self.queue_drag = None;
                         self.queue_presence.release(true, shown);
-                        self.show_queue(cx);
+                        self.show_queue(window, cx);
                     }
                     gesture::Phase::Ended | gesture::Phase::Cancelled => {
                         self.queue_drag = None;
@@ -2335,14 +2336,19 @@ impl PlayerView {
     }
 
     /// Opens the queue, on the media that plays.
-    fn show_queue(&mut self, cx: &mut Context<Self>) {
+    fn show_queue(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.queue_shown = true;
         self.menu = None;
         self.load_queue_thumbnails(cx);
-        if let Some(current) = self.state.read(cx).data().queue.current_index() {
-            self.queue_scroll.scroll_to_item(current);
-        }
+        self.scroll_queue_to_current(window, cx);
         cx.notify();
+    }
+
+    /// Scrolls the queue to the media that plays.
+    fn scroll_queue_to_current(&self, window: &Window, cx: &Context<Self>) {
+        if let Some(current) = self.state.read(cx).data().queue.current_index() {
+            queue::scroll_to(&self.queue_scroll, current, is_sideways(window));
+        }
     }
 
     /// Closes the queue, which slides down.
