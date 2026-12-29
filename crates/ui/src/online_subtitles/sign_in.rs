@@ -134,8 +134,8 @@ impl SignIn {
             let _ = view.update(cx, |view, cx| {
                 view.news = match signed {
                     Ok(signed) => {
-                        store::update(&view.state, cx, |state| {
-                            state.opensubtitles_user = Some(username);
+                        store::update(&view.state, cx, move |state| {
+                            state.opensubtitles_user = Some(username.clone());
                         });
                         view.password.update(cx, TextField::clear);
                         view.remaining = remaining.and_then(Result::ok).flatten();

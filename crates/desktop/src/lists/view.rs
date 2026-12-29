@@ -222,7 +222,7 @@ impl Lists {
         let Some(media) = self.media.clone().filter(|path| Bookmarks::accepts(path)) else {
             return;
         };
-        let number = store::update(&self.state, cx, |state| {
+        let number = store::update(&self.state, cx, move |state| {
             state.bookmarks.add(&media, position)
         });
         self.selected_bookmark = Some(number);
@@ -230,9 +230,9 @@ impl Lists {
     }
 
     fn remove_bookmark(&mut self, cx: &mut Context<Self>) {
-        if let (Some(media), Some(number)) = (&self.media, self.selected_bookmark.take()) {
-            store::update(&self.state, cx, |state| {
-                state.bookmarks.remove(media, number);
+        if let (Some(media), Some(number)) = (self.media.clone(), self.selected_bookmark.take()) {
+            store::update(&self.state, cx, move |state| {
+                state.bookmarks.remove(&media, number);
             });
         }
         cx.notify();
@@ -247,7 +247,7 @@ impl Lists {
         self.selected_entry = (entries.iter().position(|entry| entry.path == path))
             .and_then(|at| entries.get(at + 1).or(entries.get(at.checked_sub(1)?)))
             .map(|entry| entry.path.clone());
-        store::update(&self.state, cx, |state| state.queue.remove(&path));
+        store::update(&self.state, cx, move |state| state.queue.remove(&path));
         cx.notify();
     }
 
@@ -258,7 +258,7 @@ impl Lists {
             let result = choice.await;
             let _ = lists.update(cx, |lists, cx| match result {
                 Ok(Some(path)) => {
-                    store::update(&lists.state, cx, |state| state.queue.add(path));
+                    store::update(&lists.state, cx, move |state| state.queue.add(path.clone()));
                 }
                 Ok(None) => {}
                 Err(message) => cx.emit(ListsEvent::Error(message)),
@@ -419,8 +419,9 @@ impl Lists {
             .on_drop(cx.listener({
                 let target = path.clone();
                 move |lists, dragged: &PathBuf, _, cx| {
-                    store::update(&lists.state, cx, |state| {
-                        state.queue.move_to(dragged, &target);
+                    let (dragged, target) = (dragged.clone(), target.clone());
+                    store::update(&lists.state, cx, move |state| {
+                        state.queue.move_to(&dragged, &target);
                     });
                 }
             }))

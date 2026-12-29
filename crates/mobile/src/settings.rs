@@ -130,7 +130,11 @@ impl SettingsPage {
         cx.notify();
     }
 
-    fn change(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Settings)) {
+    fn change(
+        &mut self,
+        cx: &mut Context<Self>,
+        change: impl Fn(&mut Settings) + Send + Sync + 'static,
+    ) {
         store::update(&self.settings, cx, change);
     }
 
@@ -138,7 +142,7 @@ impl SettingsPage {
     fn erase(&mut self, what: Reset, cx: &mut Context<Self>) {
         let confirmed = matches!(self.confirming.take(), Some((asked, _)) if asked == what);
         if confirmed {
-            self.change(cx, |settings| match what {
+            self.change(cx, move |settings| match what {
                 Reset::All => *settings = Settings::default(),
                 Reset::Section(section) => {
                     if let Some(reset) = section.reset() {
@@ -292,7 +296,8 @@ impl SettingsPage {
                 let (mark_kind, change) = (choosable.mark, choosable.change);
                 row(("choosable", index))
                     .on_click(cx.listener(move |page, _, _, cx| {
-                        page.change(cx, |settings| change(settings));
+                        let change = change.clone();
+                        page.change(cx, move |settings| change(settings));
                         if let Mark::Check(_) = mark_kind {
                             page.back(cx);
                         }

@@ -988,7 +988,9 @@ impl PlayerView {
         match &media.source {
             MediaFile::Local(path) => {
                 let (path, chosen) = (path.clone(), media.chosen.clone());
-                store::update(&self.state, cx, |state| state.choices.set(&path, chosen));
+                store::update(&self.state, cx, move |state| {
+                    state.choices.set(&path, chosen.clone())
+                });
             }
             MediaFile::Remote { path, .. } if self.settings.read(cx).data().history.remember => {
                 let (path, chosen) = (path.clone(), media.chosen.clone());
@@ -1067,7 +1069,7 @@ impl PlayerView {
         match &media.source {
             MediaFile::Local(path) if History::accepts(path) => {
                 let path = path.clone();
-                store::update(&self.state, cx, |state| {
+                store::update(&self.state, cx, move |state| {
                     state.history.record(&path, position, duration)
                 });
             }

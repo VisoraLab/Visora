@@ -1,7 +1,6 @@
 //! What the user chooses, and would want to find on another machine.
 
 use std::fmt;
-use std::rc::Rc;
 use std::str::FromStr;
 use std::sync::Arc;
 
@@ -37,11 +36,11 @@ pub struct Settings {
 
 /// Changes any of the [`Settings`].
 #[derive(Clone)]
-pub struct Change(Rc<dyn Fn(&mut Settings)>);
+pub struct Change(Arc<dyn Fn(&mut Settings) + Send + Sync>);
 
 impl Change {
-    pub fn new(change: impl Fn(&mut Settings) + 'static) -> Self {
-        Self(Rc::new(change))
+    pub fn new(change: impl Fn(&mut Settings) + Send + Sync + 'static) -> Self {
+        Self(Arc::new(change))
     }
 
     pub fn apply(&self, settings: &mut Settings) {
@@ -431,16 +430,16 @@ impl SubtitleSettings {
 }
 
 impl SubtitleChange {
-    pub fn apply(self, settings: &mut SubtitleSettings) {
+    pub fn apply(&self, settings: &mut SubtitleSettings) {
         match self {
-            Self::Language(language) => settings.language = language,
-            Self::Font(font) => settings.font = font,
-            Self::Color(color) => settings.color = color,
-            Self::OutlineColor(color) => settings.outline_color = color,
-            Self::Offset(offset) => settings.offset = offset,
-            Self::Size(size) => settings.size = size,
-            Self::Outline(outline) => settings.outline = outline,
-            Self::Background(opacity) => settings.background = opacity,
+            Self::Language(language) => settings.language = *language,
+            Self::Font(font) => settings.font = font.clone(),
+            Self::Color(color) => settings.color = *color,
+            Self::OutlineColor(color) => settings.outline_color = *color,
+            Self::Offset(offset) => settings.offset = *offset,
+            Self::Size(size) => settings.size = *size,
+            Self::Outline(outline) => settings.outline = *outline,
+            Self::Background(opacity) => settings.background = *opacity,
         }
     }
 }

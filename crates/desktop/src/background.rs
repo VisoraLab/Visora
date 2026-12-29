@@ -10,7 +10,7 @@ use common::settings::Settings;
 use common::state::State;
 use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Subscription, Task, WeakEntity};
 use log::{debug, warn};
-use ui::store::Store;
+use ui::store::{self, Store};
 
 use crate::sharing::Sharing;
 use crate::shell::{Shell, Target};
@@ -40,6 +40,9 @@ impl Background {
     ) -> Self {
         let state = cx.new(|_| state);
         let settings = cx.new(|_| settings);
+        // The server of the profile writes the state too.
+        store::follow(&state, cx);
+        store::follow(&settings, cx);
         let sharing = cx.new(|cx| Sharing::new(state.clone(), cx));
         let events = [
             cx.observe(&sharing, |background, _, cx| background.sharing_changed(cx)),

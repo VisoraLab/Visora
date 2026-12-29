@@ -364,7 +364,7 @@ impl Shell {
                 player.update(cx, |p, cx| p.set_volume(volume, false, window, cx))
             }
             Request::Repeat(repeat) => {
-                store::update(&self.settings, cx, |settings| settings.repeat = repeat)
+                store::update(&self.settings, cx, move |settings| settings.repeat = repeat)
             }
             Request::Speed(speed) => {
                 let speed = speed.clamp(engine::MIN_SPEED, engine::MAX_SPEED);
@@ -452,7 +452,7 @@ impl Shell {
             return;
         };
         if self.state.read(cx).data().pip != Some(bounds) {
-            store::update(&self.state, cx, |state| state.pip = Some(bounds));
+            store::update(&self.state, cx, move |state| state.pip = Some(bounds));
         }
     }
 
@@ -469,7 +469,7 @@ impl Shell {
         let bounds = self.bounds;
         self.state.update(cx, |state, _| {
             if state.data().volume != Some(volume) || state.data().window != Some(bounds) {
-                state.update(|state| {
+                state.update(move |state| {
                     state.volume = Some(volume);
                     state.window = Some(bounds);
                 });
@@ -537,7 +537,10 @@ impl Shell {
     /// Plays a file in the main part of the window, with its series in the
     /// queue. The panel stays as it is.
     fn play(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let opened = store::update(&self.state, cx, |state| state.queue.open(&path));
+        let opened = store::update(&self.state, cx, {
+            let path = path.clone();
+            move |state| state.queue.open(&path)
+        });
         let siblings = cx.background_spawn({
             let path = path.clone();
             async move { lists::siblings(&path) }
@@ -547,9 +550,9 @@ impl Shell {
             async move |shell, cx| {
                 let siblings = siblings.await;
                 let _ = shell.update(cx, |shell, cx| {
-                    store::update(&shell.state, cx, |state| match opened {
-                        Opened::New => state.queue.set_series(&path, siblings),
-                        Opened::Known => state.queue.extend_series(siblings),
+                    store::update(&shell.state, cx, move |state| match opened {
+                        Opened::New => state.queue.set_series(&path, siblings.clone()),
+                        Opened::Known => state.queue.extend_series(siblings.clone()),
                     });
                 });
             }
@@ -595,7 +598,10 @@ impl Shell {
             let found = found.await;
             let _ = shell.update_in(cx, |shell, window, cx| {
                 if let Some(path) = found {
-                    store::update(&shell.state, cx, |state| state.queue.select(&path));
+                    store::update(&shell.state, cx, {
+                        let path = path.clone();
+                        move |state| state.queue.select(&path)
+                    });
                     shell.start(path, window, cx);
                 }
             });
@@ -1045,14 +1051,16 @@ impl Shell {
             }
             Command::PlayNext(paths) => {
                 self.library.update(cx, Library::clear_selection);
-                store::update(&self.state, cx, |state| state.queue.add_all_next(paths));
+                store::update(&self.state, cx, move |state| {
+                    state.queue.add_all_next(paths.clone())
+                });
                 self.offer_queue(cx);
             }
             Command::Enqueue(paths) => {
                 self.library.update(cx, Library::clear_selection);
-                store::update(&self.state, cx, |state| {
-                    for path in paths {
-                        state.queue.add(path);
+                store::update(&self.state, cx, move |state| {
+                    for path in &paths {
+                        state.queue.add(path.clone());
                     }
                 });
                 self.offer_queue(cx);
@@ -1074,7 +1082,7 @@ impl Shell {
                 player.seek_by(delta, window, cx);
             }),
             Command::Repeat(repeat) => {
-                store::update(&self.settings, cx, |settings| settings.repeat = repeat);
+                store::update(&self.settings, cx, move |settings| settings.repeat = repeat);
             }
             Command::ToggleMute => self.player.update(cx, |player, cx| {
                 player.toggle_mute(window, cx);
@@ -1090,7 +1098,7 @@ impl Shell {
                 player.trash_subtitles(track, window, cx);
             }),
             Command::ToggleSearchLanguage(language) => {
-                store::update(&self.settings, cx, |settings| {
+                store::update(&self.settings, cx, move |settings| {
                     settings.subtitles.toggle_search_language(language);
                 });
             }
@@ -1101,9 +1109,9 @@ impl Shell {
                 player.change_framing(change, window, cx);
             }),
             Command::Change(change) => {
-                store::update(&self.settings, cx, |settings| change.apply(settings));
+                store::update(&self.settings, cx, move |settings| change.apply(settings));
             }
-            Command::Subtitles(change) => store::update(&self.settings, cx, |settings| {
+            Command::Subtitles(change) => store::update(&self.settings, cx, move |settings| {
                 change.apply(&mut settings.subtitles);
             }),
             Command::ToggleStatistics => store::update(&self.settings, cx, |settings| {
@@ -1279,7 +1287,8 @@ impl Shell {
     ) {
         match event {
             ListsEvent::Play(path) => {
-                store::update(&self.state, cx, |state| state.queue.select(path));
+                let selected = path.clone();
+                store::update(&self.state, cx, move |state| state.queue.select(&selected));
                 self.start(path.clone(), window, cx);
             }
             ListsEvent::Seek(position) => {
@@ -1414,7 +1423,9 @@ impl Shell {
 
     /// Plays exactly those, in that order, without their series.
     fn play_only(&mut self, media: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
-        store::update(&self.state, cx, |state| state.queue.replace(media));
+        store::update(&self.state, cx, move |state| {
+            state.queue.replace(media.clone())
+        });
         self.finding = None;
         if self.screen == Screen::Library {
             self.show(Screen::Player { panel: false }, window, cx);

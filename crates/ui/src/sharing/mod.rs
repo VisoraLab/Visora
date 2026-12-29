@@ -216,7 +216,7 @@ impl Sharing {
 
     /// Keeps what a client changed in the state.
     fn apply(&mut self, change: Change, cx: &mut Context<Self>) {
-        store::update(&self.state, cx, |state| change.apply(state));
+        store::update(&self.state, cx, move |state| change.apply(state));
         cx.notify(); // the library shows how far it was played
     }
 
@@ -282,13 +282,17 @@ impl Sharing {
     /// Adds a device to read its library, under the start of its id until it
     /// tells its name.
     pub fn add_device(&mut self, server: EndpointId, cx: &mut Context<Self>) {
-        store::update(&self.state, cx, |state| state.sharing.add_server(server));
+        store::update(&self.state, cx, move |state| {
+            state.sharing.add_server(server)
+        });
         cx.notify();
     }
 
     /// Forgets a device, and closes the connection to it.
     pub fn remove_device(&mut self, server: EndpointId, cx: &mut Context<Self>) {
-        store::update(&self.state, cx, |state| state.sharing.remove_server(server));
+        store::update(&self.state, cx, move |state| {
+            state.sharing.remove_server(server)
+        });
         self.links.remove(&server);
         cx.notify();
     }
@@ -407,8 +411,8 @@ impl Sharing {
         link.status = match answer {
             Ok(peer) => {
                 let name = peer.name().to_owned();
-                store::update(&self.state, cx, |state| {
-                    state.sharing.rename_server(server, name);
+                store::update(&self.state, cx, move |state| {
+                    state.sharing.rename_server(server, name.clone());
                 });
                 LinkStatus::Connected(peer)
             }
@@ -443,7 +447,9 @@ impl Sharing {
         let Some(device) = self.host.take_asking(client) else {
             return;
         };
-        store::update(&self.state, cx, |state| state.sharing.let_in(device));
+        store::update(&self.state, cx, move |state| {
+            state.sharing.let_in(device.clone())
+        });
         self.answer(client, Decision::Accept);
         cx.notify();
     }
@@ -456,7 +462,9 @@ impl Sharing {
 
     /// Lets the client out, to be asked about again if it comes back.
     pub fn forget(&mut self, client: EndpointId, cx: &mut Context<Self>) {
-        store::update(&self.state, cx, |state| state.sharing.forget_client(client));
+        store::update(&self.state, cx, move |state| {
+            state.sharing.forget_client(client)
+        });
         if let Network::On { node, .. } = &self.network {
             node.forget(client);
         }

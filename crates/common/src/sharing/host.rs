@@ -113,14 +113,14 @@ impl Host {
 
 impl Change {
     /// Keeps what a client changed in `state`.
-    pub fn apply(self, state: &mut State) {
+    pub fn apply(&self, state: &mut State) {
         match self {
             Self::Record {
                 media,
                 position,
                 duration,
-            } => state.history.record(&media, position, duration),
-            Self::Choose { media, chosen } => state.choices.set(&media, chosen),
+            } => state.history.record(media, *position, *duration),
+            Self::Choose { media, chosen } => state.choices.set(media, chosen.clone()),
         }
     }
 }
