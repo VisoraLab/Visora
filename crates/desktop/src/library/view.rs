@@ -130,6 +130,8 @@ pub struct Library {
     display: Display,
     /// How far it is from [`Display::Panel`] to [`Display::Full`].
     expanded: Presence,
+    /// Hidden: it appears in the display it has then, without growing to it.
+    hidden: bool,
     place: Place,
     /// Places to go back to, and forward: the next one is the last.
     back: Vec<Place>,
@@ -199,6 +201,7 @@ impl Library {
             state,
             display: Display::Full,
             expanded: Presence::wide(true),
+            hidden: false,
             place: Place::Root,
             back: Vec::new(),
             forward: Vec::new(),
@@ -257,12 +260,16 @@ impl Library {
 
     fn expanded(&mut self, window: &Window, cx: &App) -> f32 {
         let is_full = self.display == Display::Full;
+        if std::mem::take(&mut self.hidden) {
+            self.expanded.jump(is_full);
+        }
         self.expanded.follow(is_full, window, cx)
     }
 
-    /// To be called while it is hidden: it appears in its last display.
+    /// To be called while it is hidden: it appears in the display it has when it
+    /// is drawn again, for it to come in at its width instead of growing as well.
     pub fn settle(&mut self) {
-        self.expanded.jump(self.display == Display::Full);
+        self.hidden = true;
     }
 
     pub fn set_playing(&mut self, media: Option<Address>, cx: &mut Context<Self>) {
