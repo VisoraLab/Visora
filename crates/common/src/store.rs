@@ -3,6 +3,7 @@
 
 use std::fmt::Debug;
 use std::fs::{self, File};
+use std::io::{self, Write as _};
 use std::iter;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -10,9 +11,10 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime};
 
+use anyhow::Context as _;
+use atomicwrites::{AtomicFile, OverwriteBehavior};
 use log::{debug, error};
 use serde::{Serialize, de::DeserializeOwned};
-use zconf::{ConfigManager, Json};
 
 /// How often the file is looked at, for what another process wrote in it.
 const LOOK_EVERY: Duration = Duration::from_secs(1);
@@ -62,8 +64,15 @@ where
 {
     /// Reads the file, or starts with the default data. Blocks.
     pub fn open(path: PathBuf, access: Access) -> Self {
-        let file = ConfigManager::<T, Json>::new(path);
-        let data = file.data().clone();
+        let data = match read(&path) {
+            Ok(data) => data.unwrap_or_default(),
+            Err(e) => {
+                // Replaced at the first change, as if there were none.
+                error!("cannot read {}: {e:#}", path.display());
+                T::default()
+            }
+        };
+        let file = data.clone();
         let fresh = Arc::new(Mutex::new(None));
         let (tell, refreshed) = async_channel::bounded(1);
         let mut store = Self {
@@ -81,7 +90,7 @@ where
         let (changes, to_write) = channel();
         store.writer = thread::Builder::new()
             .name("store".into())
-            .spawn(move || write(file, &to_write, &fresh, &tell))
+            .spawn(move || keep(&path, file, &to_write, &fresh, &tell))
             .inspect_err(|e| error!("nothing will be saved: {e}"))
             .ok();
         if store.writer.is_some() {
@@ -161,18 +170,19 @@ impl<T> Drop for Store<T> {
 }
 
 /// Writes the changes as they come, each time over what the file holds, and
-/// reads it again when another process wrote it.
-fn write<T>(
-    mut file: ConfigManager<T, Json>,
+/// reads it again when another process wrote it. `file` is what it holds.
+fn keep<T>(
+    path: &Path,
+    mut file: T,
     changes: &Receiver<(u64, Change<T>)>,
     fresh: &Mutex<Option<Fresh<T>>>,
     tell: &async_channel::Sender<()>,
 ) where
     T: Clone + Serialize + DeserializeOwned,
 {
-    let lock = lock_path(file.path());
+    let lock = lock_path(path);
     // When the file was last read or written here: another time is another process.
-    let mut seen = modified(file.path());
+    let mut seen = modified(path);
     let mut applied = 0;
     loop {
         let external = match changes.recv_timeout(LOOK_EVERY) {
@@ -181,24 +191,24 @@ fn write<T>(
                 let batch: Vec<_> = iter::once(first).chain(changes.try_iter()).collect();
                 let _lock = locked(&lock);
                 // Under the lock: nobody writes between this reading and the writing.
-                let external = modified(file.path()) != seen && reload(&mut file);
+                let external = modified(path) != seen && reload(path, &mut file);
                 for (number, change) in &batch {
-                    file.update_without_write(|data| change(data));
+                    change(&mut file);
                     applied = *number;
                 }
-                if let Err(e) = file.update_with_err(|_| {}) {
-                    error!("cannot write {}: {e:#}", file.path().display());
+                if let Err(e) = write(path, &file) {
+                    error!("cannot write {}: {e:#}", path.display());
                 }
-                seen = modified(file.path());
+                seen = modified(path);
                 external
             }
             Err(RecvTimeoutError::Timeout) => {
-                let now = modified(file.path());
+                let now = modified(path);
                 if now == seen {
                     continue;
                 }
                 seen = now;
-                reload(&mut file)
+                reload(path, &mut file)
             }
             Err(RecvTimeoutError::Disconnected) => return,
         };
@@ -206,7 +216,7 @@ fn write<T>(
         // Another process wrote what has not been taken yet: what the file holds now has it too.
         let external = external || fresh.as_ref().is_some_and(|fresh| fresh.data.is_some());
         *fresh = Some(Fresh {
-            data: external.then(|| file.data().clone()),
+            data: external.then(|| file.clone()),
             applied,
         });
         drop(fresh);
@@ -216,18 +226,42 @@ fn write<T>(
     }
 }
 
-/// Reads the file again. Whether it could: an unreadable file keeps the data
-/// known here, which replaces it at the next change.
-fn reload<T>(file: &mut ConfigManager<T, Json>) -> bool
-where
-    T: Serialize + DeserializeOwned,
-{
-    if !file.path().exists() {
-        return false;
+/// Reads the file again into `file`. Whether it could: an unreadable or
+/// removed file keeps the data known here, which replaces it at the next change.
+fn reload<T: DeserializeOwned>(path: &Path, file: &mut T) -> bool {
+    match read(path) {
+        Ok(Some(data)) => {
+            *file = data;
+            true
+        }
+        Ok(None) => false,
+        Err(e) => {
+            error!("cannot read {}: {e:#}", path.display());
+            false
+        }
     }
-    file.reload_with_err()
-        .inspect_err(|e| error!("cannot read {}: {e:#}", file.path().display()))
-        .is_ok()
+}
+
+/// What the file holds, `None` if it is not there.
+fn read<T: DeserializeOwned>(path: &Path) -> anyhow::Result<Option<T>> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.into()),
+    };
+    Ok(Some(serde_json::from_slice(&bytes)?))
+}
+
+/// Replaces the file with `data` at once: a process that reads it, or a crash,
+/// never sees half of it.
+fn write<T: Serialize>(path: &Path, data: &T) -> anyhow::Result<()> {
+    let json = serde_json::to_vec_pretty(data)?;
+    let folder = path
+        .parent()
+        .context("cannot write a file without a folder")?;
+    fs::create_dir_all(folder)?;
+    AtomicFile::new(path, OverwriteBehavior::AllowOverwrite).write(|file| file.write_all(&json))?;
+    Ok(())
 }
 
 /// When the file was last written, `None` if it is not there.
