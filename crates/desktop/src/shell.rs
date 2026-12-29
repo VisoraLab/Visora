@@ -1911,6 +1911,9 @@ impl Render for Shell {
                 PanelButton::Hidden,
                 div()
                     .flex()
+                    // What the library does not cover yet on its way to the whole
+                    // window, behind the video that leaves it at once.
+                    .bg(rgb(theme::SURFACE_100))
                     .children(library)
                     .when(is_active, |area| {
                         area.child(
