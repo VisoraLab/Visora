@@ -13,7 +13,7 @@ that month.
 - Install Visora Nightly beside Visora, with a yellow icon, to try the latest changes from its own Flatpak branch and APK.
 - See the title of the media at the top of the player on Android, with its controls, and hold it to copy it.
 - Update Visora on Android from the app: it looks for a new release once a day, or a new nightly for Visora Nightly, shows what changed, downloads it in the background on Wi-Fi when the battery is neither low nor saving, going on from where a stopped or cut download left off, and installs it with a tap once downloaded, then tells you it is installed to go back to Visora. Turn the daily check off, or check now, in the general settings.
-- Use new shortcuts on the desktop: Ctrl + H for Recent, B for the library beside the video, L for the queue, A for the audio tracks and S for the subtitle tracks, also shown in the menu of the video.
+- Use new shortcuts on the desktop: Ctrl + H for Recent, B for the library beside the video, L for the queue, bookmarks and chapters, A for the audio tracks and S for the subtitle tracks, also shown in the menu of the video.
 - Change the volume with ↑ and ↓, skip further with Ctrl + ← and Ctrl + →, change the speed with [ and ], back to normal with =, and hide or show the UI with H, on the desktop.
 - Control Visora from the media controls of the Linux desktop and the media keys of the keyboard: see what plays, play, pause, seek, go to the next or previous media, change the volume and the repeat mode (MPRIS).
 - Go back and forward in the library with Alt + ← and Alt + →, or the side buttons of the mouse.
@@ -22,6 +22,7 @@ that month.
 - Hold Space, or the button over the video, to play at 2x until you let go, or hold a finger on the video on Android; choose the speed, or turn it off, in the settings.
 - Share your library with your other devices on the desktop, from Share the Library… in the menu: each device asks once to be let in, over an encrypted connection. On the other device, add its id under Stream in the library, browse and search its folders as your own, with their pictures and how far you played each video, and play its videos where you left them, on any device, with the tracks you chose. Subtitles you add or download for them are kept with the video on the device that shares it. Share without opening the window with `--share`.
 - Add a device on Android by scanning the QR code shown in Share the Library… on the desktop.
+- Open the queue, bookmarks and chapters with L over the library too, while the video plays in the small player.
 - Keep sharing your library once Visora is closed, from an icon in the tray that opens Visora again or stops sharing; share as soon as Visora starts, stop sharing when quitting, or hide the icon, in the Sharing settings.
 - Share your library from a machine without a screen with `visora-server`, and let devices in from the command line (`visora-server pending`, `accept`, `forget`).
 - See only the buttons that do something in Recent, without the arrows to go back and forward.

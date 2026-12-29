@@ -638,11 +638,6 @@ impl Shell {
         cx.notify();
     }
 
-    fn toggle_queue(&mut self, cx: &mut Context<Self>) {
-        self.lists.update(cx, Lists::toggle_queue);
-        cx.notify();
-    }
-
     fn toggle_lists(&mut self, cx: &mut Context<Self>) {
         self.lists.update(cx, Lists::toggle);
         cx.notify();
@@ -832,7 +827,7 @@ impl Shell {
             Item::new("Library", Command::ToggleLibrary)
                 .shortcut(Shortcut::Key("B"))
                 .checked(self.screen == Screen::Player { panel: true }),
-            Item::new("Queue", Command::ToggleQueue)
+            Item::new("Lists", Command::ToggleLists)
                 .shortcut(Shortcut::Key("L"))
                 .checked(self.lists.read(cx).is_visible()),
             Item::submenu("Playback", playback)
@@ -1132,7 +1127,7 @@ impl Shell {
             }
             Command::ToggleUi => self.toggle_ui(window, cx),
             Command::ToggleLibrary => self.toggle_panel(window, cx),
-            Command::ToggleQueue => self.toggle_queue(cx),
+            Command::ToggleLists => self.toggle_lists(cx),
             Command::TogglePanel(tab) => self.player.update(cx, |player, cx| {
                 player.toggle_panel(tab, window, cx);
             }),
@@ -1597,9 +1592,18 @@ impl Shell {
             {
                 self.toggle_lists(cx);
             }
-            (Screen::Player { .. }, "b" | "l") if event.is_held => {}
+            (Screen::Library, "escape")
+                if !event.is_held
+                    && self.player.read(cx).is_active()
+                    && self.lists.read(cx).is_visible() =>
+            {
+                self.toggle_lists(cx);
+            }
+            (Screen::Player { .. }, "b" | "l") | (Screen::Library, "l") if event.is_held => {}
             (Screen::Player { .. }, "b") => self.toggle_panel(window, cx),
-            (Screen::Player { .. }, "l") => self.toggle_queue(cx),
+            (Screen::Player { .. }, "l") => self.toggle_lists(cx),
+            // The small player has no button for it yet.
+            (Screen::Library, "l") if self.player.read(cx).is_active() => self.toggle_lists(cx),
             (Screen::Player { .. }, _) | (Screen::Library, "space" | "m") => {
                 self.player
                     .update(cx, |player, cx| player.key_pressed(event, window, cx));
@@ -1816,7 +1820,13 @@ impl Render for Shell {
         let around = self.around(cx);
         // In full screen, both panels would be over the same part of the video.
         let has_room = !fullscreen || (shows_bottom_bar && !shows_panel);
-        let shows_lists = around.lists_open && has_room && !hides_ui;
+        // Beside the video, or over the library, next to the small player.
+        let shows_lists = around.lists_open
+            && !hides_ui
+            && match self.screen {
+                Screen::Player { .. } => has_room,
+                Screen::Library => is_active,
+            };
         // Only what the user opens or closes slides, not what follows from
         // another view of the window.
         if hides_ui {
@@ -1899,15 +1909,28 @@ impl Render for Shell {
             }
             Screen::Library => (
                 PanelButton::Hidden,
-                div().flex().children(library).when(is_active, |area| {
-                    area.child(
-                        div()
-                            .absolute()
-                            .bottom_2()
-                            .right_2()
-                            .child(self.player.clone()),
-                    )
-                }),
+                div()
+                    .flex()
+                    .children(library)
+                    .when(is_active, |area| {
+                        area.child(
+                            div()
+                                .absolute()
+                                .bottom_2()
+                                .right(px(8.0) + lists::PANEL_WIDTH * lists_shown)
+                                .child(self.player.clone()),
+                        )
+                    })
+                    .when(lists_shown > 0.0, |area| {
+                        area.child(
+                            lists
+                                .absolute()
+                                .top_0()
+                                .right(-lists::PANEL_WIDTH * (1.0 - lists_shown))
+                                .bottom_0()
+                                .py(LISTS_MARGIN),
+                        )
+                    }),
             ),
         };
         let in_player = self.screen != Screen::Library;

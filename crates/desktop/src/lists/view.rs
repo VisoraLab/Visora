@@ -174,18 +174,6 @@ impl Lists {
         cx.notify();
     }
 
-    /// Shows the queue, or hides the lists if it is already shown.
-    pub fn toggle_queue(&mut self, cx: &mut Context<Self>) {
-        if self.visible && self.tab == Tab::Queue {
-            return self.toggle(cx);
-        }
-        if !self.visible {
-            self.toggle(cx);
-        }
-        self.show_tab(Tab::Queue, cx);
-        cx.notify();
-    }
-
     fn show_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         self.tab = tab;
         self.scroll = UniformListScrollHandle::default();

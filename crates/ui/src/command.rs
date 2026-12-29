@@ -90,8 +90,8 @@ pub enum Command {
     ToggleUi,
     /// Shows the library beside the video, or not anymore.
     ToggleLibrary,
-    /// Shows the queue beside the video, or not anymore.
-    ToggleQueue,
+    /// Shows the lists beside the video, on their last tab, or not anymore.
+    ToggleLists,
     /// Opens the panel over the video on this tab, or closes it.
     TogglePanel(Tab),
     /// Shows all the settings, from the last page or this one.
