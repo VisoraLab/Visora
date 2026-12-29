@@ -138,7 +138,7 @@ Les modules sont dans `crates/desktop/src` (`about`, `background`, `shell`, `vie
 ```sh
 cargo build                              # tout le workspace
 just run <fichier>                       # lancer l'application
-cargo run -p server -- --tray            # lancer le serveur de la library (`--help` : ses commandes)
+just run-server --tray                   # compiler et lancer le serveur de la library (`--help` : ses commandes)
 cargo fmt
 cargo clippy --all-targets -- -D warnings
 cargo test
