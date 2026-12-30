@@ -26,7 +26,8 @@ use gpui::{
     App, AppContext as _, AppLifecyclePhase, Bounds, ContentMask, Context, Corners, DispatchPhase,
     Entity, EventEmitter, HardwareBufferFrame, ImageFrame, IntoElement, Pixels, Point, Render,
     RenderImage, ScrollAnchor, ScrollEvent, ScrollHandle, ScrollSource, SharedString, Size,
-    Subscription, Task, TouchDragEvent, TouchPhase, Window, canvas, div, prelude::*, px, rgb, size,
+    Subscription, Task, TouchDragEvent, TouchPhase, Window, canvas, div, point, prelude::*, px,
+    rgb, size,
 };
 use log::{error, info, warn};
 use ui::framing::{self, Framing, Placed};
@@ -109,8 +110,9 @@ const THUMBNAIL: Size<Pixels> = size(px(112.0), px(63.0));
 const THUMBNAIL_LEFT: Pixels = px(12.0);
 /// How far a finger may move and still tap.
 const TAP_SLOP: f64 = 12.0;
-/// Below how much of it shown the panel of the tracks closes when a finger lets go.
-const PANEL_CLOSE_AT: f32 = 0.7;
+/// How far away a finger must slide the panel of the tracks for it to close when it
+/// lets go, in fraction of its width or height, unless it went back, or flung it.
+const PANEL_CLOSE_AT: f32 = 0.3;
 /// How far from minimized the bar of the minimized player is gone, from 0 to 1.
 const MINI_FADE: f32 = 0.15;
 /// What the minimized player has above its row: its border and its progress line.
@@ -235,8 +237,11 @@ pub struct PlayerView {
     minimizing: Option<f32>,
     /// Where the finger on the video came down, and where it is, in the window.
     finger: (Pixels, Pixels),
-    /// How fast that finger, or the one on the minimized player, goes down.
+    /// How fast that finger goes, or the one on the minimized player, on the shade of
+    /// the queue or on the tabs of the panel of the tracks.
     finger_speed: Speed,
+    /// How fast a finger pulls the queue down, growing the video.
+    pull_speed: Speed,
     /// Whether the touch on the video or the minimized player started where the
     /// system takes swipes for itself.
     system_touch: bool,
@@ -556,6 +561,7 @@ impl PlayerView {
             time_left: false,
             finger: (px(0.0), px(0.0)),
             finger_speed: Speed::default(),
+            pull_speed: Speed::default(),
             system_touch: false,
             raising: None,
             pending_tap: None,
@@ -853,10 +859,12 @@ impl PlayerView {
 
     /// A finger moved the video `expansion` of the way from its box to the whole
     /// upright window: it follows, and goes over the whole screen if it let go past
-    /// `GROW_AT`, or back if it did not, `from_full` the other way.
+    /// `GROW_AT`, or back if it did not, `from_full` the other way. `speed` is that of
+    /// the finger toward where it goes, in pixels per second.
     fn expand_with(
         &mut self,
         expansion: f32,
+        speed: f32,
         from_full: bool,
         phase: gesture::Phase,
         window: &mut Window,
@@ -870,8 +878,8 @@ impl PlayerView {
         let expansion = expansion.clamp(0.0, 1.0);
         self.expanding = Some(expansion);
         let far = match from_full {
-            true => 1.0 - expansion > GROW_AT,
-            false => expansion > GROW_AT,
+            true => swipe::goes_on(1.0 - expansion, GROW_AT, speed),
+            false => swipe::goes_on(expansion, GROW_AT, speed),
         };
         match phase {
             gesture::Phase::Moved => cx.notify(),
@@ -926,6 +934,7 @@ impl PlayerView {
     fn swell_with(
         &mut self,
         moved: Pixels,
+        speed: f32,
         way: Pixels,
         at: Pixels,
         to: Placement,
@@ -939,7 +948,8 @@ impl PlayerView {
         match phase {
             gesture::Phase::Moved => cx.notify(),
             gesture::Phase::Ended => {
-                let to = (moved > at).then_some(to);
+                let far = swipe::goes_on(f32::from(moved), f32::from(at), speed);
+                let to = far.then_some(to);
                 self.let_go(swelled, to, window, cx);
             }
             gesture::Phase::Cancelled => self.let_go(swelled, None, window, cx),
@@ -1988,7 +1998,7 @@ impl PlayerView {
                 if done {
                     self.minimizing = None;
                     // On from where the finger left the video.
-                    let speed = self.finger_speed.per_second(Instant::now());
+                    let speed = self.speed_down();
                     if phase == gesture::Phase::Ended && swipe::goes_on(down, MINIMIZE_AT, speed) {
                         self.full.release(false, full);
                         self.minimize(cx);
@@ -2000,15 +2010,15 @@ impl PlayerView {
             // Out of full screen, the way the finger went first, and only that way:
             // down sideways, up upright.
             DragKind::Shrink => {
-                let moved = match first_down == Some(true) {
-                    true => now - start,
-                    false => start - now,
-                }
-                .max(Pixels::ZERO);
+                let (moved, speed) = match first_down == Some(true) {
+                    true => (now - start, self.speed_down()),
+                    false => (start - now, -self.speed_down()),
+                };
+                let moved = moved.max(Pixels::ZERO);
                 if is_sideways(window) {
                     // The video shrinks a little, then goes down a little.
                     let to = Placement::Watch;
-                    self.swell_with(moved, DROP_WAY, SHRINK_AT, to, phase, window, cx);
+                    self.swell_with(moved, speed, DROP_WAY, SHRINK_AT, to, phase, window, cx);
                 } else if self.panel.is_some() {
                     // The panel of the tracks goes away first, the video taking the
                     // whole screen back: in its box, it would look the same.
@@ -2018,7 +2028,7 @@ impl PlayerView {
                         gesture::Phase::Moved => self.panel_drag = Some(shown),
                         gesture::Phase::Ended => {
                             self.panel_drag = None;
-                            let close = 1.0 - shown > GROW_AT;
+                            let close = swipe::goes_on(1.0 - shown, GROW_AT, speed);
                             if close {
                                 self.panel = None;
                             }
@@ -2032,7 +2042,7 @@ impl PlayerView {
                 } else {
                     // Back into its box, the queue coming up under it.
                     let expansion = 1.0 - moved / self.growth_way(window).min(GROW_WAY);
-                    self.expand_with(expansion, true, phase, window, cx);
+                    self.expand_with(expansion, speed, true, phase, window, cx);
                 }
             }
             // Into full screen: a video taller than wide grows over the upright window,
@@ -2042,12 +2052,14 @@ impl PlayerView {
                 match self.full_screen_turn() {
                     Turn::Upright => {
                         let expansion = (start - now) / self.growth_way(window).min(GROW_WAY);
-                        self.expand_with(expansion, false, phase, window, cx);
+                        let speed = -self.speed_down();
+                        self.expand_with(expansion, speed, false, phase, window, cx);
                     }
                     turn => {
                         let to = Placement::Full(turn);
                         let moved = start - now;
-                        self.swell_with(moved, ZOOM_WAY, ZOOM_AT, to, phase, window, cx);
+                        let speed = -self.speed_down();
+                        self.swell_with(moved, speed, ZOOM_WAY, ZOOM_AT, to, phase, window, cx);
                     }
                 }
             }
@@ -2064,7 +2076,9 @@ impl PlayerView {
                         }
                         self.queue_drag = Some(shown);
                     }
-                    gesture::Phase::Ended if travel > QUEUE_AT => {
+                    gesture::Phase::Ended
+                        if swipe::goes_on(travel, QUEUE_AT, -self.speed_down()) =>
+                    {
                         self.queue_drag = None;
                         self.queue_presence.release(true, shown);
                         self.show_queue(window, cx);
@@ -2177,6 +2191,7 @@ impl PlayerView {
     ) {
         let viewport = window.viewport_size();
         let height = queue::height(viewport);
+        self.follow_speed(event);
         let down = event.position.y - event.start_position.y;
         let shown = (1.0 - down.max(px(0.0)) / height).clamp(0.0, 1.0);
         match event.phase {
@@ -2185,7 +2200,8 @@ impl PlayerView {
                 self.queue_drag = None;
                 let moved = event.position - event.start_position;
                 let tapped = moved.x.abs() < px(12.0) && moved.y.abs() < px(12.0);
-                let close = shown < 1.0 - queue::CLOSE_AT || tapped;
+                let close =
+                    swipe::goes_on(1.0 - shown, queue::CLOSE_AT, self.speed_down()) || tapped;
                 self.queue_presence.release(!close, shown);
                 if close {
                     self.queue_shown = false;
@@ -2222,9 +2238,9 @@ impl PlayerView {
         };
         match pushed {
             Pushed::Moved(pushed) => self.queue_drag = Some(shown(pushed)),
-            Pushed::Released(pushed) => {
+            Pushed::Released(pushed, speed) => {
                 self.queue_drag = None;
-                let close = shown(pushed) < 1.0 - queue::CLOSE_AT;
+                let close = swipe::goes_on(1.0 - shown(pushed), queue::CLOSE_AT, speed);
                 self.queue_presence.release(!close, shown(pushed));
                 if close {
                     self.queue_shown = false;
@@ -2271,17 +2287,22 @@ impl PlayerView {
                 }
                 self.hide_controls_at_once();
                 self.pulling = Some(delta.y);
+                self.pull_speed.clear();
+                (self.pull_speed).record(Instant::now(), point(px(0.0), delta.y));
                 self.expanding = Some(expansion(delta.y));
             }
             (Some(pulled), TouchPhase::Moved) => {
                 let pulled = pulled + delta.y;
                 self.pulling = Some(pulled);
+                (self.pull_speed).record(Instant::now(), point(px(0.0), pulled));
                 self.expanding = Some(expansion(pulled));
             }
             (Some(pulled), TouchPhase::Ended) => {
                 self.pulling = None;
                 let expansion = expansion(pulled + delta.y);
-                self.let_expansion_go(expansion, expansion > GROW_AT, window, cx);
+                let speed = self.pull_speed.per_second(Instant::now()).y;
+                let far = swipe::goes_on(expansion, GROW_AT, speed);
+                self.let_expansion_go(expansion, far, window, cx);
             }
             (Some(pulled), TouchPhase::Cancelled) => {
                 self.pulling = None;
@@ -2293,17 +2314,23 @@ impl PlayerView {
         true
     }
 
-    /// Follows how fast the finger of `event` goes down, from where it really is: not
-    /// once it left, where GPUI guesses it would be.
+    /// Follows how fast the finger of `event` goes, from where it really is: not once
+    /// it left, where GPUI guesses it would be.
     fn follow_speed(&mut self, event: &TouchDragEvent) {
         match event.phase {
             TouchPhase::Started => {
                 self.finger_speed.clear();
-                (self.finger_speed).record(Instant::now(), event.position.y);
+                (self.finger_speed).record(Instant::now(), event.position);
             }
-            TouchPhase::Moved => (self.finger_speed).record(Instant::now(), event.position.y),
+            TouchPhase::Moved => (self.finger_speed).record(Instant::now(), event.position),
             TouchPhase::Ended | TouchPhase::Cancelled => {}
         }
+    }
+
+    /// How fast the finger followed by [`Self::follow_speed`] goes down, in pixels per
+    /// second.
+    fn speed_down(&self) -> f32 {
+        self.finger_speed.per_second(Instant::now()).y
     }
 
     /// A finger on the minimized player: the video follows it up, and goes over the
@@ -2325,7 +2352,7 @@ impl PlayerView {
             }
             TouchPhase::Ended => {
                 let dragged = self.raising.take().is_some();
-                let speed = -self.finger_speed.per_second(Instant::now());
+                let speed = -self.speed_down();
                 if !dragged || swipe::goes_on(raised, RAISE_AT, speed) {
                     self.full.release(true, raised);
                     self.raise(window, cx);
@@ -2364,11 +2391,13 @@ impl PlayerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.follow_speed(event);
         let place = self.panel_place(window);
         let moved = event.position - event.start_position;
-        let along = match place {
-            tracks::Place::Beside(_) => moved.x,
-            tracks::Place::Under(_) => moved.y,
+        let speed = self.finger_speed.per_second(Instant::now());
+        let (along, speed) = match place {
+            tracks::Place::Beside(_) => (moved.x, speed.x),
+            tracks::Place::Under(_) => (moved.y, speed.y),
         };
         let shown = (1.0 - along.max(px(0.0)) / place.extent().max(px(1.0))).clamp(0.0, 1.0);
         match event.phase {
@@ -2380,7 +2409,7 @@ impl PlayerView {
             }
             TouchPhase::Ended => match self.panel_drag.take() {
                 Some(_) => {
-                    let close = shown < PANEL_CLOSE_AT;
+                    let close = swipe::goes_on(1.0 - shown, PANEL_CLOSE_AT, speed);
                     if close {
                         self.panel = None;
                     }
@@ -2433,9 +2462,9 @@ impl PlayerView {
         };
         match pushed {
             Pushed::Moved(pushed) => self.panel_drag = Some(shown(pushed)),
-            Pushed::Released(pushed) => {
+            Pushed::Released(pushed, speed) => {
                 self.panel_drag = None;
-                let close = shown(pushed) < PANEL_CLOSE_AT;
+                let close = swipe::goes_on(1.0 - shown(pushed), PANEL_CLOSE_AT, speed);
                 if close {
                     self.panel = None;
                 }

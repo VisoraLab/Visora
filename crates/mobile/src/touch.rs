@@ -2,11 +2,14 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
+use std::time::Instant;
 
 use gpui::{
     App, Bounds, Canvas, DispatchPhase, Hitbox, HitboxBehavior, LongPressEvent, Pixels, Point,
-    ScrollEvent, ScrollSource, TouchDragEvent, TouchPhase, Window, canvas,
+    ScrollEvent, ScrollSource, TouchDragEvent, TouchPhase, Window, canvas, point, px,
 };
+
+use crate::swipe::Speed;
 
 /// A finger scrolling a sheet that pushes it away instead, once it slides the way the
 /// sheet goes: the queue, the panel of the tracks.
@@ -14,14 +17,17 @@ use gpui::{
 pub struct Push {
     /// How far it pushed the sheet, while it does.
     pushed: Option<Pixels>,
+    /// How fast it pushes it.
+    speed: Speed,
 }
 
 /// What the finger did to the sheet, and how far it pushed it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Pushed {
     Moved(Pixels),
-    /// It let go there.
-    Released(Pixels),
+    /// It let go there, going the way the sheet goes at that speed, in pixels per
+    /// second.
+    Released(Pixels, f32),
     /// The system took it: the sheet goes back.
     Cancelled(Pixels),
 }
@@ -38,19 +44,26 @@ impl Push {
         across: Pixels,
         may_start: bool,
     ) -> Option<Pushed> {
+        let now = Instant::now();
         match (self.pushed, phase) {
             (_, TouchPhase::Started) => {
                 let away = across == Pixels::ZERO && along > Pixels::ZERO;
                 self.pushed = (may_start && away).then_some(along);
+                self.speed.clear();
+                self.speed.record(now, point(along, px(0.0)));
                 self.pushed.map(Pushed::Moved)
             }
             (Some(pushed), TouchPhase::Moved) => {
                 self.pushed = Some(pushed + along);
+                self.speed.record(now, point(pushed + along, px(0.0)));
                 self.pushed.map(Pushed::Moved)
             }
             (Some(pushed), TouchPhase::Ended) => {
                 self.pushed = None;
-                Some(Pushed::Released(pushed + along))
+                Some(Pushed::Released(
+                    pushed + along,
+                    self.speed.per_second(now).x,
+                ))
             }
             (Some(pushed), TouchPhase::Cancelled) => {
                 self.pushed = None;
