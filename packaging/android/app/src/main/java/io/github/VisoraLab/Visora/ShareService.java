@@ -56,7 +56,10 @@ public class ShareService extends Service {
     private final Handler main = new Handler(Looper.getMainLooper());
     /** The thread of the server, while it runs. */
     private Thread server;
-    /** Keep the phone and its Wi-Fi awake while a device reads the library, screen off. */
+    /**
+     * Keep the phone and its Wi-Fi awake while a device reads the library, screen off, and for a
+     * while after (sharing.awake_unread): see keepAwake.
+     */
     private PowerManager.WakeLock wakeLock;
     private WifiManager.WifiLock wifiLock;
     /** What the notification of the service says: see show. */
@@ -178,12 +181,6 @@ public class ShareService extends Service {
                     }
                     this.on = on;
                     this.connected = connected;
-                    if (connected > 0) {
-                        wakeLock.acquire();
-                        wifiLock.acquire();
-                    } else {
-                        release();
-                    }
                     NotificationManagerCompat notifications = NotificationManagerCompat.from(this);
                     try {
                         notifications.notify(NOTIFICATION, sharing(on, connected));
@@ -195,6 +192,25 @@ public class ShareService extends Service {
                         }
                     } catch (SecurityException e) {
                         Log.w(TAG, "cannot show the notification", e);
+                    }
+                });
+    }
+
+    /**
+     * Holds the locks that keep the phone and its Wi-Fi awake, or lets them go, as the server
+     * decides. Called by Rust, from the thread of the server.
+     */
+    public void keepAwake(boolean awake) {
+        main.post(
+                () -> {
+                    if (server == null) {
+                        return;
+                    }
+                    if (awake) {
+                        wakeLock.acquire();
+                        wifiLock.acquire();
+                    } else {
+                        release();
                     }
                 });
     }

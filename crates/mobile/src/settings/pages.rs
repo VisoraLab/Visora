@@ -466,6 +466,7 @@ impl SettingsPage {
             },
             cx,
         ));
+        rows.push(self.link(Choice::AwakeUnread, settings, None, cx));
         rows
     }
 

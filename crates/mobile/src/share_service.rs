@@ -42,6 +42,19 @@ const _: jni::NativeMethod = native_method! {
 /// Shows the server in the notification of the service.
 struct Notification;
 
+/// Keeps the phone and its Wi-Fi awake, by the locks of the service.
+struct WakeLock;
+
+impl server::Stay for WakeLock {
+    fn stay(&mut self, awake: server::Awake) {
+        // No lid on a phone.
+        let awake = matches!(awake, server::Awake::Stays { .. });
+        if let Err(e) = keep_awake(awake) {
+            error!("cannot keep the phone awake: {e:#}");
+        }
+    }
+}
+
 impl server::Show for Notification {
     fn show(&mut self, status: &Status) {
         if let Err(e) = show(status) {
@@ -85,7 +98,7 @@ fn run_server<'local>(
         show: Box::new(Notification),
         asks: ASKS.1.clone(),
     };
-    if let Err(e) = server::run(name, Some(indicator)) {
+    if let Err(e) = server::run(name, Some(indicator), Box::new(WakeLock)) {
         error!("{e:#}");
     }
     *lock(&SERVICE) = None;
@@ -167,6 +180,22 @@ fn show(status: &Status) -> anyhow::Result<()> {
                 JValue::Object(asking_name),
                 JValue::Object(asking_id),
             ],
+        )?;
+        Ok(())
+    })
+}
+
+/// Has the service hold its locks, or let them go.
+fn keep_awake(awake: bool) -> anyhow::Result<()> {
+    let vm = JavaVM::singleton().context("cannot find the Java VM")?;
+    vm.attach_current_thread(|env| -> anyhow::Result<_> {
+        let service = lock(&SERVICE);
+        let service = service.as_ref().context("cannot reach the service")?;
+        env.call_method(
+            service,
+            jni_str!("keepAwake"),
+            jni_sig!((boolean) -> void),
+            &[JValue::Bool(awake)],
         )?;
         Ok(())
     })

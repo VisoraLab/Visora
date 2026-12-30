@@ -97,6 +97,11 @@ impl Host {
         self.connected.contains_key(&client)
     }
 
+    /// The names that the clients in now gave.
+    pub fn connected(&self) -> impl Iterator<Item = &str> {
+        self.connected.values().map(String::as_str)
+    }
+
     /// Takes `client` out of those asking: `None` if it was not. The caller
     /// answers the node, and keeps it in the state (see
     /// [`SharingMemory::let_in`](super::SharingMemory::let_in)).

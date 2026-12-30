@@ -3,6 +3,7 @@
 use std::fmt;
 use std::str::FromStr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use engine::{ColorChange, Equalizer, StereoMode};
 use serde::{Deserialize, Serialize};
@@ -581,7 +582,8 @@ impl Default for UpdateSettings {
     }
 }
 
-/// The library shared with other devices. Only `automatic` is shown on the phone.
+/// The library shared with other devices. Only `automatic` and `awake_unread`
+/// are shown on the phone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SharingSettings {
@@ -592,6 +594,52 @@ pub struct SharingSettings {
     pub stop_on_quit: bool,
     /// An icon in the tray while the library is shared.
     pub tray_icon: bool,
+    /// How long the machine stays awake while no device reads the library:
+    /// while one does, it never sleeps.
+    pub awake_unread: AwakeUnread,
+    /// Closing the lid does not put the machine to sleep while it stays awake.
+    pub awake_lid_closed: bool,
+}
+
+/// How long a machine that shares its library stays awake once no device
+/// reads it, or since sharing started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AwakeUnread {
+    /// It may sleep as soon as the last device leaves.
+    No,
+    Minutes(u16),
+    /// As long as the library is shared.
+    Always,
+}
+
+impl AwakeUnread {
+    pub const ALL: [Self; 6] = [
+        Self::No,
+        Self::Minutes(5),
+        Self::Minutes(15),
+        Self::Minutes(30),
+        Self::Minutes(60),
+        Self::Always,
+    ];
+
+    pub fn name(self) -> String {
+        match self {
+            Self::No => "No".to_owned(),
+            Self::Minutes(60) => "1 Hour".to_owned(),
+            Self::Minutes(minutes) => format!("{minutes} Minutes"),
+            Self::Always => "Always".to_owned(),
+        }
+    }
+
+    /// How long, `None` for ever.
+    pub fn duration(self) -> Option<Duration> {
+        match self {
+            Self::No => Some(Duration::ZERO),
+            Self::Minutes(minutes) => Some(Duration::from_secs(u64::from(minutes) * 60)),
+            Self::Always => None,
+        }
+    }
 }
 
 impl Default for SharingSettings {
@@ -600,6 +648,8 @@ impl Default for SharingSettings {
             automatic: false,
             stop_on_quit: false,
             tray_icon: true,
+            awake_unread: AwakeUnread::Minutes(5),
+            awake_lid_closed: false,
         }
     }
 }
