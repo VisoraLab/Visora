@@ -41,17 +41,15 @@ pub enum Tab {
 pub enum Place {
     /// On the right of the video in full screen, sideways: its width.
     Beside(Pixels),
-    /// Under the video: in full screen upright, or under its box. Its height.
+    /// Under the video, where its box ends: under the box, or in full screen upright,
+    /// where the video shrinks to the box. Its height.
     Under(Pixels),
 }
 
 impl Place {
-    /// In full screen, in a window of `viewport`.
-    pub fn of(landscape: bool, viewport: Size<Pixels>) -> Self {
-        match landscape {
-            true => Self::Beside(extent(true, viewport)),
-            false => Self::Under(extent(false, viewport)),
-        }
+    /// Beside the video in full screen sideways, in a window of `viewport`.
+    pub fn beside(viewport: Size<Pixels>) -> Self {
+        Self::Beside(px(SMALLEST_WIDTH).max(viewport.width * 0.38))
     }
 
     /// Its width beside the video, or its height under it.
@@ -216,13 +214,4 @@ fn rows(view: &PlayerView, tab: Tab, cx: &mut Context<PlayerView>) -> TrackRows 
         }
     };
     tracks.rows(&view.sources, cx)
-}
-
-/// What the open panel takes from the video: its width in landscape, beside the
-/// video, its height in portrait, below it.
-pub fn extent(landscape: bool, viewport: Size<Pixels>) -> Pixels {
-    match landscape {
-        true => px(SMALLEST_WIDTH).max(viewport.width * 0.38),
-        false => viewport.height * 0.55,
-    }
 }
