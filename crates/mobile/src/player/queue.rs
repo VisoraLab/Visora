@@ -8,14 +8,13 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Context, DispatchPhase, Div, Hsla, ObjectFit, Pixels, ScrollEvent, ScrollHandle,
-    Stateful, TouchPhase, Window, canvas, div, img, linear_color_stop, linear_gradient, point,
-    prelude::*, px, relative, rgb, rgba,
+    AnyElement, Context, Div, Hsla, ObjectFit, Pixels, ScrollHandle, Stateful, Window, div, img,
+    linear_color_stop, linear_gradient, point, prelude::*, px, relative, rgb, rgba,
 };
 use ui::controls::glyph;
 use ui::icons::icon;
 
-use super::{PlayerEvent, PlayerView, touch_area};
+use super::{PlayerEvent, PlayerView, push_area, touch_area};
 use crate::size;
 
 /// The width of a card, and of its picture.
@@ -96,7 +95,7 @@ pub fn sheet(
     let viewport = window.viewport_size();
     let height = height(viewport);
     let landscape = viewport.width > viewport.height;
-    let entity = cx.entity();
+    let entity = cx.entity().downgrade();
     let list = list(view, landscape, window, cx);
     div()
         .id("queue")
@@ -117,27 +116,10 @@ pub fn sheet(
         .text_color(rgb(theme::INK))
         // Before the cards, which would scroll.
         .child(
-            canvas(
-                |_, _, _| {},
-                move |bounds, (), window, _| {
-                    let view = entity.downgrade();
-                    window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
-                        if phase != DispatchPhase::Capture {
-                            return;
-                        }
-                        let taken = view
-                            .update(cx, |view, cx| view.queue_pushed(event, bounds, window, cx))
-                            .unwrap_or(false);
-                        if taken {
-                            cx.stop_propagation();
-                            // What the finger pushed does not fling.
-                            if event.touch_phase == TouchPhase::Ended {
-                                window.prevent_default();
-                            }
-                        }
-                    });
-                },
-            )
+            push_area(move |event, bounds, window, cx| {
+                (entity.update(cx, |view, cx| view.queue_pushed(event, bounds, window, cx)))
+                    .unwrap_or(false)
+            })
             .absolute()
             .inset_0(),
         )
