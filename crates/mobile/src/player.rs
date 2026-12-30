@@ -911,8 +911,17 @@ impl PlayerView {
         }
     }
 
+    /// Whether a finger moves the video, even back where it was: the controls stay
+    /// hidden until it lets go.
+    fn held_by_finger(&self) -> bool {
+        self.swelling.is_some()
+            || self.expanding.is_some()
+            || self.minimizing.is_some()
+            || self.raising.is_some()
+    }
+
     /// Hides the controls without fading them while the video is moved. They are
-    /// back once it is still, unless their time ran out meanwhile.
+    /// back once it is still and let go, unless their time ran out meanwhile.
     fn hide_controls_at_once(&mut self) {
         self.menu = None;
         self.controls_presence.jump(false);
@@ -2605,8 +2614,8 @@ impl PlayerView {
             content,
             black,
         };
-        // The controls fade in once the video is still.
-        if motion.moving() {
+        // The controls fade in once the video is still, and the finger let it go.
+        if motion.moving() || self.held_by_finger() {
             self.controls_presence.jump(false);
         }
         let page = self.in_page(motion, window);
