@@ -39,9 +39,14 @@ impl Channel {
         }
     }
 
-    /// The logo, in SVG: the nightly's is yellow.
+    /// The logo, in SVG: the nightly's is yellow, a debug build's purple, as
+    /// on Android. The launcher of a debug build on Linux keeps the release's,
+    /// the only one installed.
     pub const fn icon(self) -> &'static [u8] {
         match self {
+            Self::Stable if cfg!(visora_variant = "debug") => {
+                include_bytes!("../../../assets/linux/io.github.VisoraLab.Visora.Debug.svg")
+            }
             Self::Stable => include_bytes!("../../../assets/linux/io.github.VisoraLab.Visora.svg"),
             Self::Nightly => {
                 include_bytes!("../../../assets/linux/io.github.VisoraLab.Visora.Nightly.svg")
