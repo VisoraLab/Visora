@@ -79,6 +79,9 @@ const SWELL: f32 = 0.1;
 /// How far the video must be moved from its box toward the whole upright window to go
 /// over the whole screen, or back, in fraction of the way.
 const GROW_AT: f32 = 0.15;
+/// How far a finger moves the video for it to grow from its box over the whole upright
+/// window, at most: under a tall box, the video grows faster than the finger.
+const GROW_WAY: Pixels = px(200.0);
 /// When, in the time of the way to or from minimized, what the player leaves is gone
 /// under black: the queue on the way down, the library on the way up.
 const LEFT_GONE: f32 = 0.12;
@@ -159,6 +162,9 @@ pub struct PlayerView {
     /// A finger scrolling the list of the panel, which pushes it away.
     panel_push: Push,
     panel_tab: Tab,
+    /// The tab of the panel of the tracks, which closed as a finger began to grow the
+    /// video from its box: it opens again if the video goes back there.
+    panel_before_growth: Option<Tab>,
     /// How far the player is from minimized to over the whole window.
     full: Presence,
     /// The window is a small one over the other apps, which shows only the video.
@@ -515,6 +521,7 @@ impl PlayerView {
             panel_drag: None,
             panel_push: Push::default(),
             panel_tab: Tab::Subtitles,
+            panel_before_growth: None,
             full: Presence::slow(false),
             picture_in_picture: false,
             picture_in_picture_allowed: None,
@@ -832,6 +839,7 @@ impl PlayerView {
     ) {
         self.expanding = None;
         self.expanded.release(full, expansion);
+        self.reopen_panel(!full);
         let placement = match full {
             true => Placement::Full(Turn::Upright),
             false => Placement::Watch,
@@ -851,6 +859,10 @@ impl PlayerView {
         cx: &mut Context<Self>,
     ) {
         self.hide_controls_at_once();
+        // Over the whole window, the video has no room for the panel of the tracks.
+        if !from_full && self.expanding.is_none() {
+            self.panel_before_growth = self.panel.take();
+        }
         let expansion = expansion.clamp(0.0, 1.0);
         self.expanding = Some(expansion);
         let far = match from_full {
@@ -864,7 +876,16 @@ impl PlayerView {
         }
     }
 
-    /// How far the finger goes for the video to grow from its box over the whole
+    /// Opens again the panel of the tracks that a finger growing the video closed, if
+    /// `back` in its box, or forgets it.
+    fn reopen_panel(&mut self, back: bool) {
+        let tab = self.panel_before_growth.take();
+        if back && tab.is_some() {
+            self.panel = tab;
+        }
+    }
+
+    /// How far the queue goes down for the video to grow from its box over the whole
     /// upright window: the height under the box.
     fn growth_way(&self, window: &Window) -> Pixels {
         (window.viewport_size().height - self.video_box(window).bottom()).max(px(1.0))
@@ -1449,6 +1470,7 @@ impl PlayerView {
         if let Some(expansion) = self.expanding.take() {
             let full_screen = self.placement == Placement::Full(Turn::Upright);
             self.expanded.release(full_screen, expansion);
+            self.reopen_panel(!full_screen);
         }
         if let Some(shown) = self.panel_drag.take() {
             self.panel_shown.release(self.panel.is_some(), shown);
@@ -1989,9 +2011,29 @@ impl PlayerView {
                     // The video shrinks a little, then goes down a little.
                     let to = Placement::Watch;
                     self.swell_with(moved, DROP_WAY, SHRINK_AT, to, phase, window, cx);
+                } else if self.panel.is_some() {
+                    // The panel of the tracks goes away first, the video taking the
+                    // whole screen back: in its box, it would look the same.
+                    self.hide_controls_at_once();
+                    let shown = (1.0 - moved / GROW_WAY).clamp(0.0, 1.0);
+                    match phase {
+                        gesture::Phase::Moved => self.panel_drag = Some(shown),
+                        gesture::Phase::Ended => {
+                            self.panel_drag = None;
+                            let close = 1.0 - shown > GROW_AT;
+                            if close {
+                                self.panel = None;
+                            }
+                            self.panel_shown.release(!close, shown);
+                        }
+                        gesture::Phase::Cancelled => {
+                            self.panel_drag = None;
+                            self.panel_shown.release(true, shown);
+                        }
+                    }
                 } else {
                     // Back into its box, the queue coming up under it.
-                    let expansion = 1.0 - moved / self.growth_way(window);
+                    let expansion = 1.0 - moved / self.growth_way(window).min(GROW_WAY);
                     self.expand_with(expansion, true, phase, window, cx);
                 }
             }
@@ -2001,7 +2043,7 @@ impl PlayerView {
                 let (start, now) = self.finger;
                 match self.full_screen_turn() {
                     Turn::Upright => {
-                        let expansion = (start - now) / self.growth_way(window);
+                        let expansion = (start - now) / self.growth_way(window).min(GROW_WAY);
                         self.expand_with(expansion, false, phase, window, cx);
                     }
                     turn => {
@@ -2480,16 +2522,15 @@ impl PlayerView {
 
     /// Where the video is once raised from minimized: in its box upright, or on its way
     /// from there to the whole window, as `motion` says, or in full screen. `panel` is
-    /// how far the panel of the tracks is open, which leaves the video less room in
-    /// full screen.
+    /// how far the panel of the tracks is open, which leaves the video less room out of
+    /// its box.
     fn raised_bounds(&self, motion: Motion, panel: f32, window: &Window) -> Bounds<Pixels> {
         let viewport = window.viewport_size();
         let area = video_area(viewport, self.panel_place(window), panel);
         let full_screen = Bounds::new(Point::default(), area);
         match self.placement {
             Placement::Full(_) | Placement::Watch if self.in_page(motion, window) => {
-                let whole = Bounds::new(Point::default(), viewport);
-                between(self.video_box(window), whole, motion.expansion)
+                between(self.video_box(window), full_screen, motion.expansion)
             }
             Placement::Full(_) | Placement::Watch => full_screen,
             // Raised as the window is turned.
@@ -2921,8 +2962,17 @@ impl PlayerView {
         let (gliding, moving, expansion) = (motion.gliding(), motion.moving(), motion.expansion);
         let viewport = window.viewport_size();
         let video_box = self.video_box(window);
+        if let Some(tab) = self.panel {
+            self.panel_tab = tab;
+        }
+        let panel_shown = match self.panel_drag {
+            Some(shown) => shown,
+            None => (self.panel_shown).follow(self.panel.is_some(), window, cx),
+        };
+        let panel_tab = self.panel_tab;
+        // Out of its box, the video leaves the panel of the tracks its room.
         let video_bounds = scaled(
-            self.raised_bounds(motion, 0.0, window),
+            self.raised_bounds(motion, panel_shown, window),
             1.0 + SWELL * motion.zoomed(),
         );
         let under_height = viewport.height - video_box.bottom();
@@ -2934,14 +2984,12 @@ impl PlayerView {
             }
             false => video_box.bottom() + under_height * expansion,
         };
-        if let Some(tab) = self.panel {
-            self.panel_tab = tab;
-        }
-        let panel_shown = match self.panel_drag {
-            Some(shown) => shown,
-            None => (self.panel_shown).follow(self.panel.is_some(), window, cx),
+        // The panel of the tracks does not go down with the queue as the video grows:
+        // the video keeps out of it.
+        let panel_top = match gliding {
+            true => under_top,
+            false => video_box.bottom(),
         };
-        let panel_tab = self.panel_tab;
         let controls_shown = (self.controls_presence).follow(self.controls.shown, window, cx);
         let view = cx.entity();
         let touches = self.touches.clone();
@@ -3097,21 +3145,35 @@ impl PlayerView {
                     .child(self.watch_title(cx))
                     .child(
                         queue::list(self, false, window, cx).pb(window.insets().safe_area.bottom),
-                    )
-                    // Kept while a finger slides it, for the finger to let go of it.
-                    .when(panel_shown > 0.0 || self.panel_drag.is_some(), |this| {
-                        this.child(div().absolute().left_0().bottom_0().w_full().child(
-                            tracks::panel(
-                                self,
-                                panel_tab,
-                                self.panel_place(window),
-                                panel_shown,
-                                window,
-                                cx,
-                            ),
-                        ))
-                    }),
+                    ),
             )
+            // Kept while a finger slides it, for the finger to let go of it.
+            .when(panel_shown > 0.0 || self.panel_drag.is_some(), |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .top(panel_top)
+                        .w_full()
+                        .h(under_height)
+                        .opacity(motion.content)
+                        .child(
+                            div()
+                                .absolute()
+                                .left_0()
+                                .bottom_0()
+                                .w_full()
+                                .child(tracks::panel(
+                                    self,
+                                    panel_tab,
+                                    self.panel_place(window),
+                                    panel_shown,
+                                    window,
+                                    cx,
+                                )),
+                        ),
+                )
+            })
             .child(video_area)
             // Under the menu: a tap beside it only closes it.
             .when(self.menu.is_some(), |this| {
