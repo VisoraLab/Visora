@@ -41,6 +41,7 @@ use ui::tracks::Selection;
 
 use crate::gesture::{self, DragKind, Gesture, Hold, Recognizer, Room, Side};
 use crate::java;
+use crate::swipe::{self, Speed};
 use crate::touch::{Push, Pushed, in_system_band, long_press_area, push_area, touch_area};
 
 use self::level::{Level, LevelKind};
@@ -59,7 +60,8 @@ const LEVEL_FOR: Duration = Duration::from_millis(1500);
 const TAP_SEEK: f64 = 10.0;
 /// What a drag over the whole height changes of the brightness or of the volume.
 const LEVEL_PER_HEIGHT: f32 = 1.2;
-/// How far down the video must be dragged to shrink, in fraction of the height.
+/// How far down the video must be dragged to shrink, in fraction of the height, unless
+/// the finger went back up, or flung it.
 const MINIMIZE_AT: f32 = 0.15;
 /// How far a finger moves the video for it to swell all it does, as it goes over the
 /// whole screen sideways.
@@ -96,7 +98,7 @@ const BOX_TALLEST: f32 = 0.6;
 /// The shape of the box of the video at least, as of most videos: 16:9.
 const BOX_SHAPE: f32 = 9.0 / 16.0;
 /// How far up the minimized player must be pulled to go over the whole window, in
-/// fraction of the way.
+/// fraction of the way, unless the finger went back down, or flung it.
 const RAISE_AT: f32 = 0.15;
 /// How far up the queue must be dragged to open, in fraction of the height.
 const QUEUE_AT: f32 = 0.08;
@@ -233,6 +235,8 @@ pub struct PlayerView {
     minimizing: Option<f32>,
     /// Where the finger on the video came down, and where it is, in the window.
     finger: (Pixels, Pixels),
+    /// How fast that finger, or the one on the minimized player, goes down.
+    finger_speed: Speed,
     /// Whether the touch on the video or the minimized player started where the
     /// system takes swipes for itself.
     system_touch: bool,
@@ -551,6 +555,7 @@ impl PlayerView {
             heading: Heading::Up,
             time_left: false,
             finger: (px(0.0), px(0.0)),
+            finger_speed: Speed::default(),
             system_touch: false,
             raising: None,
             pending_tap: None,
@@ -1827,6 +1832,7 @@ impl PlayerView {
             self.gesture_origin = bounds.origin;
         }
         self.finger = (event.start_position.y, event.position.y);
+        self.follow_speed(event);
         let at = event.position - self.gesture_origin;
         let gesture = match event.phase {
             TouchPhase::Started => {
@@ -1982,7 +1988,8 @@ impl PlayerView {
                 if done {
                     self.minimizing = None;
                     // On from where the finger left the video.
-                    if phase == gesture::Phase::Ended && down > MINIMIZE_AT {
+                    let speed = self.finger_speed.per_second(Instant::now());
+                    if phase == gesture::Phase::Ended && swipe::goes_on(down, MINIMIZE_AT, speed) {
                         self.full.release(false, full);
                         self.minimize(cx);
                     } else {
@@ -2286,12 +2293,26 @@ impl PlayerView {
         true
     }
 
+    /// Follows how fast the finger of `event` goes down, from where it really is: not
+    /// once it left, where GPUI guesses it would be.
+    fn follow_speed(&mut self, event: &TouchDragEvent) {
+        match event.phase {
+            TouchPhase::Started => {
+                self.finger_speed.clear();
+                (self.finger_speed).record(Instant::now(), event.position.y);
+            }
+            TouchPhase::Moved => (self.finger_speed).record(Instant::now(), event.position.y),
+            TouchPhase::Ended | TouchPhase::Cancelled => {}
+        }
+    }
+
     /// A finger on the minimized player: the video follows it up, and goes over the
     /// whole window if it went far enough. A tap raises it too.
     fn raised(&mut self, event: &TouchDragEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.system_touch(event, window) {
             return;
         }
+        self.follow_speed(event);
         let up = event.start_position.y - event.position.y;
         let raised = self.full_raised(event.start_position.y, event.position.y, window);
         match event.phase {
@@ -2304,7 +2325,8 @@ impl PlayerView {
             }
             TouchPhase::Ended => {
                 let dragged = self.raising.take().is_some();
-                if !dragged || raised > RAISE_AT {
+                let speed = -self.finger_speed.per_second(Instant::now());
+                if !dragged || swipe::goes_on(raised, RAISE_AT, speed) {
                     self.full.release(true, raised);
                     self.raise(window, cx);
                 } else {
