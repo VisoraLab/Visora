@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use common::language::Language;
-use common::settings::{Color, FontSize, Outline, Settings, Speakers};
+use common::settings::{AwakeUnread, Color, FontSize, Outline, Settings, Speakers};
 use gpui::SharedString;
 
 use ui::fonts::DEFAULT_FONT;
@@ -24,6 +24,7 @@ pub enum Choice {
     Outline,
     /// Several at once, in order.
     SearchLanguages,
+    AwakeUnread,
 }
 
 /// What a tap on a line of a choice does.
@@ -57,6 +58,7 @@ impl Choice {
             Self::OutlineColor => "Outline Color",
             Self::Outline => "Outline Thickness",
             Self::SearchLanguages => "Search Languages",
+            Self::AwakeUnread => "Stay Awake With No Device",
         }
     }
 
@@ -73,6 +75,7 @@ impl Choice {
             Self::OutlineColor => color_name(subtitles.outline_color),
             Self::Outline => subtitles.outline.name().into(),
             Self::SearchLanguages => languages_name(&subtitles.search_languages),
+            Self::AwakeUnread => settings.sharing.awake_unread.name().into(),
         }
     }
 
@@ -136,6 +139,11 @@ impl Choice {
                 });
                 ranked.collect()
             }
+            Self::AwakeUnread => checks(
+                AwakeUnread::ALL.map(|awake| (awake.name().into(), awake)),
+                settings.sharing.awake_unread,
+                |settings, awake| settings.sharing.awake_unread = awake,
+            ),
         }
     }
 }

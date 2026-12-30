@@ -1,6 +1,6 @@
 //! The icon of the server in the tray of the system, when the app started it:
-//! the way back to the app once it is closed. Its menu opens the app or stops
-//! sharing.
+//! the way back to the app once it is closed. Its menu opens the app, turns the
+//! screen and turns it off while the machine stays awake, or stops sharing.
 //!
 //! A StatusNotifierItem on D-Bus (`tray-icon` with `ksni`). Removing it waits
 //! for its D-Bus service to stop, and it cannot change thread: it lives on a
@@ -23,6 +23,7 @@ use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, 
 const SIZE: u32 = 64;
 const OPEN: &str = "open";
 const STOP: &str = "stop";
+const LOCK: &str = "lock";
 
 /// What the icon says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,6 +99,7 @@ impl Built {
             &status,
             &PredefinedMenuItem::separator(),
             &MenuItem::with_id(OPEN, format!("Open {}", CHANNEL.name()), true, None),
+            &MenuItem::with_id(LOCK, "Lock and Turn Off the Screen", true, None),
             &MenuItem::with_id(STOP, "Stop Sharing", true, None),
         ]);
         if let Err(e) = items {
@@ -125,6 +127,7 @@ fn follow(asks: async_channel::Sender<Ask>) {
     MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
         match event.id.0.as_str() {
             OPEN => open_app(None),
+            LOCK => ::server::screen::lock(),
             STOP => {
                 let _ = asks.try_send(Ask::Stop);
             }

@@ -2,8 +2,8 @@
 
 use common::paths;
 use common::settings::{
-    Arrangement, Color, FontSize, Outline, PictureSettings, Repeat, Settings, Speakers,
-    SubtitleChange, Visualizer, Wheel,
+    Arrangement, AwakeUnread, Color, FontSize, Outline, PictureSettings, Repeat, Settings,
+    Speakers, SubtitleChange, Visualizer, Wheel,
 };
 use gpui::{
     AnyElement, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -502,7 +502,30 @@ impl Builder<'_, '_> {
                     .note("To open the app again or stop sharing. From the next start of sharing"),
                 ],
             ),
+            ("Sleep", self.sleep()),
         ]
+    }
+
+    /// While a device reads the library, the machine never sleeps.
+    fn sleep(&mut self) -> Vec<Line> {
+        let choices = AwakeUnread::ALL.map(|awake| (awake.name().into(), awake));
+        let mut lines = vec![
+            self.choice("awake-unread", "Stay Awake With No Device", choices, |s| {
+                &mut s.sharing.awake_unread
+            })
+            .note("After the last one leaves, or since sharing started. The screen may turn off"),
+        ];
+        if cfg!(target_os = "linux") {
+            lines.push(
+                self.switch("Stay Awake With the Lid Closed", |s| {
+                    &mut s.sharing.awake_lid_closed
+                })
+                .note(
+                    "While the machine stays awake for the devices. The screen locks and turns off",
+                ),
+            );
+        }
+        lines
     }
 
     fn library(&mut self) -> Vec<(&'static str, Vec<Line>)> {

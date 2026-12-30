@@ -28,7 +28,7 @@ Le sens des dépendances est strict, ne jamais créer d'arête inverse :
 
 ```
 desktop → ui, common, engine, gpui, gpui_platform, theme (feature `gpui`), share, mpris-server, keepawake, trash
-server → common, share, tray-icon et resvg (Linux)
+server → common, share, jiff (sauf Android), tray-icon, resvg et zbus (Linux), keepawake (Windows, macOS)
 mobile → ui, common, engine, gpui, gpui_platform, theme (feature `gpui`), share, server, jni et android_logger
 ui     → common, engine, gpui, theme (feature `gpui`), opensubtitles, updates, share
 common → engine, theme (sans `gpui`), opensubtitles, updates, share, serde_json, atomicwrites, image, interprocess, keyring (keyring-core et android-native-keyring-store sous Android)
@@ -66,6 +66,7 @@ engine → ffmpeg, cpal, jni et ndk (Android)
 - **Instance unique** : `interprocess` (socket Unix, ou tube nommé sous Windows).
 - **Icône du tray** (celle du serveur, lancé avec `--tray`) : `tray-icon`, avec son backend `ksni` sous Linux (StatusNotifierItem sur D-Bus, sans GTK), et l'icône de l'app dessinée par `resvg`. Seulement sous Linux : ailleurs, `tray-icon` veut le thread d'une boucle d'événements, que le serveur n'a pas.
 - **Écran allumé pendant la lecture** : `keepawake` (GPUI n'empêche que la mise en veille, pas l'extinction de l'écran). Rien sous Android, où ce serait à la fenêtre (`FLAG_KEEP_SCREEN_ON`).
+- **Machine éveillée pendant le partage** (`server/src/awake.rs`) : tant qu'un client est connecté (laissé entrer, sa connexion ouverte, qu'il garde tant que son app tourne), puis pendant `sharing.awake_unread` ; la boucle du serveur le décide et le dit à un `Stay`. Sous Linux, un verrou de logind sur le bus système par `zbus` (`sleep`, et `handle-lid-switch` avec `sharing.awake_lid_closed`, qui verrouille alors l'écran quand `LidClosed` de logind passe à vrai), ailleurs `keepawake` ; sous Android, le wake lock et le verrou Wi-Fi du `ShareService` (`keepAwake`). Le tray verrouille la session (`server/src/screen.rs`) par logind (`session/auto`, comme `loginctl lock-session`), ce qui laisse le bureau éteindre l'écran et le rallumer : Mutter n'a pas d'API publique pour ça, gsd-power aucune méthode, et l'économiseur d'écran de freedesktop n'est sous GNOME que l'inhibition.
 
 ## Architecture du moteur (modèle `ffplay`)
 

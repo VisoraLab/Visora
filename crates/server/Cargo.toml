@@ -30,6 +30,15 @@ log.workspace = true
 [target.'cfg(target_os = "linux")'.dependencies]
 resvg.workspace = true
 tray-icon.workspace = true
+zbus.workspace = true
+
+# The machine kept awake while a device reads the library: logind under Linux.
+# The time shown with it.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+jiff.workspace = true
+
+[target.'cfg(not(any(target_os = "linux", target_os = "android")))'.dependencies]
+keepawake.workspace = true
 
 [lints]
 workspace = true

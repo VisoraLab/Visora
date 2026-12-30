@@ -32,7 +32,9 @@ finish-args:
   - --own-name=org.mpris.MediaPlayer2.visora
   # The icon in the tray while the library is shared (StatusNotifierItem).
   - --talk-name=org.kde.StatusNotifierWatcher
-  # GPUI lowers its frame rate in power saver mode, and follows the system going to sleep.
+  # GPUI lowers its frame rate in power saver mode, and follows the system going to sleep. The
+  # server keeps the machine awake while a device reads the library, lid closed too, and locks
+  # the screen.
   - --system-talk-name=org.freedesktop.UPower.PowerProfiles
   - --system-talk-name=org.freedesktop.login1
 

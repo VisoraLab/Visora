@@ -59,7 +59,11 @@ fn main() -> ExitCode {
         paths::use_profile(profile);
     }
     let result = match cli.command {
-        None => ::server::run(device_name(), indicator(cli.tray)),
+        None => ::server::run(
+            device_name(),
+            indicator(cli.tray),
+            Box::new(::server::awake::System::new()),
+        ),
         Some(command) => order(command),
     };
     match result {

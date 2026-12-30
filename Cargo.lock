@@ -6400,10 +6400,13 @@ dependencies = [
  "engine",
  "env_logger",
  "interprocess",
+ "jiff",
+ "keepawake",
  "log",
  "resvg",
  "share",
  "tray-icon",
+ "zbus 5.19.0",
 ]
 
 [[package]]
