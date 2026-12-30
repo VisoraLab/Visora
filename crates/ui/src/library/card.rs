@@ -114,6 +114,8 @@ impl RenderOnce for Card {
             .w_full()
             .child(
                 div()
+                    // Under the id of the entry: keeps the fade of its hover.
+                    .id("picture")
                     .relative()
                     .w_full()
                     .h(self.picture_height)

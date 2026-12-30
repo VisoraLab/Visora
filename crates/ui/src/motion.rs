@@ -9,7 +9,8 @@ use common::settings::Settings;
 use gpui::Entity;
 use gpui::{
     Animation, AnimationElement, AnimationExt as _, App, ElementId, Interpolate, IntoElement,
-    Pixels, SpringConfig, Styled, Svg, TimedTransformation, Transformation, Window, px, turns,
+    Pixels, SpringConfig, StateTransitions, Styled, Svg, TimedTransformation, Transformation,
+    Window, px, turns,
 };
 
 /// Long enough to be seen, too short to be waited for.
@@ -20,6 +21,9 @@ const QUICK: Duration = Duration::from_millis(100);
 
 /// For what shows over the video and hides at a tap, long enough to be seen fading.
 const FADE: Duration = Duration::from_millis(200);
+
+/// For a press to show: short, as a tap is.
+const PRESS: Duration = Duration::from_millis(60);
 
 /// For what crosses the window, such as the video.
 const GLIDE: Duration = Duration::from_millis(300);
@@ -268,10 +272,17 @@ impl<T: Interpolate> Glide<T> {
     }
 }
 
-/// Turns the animations on or off, as the settings say.
+/// Turns the animations on or off, as the settings say. Every hover and press
+/// style fades in and out, which GPUI does for all of them.
 pub fn apply_motion(settings: &Entity<Store<Settings>>, cx: &mut App) {
     let animations = settings.read(cx).data().window.animations;
     cx.set_reduce_motion(!animations);
+    cx.set_state_transitions(StateTransitions {
+        hover: slowed(QUICK),
+        press: slowed(PRESS),
+        // Long enough for a quick tap to be seen going.
+        release: slowed(FADE),
+    });
 }
 
 #[cfg(test)]
