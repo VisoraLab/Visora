@@ -126,6 +126,10 @@ android-engine-env(abi) := 'env ' + quote('BINDGEN_EXTRA_CLANG_ARGS_' + android-
 android-app: android-app-install
     since="$(adb shell "date '+%m-%d %H:%M:%S.000'")" && adb shell am start -S -n {{ android-app-id }}/{{ appid }}.MainActivity && adb logcat -T "$since" {{ android-app-log-tags }}
 
+# Follow the logs of the Android app from now, without building or starting it.
+android-logs:
+    adb logcat -T "$(adb shell "date '+%m-%d %H:%M:%S.000'")" {{ android-app-log-tags }}
+
 # Build the Android APK, for every processor of `android-abi`.
 [env('ANDROID_HOME', android-sdk)]
 android-app-build: _android-app-clean *(_android-app-lib *split(android-abi))
