@@ -20,7 +20,7 @@ const WIDTH: Pixels = px(320.0);
 /// Of the window, when it is narrower.
 const WIDTH_SHARE: f32 = 0.8;
 /// How the drawer reaches where it goes, as in Material 3: from the speed of the
-/// finger, barely past its end. A damping ratio of 0.9.
+/// finger, barely past its end. A damping ratio of 0.9. Through `motion::spring`.
 const SETTLE: SpringConfig = SpringConfig::new(700.0, 47.6, 1.0);
 /// Closer than that to where it goes, and slower, it is there.
 const AT_REST: f32 = 0.001;
@@ -113,7 +113,7 @@ impl Drawer {
         let now = Instant::now();
         let elapsed = (self.moved_at).map_or(Duration::ZERO, |at| now.duration_since(at));
         let elapsed = elapsed.min(LONGEST_FRAME).as_secs_f32();
-        self.spring = SETTLE.step(self.spring, target, elapsed);
+        self.spring = ui::motion::spring(SETTLE).step(self.spring, target, elapsed);
         self.moved_at = Some(now);
         window.request_animation_frame();
         self.spring.position.clamp(0.0, 1.0)
@@ -143,7 +143,7 @@ impl Drawer {
                 self.dragged = None;
                 self.spring = SpringState {
                     position: shown,
-                    velocity: speed,
+                    velocity: ui::motion::slowed_speed(speed),
                 };
                 self.moved_at = None;
             }
