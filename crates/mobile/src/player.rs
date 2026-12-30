@@ -156,6 +156,8 @@ pub struct PlayerView {
     controls_presence: Presence,
     /// While a finger slides the panel of the tracks away, how much of it is shown.
     panel_drag: Option<f32>,
+    /// While a finger scrolling the list of the panel pushes it away, how far it went.
+    panel_push: Option<Pixels>,
     panel_tab: Tab,
     /// How far the player is from minimized to over the whole window.
     full: Presence,
@@ -511,6 +513,7 @@ impl PlayerView {
             panel_shown: Presence::wide(false),
             controls_presence: Presence::fade(true),
             panel_drag: None,
+            panel_push: None,
             panel_tab: Tab::Subtitles,
             full: Presence::slow(false),
             picture_in_picture: false,
@@ -1450,6 +1453,7 @@ impl PlayerView {
         if let Some(shown) = self.panel_drag.take() {
             self.panel_shown.release(self.panel.is_some(), shown);
         }
+        self.panel_push = None;
         cx.notify();
         // A video cannot be watched from there, unless the user wants to hear it; music can
         // still be heard.
@@ -2357,6 +2361,69 @@ impl PlayerView {
             }
         }
         cx.notify();
+    }
+
+    /// A finger scrolling the list of the panel of the tracks, whose `bounds` they
+    /// are: once it slides toward the right in landscape, or down at the top of the
+    /// list in portrait, it pushes the panel away instead, as on its tabs. Says whether
+    /// it took the scroll.
+    pub(super) fn tracks_pushed(
+        &mut self,
+        event: &ScrollEvent,
+        bounds: Bounds<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if event.source != ScrollSource::Touch {
+            return false;
+        }
+        let delta = event.delta.pixel_delta(window.line_height());
+        let place = self.panel_place(window);
+        let (along, across) = match place {
+            tracks::Place::Beside(_) => (delta.x, delta.y),
+            tracks::Place::Under(_) => (delta.y, delta.x),
+        };
+        let extent = place.extent().max(px(1.0));
+        let shown = |pushed: Pixels| (1.0 - pushed.max(px(0.0)) / extent).clamp(0.0, 1.0);
+        match (self.panel_push, event.touch_phase) {
+            (_, TouchPhase::Started) => {
+                self.panel_push = None;
+                let at_top = match place {
+                    tracks::Place::Beside(_) => true,
+                    tracks::Place::Under(_) => self.tracks_scroll.offset().y >= px(-1.0),
+                };
+                let away = across == Pixels::ZERO && along > Pixels::ZERO;
+                if !(self.panel.is_some() && at_top && away && bounds.contains(&event.position))
+                {
+                    return false;
+                }
+                self.panel_push = Some(along);
+                self.panel_drag = Some(shown(along));
+            }
+            (Some(pushed), TouchPhase::Moved) => {
+                let pushed = pushed + along;
+                self.panel_push = Some(pushed);
+                self.panel_drag = Some(shown(pushed));
+            }
+            (Some(pushed), TouchPhase::Ended) => {
+                let pushed = pushed + along;
+                self.panel_push = None;
+                self.panel_drag = None;
+                let close = shown(pushed) < PANEL_CLOSE_AT;
+                if close {
+                    self.panel = None;
+                }
+                self.panel_shown.release(!close, shown(pushed));
+            }
+            (Some(pushed), TouchPhase::Cancelled) => {
+                self.panel_push = None;
+                self.panel_drag = None;
+                self.panel_shown.release(true, shown(pushed));
+            }
+            (None, _) => return false,
+        }
+        cx.notify();
+        true
     }
 
     /// Where the panel of the tracks is.

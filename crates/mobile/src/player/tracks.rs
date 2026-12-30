@@ -5,7 +5,10 @@
 
 use std::cell::Cell;
 
-use gpui::{Context, Div, Pixels, ScrollHandle, Size, Stateful, Window, div, prelude::*, px, rgb};
+use gpui::{
+    Context, DispatchPhase, Div, Pixels, ScrollEvent, ScrollHandle, Size, Stateful, TouchPhase,
+    Window, canvas, div, prelude::*, px, rgb,
+};
 use ui::controls;
 use ui::icons::icon;
 use ui::online_subtitles::{Known, Rows};
@@ -135,7 +138,36 @@ pub fn panel(
         .track_scroll(&view.tracks_scroll)
         .p_2()
         .children(rows);
+    // Before the list, which would scroll: a finger sliding the panel away anywhere on
+    // it pushes it, as on the tabs.
+    let pushed = {
+        let entity = cx.entity();
+        canvas(
+            |_, _, _| {},
+            move |bounds, (), window, _| {
+                let view = entity.downgrade();
+                window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                    if phase != DispatchPhase::Capture {
+                        return;
+                    }
+                    let taken = view
+                        .update(cx, |view, cx| view.tracks_pushed(event, bounds, window, cx))
+                        .unwrap_or(false);
+                    if taken {
+                        cx.stop_propagation();
+                        // What the finger pushed does not fling.
+                        if event.touch_phase == TouchPhase::Ended {
+                            window.prevent_default();
+                        }
+                    }
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
+    };
     let content = div()
+        .relative()
         .flex()
         .flex_col()
         .bg(rgb(theme::SURFACE_200))
@@ -158,6 +190,7 @@ pub fn panel(
                 .border_t_1()
                 .border_color(rgb(theme::BORDER)),
         })
+        .child(pushed)
         .child(
             // Over the tabs, which it taps: a finger can also slide the panel away.
             div()
