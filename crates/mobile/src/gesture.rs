@@ -18,7 +18,7 @@ const SEEKING_TAP: Duration = Duration::from_millis(600);
 pub const HOLD_AFTER: Duration = Duration::from_millis(400);
 /// The width of each side, in fraction of the width: the middle is wider, as the
 /// finger aims for it less precisely.
-const SIDE: f32 = 0.15;
+const SIDE: f32 = 0.1;
 
 /// A side of the screen, or its middle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -331,12 +331,17 @@ mod tests {
             _ => None,
         };
         assert_eq!(
-            kind(drag(at(100.0, 300.0), at(100.0, 200.0))),
+            kind(drag(at(60.0, 300.0), at(60.0, 200.0))),
             Some(DragKind::Brightness)
         );
         assert_eq!(
-            kind(drag(at(800.0, 100.0), at(800.0, 200.0))),
+            kind(drag(at(840.0, 100.0), at(840.0, 200.0))),
             Some(DragKind::Volume)
+        );
+        assert_eq!(
+            kind(drag(at(120.0, 300.0), at(120.0, 200.0))),
+            Some(DragKind::Queue),
+            "the sides are narrow"
         );
         assert_eq!(
             kind(drag(at(450.0, 20.0), at(450.0, 150.0))),
@@ -398,7 +403,7 @@ mod tests {
             "down"
         );
         assert_eq!(
-            kind(at(100.0, 300.0), at(100.0, 200.0)),
+            kind(at(60.0, 300.0), at(60.0, 200.0)),
             Some(DragKind::Brightness)
         );
     }
