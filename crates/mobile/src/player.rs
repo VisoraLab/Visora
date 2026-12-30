@@ -41,7 +41,7 @@ use ui::tracks::Selection;
 
 use crate::gesture::{self, DragKind, Gesture, Hold, Recognizer, Room, Side};
 use crate::java;
-use crate::touch::{in_system_band, long_press_area, touch_area};
+use crate::touch::{Push, Pushed, in_system_band, long_press_area, push_area, touch_area};
 
 use self::level::{Level, LevelKind};
 pub use self::options::Page as OptionsPage;
@@ -156,8 +156,8 @@ pub struct PlayerView {
     controls_presence: Presence,
     /// While a finger slides the panel of the tracks away, how much of it is shown.
     panel_drag: Option<f32>,
-    /// While a finger scrolling the list of the panel pushes it away, how far it went.
-    panel_push: Option<Pixels>,
+    /// A finger scrolling the list of the panel, which pushes it away.
+    panel_push: Push,
     panel_tab: Tab,
     /// How far the player is from minimized to over the whole window.
     full: Presence,
@@ -173,8 +173,8 @@ pub struct PlayerView {
     queue_presence: Presence,
     /// While a finger pulls the queue, how much of it is shown, from 0 to 1.
     queue_drag: Option<f32>,
-    /// While a finger slides down on the queue, how far it went.
-    queue_push: Option<Pixels>,
+    /// A finger scrolling the queue, which pushes it down.
+    queue_push: Push,
     /// The pictures of the media of the queue, for its cards.
     queue_thumbnails: HashMap<PathBuf, Arc<RenderImage>>,
     queue_thumbnailing: Option<Task<()>>,
@@ -513,7 +513,7 @@ impl PlayerView {
             panel_shown: Presence::wide(false),
             controls_presence: Presence::fade(true),
             panel_drag: None,
-            panel_push: None,
+            panel_push: Push::default(),
             panel_tab: Tab::Subtitles,
             full: Presence::slow(false),
             picture_in_picture: false,
@@ -522,7 +522,7 @@ impl PlayerView {
             queue_shown: false,
             queue_presence: Presence::wide(false),
             queue_drag: None,
-            queue_push: None,
+            queue_push: Push::default(),
             queue_thumbnails: HashMap::new(),
             queue_thumbnailing: None,
             queue_scroll: ScrollHandle::new(),
@@ -1441,7 +1441,7 @@ impl PlayerView {
         if let Some(shown) = self.queue_drag.take() {
             self.queue_presence.release(self.queue_shown, shown);
         }
-        self.queue_push = None;
+        self.queue_push.stop();
         self.pulling = None;
         if let Some(swelled) = self.swelling.take() {
             self.swell.release(false, swelled);
@@ -1453,7 +1453,7 @@ impl PlayerView {
         if let Some(shown) = self.panel_drag.take() {
             self.panel_shown.release(self.panel.is_some(), shown);
         }
-        self.panel_push = None;
+        self.panel_push.stop();
         cx.notify();
         // A video cannot be watched from there, unless the user wants to hear it; music can
         // still be heard.
@@ -2169,31 +2169,20 @@ impl PlayerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if event.source != ScrollSource::Touch {
-            return false;
-        }
         let delta = event.delta.pixel_delta(window.line_height());
         let height = queue::height(window.viewport_size());
         let shown = |pushed: Pixels| (1.0 - pushed.max(px(0.0)) / height).clamp(0.0, 1.0);
-        match (self.queue_push, event.touch_phase) {
-            (_, TouchPhase::Started) => {
-                self.queue_push = None;
-                let at_top = is_sideways(window) || self.queue_scroll.offset().y >= px(-1.0);
-                let down = delta.x == Pixels::ZERO && delta.y > Pixels::ZERO;
-                if !(self.queue_shown && at_top && down && bounds.contains(&event.position)) {
-                    return false;
-                }
-                self.queue_push = Some(delta.y);
-                self.queue_drag = Some(shown(delta.y));
-            }
-            (Some(pushed), TouchPhase::Moved) => {
-                let pushed = pushed + delta.y;
-                self.queue_push = Some(pushed);
-                self.queue_drag = Some(shown(pushed));
-            }
-            (Some(pushed), TouchPhase::Ended) => {
-                let pushed = pushed + delta.y;
-                self.queue_push = None;
+        let at_top = is_sideways(window) || self.queue_scroll.offset().y >= px(-1.0);
+        let may_start = self.queue_shown && at_top && bounds.contains(&event.position);
+        let pushed = self
+            .queue_push
+            .follow(event.touch_phase, delta.y, delta.x, may_start);
+        let Some(pushed) = pushed else {
+            return false;
+        };
+        match pushed {
+            Pushed::Moved(pushed) => self.queue_drag = Some(shown(pushed)),
+            Pushed::Released(pushed) => {
                 self.queue_drag = None;
                 let close = shown(pushed) < 1.0 - queue::CLOSE_AT;
                 self.queue_presence.release(!close, shown(pushed));
@@ -2201,12 +2190,10 @@ impl PlayerView {
                     self.queue_shown = false;
                 }
             }
-            (Some(pushed), TouchPhase::Cancelled) => {
-                self.queue_push = None;
+            Pushed::Cancelled(pushed) => {
                 self.queue_drag = None;
                 self.queue_presence.release(true, shown(pushed));
             }
-            (None, _) => return false,
         }
         cx.notify();
         true
@@ -2374,40 +2361,26 @@ impl PlayerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if event.source != ScrollSource::Touch {
-            return false;
-        }
         let delta = event.delta.pixel_delta(window.line_height());
         let place = self.panel_place(window);
-        let (along, across) = match place {
-            tracks::Place::Beside(_) => (delta.x, delta.y),
-            tracks::Place::Under(_) => (delta.y, delta.x),
+        let (along, across, at_top) = match place {
+            tracks::Place::Beside(_) => (delta.x, delta.y, true),
+            tracks::Place::Under(_) => {
+                (delta.y, delta.x, self.tracks_scroll.offset().y >= px(-1.0))
+            }
         };
         let extent = place.extent().max(px(1.0));
         let shown = |pushed: Pixels| (1.0 - pushed.max(px(0.0)) / extent).clamp(0.0, 1.0);
-        match (self.panel_push, event.touch_phase) {
-            (_, TouchPhase::Started) => {
-                self.panel_push = None;
-                let at_top = match place {
-                    tracks::Place::Beside(_) => true,
-                    tracks::Place::Under(_) => self.tracks_scroll.offset().y >= px(-1.0),
-                };
-                let away = across == Pixels::ZERO && along > Pixels::ZERO;
-                if !(self.panel.is_some() && at_top && away && bounds.contains(&event.position))
-                {
-                    return false;
-                }
-                self.panel_push = Some(along);
-                self.panel_drag = Some(shown(along));
-            }
-            (Some(pushed), TouchPhase::Moved) => {
-                let pushed = pushed + along;
-                self.panel_push = Some(pushed);
-                self.panel_drag = Some(shown(pushed));
-            }
-            (Some(pushed), TouchPhase::Ended) => {
-                let pushed = pushed + along;
-                self.panel_push = None;
+        let may_start = self.panel.is_some() && at_top && bounds.contains(&event.position);
+        let pushed = self
+            .panel_push
+            .follow(event.touch_phase, along, across, may_start);
+        let Some(pushed) = pushed else {
+            return false;
+        };
+        match pushed {
+            Pushed::Moved(pushed) => self.panel_drag = Some(shown(pushed)),
+            Pushed::Released(pushed) => {
                 self.panel_drag = None;
                 let close = shown(pushed) < PANEL_CLOSE_AT;
                 if close {
@@ -2415,12 +2388,10 @@ impl PlayerView {
                 }
                 self.panel_shown.release(!close, shown(pushed));
             }
-            (Some(pushed), TouchPhase::Cancelled) => {
-                self.panel_push = None;
+            Pushed::Cancelled(pushed) => {
                 self.panel_drag = None;
                 self.panel_shown.release(true, shown(pushed));
             }
-            (None, _) => return false,
         }
         cx.notify();
         true
@@ -2458,7 +2429,7 @@ impl PlayerView {
     pub(super) fn hide_queue(&mut self, cx: &mut Context<Self>) {
         self.queue_shown = false;
         self.queue_drag = None;
-        self.queue_push = None;
+        self.queue_push.stop();
         cx.notify();
     }
 

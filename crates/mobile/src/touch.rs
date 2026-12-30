@@ -5,8 +5,66 @@ use std::rc::Rc;
 
 use gpui::{
     App, Bounds, Canvas, DispatchPhase, Hitbox, HitboxBehavior, LongPressEvent, Pixels, Point,
-    TouchDragEvent, TouchPhase, Window, canvas,
+    ScrollEvent, ScrollSource, TouchDragEvent, TouchPhase, Window, canvas,
 };
+
+/// A finger scrolling a sheet that pushes it away instead, once it slides the way the
+/// sheet goes: the queue, the panel of the tracks.
+#[derive(Default)]
+pub struct Push {
+    /// How far it pushed the sheet, while it does.
+    pushed: Option<Pixels>,
+}
+
+/// What the finger did to the sheet, and how far it pushed it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Pushed {
+    Moved(Pixels),
+    /// It let go there.
+    Released(Pixels),
+    /// The system took it: the sheet goes back.
+    Cancelled(Pixels),
+}
+
+impl Push {
+    /// Follows the finger of a scroll at `phase`, which moved `along` the way the sheet
+    /// goes and `across` it. A scroll that starts only along it pushes the sheet if
+    /// `may_start`. Says what it did to the sheet, `None` while it does not push it, and
+    /// lets the scroll go on.
+    pub fn follow(
+        &mut self,
+        phase: TouchPhase,
+        along: Pixels,
+        across: Pixels,
+        may_start: bool,
+    ) -> Option<Pushed> {
+        match (self.pushed, phase) {
+            (_, TouchPhase::Started) => {
+                let away = across == Pixels::ZERO && along > Pixels::ZERO;
+                self.pushed = (may_start && away).then_some(along);
+                self.pushed.map(Pushed::Moved)
+            }
+            (Some(pushed), TouchPhase::Moved) => {
+                self.pushed = Some(pushed + along);
+                self.pushed.map(Pushed::Moved)
+            }
+            (Some(pushed), TouchPhase::Ended) => {
+                self.pushed = None;
+                Some(Pushed::Released(pushed + along))
+            }
+            (Some(pushed), TouchPhase::Cancelled) => {
+                self.pushed = None;
+                Some(Pushed::Cancelled(pushed))
+            }
+            (None, _) => None,
+        }
+    }
+
+    /// Forgets the finger, which the system took.
+    pub fn stop(&mut self) {
+        self.pushed = None;
+    }
+}
 
 /// An area that takes the drags of a finger which comes down on it, before GPUI can
 /// make them a tap or a scroll. `owner` says whether it follows the finger: GPUI
@@ -36,6 +94,31 @@ pub fn touch_area(
                 }
                 cx.stop_propagation();
                 on_touch(event, bounds, window, cx);
+            });
+        },
+    )
+}
+
+/// An area laid under a list, before it, which would scroll: `on_scroll` sees the
+/// scrolls of a finger first, with the `bounds` of the area, and says whether it took
+/// them, for the list not to scroll, nor to fling once the finger lets go.
+pub fn push_area(
+    on_scroll: impl Fn(&ScrollEvent, Bounds<Pixels>, &mut Window, &mut App) -> bool + 'static,
+) -> Canvas<()> {
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+            window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                if phase != DispatchPhase::Capture
+                    || event.source != ScrollSource::Touch
+                    || !on_scroll(event, bounds, window, cx)
+                {
+                    return;
+                }
+                cx.stop_propagation();
+                if event.touch_phase == TouchPhase::Ended {
+                    window.prevent_default();
+                }
             });
         },
     )

@@ -5,16 +5,13 @@
 
 use std::cell::Cell;
 
-use gpui::{
-    Context, DispatchPhase, Div, Pixels, ScrollEvent, ScrollHandle, Size, Stateful, TouchPhase,
-    Window, canvas, div, prelude::*, px, rgb,
-};
+use gpui::{Context, Div, Pixels, ScrollHandle, Size, Stateful, Window, div, prelude::*, px, rgb};
 use ui::controls;
 use ui::icons::icon;
 use ui::online_subtitles::{Known, Rows};
 use ui::tracks::{TrackRows, Tracks};
 
-use super::{PlayerView, touch_area};
+use super::{PlayerView, push_area, touch_area};
 use crate::size;
 
 /// The height of the tabs, which a finger slides to take the panel away.
@@ -141,28 +138,11 @@ pub fn panel(
     // Before the list, which would scroll: a finger sliding the panel away anywhere on
     // it pushes it, as on the tabs.
     let pushed = {
-        let entity = cx.entity();
-        canvas(
-            |_, _, _| {},
-            move |bounds, (), window, _| {
-                let view = entity.downgrade();
-                window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
-                    if phase != DispatchPhase::Capture {
-                        return;
-                    }
-                    let taken = view
-                        .update(cx, |view, cx| view.tracks_pushed(event, bounds, window, cx))
-                        .unwrap_or(false);
-                    if taken {
-                        cx.stop_propagation();
-                        // What the finger pushed does not fling.
-                        if event.touch_phase == TouchPhase::Ended {
-                            window.prevent_default();
-                        }
-                    }
-                });
-            },
-        )
+        let entity = cx.entity().downgrade();
+        push_area(move |event, bounds, window, cx| {
+            (entity.update(cx, |view, cx| view.tracks_pushed(event, bounds, window, cx)))
+                .unwrap_or(false)
+        })
         .absolute()
         .inset_0()
     };
