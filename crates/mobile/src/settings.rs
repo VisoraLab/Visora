@@ -15,8 +15,8 @@ use gpui::{
     AnyElement, Context, Entity, EventEmitter, IntoElement, Pixels, Render, ScrollHandle,
     SharedString, Task, Window, div, prelude::*, px, rgb,
 };
-use ui::controls::CONFIRM_WITHIN;
 use ui::controls::glyph;
+use ui::controls::{CONFIRM_WITHIN, Copied};
 use ui::icons::icon;
 use ui::motion::Presence;
 use ui::store::{self, Store};
@@ -78,6 +78,8 @@ pub struct SettingsPage {
     confirming: Option<(Reset, Task<()>)>,
     /// Those of the system, read once the page of the font is opened.
     fonts: Rc<[SharedString]>,
+    /// The version was copied from the About page, which says so until it ends.
+    version_copied: Copied,
 }
 
 impl SettingsPage {
@@ -98,6 +100,7 @@ impl SettingsPage {
             home_scroll: ScrollHandle::new(),
             confirming: None,
             fonts: Rc::new([]),
+            version_copied: Copied::default(),
         }
     }
 
@@ -185,7 +188,7 @@ impl SettingsPage {
                 choice.title().into(),
                 self.choice(choice, settings, cx),
             ),
-            Some(Page::About) => ("about".into(), "About".into(), self.about()),
+            Some(Page::About) => ("about".into(), "About".into(), self.about(cx)),
         };
         let first = page.is_none();
         div()
