@@ -214,6 +214,7 @@ mod tests {
                 audio: AudioMode::Disabled,
                 hw: HwMode::Disabled,
                 gpu_pictures: false,
+                known_bars: None,
             };
             Some(Player::open_with(&path, options).unwrap())
         };
@@ -311,6 +312,7 @@ mod tests {
             audio: AudioMode::Disabled,
             hw: HwMode::Disabled,
             gpu_pictures: false,
+            known_bars: None,
         };
         let player = Player::open_with(&path, options).unwrap();
         let chosen = |code| {

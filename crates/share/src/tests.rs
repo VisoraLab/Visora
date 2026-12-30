@@ -354,6 +354,7 @@ fn a_video_of_another_device_plays_and_seeks() {
         audio: engine::AudioMode::Disabled,
         hw: engine::HwMode::Disabled,
         gpu_pictures: false,
+        known_bars: None,
     };
     let mut player = engine::Player::open_with(engine::Location::Remote(remote), options).unwrap();
 

@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use engine::Player;
 use engine::subtitles::{Origin, Timing, TrackId};
-use engine::{AudioTrackId, Flip, Orientation, Rotation};
+use engine::{AudioTrackId, Bars, Flip, Orientation, Rotation};
 use serde::{Deserialize, Serialize};
 
 use opensubtitles::FileId;
@@ -30,6 +30,10 @@ pub struct Chosen {
     /// The subtitles downloaded from OpenSubtitles for it, not to download
     /// them twice.
     pub downloaded: Vec<DownloadedFile>,
+    /// The black bars the engine found in its pictures, not to look for them
+    /// again. `None` until they are found.
+    #[serde(with = "known_bars")]
+    pub bars: Option<Bars>,
 }
 
 /// A file of subtitles downloaded from OpenSubtitles, and where it was written.
@@ -266,6 +270,38 @@ struct TimingFields {
 }
 
 #[derive(Serialize, Deserialize)]
+#[serde(remote = "Bars")]
+struct BarsFields {
+    top: f32,
+    bottom: f32,
+    left: f32,
+    right: f32,
+}
+
+/// [`Chosen::bars`], which serde cannot write by itself: a remote type in an
+/// `Option`.
+mod known_bars {
+    use engine::Bars;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use super::BarsFields;
+
+    #[derive(Serialize, Deserialize)]
+    struct Known(#[serde(with = "BarsFields")] Bars);
+
+    pub fn serialize<S: Serializer>(bars: &Option<Bars>, serializer: S) -> Result<S::Ok, S::Error> {
+        bars.map(Known).serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Bars>, D::Error> {
+        let known = Option::<Known>::deserialize(deserializer)?;
+        Ok(known.map(|Known(bars)| bars))
+    }
+}
+
+#[derive(Serialize, Deserialize)]
 #[serde(remote = "Orientation")]
 pub struct OrientationFields {
     #[serde(with = "RotationNames")]
@@ -320,6 +356,11 @@ mod tests {
                 file: serde_json::from_str("7").unwrap(),
                 at: TrackFile::Path("film.fr.srt".into()),
             }],
+            bars: Some(Bars {
+                top: 0.05,
+                bottom: 0.06,
+                ..Bars::default()
+            }),
         };
         let mut choices = Choices::default();
         choices.set(film, chosen.clone());

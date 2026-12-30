@@ -297,7 +297,7 @@ impl Player {
             volume: 1.0,
             muted: false,
             subtitles,
-            bars: None,
+            bars: options.known_bars,
             bars_found: None,
             threads: Vec::new(),
         };
@@ -338,7 +338,7 @@ impl Player {
             }));
             player.spawn("subtitles", move || subtitle_decoder.run(messages))?;
         }
-        if let Some(stream) = video_index.filter(|_| has_motion) {
+        if let Some(stream) = video_index.filter(|_| has_motion && player.bars.is_none()) {
             let (found_tx, found_rx) = bounded(1);
             player.bars_found = Some(found_rx);
             let (location, control) = (player.location.clone(), player.control.clone());
@@ -841,7 +841,7 @@ impl Player {
     /// The frame that should currently be on screen, as of the last [`poll`](Self::poll).
     /// The black bars written in the pictures, as they are shown: turned as
     /// [`Look::orientation`] says. Found a little after opening, which
-    /// [`Poll::bars_changed`] tells. `None` until then, and if there are none.
+    /// [`Poll::bars_found`] tells, unless they were known. `None` until then, and if there are none.
     pub fn black_bars(&self) -> Option<Bars> {
         let orientation = self.control.look().orientation;
         (self.bars.map(|bars| bars.oriented(orientation))).filter(|bars| !bars.is_empty())
@@ -926,7 +926,7 @@ impl Player {
         // Looked at first: the last ones may come in between.
         let scanning = (self.scan.as_ref()).is_some_and(|done| !done.load(Ordering::Acquire));
         let cues_changed = self.subtitles.receive();
-        let bars_changed = self.receive_bars();
+        let bars_found = self.receive_bars();
         let subtitles_changed = !self.loading && self.subtitles.update(position);
 
         let (mut next_deadline, starved) = if self.loading {
@@ -967,26 +967,24 @@ impl Player {
             position,
             subtitles_changed,
             cues_changed,
-            bars_changed,
+            bars_found,
             frame: self.current.as_ref(),
         }
     }
 
-    /// Takes the bars once found. Whether there are any.
-    fn receive_bars(&mut self) -> bool {
-        let Some(found) = &self.bars_found else {
-            return false;
-        };
+    /// Takes the bars once found.
+    fn receive_bars(&mut self) -> Option<Bars> {
+        let found = self.bars_found.as_ref()?;
         match found.try_recv() {
             Ok(bars) => {
                 self.bars = bars;
                 self.bars_found = None;
-                bars.is_some_and(|bars| !bars.is_empty())
+                bars
             }
-            Err(TryRecvError::Empty) => false,
+            Err(TryRecvError::Empty) => None,
             Err(TryRecvError::Disconnected) => {
                 self.bars_found = None;
-                false
+                None
             }
         }
     }
@@ -1239,6 +1237,7 @@ mod tests {
         audio: AudioMode::Disabled,
         hw: HwMode::Disabled,
         gpu_pictures: false,
+        known_bars: None,
     };
 
     const MS: Duration = Duration::from_millis(1);

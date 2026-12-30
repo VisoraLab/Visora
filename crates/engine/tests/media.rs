@@ -70,16 +70,20 @@ fn black_bars_written_in_the_pictures() {
     };
     let mut player = Player::open_with(&path, options).unwrap();
     let give_up = Instant::now() + Duration::from_secs(10);
-    while !player.poll(Instant::now()).bars_changed {
+    let found = loop {
+        if let Some(found) = player.poll(Instant::now()).bars_found {
+            break found;
+        }
         assert!(Instant::now() < give_up, "no bars found");
         thread::sleep(Duration::from_millis(5));
-    }
+    };
     let bar = 10.0 / 180.0;
     let expected = Bars {
         top: bar,
         bottom: bar,
         ..Bars::default()
     };
+    assert_eq!(found, expected);
     assert_eq!(player.black_bars(), Some(expected));
 
     player.set_look(Look {
@@ -91,4 +95,17 @@ fn black_bars_written_in_the_pictures() {
     });
     let turned = player.black_bars().unwrap();
     assert_eq!((turned.left, turned.right, turned.top), (bar, bar, 0.0));
+
+    // Known, they are not looked for again.
+    let known = Options {
+        known_bars: Some(Bars::default()),
+        ..options
+    };
+    let mut player = Player::open_with(&path, known).unwrap();
+    assert_eq!(player.black_bars(), None);
+    let give_up = Instant::now() + Duration::from_millis(500);
+    while Instant::now() < give_up {
+        assert_eq!(player.poll(Instant::now()).bars_found, None);
+        thread::sleep(Duration::from_millis(5));
+    }
 }

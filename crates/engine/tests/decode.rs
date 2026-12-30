@@ -51,6 +51,7 @@ const NO_AUDIO: Options = Options {
     // Same results on every machine.
     hw: HwMode::Disabled,
     gpu_pictures: false,
+    known_bars: None,
 };
 
 fn pixels(frame: &VideoFrame) -> &[u8] {
