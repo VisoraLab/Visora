@@ -74,7 +74,10 @@ pull: fix test
 build *args:
     cargo build {{ profile-flag }} {{ args }}
 
+# Stops first the server, which would go on serving with the old program. None may run: its error is
+# left out.
 run *args: build
+    {{ server-src }} stop 2>/dev/null || true
     {{ bin-src }} {{ args }}
 
 # Shares the library without the app, with the same profile if given (`--profile b`).
