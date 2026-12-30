@@ -2397,15 +2397,18 @@ impl PlayerView {
         true
     }
 
-    /// Where the panel of the tracks is.
+    /// Where the panel of the tracks is: beside the video in full screen sideways,
+    /// otherwise under where its box ends, as high in full screen upright as under the
+    /// box.
     fn panel_place(&self, window: &Window) -> tracks::Place {
+        let viewport = window.viewport_size();
+        let under = tracks::Place::Under(viewport.height - self.video_box(window).bottom());
         match self.placement {
-            Placement::Watch => tracks::Place::Under(
-                window.viewport_size().height - self.video_box(window).bottom(),
-            ),
-            Placement::Full(_) | Placement::Mini => {
-                tracks::Place::of(is_sideways(window), window.viewport_size())
-            }
+            Placement::Watch => under,
+            Placement::Full(_) | Placement::Mini => match is_sideways(window) {
+                true => tracks::Place::beside(viewport),
+                false => under,
+            },
         }
     }
 
@@ -2481,7 +2484,8 @@ impl PlayerView {
     /// full screen.
     fn raised_bounds(&self, motion: Motion, panel: f32, window: &Window) -> Bounds<Pixels> {
         let viewport = window.viewport_size();
-        let full_screen = Bounds::new(Point::default(), video_area(viewport, panel));
+        let area = video_area(viewport, self.panel_place(window), panel);
+        let full_screen = Bounds::new(Point::default(), area);
         match self.placement {
             Placement::Full(_) | Placement::Watch if self.in_page(motion, window) => {
                 let whole = Bounds::new(Point::default(), viewport);
@@ -2755,7 +2759,7 @@ impl PlayerView {
             .filter(|_| self.settings.read(cx).data().playback.statistics)
             .map(|media| &media.player);
         // Where the picture ends in the area of the video, which the panel shrinks.
-        let area = video_area(viewport, panel_shown);
+        let area = video_area(viewport, self.panel_place(window), panel_shown);
         let picture_bottom = self.picture.as_ref().map(|picture| {
             let bounds = Bounds::new(Point::default(), area);
             let placed = framing::place(&framing, picture.size, bounds, window.scale_factor());
@@ -3424,13 +3428,11 @@ fn is_sideways(window: &Window) -> bool {
 }
 
 /// The room of the video in the whole window, of that size, when the panel of the
-/// tracks is that far open, from 0 to 1: beside it sideways, under it upright.
-fn video_area(mut viewport: Size<Pixels>, panel: f32) -> Size<Pixels> {
-    let landscape = viewport.width > viewport.height;
-    let taken = tracks::extent(landscape, viewport) * panel;
-    match landscape {
-        true => viewport.width -= taken,
-        false => viewport.height -= taken,
+/// tracks at `place` is that far open, from 0 to 1.
+fn video_area(mut viewport: Size<Pixels>, place: tracks::Place, panel: f32) -> Size<Pixels> {
+    match place {
+        tracks::Place::Beside(width) => viewport.width -= width * panel,
+        tracks::Place::Under(height) => viewport.height -= height * panel,
     }
     viewport
 }
