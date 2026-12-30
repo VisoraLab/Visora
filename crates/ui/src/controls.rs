@@ -178,7 +178,7 @@ pub fn tabs(id: &'static str, active: usize, tabs: Vec<impl IntoElement>) -> Div
         .w(relative(share))
         .h(px(2.0))
         .bg(rgb(theme::BRAND));
-    let slide = SpringAnimation::new(motion::SPRING).to(active as f32);
+    let slide = SpringAnimation::new(motion::spring(motion::SPRING)).to(active as f32);
     div()
         .relative()
         .size_full()
@@ -385,7 +385,7 @@ pub fn switch(on: bool) -> impl IntoElement {
             true => name.left(MARGIN).right(beside_knob).child("ON"),
             false => name.left(beside_knob).right(MARGIN).child("OFF"),
         });
-    let slide = SpringAnimation::new(motion::SPRING)
+    let slide = SpringAnimation::new(motion::spring(motion::SPRING))
         .to(AnimationPhase::from(on))
         .with_epsilon(0.01);
     div()

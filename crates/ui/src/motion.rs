@@ -60,11 +60,36 @@ static SLOW_MOTION: LazyLock<f32> = LazyLock::new(|| {
 });
 
 /// For what the user moves from one place to another. Never goes past the end.
+/// Through [`spring`].
 pub const SPRING: SpringConfig = SpringConfig::new(1200.0, 69.3, 1.0);
 
 /// How long an animation of `duration` lasts, slowed down by [`SLOW_MOTION`].
 fn slowed(duration: Duration) -> Duration {
     duration.mul_f32(*SLOW_MOTION)
+}
+
+/// `config`, slowed down by [`SLOW_MOTION`]: the same motion, as many times longer.
+/// Every spring goes through it, as it has no duration to slow.
+pub fn spring(config: SpringConfig) -> SpringConfig {
+    slowed_by(config, *SLOW_MOTION)
+}
+
+/// `config`, `factor` times slower: stiffness pulls back in time squared, damping in time.
+fn slowed_by(config: SpringConfig, factor: f32) -> SpringConfig {
+    SpringConfig::new(
+        config.stiffness / (factor * factor),
+        config.damping / factor,
+        config.mass,
+    )
+}
+
+/// A speed that starts a [`spring`], slowed down as it is.
+#[cfg_attr(
+    not(target_os = "android"),
+    allow(dead_code, reason = "only the android app uses it")
+)]
+pub fn slowed_speed(speed: f32) -> f32 {
+    speed / *SLOW_MOTION
 }
 
 /// Fast at first, to answer the user at once.
@@ -288,6 +313,21 @@ pub fn apply_motion(settings: &Entity<Store<Settings>>, cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui::SpringState;
+
+    #[test]
+    fn slowed_springs_move_the_same_way_later() {
+        let factor = 10.0;
+        let slowed = slowed_by(SPRING, factor);
+        let mut normal = SpringState::default();
+        let mut slow = SpringState::default();
+        for _ in 0..30 {
+            normal = SPRING.step(normal, 1.0, 0.004);
+            slow = slowed.step(slow, 1.0, 0.004 * factor);
+            assert!((normal.position - slow.position).abs() < 1e-4);
+        }
+        assert!(normal.position > 0.5, "it moved");
+    }
 
     #[test]
     fn turns_back_from_where_it_is() {
