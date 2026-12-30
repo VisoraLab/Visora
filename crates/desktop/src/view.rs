@@ -11,7 +11,7 @@ use common::choices::{AudioChoice, Chosen, SubtitleChoice, TrackFile};
 use common::settings::{PlaybackSettings, Settings, Visualizer, Wheel};
 use common::track_choice::{self, DefaultSubtitles};
 use engine::subtitles::{self as engine_subtitles, Timing, TrackId};
-use engine::{Chapter, HwMode, Location, Look, Options, Player, State, VideoFrame};
+use engine::{Bars, Chapter, HwMode, Location, Look, Options, Player, State, VideoFrame};
 use gpui::{
     AnyElement, App, AppContext as _, ContentMask, Context, Corners, Div, Entity, EventEmitter,
     FocusHandle, HoverListenerMode, ImageFrame, InteractiveElement as _, IntoElement, KeyDownEvent,
@@ -1213,7 +1213,7 @@ impl PlayerView {
 
         let poll = player.poll(now);
         let (changed, mut deadline, ended) = (poll.changed, poll.next_deadline, poll.ended);
-        if poll.subtitles_changed || poll.cues_changed && marks_cues {
+        if poll.subtitles_changed || poll.cues_changed && marks_cues || poll.bars_changed {
             cx.notify();
         }
         let position = poll.position;
@@ -1879,6 +1879,7 @@ fn display_size(width: u32, height: u32, pixel_aspect: f64) -> Size<f32> {
 fn video(
     picture: Option<Picture>,
     framing: Framing,
+    bars: Option<Bars>,
     glide: Option<Glide<Placed>>,
     drawn: Rc<Cell<Option<Placed>>>,
 ) -> impl IntoElement {
@@ -1889,7 +1890,7 @@ fn video(
                 drawn.set(None);
                 return;
             };
-            let place = framing::place(&framing, size, bounds, window.scale_factor());
+            let place = framing::place(&framing, size, bars, bounds, window.scale_factor());
             let placed = glide.map_or(place, |glide| glide.toward(place));
             drawn.set(Some(placed));
             let Placed {
@@ -2085,6 +2086,7 @@ impl PlayerView {
                     .child(video(
                         self.picture.clone().or_else(|| self.cover()),
                         self.chosen.framing,
+                        self.black_bars(),
                         self.glide,
                         self.drawn.clone(),
                     )),
@@ -2194,6 +2196,7 @@ impl PlayerView {
             .child(video(
                 self.picture.clone(),
                 self.chosen.framing,
+                self.black_bars(),
                 None,
                 self.drawn.clone(),
             ))
@@ -2211,6 +2214,11 @@ impl PlayerView {
     }
 
     /// What [`Self::cover`] shows, with its size.
+    /// Those written in the pictures of the video, that the framing can leave out.
+    fn black_bars(&self) -> Option<Bars> {
+        self.player.as_ref().and_then(Player::black_bars)
+    }
+
     fn cover(&self) -> Option<Picture> {
         let image = self.cover.clone()?;
         let size = image.size(0);
@@ -2283,7 +2291,8 @@ impl PlayerView {
                         zoom: Zoom::Fit,
                         ..self.chosen.framing
                     };
-                    let video = video(Some(picture), framing, self.glide, self.drawn.clone());
+                    let bars = self.black_bars();
+                    let video = video(Some(picture), framing, bars, self.glide, self.drawn.clone());
                     // On its way, it comes from outside the card, over the rest.
                     match self.glide {
                         Some(_) => area.child(deferred(video)),

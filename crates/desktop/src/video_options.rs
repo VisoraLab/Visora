@@ -8,7 +8,7 @@ use gpui::{
 };
 use ui::command::Command;
 use ui::controls;
-use ui::framing::{Framing, FramingChange, Ratio, Zoom};
+use ui::framing::{Crop, Framing, FramingChange, Ratio, Zoom};
 use ui::menu::Item;
 use ui::options::{self, number, place, row, section, separator, value_at};
 
@@ -158,8 +158,19 @@ impl VideoOptions {
                 },
                 cx,
             )))
-            .child(row("Aspect Ratio").child(ratios("aspect", aspect, FramingChange::Aspect, cx)))
-            .child(row("Crop").child(ratios("crop", crop, FramingChange::Crop, cx)))
+            .child(row("Aspect Ratio").child(aspects(aspect, cx)))
+            .child(row("Crop").child(options::dropdown(
+                "crop",
+                crop.name().into(),
+                move |_: &App| {
+                    let choice = |choice: Crop| {
+                        Item::new(choice.name(), Command::Framing(FramingChange::Crop(choice)))
+                            .checked(choice == crop)
+                    };
+                    Crop::all().map(choice).collect()
+                },
+                cx,
+            )))
     }
 
     fn colors(&self, cx: &mut Context<PlayerView>) -> Div {
@@ -212,23 +223,20 @@ fn rotations(current: Orientation) -> Vec<Item> {
     all.map(choice).into()
 }
 
-fn ratios(
-    id: &'static str,
-    current: Option<Ratio>,
-    change: fn(Option<Ratio>) -> FramingChange,
-    cx: &mut Context<PlayerView>,
-) -> Stateful<Div> {
+/// The menu of the shapes the picture can be forced to.
+fn aspects(current: Option<Ratio>, cx: &mut Context<PlayerView>) -> Stateful<Div> {
     const DEFAULT: &str = "Default";
     let items = move |_: &App| {
         let choice = |ratio: Option<Ratio>| {
             let name = ratio.map_or(DEFAULT, |ratio| ratio.name);
-            Item::new(name, Command::Framing(change(ratio))).checked(ratio == current)
+            let change = FramingChange::Aspect(ratio);
+            Item::new(name, Command::Framing(change)).checked(ratio == current)
         };
         let known = Ratio::ALL.into_iter().map(Some);
         std::iter::once(None).chain(known).map(choice).collect()
     };
     let name = current.map_or(DEFAULT, |ratio| ratio.name);
-    options::dropdown(id, name.into(), items, cx)
+    options::dropdown("aspect", name.into(), items, cx)
 }
 
 #[cfg(test)]

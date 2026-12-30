@@ -19,6 +19,7 @@ pub mod android;
 mod aspect;
 mod audio;
 mod backward;
+mod bars;
 mod chapters;
 mod clock;
 mod color;
@@ -51,6 +52,7 @@ use std::time::Instant;
 pub use audio::equalizer::{Curve, Equalizer};
 pub use audio::stereo::StereoMode;
 pub use audio::track::{AudioTrack, AudioTrackId};
+pub use bars::Bars;
 pub use chapters::Chapter;
 pub use error::{Error, Result};
 pub use ffmpeg_log::follow_log;
@@ -199,6 +201,8 @@ pub struct Poll<'a> {
     pub subtitles_changed: bool,
     /// [`Player::cue_times`] may have more than at the previous poll.
     pub cues_changed: bool,
+    /// [`Player::black_bars`] were found since the previous poll.
+    pub bars_changed: bool,
 }
 
 /// What a [`Player`] is doing, as of the last [`Player::poll`].

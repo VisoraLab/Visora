@@ -21,7 +21,7 @@ use common::settings::{Repeat, Settings};
 use common::state::State as AppState;
 use common::track_choice::{self, DefaultSubtitles};
 use engine::subtitles::TrackId;
-use engine::{AudioTrackId, HwMode, Location, Look, Options, Player, State, VideoFrame};
+use engine::{AudioTrackId, Bars, HwMode, Location, Look, Options, Player, State, VideoFrame};
 use gpui::{
     App, AppContext as _, AppLifecyclePhase, Bounds, ContentMask, Context, Corners, DispatchPhase,
     Entity, EventEmitter, HardwareBufferFrame, ImageFrame, IntoElement, Pixels, Point, Render,
@@ -1574,13 +1574,10 @@ impl PlayerView {
             return;
         };
         let poll = media.player.poll(now);
-        let (changed, deadline, ended, position, subtitles_changed) = (
-            poll.changed,
-            poll.next_deadline,
-            poll.ended,
-            poll.position,
-            poll.subtitles_changed,
-        );
+        let (changed, deadline, ended, position) =
+            (poll.changed, poll.next_deadline, poll.ended, poll.position);
+        // Found bars move the picture: the window must be drawn again.
+        let redraw = poll.subtitles_changed || poll.bars_changed;
         if ended && let Some(e) = media.player.error() {
             error!("playback stopped: {e}");
         }
@@ -1592,7 +1589,7 @@ impl PlayerView {
                 cx.notify();
             }
         }
-        if subtitles_changed {
+        if redraw {
             cx.notify();
         }
         if (position - self.saved).abs() >= SAVE_EVERY
@@ -1688,6 +1685,11 @@ impl PlayerView {
             self.awake = wanted;
             java::set_keep_screen_on(wanted);
         }
+    }
+
+    /// Those written in the pictures of the video, that the framing can leave out.
+    fn black_bars(&self) -> Option<Bars> {
+        (self.media.as_ref()).and_then(|media| media.player.black_bars())
     }
 
     /// Shows `picture` without drawing the window again, when the compositor shows the
@@ -2678,7 +2680,7 @@ impl PlayerView {
             .rounded(px(4.0) * (1.0 - full))
             .overflow_hidden()
             .bg(rgb(theme::VIDEO_BACKDROP))
-            .child(video(self.picture.clone(), framing))
+            .child(video(self.picture.clone(), framing, self.black_bars()))
     }
 
     /// The height of the player once minimized, with the bar of the system under it.
@@ -2707,7 +2709,7 @@ impl PlayerView {
                 .size_full()
                 .overflow_hidden()
                 .bg(rgb(theme::VIDEO_BACKDROP))
-                .child(video(self.picture.clone(), framing))
+                .child(video(self.picture.clone(), framing, self.black_bars()))
                 .when(!cues.is_empty(), |area| {
                     area.child(Subtitles::new(cues, subtitle_settings, viewport.height))
                 });
@@ -2842,7 +2844,13 @@ impl PlayerView {
         let area = video_area(viewport, self.panel_place(window), panel_shown);
         let picture_bottom = self.picture.as_ref().map(|picture| {
             let bounds = Bounds::new(Point::default(), area);
-            let placed = framing::place(&framing, picture.size, bounds, window.scale_factor());
+            let placed = framing::place(
+                &framing,
+                picture.size,
+                self.black_bars(),
+                bounds,
+                window.scale_factor(),
+            );
             placed.visible.bottom()
         });
         let (gliding, moving) = (motion.gliding(), motion.moving());
@@ -2863,7 +2871,7 @@ impl PlayerView {
                         .top(shrunk.origin.y + motion.drop())
                         .w(shrunk.size.width)
                         .h(shrunk.size.height)
-                        .child(video(self.picture.clone(), framing)),
+                        .child(video(self.picture.clone(), framing, self.black_bars())),
                 )
             })
             .when(!moving, |this| {
@@ -3021,7 +3029,13 @@ impl PlayerView {
         let area = video_bounds.size;
         let picture_bottom = self.picture.as_ref().map(|picture| {
             let bounds = Bounds::new(Point::default(), area);
-            let placed = framing::place(&framing, picture.size, bounds, window.scale_factor());
+            let placed = framing::place(
+                &framing,
+                picture.size,
+                self.black_bars(),
+                bounds,
+                window.scale_factor(),
+            );
             placed.visible.bottom()
         });
         let video_area = div()
@@ -3033,8 +3047,11 @@ impl PlayerView {
             .h(area.height)
             .overflow_hidden()
             .when(!gliding, |area| {
-                area.bg(rgb(theme::VIDEO_BACKDROP))
-                    .child(video(self.picture.clone(), framing))
+                area.bg(rgb(theme::VIDEO_BACKDROP)).child(video(
+                    self.picture.clone(),
+                    framing,
+                    self.black_bars(),
+                ))
             })
             .when(!moving, |this| {
                 this.child(
@@ -3357,7 +3374,11 @@ impl PlayerView {
                             .bg(rgb(theme::VIDEO_BACKDROP))
                             // The same picture is drawn once: by the video on its way.
                             .when(full == 0.0, |thumbnail| {
-                                thumbnail.child(video(self.picture.clone(), framing))
+                                thumbnail.child(video(
+                                    self.picture.clone(),
+                                    framing,
+                                    self.black_bars(),
+                                ))
                             }),
                     )
                     .child(
@@ -3490,8 +3511,9 @@ fn video_area(mut viewport: Size<Pixels>, place: tracks::Place, panel: f32) -> S
     viewport
 }
 
-/// Draws the picture in the space there is, as `framing` says.
-fn video(picture: Option<Picture>, framing: Framing) -> impl IntoElement {
+/// Draws the picture in the space there is, as `framing` says, which can leave out
+/// the black `bars` written in it.
+fn video(picture: Option<Picture>, framing: Framing, bars: Option<Bars>) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds, (), window, _| {
@@ -3501,7 +3523,7 @@ fn video(picture: Option<Picture>, framing: Framing) -> impl IntoElement {
             let Placed {
                 picture: area,
                 visible,
-            } = framing::place(&framing, size, bounds, window.scale_factor());
+            } = framing::place(&framing, size, bars, bounds, window.scale_factor());
             let mask = ContentMask { bounds: visible };
             window.with_content_mask(Some(mask), |window| match source {
                 Source::Image(image) => {

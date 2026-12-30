@@ -1,8 +1,9 @@
 //! Where the picture of a video is drawn, as its [`Framing`] says.
 
+use engine::Bars;
 use gpui::{Bounds, Interpolate, Pixels, Point, Size, point, px, size};
 
-pub use common::framing::{Framing, FramingChange, Ratio, Zoom};
+pub use common::framing::{Crop, Framing, FramingChange, Ratio, Zoom};
 
 use crate::layout;
 
@@ -50,19 +51,19 @@ impl Interpolate for Placed {
 
 /// Places a picture in the middle of `bounds`, as `framing` says. `picture` is
 /// its size at 1:1, in pixels of the screen, of which there are `scale` in one
-/// of `bounds`.
-pub fn place(framing: &Framing, picture: Size<f32>, bounds: Bounds<Pixels>, scale: f32) -> Placed {
+/// of `bounds`. `bars` are those the engine found in it, as it is shown.
+pub fn place(
+    framing: &Framing,
+    picture: Size<f32>,
+    bars: Option<Bars>,
+    bounds: Bounds<Pixels>,
+    scale: f32,
+) -> Placed {
     let whole = match framing.aspect {
         Some(aspect) => size(picture.height * aspect.value(), picture.height),
         None => picture,
     };
-    let kept = match framing.crop {
-        Some(crop) if whole.width > whole.height * crop.value() => {
-            size(whole.height * crop.value(), whole.height)
-        }
-        Some(crop) => size(whole.width, whole.width / crop.value()),
-        None => whole,
-    };
+    let (shift, kept) = kept(framing.crop, bars, whole);
     let fit = layout::fit(kept, bounds);
     let fitted = fit.size.width / px(kept.width);
     let factor = match framing.zoom {
@@ -75,13 +76,48 @@ pub fn place(framing: &Framing, picture: Size<f32>, bounds: Bounds<Pixels>, scal
         Zoom::Original => 1.0 / scale,
         Zoom::Double => 2.0 / scale,
     };
-    let centered = |size: Size<f32>| {
-        let size = size.map(|side| px(side * factor));
-        Bounds::centered_at(bounds.center(), size)
-    };
+    let scaled = |size: Size<f32>| size.map(|side| px(side * factor));
+    // What is kept is in the middle, even when the bars on both sides differ.
+    let shown = Bounds::centered_at(bounds.center(), scaled(kept));
+    let shift = point(px(shift.x * factor), px(shift.y * factor));
     Placed {
-        picture: centered(whole),
-        visible: centered(kept).intersect(&bounds),
+        picture: Bounds::centered_at(bounds.center() - shift, scaled(whole)),
+        visible: shown.intersect(&bounds),
+    }
+}
+
+/// The part of a picture of size `whole` that `crop` keeps: how far its middle is
+/// from that of the picture, and its size.
+fn kept(crop: Crop, bars: Option<Bars>, whole: Size<f32>) -> (Point<f32>, Size<f32>) {
+    let everything = (point(0.0, 0.0), whole);
+    match crop {
+        Crop::Nothing => everything,
+        Crop::Bars => bars.map_or(everything, |bars| {
+            let Bars {
+                top,
+                bottom,
+                left,
+                right,
+            } = bars;
+            (
+                point(
+                    whole.width * (left - right) / 2.0,
+                    whole.height * (top - bottom) / 2.0,
+                ),
+                size(
+                    whole.width * (1.0 - left - right),
+                    whole.height * (1.0 - top - bottom),
+                ),
+            )
+        }),
+        Crop::Ratio(crop) => {
+            let kept = if whole.width > whole.height * crop.value() {
+                size(whole.height * crop.value(), whole.height)
+            } else {
+                size(whole.width, whole.width / crop.value())
+            };
+            (point(0.0, 0.0), kept)
+        }
     }
 }
 
@@ -98,16 +134,21 @@ mod tests {
         Ratio::ALL.into_iter().find(|ratio| ratio.name == name)
     }
 
+    fn cropped(name: &str) -> Crop {
+        Crop::Ratio(named(name).unwrap())
+    }
+
     #[test]
     fn crop_enlarges_what_is_kept() {
         // A 4:3 film with bars on both sides, in a 16:9 video.
         let framing = Framing {
-            crop: named("4:3"),
+            crop: cropped("4:3"),
             ..Framing::default()
         };
         let placed = place(
             &framing,
             size(1600.0, 900.0),
+            None,
             area(0.0, 0.0, 800.0, 600.0),
             1.0,
         );
@@ -125,7 +166,7 @@ mod tests {
                 zoom,
                 ..Framing::default()
             };
-            place(&framing, size(800.0, 400.0), bounds, scale)
+            place(&framing, size(800.0, 400.0), None, bounds, scale)
         };
         assert_eq!(
             placed(Zoom::Fit, 1.0).visible,
@@ -146,16 +187,50 @@ mod tests {
     fn aspect_applies_before_the_crop() {
         let framing = Framing {
             aspect: named("16:9"),
-            crop: named("1:1"),
+            crop: cropped("1:1"),
             ..Framing::default()
         };
         let placed = place(
             &framing,
             size(400.0, 300.0),
+            None,
             area(0.0, 0.0, 900.0, 900.0),
             1.0,
         );
         assert_eq!(placed.visible, area(0.0, 0.0, 900.0, 900.0));
         assert!((placed.picture.size.width / px(1.0) - 1600.0).abs() < 0.1);
+    }
+
+    #[test]
+    fn bars_are_left_out_even_when_uneven() {
+        // 2:1 in 16:9, with a larger bar at the bottom, on a 2:1 screen.
+        let bars = Bars {
+            top: 0.05,
+            bottom: 0.0611,
+            ..Bars::default()
+        };
+        let bounds = area(0.0, 0.0, 1000.0, 500.0);
+        let placed = |crop| {
+            let framing = Framing {
+                crop,
+                ..Framing::default()
+            };
+            place(&framing, size(1600.0, 900.0), Some(bars), bounds, 1.0)
+        };
+        let cropped = placed(Crop::Bars);
+        let visible = cropped.visible;
+        assert!(
+            (visible.size.width / px(1.0) - 1000.0).abs() < 2.0,
+            "{visible:?}"
+        );
+        assert!(
+            (visible.size.height / px(1.0) - 500.0).abs() < 0.1,
+            "{visible:?}"
+        );
+        // The top bar is just above the bounds.
+        let top = cropped.picture.size.height * bars.top;
+        assert!(((cropped.picture.top() + top) / px(1.0)).abs() < 0.1);
+        let unknown = place(&Framing::default(), size(1600.0, 900.0), None, bounds, 1.0);
+        assert_eq!(placed(Crop::Nothing), unknown);
     }
 }
