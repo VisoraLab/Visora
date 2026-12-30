@@ -68,28 +68,39 @@ fn main(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
                 view.options_page = Page::Speed;
                 cx.notify();
             },
-        ),
-        row(
-            "zoom",
-            icon!("zoom"),
-            "Zoom",
-            Some(media.chosen.framing.zoom.name().into()),
+        )
+        .into_any_element(),
+        explained(
+            view,
+            row(
+                "zoom",
+                icon!("zoom"),
+                "Zoom",
+                Some(media.chosen.framing.zoom.name().into()),
+                cx,
+                |view, _, cx| {
+                    view.options_page = Page::Zoom;
+                    cx.notify();
+                },
+            ),
+            Some(Zoom::ABOUT),
             cx,
-            |view, _, cx| {
-                view.options_page = Page::Zoom;
-                cx.notify();
-            },
         ),
-        row(
-            "crop",
-            icon!("crop"),
-            "Crop",
-            Some(media.chosen.framing.crop.name().into()),
+        explained(
+            view,
+            row(
+                "crop",
+                icon!("crop"),
+                "Crop",
+                Some(media.chosen.framing.crop.name().into()),
+                cx,
+                |view, _, cx| {
+                    view.options_page = Page::Crop;
+                    cx.notify();
+                },
+            ),
+            Some(Crop::ABOUT),
             cx,
-            |view, _, cx| {
-                view.options_page = Page::Crop;
-                cx.notify();
-            },
         ),
         row(
             "repeat",
@@ -102,7 +113,8 @@ fn main(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
                     settings.repeat = settings.repeat.next()
                 });
             },
-        ),
+        )
+        .into_any_element(),
         stepper(
             "audio-delay",
             icon!("audio"),
@@ -160,7 +172,8 @@ fn main(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
                 cx.emit(PlayerEvent::OpenSettings);
                 cx.notify();
             },
-        ),
+        )
+        .into_any_element(),
     ]
 }
 
@@ -170,8 +183,10 @@ fn speeds(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
         .iter()
         .map(|&speed| {
             choice(
+                view,
                 ("speed", (speed * 100.0) as usize),
                 speed_name(speed),
+                None,
                 current == Some(speed),
                 cx,
                 move |view, window, cx| {
@@ -194,8 +209,10 @@ fn zooms(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
         .enumerate()
         .map(|(index, &zoom)| {
             choice(
+                view,
                 ("zoom", index),
                 zoom.name().into(),
+                zoom.about(),
                 current == Some(zoom),
                 cx,
                 move |view, _, cx| {
@@ -213,8 +230,10 @@ fn crops(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
         .enumerate()
         .map(|(index, crop)| {
             choice(
+                view,
                 ("crop", index),
                 crop.name().into(),
+                crop.about(),
                 current == Some(crop),
                 cx,
                 move |view, _, cx| {
@@ -242,7 +261,7 @@ fn row(
     value: Option<SharedString>,
     cx: &mut Context<PlayerView>,
     action: impl Fn(&mut PlayerView, &mut Window, &mut Context<PlayerView>) + 'static,
-) -> AnyElement {
+) -> Stateful<Div> {
     line(id)
         .active(|style| style.bg(rgb(theme::SURFACE_300)))
         .on_click(cx.listener(move |view, _, window, cx| action(view, window, cx)))
@@ -251,7 +270,21 @@ fn row(
         .when_some(value, |row, value| {
             row.child(div().text_color(rgb(theme::MUTED)).child(value))
         })
-        .into_any_element()
+}
+
+/// `line`, with its tooltip, if it needs one, shown by a finger held on it.
+fn explained(
+    view: &PlayerView,
+    line: Stateful<Div>,
+    about: Option<&'static str>,
+    cx: &mut Context<PlayerView>,
+) -> AnyElement {
+    match about {
+        Some(about) => (view.hint)
+            .over(line, about, |view: &mut PlayerView| &mut view.hint, cx)
+            .into_any_element(),
+        None => line.into_any_element(),
+    }
 }
 
 /// A choice that is on or off, with its switch.
@@ -297,15 +330,18 @@ fn stepper(
         .into_any_element()
 }
 
-/// One of several values, checked if it is the current one.
+/// One of several values, checked if it is the current one, with a tooltip if its
+/// name does not say what it does.
 fn choice(
+    view: &PlayerView,
     id: impl Into<ElementId>,
     name: SharedString,
+    about: Option<&'static str>,
     checked: bool,
     cx: &mut Context<PlayerView>,
     action: impl Fn(&mut PlayerView, &mut Window, &mut Context<PlayerView>) + 'static,
 ) -> AnyElement {
-    line(id)
+    let line = line(id)
         .active(|style| style.bg(rgb(theme::SURFACE_300)))
         .on_click(cx.listener(move |view, _, window, cx| action(view, window, cx)))
         .child(div().w(size::ROW_ICON).when(checked, |mark| {
@@ -316,8 +352,8 @@ fn choice(
                 .flex_1()
                 .when(checked, |name| name.text_color(rgb(theme::BRAND)))
                 .child(name),
-        )
-        .into_any_element()
+        );
+    explained(view, line, about, cx)
 }
 
 /// Back to the first page.

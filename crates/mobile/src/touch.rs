@@ -159,6 +159,41 @@ pub fn long_press_area(on_press: impl Fn(&mut Window, &mut App) + 'static) -> Ca
     )
 }
 
+/// What a finger held on an area does.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Held {
+    /// It was held there long enough.
+    Started(Point<Pixels>),
+    /// A held finger let go, or the system took it: maybe not this one.
+    Released,
+}
+
+/// Like [`long_press_area`], which also tells when the finger lets go.
+pub fn held_area(on_hold: impl Fn(Held, &mut Window, &mut App) + 'static) -> Canvas<Hitbox> {
+    canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |_, hitbox, window, _| {
+            window.on_mouse_event(move |event: &LongPressEvent, phase, window, cx| {
+                if phase != DispatchPhase::Bubble {
+                    return;
+                }
+                match event.phase {
+                    TouchPhase::Started if hitbox.is_hovered(window) => {
+                        // Claims it: the finger leaving is no longer a tap.
+                        window.prevent_default();
+                        cx.stop_propagation();
+                        on_hold(Held::Started(event.position), window, cx);
+                    }
+                    TouchPhase::Started | TouchPhase::Moved => {}
+                    TouchPhase::Ended | TouchPhase::Cancelled => {
+                        on_hold(Held::Released, window, cx)
+                    }
+                }
+            });
+        },
+    )
+}
+
 /// Whether a touch that starts `at` is where the system takes swipes for itself (going
 /// home, going back, the recent apps): the app leaves it alone, as the system would take
 /// it a few frames later, after the app followed it.
