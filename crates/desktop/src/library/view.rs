@@ -23,7 +23,7 @@ use ui::controls::{button, colored_button, glyph, unavailable};
 use ui::dialog::{self, Wanted};
 use ui::icons::icon;
 use ui::layout::{self, Grid};
-use ui::menu::Item;
+use ui::menu::{Item, Shortcut};
 use ui::motion::{self, Presence};
 use ui::page::Page;
 use ui::store::{self, Store};
@@ -896,7 +896,8 @@ impl Library {
                 }
                 items.push(
                     Item::new("Share This Library…", Command::Sharing)
-                        .icon(icon!("streaming-two-tone")),
+                        .icon(icon!("streaming-two-tone"))
+                        .shortcut(Shortcut::SecondaryShift("S")),
                 );
             }
             Place::Folder(address) => {
