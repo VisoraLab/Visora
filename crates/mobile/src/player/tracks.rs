@@ -1,7 +1,7 @@
 //! The panel of the tracks, beside the video in full screen, which shrinks to leave
 //! it room: a column on its right when the phone is held sideways, below it otherwise;
-//! over the queue under the box of the video. A tab for the subtitles, one for the
-//! audio, as on the desktop.
+//! over the queue under the box of the video. A tab for the audio, one for the
+//! subtitles, as on the desktop, and one for the options of playback.
 
 use std::cell::Cell;
 
@@ -11,7 +11,7 @@ use ui::icons::icon;
 use ui::online_subtitles::{Known, Rows};
 use ui::tracks::{TrackRows, Tracks};
 
-use super::{PlayerView, push_area, touch_area};
+use super::{PlayerView, options, push_area, touch_area};
 use crate::size;
 
 /// The height of the tabs, which a finger slides to take the panel away.
@@ -32,8 +32,10 @@ pub struct KeptRow {
 /// A tab of the panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
-    Subtitles,
     Audio,
+    Subtitles,
+    /// The options of playback, whose button is the gear rather than the subtitles.
+    Playback,
 }
 
 /// Where the panel is, and how much room it takes once open.
@@ -44,6 +46,35 @@ pub enum Place {
     /// Under the video, where its box ends: under the box, or in full screen upright,
     /// where the video shrinks to the box. Its height.
     Under(Pixels),
+}
+
+impl Tab {
+    /// In the order of the tabs.
+    pub const ALL: [Self; 3] = [Self::Audio, Self::Subtitles, Self::Playback];
+
+    /// Opened by the button of the subtitles, rather than by the gear.
+    pub fn is_tracks(self) -> bool {
+        match self {
+            Self::Audio | Self::Subtitles => true,
+            Self::Playback => false,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Audio => "Audio",
+            Self::Subtitles => "Subtitles",
+            Self::Playback => "Playback",
+        }
+    }
+
+    fn icon(self) -> &'static [u8] {
+        match self {
+            Self::Audio => icon!("audio"),
+            Self::Subtitles => icon!("subtitles"),
+            Self::Playback => icon!("settings"),
+        }
+    }
 }
 
 impl Place {
@@ -94,35 +125,29 @@ pub fn panel(
 ) -> Stateful<Div> {
     let safe = window.insets().safe_area;
     let TrackRows { rows, online } = rows(view, tab, cx);
+    let header = match tab {
+        Tab::Playback => options::header(view, cx),
+        Tab::Audio | Tab::Subtitles => None,
+    };
     view.kept_row.keep(online, &view.tracks_scroll);
     let tabs = controls::tabs(
         "track-tabs",
-        match tab {
-            Tab::Audio => 0,
-            Tab::Subtitles => 1,
-        },
-        vec![
-            controls::tab(
-                "Audio",
-                icon!("audio"),
-                tab == Tab::Audio,
-                cx,
-                |view, _, cx| {
-                    view.panel = Some(Tab::Audio);
-                    cx.notify();
-                },
-            ),
-            controls::tab(
-                "Subtitles",
-                icon!("subtitles"),
-                tab == Tab::Subtitles,
-                cx,
-                |view, _, cx| {
-                    view.panel = Some(Tab::Subtitles);
-                    cx.notify();
-                },
-            ),
-        ],
+        Tab::ALL.iter().position(|&each| each == tab).unwrap_or(0),
+        Tab::ALL
+            .iter()
+            .map(|&each| {
+                controls::tab(
+                    each.name(),
+                    each.icon(),
+                    each == tab,
+                    cx,
+                    move |view, _, cx| {
+                        view.open_tab(each);
+                        cx.notify();
+                    },
+                )
+            })
+            .collect(),
     )
     .h(TABS_HEIGHT)
     .flex_none();
@@ -189,6 +214,9 @@ pub fn panel(
                     .inset_0(),
                 ),
         )
+        .when_some(header, |panel, header| {
+            panel.child(div().flex_none().p_2().pb_0().child(header))
+        })
         .child(list);
     let area = div().id("tracks").occlude().overflow_hidden();
     match place {
@@ -198,12 +226,18 @@ pub fn panel(
     }
 }
 
-/// The rows of `tab`, those of the panel of the desktop.
+/// The rows of `tab`: for the tracks, those of the panel of the desktop.
 fn rows(view: &PlayerView, tab: Tab, cx: &mut Context<PlayerView>) -> TrackRows {
     let media = view.media.as_ref();
     let player = media.map(|media| &media.player);
     let tracks = match tab {
         Tab::Audio => Tracks::audio(player),
+        Tab::Playback => {
+            return TrackRows {
+                rows: options::rows(view, cx),
+                online: None,
+            };
+        }
         Tab::Subtitles => {
             let tracks = ui::track_sources::files(player);
             let downloaded = media.into_iter().flat_map(|media| &media.chosen.downloaded);
