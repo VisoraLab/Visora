@@ -12,11 +12,14 @@ use crate::library::{Place, RemotePath};
 use crate::page::Page;
 use crate::sleep_timer::SleepTimer;
 use crate::tab::Tab;
+use crate::text_field::TextAction;
 use crate::tracks::Selection;
 
 /// An item of a menu.
 #[derive(Debug, Clone)]
 pub enum Command {
+    /// Edits the text of a field, from its own menu: run by the field.
+    Text(TextAction),
     /// Asks for one or more files.
     OpenFiles,
     /// Asks for the folder.

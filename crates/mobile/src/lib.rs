@@ -91,6 +91,7 @@ fn android_main(app: AndroidApp) {
     phone::give(Phone {
         device_name: java::device_name,
         pasted_text: java::pasted_text,
+        copy_text: java::copy_text,
         pick_subtitles: java::pick_subtitles,
         scan_code: java::scan_code,
         share: java::share,
