@@ -716,6 +716,7 @@ impl Shell {
         items.push(
             Item::new("Share the Library…", Command::Sharing)
                 .icon(icon!("streaming-two-tone"))
+                .shortcut(Shortcut::SecondaryShift("S"))
                 .separated(),
         );
         items.push(
@@ -1494,6 +1495,7 @@ impl Shell {
         if keystroke.modifiers.secondary(cx) {
             match key {
                 "," if !event.is_held => self.show_preferences(None, window, cx),
+                "s" if keystroke.modifiers.shift && !event.is_held => self.show_sharing(cx),
                 "o" if event.is_held => {}
                 "o" if keystroke.modifiers.shift => self.ask_folder(window, cx),
                 "o" => self.ask_files(window, cx),

@@ -472,6 +472,7 @@ impl Builder<'_, '_> {
                     self.shortcut("Open Folder", &[Shortcut::SecondaryShift("O")]),
                     self.shortcut("Search", &[Shortcut::Secondary("F")]),
                     self.shortcut("Settings", &[Shortcut::Secondary(",")]),
+                    self.shortcut("Share the Library", &[Shortcut::SecondaryShift("S")]),
                     self.shortcut("Undo in the Equalizer", &[Shortcut::Secondary("Z")]),
                     self.shortcut("Redo in the Equalizer", &[Shortcut::SecondaryShift("Z")]),
                     self.shortcut("Quit", &[Shortcut::Secondary("Q")]),

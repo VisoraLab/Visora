@@ -4,10 +4,11 @@ use common::sharing::server;
 #[cfg(target_os = "linux")]
 use gpui::WindowDecorations;
 use gpui::{
-    AnyElement, App, AppContext as _, Bounds, ClipboardItem, Context, Div, Entity,
-    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, TitlebarOptions, Window,
-    WindowBounds, WindowHandle, WindowOptions, div, prelude::FluentBuilder as _, px, rgb, size,
+    AnyElement, App, AppContext as _, Bounds, ClipboardItem, Context, Div, Entity, FocusHandle,
+    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
+    TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, div,
+    prelude::FluentBuilder as _, px, rgb, size,
 };
 use share::EndpointId;
 use ui::controls::{Copied, button, glyph};
@@ -27,7 +28,10 @@ pub struct ServerWindow {
     server: Entity<Server>,
     /// The id was copied: the window says so, for a moment.
     copied: Copied,
+    /// Has the keys, for Escape to close the window.
+    focus: FocusHandle,
     _server: Subscription,
+    _focus_lost: Subscription,
 }
 
 impl ServerWindow {
@@ -47,11 +51,20 @@ impl ServerWindow {
             window_decorations: Some(WindowDecorations::Client),
             ..Default::default()
         };
-        cx.open_window(options, move |_, cx| {
-            cx.new(|cx| Self {
-                _server: cx.observe(&server, |_, _, cx| cx.notify()),
-                server,
-                copied: Copied::default(),
+        cx.open_window(options, move |window, cx| {
+            cx.new(|cx| {
+                let focus = cx.focus_handle();
+                window.focus(&focus, cx);
+                Self {
+                    _server: cx.observe(&server, |_, _, cx| cx.notify()),
+                    // A button that had it is gone (Start Sharing, once started).
+                    _focus_lost: cx.on_focus_lost(window, |this: &mut Self, window, cx| {
+                        window.focus(&this.focus, cx);
+                    }),
+                    server,
+                    copied: Copied::default(),
+                    focus,
+                }
             })
         })
     }
@@ -198,6 +211,12 @@ impl Render for ServerWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let owns_frame = title_bar::owns_frame(window);
         div()
+            .track_focus(&self.focus)
+            .on_key_down(|event: &KeyDownEvent, window, _| {
+                if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
+                    window.remove_window();
+                }
+            })
             .size_full()
             .relative()
             .flex()
