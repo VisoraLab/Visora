@@ -11,7 +11,7 @@ use ui::controls::glyph;
 use ui::icons::icon;
 use ui::layout;
 
-use super::{Placement, PlayerView, touch_area};
+use super::{Placement, PlayerView, Tab, touch_area};
 use crate::gesture::Room;
 use crate::java;
 use crate::touch::long_press_area;
@@ -155,23 +155,30 @@ pub fn overlay(
                             .child(
                                 round_button(
                                     "tracks",
-                                    match view.panel {
-                                        Some(_) => icon!("subtitles-active"),
-                                        None => icon!("subtitles"),
+                                    match view.panel.is_some_and(Tab::is_tracks) {
+                                        true => icon!("subtitles-active"),
+                                        false => icon!("subtitles"),
                                     },
                                     button,
                                     cx,
-                                    |view, window, cx| view.toggle_panel(window, cx),
+                                    |view, window, cx| {
+                                        view.toggle_panel(Tab::Subtitles, window, cx)
+                                    },
                                 )
                                 .bg(rgba(theme::SCRIM)),
                             )
                             .child(
                                 round_button(
                                     "options",
-                                    icon!("more"),
+                                    match view.panel {
+                                        Some(Tab::Playback) => icon!("settings-active"),
+                                        Some(Tab::Audio | Tab::Subtitles) | None => {
+                                            icon!("settings")
+                                        }
+                                    },
                                     button,
                                     cx,
-                                    |view, window, cx| view.toggle_menu(window, cx),
+                                    |view, window, cx| view.toggle_panel(Tab::Playback, window, cx),
                                 )
                                 .bg(rgba(theme::SCRIM)),
                             ),
@@ -268,11 +275,6 @@ fn middle(view: &PlayerView, room: Room, title: bool, cx: &mut Context<PlayerVie
                     ),
             )
         })
-}
-
-/// How high the top of the buttons at the bottom is, from the bottom of the safe area.
-pub fn above_buttons() -> Pixels {
-    ABOVE_BOTTOM + TIMELINE_HEIGHT + BUTTON
 }
 
 /// A round button with an icon, which hides what is under it from the gestures of

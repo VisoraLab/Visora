@@ -172,8 +172,8 @@ pub struct PlayerView {
     /// What the system was last told about entering picture in picture: whether it
     /// may, and the shape of the video.
     picture_in_picture_allowed: Option<(bool, Size<u32>)>,
-    /// The menu of the options, and its page.
-    menu: Option<OptionsPage>,
+    /// The page of the tab of the options, in the panel of the tracks.
+    options_page: OptionsPage,
     queue_shown: bool,
     /// How much of the queue is shown, as it slides.
     queue_presence: Presence,
@@ -525,7 +525,7 @@ impl PlayerView {
             full: Presence::slow(false),
             picture_in_picture: false,
             picture_in_picture_allowed: None,
-            menu: None,
+            options_page: OptionsPage::Main,
             queue_shown: false,
             queue_presence: Presence::wide(false),
             queue_drag: None,
@@ -785,7 +785,6 @@ impl PlayerView {
                 }
             }
             Placement::Mini => {
-                self.menu = None;
                 self.panel = None;
                 self.queue_shown = false;
                 self.minimizing = None;
@@ -954,7 +953,6 @@ impl PlayerView {
     /// Hides the controls without fading them while the video is moved. They are
     /// back once it is still and let go, unless their time ran out meanwhile.
     fn hide_controls_at_once(&mut self) {
-        self.menu = None;
         self.controls_presence.jump(false);
     }
 
@@ -1025,8 +1023,9 @@ impl PlayerView {
     /// Answers the back button. `false` if there was nothing to close, and the
     /// player is to be minimized.
     pub fn back(&mut self, cx: &mut Context<Self>) -> bool {
-        let closed = if self.menu.is_some() {
-            self.menu = None;
+        let closed = if self.panel == Some(Tab::Playback) && self.options_page != OptionsPage::Main
+        {
+            self.options_page = OptionsPage::Main;
             true
         } else if self.panel.is_some() {
             self.panel = None;
@@ -1075,7 +1074,6 @@ impl PlayerView {
         self.picture_in_picture = picture_in_picture;
         if picture_in_picture {
             self.controls.shown = false;
-            self.menu = None;
             self.queue_shown = false;
             self.level = None;
         } else {
@@ -1534,7 +1532,6 @@ impl PlayerView {
         (self.sources).update(cx, |sources, cx| sources.media_changed(None, cx));
         self.scrub = None;
         self.panel = None;
-        self.menu = None;
         self.queue_shown = false;
         self.locked = false;
         self.brightness = None;
@@ -1770,8 +1767,7 @@ impl PlayerView {
         self.controls.hide = Some(cx.spawn_in(window, async move |view, cx| {
             cx.background_executor().timer(CONTROLS_FOR).await;
             let _ = view.update(cx, |view, cx| {
-                let busy = view.menu.is_some() || view.scrub.is_some();
-                if view.is_playing() && !busy {
+                if view.is_playing() && view.scrub.is_none() {
                     view.controls.shown = false;
                     cx.notify();
                 }
@@ -1783,7 +1779,6 @@ impl PlayerView {
         if self.controls.shown {
             self.controls.shown = false;
             self.controls.hide = None;
-            self.menu = None;
             cx.notify();
         } else {
             self.show_controls(window, cx);
@@ -1793,28 +1788,28 @@ impl PlayerView {
     fn toggle_lock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.locked = !self.locked;
         if self.locked {
-            self.menu = None;
             self.panel = None;
             self.queue_shown = false;
         }
         self.show_controls(window, cx);
     }
 
-    fn toggle_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.panel = match self.panel {
-            Some(_) => None,
-            None => Some(Tab::Subtitles),
-        };
-        self.menu = None;
+    /// A button of the panel of the tracks: closes it if it is open on a tab of that
+    /// button, as `tab` is, or opens it there.
+    fn toggle_panel(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
+        match self.panel {
+            Some(open) if open.is_tracks() == tab.is_tracks() => self.panel = None,
+            Some(_) | None => self.open_tab(tab),
+        }
         self.show_controls(window, cx);
     }
 
-    fn toggle_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.menu = match self.menu {
-            Some(_) => None,
-            None => Some(OptionsPage::Main),
-        };
-        self.show_controls(window, cx);
+    /// Opens the panel of the tracks on `tab`, the options on their first page.
+    fn open_tab(&mut self, tab: Tab) {
+        if self.panel != Some(tab) && tab == Tab::Playback {
+            self.options_page = OptionsPage::Main;
+        }
+        self.panel = Some(tab);
     }
 
     /// A drag of the video, from GPUI. `bounds` are those of the video.
@@ -1869,17 +1864,13 @@ impl PlayerView {
 
     fn gesture(&mut self, gesture: Gesture, window: &mut Window, cx: &mut Context<Self>) {
         match gesture {
-            Gesture::Hold(Hold::Started)
-                if self.locked || self.menu.is_some() || self.queue_shown => {}
+            Gesture::Hold(Hold::Started) if self.locked || self.queue_shown => {}
             Gesture::Hold(Hold::Started) => self.play_faster(window, cx),
             Gesture::Hold(Hold::Ended) => self.stop_faster(window, cx),
             Gesture::Tap { .. } if self.locked => self.toggle_controls(window, cx),
-            // A tap beside the menu or the queue closes it. The panel of the tracks
-            // stays: the video beside it is still to be watched and touched.
-            Gesture::Tap { .. } if self.menu.is_some() || self.queue_shown => {
-                self.menu = None;
-                self.hide_queue(cx);
-            }
+            // A tap beside the queue closes it. The panel of the tracks stays: the
+            // video beside it is still to be watched and touched.
+            Gesture::Tap { .. } if self.queue_shown => self.hide_queue(cx),
             Gesture::Tap { count: 1, .. } => {
                 // At once: a second tap, making it a double one, puts them back.
                 let before = self.controls.shown;
@@ -2266,7 +2257,6 @@ impl PlayerView {
                 let free = self.placement == Placement::Watch
                     && !self.locked
                     && self.panel.is_none()
-                    && self.menu.is_none()
                     && !is_sideways(window);
                 let down = delta.x == Pixels::ZERO && delta.y > Pixels::ZERO;
                 if !(free && at_top && down && bounds.contains(&event.position)) {
@@ -2377,10 +2367,9 @@ impl PlayerView {
                 None => {
                     let across =
                         (event.position.x - bounds.origin.x) / bounds.size.width.max(px(1.0));
-                    self.panel = Some(match across < 0.5 {
-                        true => Tab::Audio,
-                        false => Tab::Subtitles,
-                    });
+                    let count = Tab::ALL.len();
+                    let index = ((across * count as f32) as usize).min(count - 1);
+                    self.open_tab(Tab::ALL[index]);
                 }
             },
             TouchPhase::Cancelled => {
@@ -2457,7 +2446,6 @@ impl PlayerView {
     /// Opens the queue, on the media that plays.
     fn show_queue(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.queue_shown = true;
-        self.menu = None;
         self.load_queue_thumbnails(cx);
         self.scroll_queue_to_current(window, cx);
         cx.notify();
@@ -2921,30 +2909,6 @@ impl PlayerView {
                     window,
                     cx,
                 ))
-            })
-            // Under the menu: a tap beside it only closes it.
-            .when(self.menu.is_some(), |this| {
-                this.child(
-                    div()
-                        .id("options-shade")
-                        .occlude()
-                        .absolute()
-                        .inset_0()
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.menu = None;
-                            cx.notify();
-                        })),
-                )
-            })
-            .when_some(self.menu, |this, page| {
-                let bottom = window.insets().safe_area.bottom + controls::above_buttons();
-                this.child(options::menu(
-                    self,
-                    page,
-                    options::Anchor::Above(bottom),
-                    window,
-                    cx,
-                ))
             });
         (player, panel_shown)
     }
@@ -3175,30 +3139,6 @@ impl PlayerView {
                 )
             })
             .child(video_area)
-            // Under the menu: a tap beside it only closes it.
-            .when(self.menu.is_some(), |this| {
-                this.child(
-                    div()
-                        .id("options-shade")
-                        .occlude()
-                        .absolute()
-                        .inset_0()
-                        .on_click(cx.listener(|view, _, _, cx| {
-                            view.menu = None;
-                            cx.notify();
-                        })),
-                )
-            })
-            .when_some(self.menu, |this, page| {
-                let top = video_box.bottom() + px(8.0);
-                this.child(options::menu(
-                    self,
-                    page,
-                    options::Anchor::Below(top),
-                    window,
-                    cx,
-                ))
-            })
     }
 
     /// The title of the media and its folder, under its box. A finger held on it

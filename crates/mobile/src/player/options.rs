@@ -1,11 +1,11 @@
-//! The menu of the options, opened by the button with three dots: speed, zoom,
-//! repeat, the delays of the sound and of the subtitles, and the statistics. A choice among several
-//! opens a page of its own, with a way back.
+//! The options of playback, a tab of the panel of the tracks opened by the gear: speed,
+//! zoom, repeat, the delays of the sound and of the subtitles, and the statistics. A
+//! choice among several opens a page of its own in the tab, with a way back.
 
 use common::settings::Repeat;
 use gpui::{
-    AnyElement, Context, Div, ElementId, IntoElement, Pixels, SharedString, Stateful, Window, div,
-    prelude::*, px, rgb,
+    AnyElement, Context, Div, ElementId, IntoElement, SharedString, Stateful, Window, div,
+    prelude::*, rgb,
 };
 use ui::controls::{glyph, switch};
 use ui::framing::Zoom;
@@ -20,12 +20,7 @@ use crate::{size, stepper};
 const AUDIO_DELAY_STEP: f64 = 0.05;
 /// What a tap on − or + adds to the delay of the subtitles, in seconds.
 const SUBTITLE_DELAY_STEP: f64 = 0.1;
-/// The width of the menu, wide enough for a delay and its − and + beside its name.
-const WIDTH: Pixels = px(400.0);
-/// The space kept between the menu and each side of the screen.
-const MARGIN: Pixels = px(8.0);
-
-/// A page of the menu.
+/// A page of the tab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Main,
@@ -33,54 +28,22 @@ pub enum Page {
     Zoom,
 }
 
-/// Where the menu is put, near the button that opened it.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Anchor {
-    /// Its bottom at that height from the bottom of the window: above the buttons of
-    /// the video in full screen.
-    Above(Pixels),
-    /// Its top at that height in the window: under the box of the video.
-    Below(Pixels),
+/// What stays above the rows of the tab while they scroll: on a page of choices,
+/// the way back to the first page.
+pub fn header(view: &PlayerView, cx: &mut Context<PlayerView>) -> Option<AnyElement> {
+    match view.options_page {
+        Page::Main => None,
+        Page::Speed | Page::Zoom => Some(back(cx)),
+    }
 }
 
-/// The menu, at `anchor`.
-pub fn menu(
-    view: &PlayerView,
-    page: Page,
-    anchor: Anchor,
-    window: &Window,
-    cx: &mut Context<PlayerView>,
-) -> Stateful<Div> {
-    let safe = window.insets().safe_area;
-    let rows = match page {
+/// The rows of the tab, on the page it is at.
+pub fn rows(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
+    match view.options_page {
         Page::Main => main(view, cx),
         Page::Speed => speeds(view, cx),
         Page::Zoom => zooms(view, cx),
-    };
-    // A narrow screen gets a narrower menu, whose names then wrap.
-    let viewport = window.viewport_size();
-    let room = viewport.width - safe.left - safe.right - MARGIN * 2.0;
-    div()
-        .id("options")
-        .occlude()
-        .absolute()
-        .right(safe.right + MARGIN)
-        .map(|menu| match anchor {
-            // With a gap from the buttons.
-            Anchor::Above(bottom) => menu.bottom(bottom + px(12.0)).max_h(viewport.height * 0.7),
-            Anchor::Below(top) => menu
-                .top(top)
-                .max_h((viewport.height - top - safe.bottom - MARGIN).max(px(0.0))),
-        })
-        .w(WIDTH.min(room))
-        .overflow_y_scroll()
-        .py_1()
-        .rounded(px(12.0))
-        .bg(rgb(theme::SURFACE_200))
-        .border_1()
-        .border_color(rgb(theme::BORDER))
-        .text_color(rgb(theme::INK))
-        .children(rows)
+    }
 }
 
 fn main(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
@@ -100,7 +63,7 @@ fn main(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
             Some(speed_name(player.speed())),
             cx,
             |view, _, cx| {
-                view.menu = Some(Page::Speed);
+                view.options_page = Page::Speed;
                 cx.notify();
             },
         ),
@@ -111,7 +74,7 @@ fn main(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
             Some(media.chosen.framing.zoom.name().into()),
             cx,
             |view, _, cx| {
-                view.menu = Some(Page::Zoom);
+                view.options_page = Page::Zoom;
                 cx.notify();
             },
         ),
@@ -177,11 +140,10 @@ fn main(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
         row(
             "settings",
             icon!("settings"),
-            "Settings",
+            "More Settings",
             None,
             cx,
-            |view, _, cx| {
-                view.menu = None;
+            |_, _, cx| {
                 cx.emit(PlayerEvent::OpenSettings);
                 cx.notify();
             },
@@ -191,44 +153,45 @@ fn main(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
 
 fn speeds(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
     let current = view.media.as_ref().map(|media| media.player.speed());
-    let mut rows = vec![back(cx)];
-    let choices = SPEEDS.iter().map(|&speed| {
-        choice(
-            ("speed", (speed * 100.0) as usize),
-            speed_name(speed),
-            current == Some(speed),
-            cx,
-            move |view, window, cx| {
-                if let Some(media) = &mut view.media {
-                    media.player.set_speed(speed);
-                }
-                view.session = None;
-                view.menu = Some(Page::Main);
-                view.tick(window, cx);
-            },
-        )
-    });
-    rows.extend(choices);
-    rows
+    SPEEDS
+        .iter()
+        .map(|&speed| {
+            choice(
+                ("speed", (speed * 100.0) as usize),
+                speed_name(speed),
+                current == Some(speed),
+                cx,
+                move |view, window, cx| {
+                    if let Some(media) = &mut view.media {
+                        media.player.set_speed(speed);
+                    }
+                    view.session = None;
+                    view.options_page = Page::Main;
+                    view.tick(window, cx);
+                },
+            )
+        })
+        .collect()
 }
 
 fn zooms(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
     let current = view.media.as_ref().map(|media| media.chosen.framing.zoom);
-    let mut rows = vec![back(cx)];
-    let choices = Zoom::ALL.iter().enumerate().map(|(index, &zoom)| {
-        choice(
-            ("zoom", index),
-            zoom.name().into(),
-            current == Some(zoom),
-            cx,
-            move |view, _, cx| {
-                view.change_framing(cx, |framing| framing.zoom = zoom);
-                view.menu = Some(Page::Main);
-            },
-        )
-    });
-    rows.extend(choices);
-    rows
+    Zoom::ALL
+        .iter()
+        .enumerate()
+        .map(|(index, &zoom)| {
+            choice(
+                ("zoom", index),
+                zoom.name().into(),
+                current == Some(zoom),
+                cx,
+                move |view, _, cx| {
+                    view.change_framing(cx, |framing| framing.zoom = zoom);
+                    view.options_page = Page::Main;
+                },
+            )
+        })
+        .collect()
 }
 
 fn repeat_name(repeat: Repeat) -> &'static str {
@@ -290,7 +253,7 @@ fn stepper(
     line(id)
         .when(!enabled, |line| line.opacity(0.5))
         .child(glyph(icon, theme::MUTED).size(size::ROW_ICON))
-        // Wraps rather than pushing the buttons out of the menu.
+        // Wraps rather than pushing the buttons out of the panel.
         .child(div().flex_1().min_w_0().child(name))
         .child(stepper::stepper(
             id,
@@ -330,7 +293,7 @@ fn back(cx: &mut Context<PlayerView>) -> AnyElement {
     line("back")
         .active(|style| style.bg(rgb(theme::SURFACE_300)))
         .on_click(cx.listener(|view, _, _, cx| {
-            view.menu = Some(Page::Main);
+            view.options_page = Page::Main;
             cx.notify();
         }))
         .border_b_1()
