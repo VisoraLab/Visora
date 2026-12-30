@@ -191,15 +191,18 @@ pub struct PlayerView {
     /// Full screen was left while the window was sideways: it turns upright, and goes
     /// back to full screen only once it did.
     turning_upright: bool,
+    /// Full screen sideways was asked from the box while the window was upright: the
+    /// page is still drawn until the window turned sideways.
+    turning_sideways: bool,
     /// How far a finger swelled the video in its box, in fraction of `ZOOM_WAY`, or
     /// shrank it over the whole screen, in fraction of `DROP_WAY`: it goes back once
     /// the finger let go.
     swell: Presence,
     /// While a finger swells or shrinks the video, how far.
     swelling: Option<f32>,
-    /// Where a finger let the shrunk video go, out of full screen while the window is
-    /// sideways: it stays there until the window turned upright, for the screen to turn
-    /// with that picture rather than with the video back over the whole screen.
+    /// Where a finger let the swelled or shrunk video go, toward a place for which the
+    /// window turns: it stays there until the window turned, for the screen to turn
+    /// with that picture rather than with the video back where it was.
     held_swell: Option<f32>,
     /// How far the video is from its box, 0, to over the whole upright window, 1.
     expanded: Presence,
@@ -526,6 +529,7 @@ impl PlayerView {
             drag_base: None,
             minimizing: None,
             turning_upright: false,
+            turning_sideways: false,
             swell: Presence::quick(false),
             swelling: None,
             held_swell: None,
@@ -743,6 +747,9 @@ impl PlayerView {
             Placement::Watch => matches!(before, Placement::Full(_)) && is_sideways(window),
             Placement::Full(_) | Placement::Mini => false,
         };
+        self.turning_sideways = placement == Placement::Full(Turn::Sideways)
+            && before == Placement::Watch
+            && !is_sideways(window);
         match placement {
             Placement::Full(_) => {
                 java::set_immersive(true);
@@ -873,8 +880,8 @@ impl PlayerView {
         match placement {
             Some(placement) => {
                 self.place(placement, window, cx);
-                // Full screen is still drawn until the window turned upright.
-                match self.turning_upright {
+                // What was drawn stays until the window turned.
+                match self.turning_upright || self.turning_sideways {
                     true => self.held_swell = Some(swelled),
                     false => self.swell.jump(false),
                 }
@@ -975,11 +982,12 @@ impl PlayerView {
             return;
         }
         let sideways = is_sideways(window);
-        if !sideways {
-            self.turning_upright = false;
-            if self.held_swell.take().is_some() {
-                self.swell.jump(false);
-            }
+        match sideways {
+            true => self.turning_sideways = false,
+            false => self.turning_upright = false,
+        }
+        if !self.turning_upright && !self.turning_sideways && self.held_swell.take().is_some() {
+            self.swell.jump(false);
         }
         match self.placement {
             Placement::Watch if sideways && !self.turning_upright => {
@@ -2465,11 +2473,14 @@ impl PlayerView {
 
     /// Whether the player is drawn as a page, with the video in its box, or on its way
     /// from there to the whole upright window, as `motion` says, or from minimized to
-    /// its box.
+    /// its box; also on its way to full screen sideways, until the window turned.
     fn in_page(&self, motion: Motion, window: &Window) -> bool {
         let growing = self.placement == Placement::Full(Turn::Upright) && motion.expansion < 1.0;
         !is_sideways(window)
-            && (self.placement == Placement::Watch || growing || self.rises_to_page(window))
+            && (self.placement == Placement::Watch
+                || growing
+                || self.turning_sideways
+                || self.rises_to_page(window))
     }
 
     /// Whether the minimized player, pulled up or falling back, is drawn on its way to
