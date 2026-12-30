@@ -17,6 +17,7 @@ use crate::audio::equalizer::Equalizer;
 use crate::audio::stereo::StereoMode;
 use crate::audio::track::{AudioTrack, AudioTrackId, AudioTracks};
 use crate::audio::{self, Change, OpenCard};
+use crate::bars::{self, Bars};
 use crate::clock::{Clock, WallClock};
 use crate::control::Control;
 use crate::demux::{Demuxer, Feed, Role, Route, Seek};
@@ -169,6 +170,10 @@ pub struct Player {
     volume: f32,
     muted: bool,
     subtitles: Subtitles,
+    /// In the pictures as decoded, once found.
+    bars: Option<Bars>,
+    /// What the thread looking for them finds, until it does.
+    bars_found: Option<Receiver<Option<Bars>>>,
     threads: Vec<JoinHandle<()>>,
 }
 
@@ -229,6 +234,7 @@ impl Player {
         let video = video_stream
             .map(|s| open_video(&location, &s, origin, options, &control))
             .transpose()?;
+        let video_index = video.as_ref().map(|(stream, _, _)| *stream);
         let audio_tracks = AudioTracks::list(&location, &input, origin);
         let audio = match (&audio_stream, open_card) {
             (Some(stream), Some(open)) => {
@@ -291,6 +297,8 @@ impl Player {
             volume: 1.0,
             muted: false,
             subtitles,
+            bars: None,
+            bars_found: None,
             threads: Vec::new(),
         };
 
@@ -329,6 +337,14 @@ impl Player {
                 role: Role::Subtitles,
             }));
             player.spawn("subtitles", move || subtitle_decoder.run(messages))?;
+        }
+        if let Some(stream) = video_index.filter(|_| has_motion) {
+            let (found_tx, found_rx) = bounded(1);
+            player.bars_found = Some(found_rx);
+            let (location, control) = (player.location.clone(), player.control.clone());
+            player.spawn("bars", move || {
+                let _ = found_tx.send(bars::detect(&location, stream, &control));
+            })?;
         }
         let demuxer = Demuxer {
             input,
@@ -823,6 +839,14 @@ impl Player {
     }
 
     /// The frame that should currently be on screen, as of the last [`poll`](Self::poll).
+    /// The black bars written in the pictures, as they are shown: turned as
+    /// [`Look::orientation`] says. Found a little after opening, which
+    /// [`Poll::bars_changed`] tells. `None` until then, and if there are none.
+    pub fn black_bars(&self) -> Option<Bars> {
+        let orientation = self.control.look().orientation;
+        (self.bars.map(|bars| bars.oriented(orientation))).filter(|bars| !bars.is_empty())
+    }
+
     pub fn current_frame(&self) -> Option<&VideoFrame> {
         self.current.as_ref()
     }
@@ -902,6 +926,7 @@ impl Player {
         // Looked at first: the last ones may come in between.
         let scanning = (self.scan.as_ref()).is_some_and(|done| !done.load(Ordering::Acquire));
         let cues_changed = self.subtitles.receive();
+        let bars_changed = self.receive_bars();
         let subtitles_changed = !self.loading && self.subtitles.update(position);
 
         let (mut next_deadline, starved) = if self.loading {
@@ -928,7 +953,7 @@ impl Player {
             next_deadline = self.subtitles.late_ones(now);
         }
 
-        if scanning {
+        if scanning || self.bars_found.is_some() {
             let at = now + SCAN_POLL;
             next_deadline = Some(next_deadline.map_or(at, |deadline| deadline.min(at)));
         }
@@ -942,7 +967,27 @@ impl Player {
             position,
             subtitles_changed,
             cues_changed,
+            bars_changed,
             frame: self.current.as_ref(),
+        }
+    }
+
+    /// Takes the bars once found. Whether there are any.
+    fn receive_bars(&mut self) -> bool {
+        let Some(found) = &self.bars_found else {
+            return false;
+        };
+        match found.try_recv() {
+            Ok(bars) => {
+                self.bars = bars;
+                self.bars_found = None;
+                bars.is_some_and(|bars| !bars.is_empty())
+            }
+            Err(TryRecvError::Empty) => false,
+            Err(TryRecvError::Disconnected) => {
+                self.bars_found = None;
+                false
+            }
         }
     }
 

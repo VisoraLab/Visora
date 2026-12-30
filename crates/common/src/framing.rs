@@ -5,6 +5,10 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error as _};
 
 use crate::choices::OrientationFields;
 
+/// How [`Crop`] is saved.
+const BARS: &str = "bars";
+const NOTHING: &str = "none";
+
 /// Only for one media: it makes up for what is wrong in its file.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -14,8 +18,7 @@ pub struct Framing {
     pub zoom: Zoom,
     /// Forced on the whole picture. `None` for what the media says.
     pub aspect: Option<Ratio>,
-    /// What is kept of it, in the middle. `None` for everything.
-    pub crop: Option<Ratio>,
+    pub crop: Crop,
 }
 
 /// Another value for a part of [`Framing`].
@@ -24,7 +27,7 @@ pub enum FramingChange {
     Orientation(Orientation),
     Zoom(Zoom),
     Aspect(Option<Ratio>),
-    Crop(Option<Ratio>),
+    Crop(Crop),
 }
 
 impl FramingChange {
@@ -75,6 +78,36 @@ impl Zoom {
     }
 }
 
+/// What is kept of the picture.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub enum Crop {
+    /// Without the black bars written in its pixels, if the engine finds any.
+    #[default]
+    Bars,
+    /// Everything.
+    Nothing,
+    /// The largest part of this shape, in the middle.
+    Ratio(Ratio),
+}
+
+impl Crop {
+    /// What the user sees in a menu.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Bars => "Black Bars",
+            Self::Nothing => "None",
+            Self::Ratio(ratio) => ratio.name,
+        }
+    }
+
+    /// Every choice, in the order of a menu.
+    pub fn all() -> impl Iterator<Item = Self> {
+        [Self::Bars, Self::Nothing]
+            .into_iter()
+            .chain(Ratio::ALL.map(Self::Ratio))
+    }
+}
+
 /// The width for a height, as people write it. Saved as its name.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Ratio {
@@ -93,13 +126,14 @@ impl Ratio {
         self.value
     }
 
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         ratio("16:9", 16.0, 9.0),
         ratio("16:10", 16.0, 10.0),
         ratio("4:3", 4.0, 3.0),
         ratio("5:4", 5.0, 4.0),
         ratio("1:1", 1.0, 1.0),
         ratio("1.85:1", 1.85, 1.0),
+        ratio("2:1", 2.0, 1.0),
         ratio("2.21:1", 2.21, 1.0),
         ratio("2.35:1", 2.35, 1.0),
         ratio("2.39:1", 2.39, 1.0),
@@ -118,5 +152,32 @@ impl<'de> Deserialize<'de> for Ratio {
         let name = String::deserialize(deserializer)?;
         let known = Self::ALL.into_iter().find(|ratio| ratio.name == name);
         known.ok_or_else(|| D::Error::custom(format!("unknown ratio {name:?}")))
+    }
+}
+
+/// Saved as `"bars"`, `"none"` or the name of the ratio.
+impl Serialize for Crop {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Bars => serializer.serialize_str(BARS),
+            Self::Nothing => serializer.serialize_str(NOTHING),
+            Self::Ratio(ratio) => ratio.serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Crop {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        // `null` was the default before the bars were found.
+        let Some(name) = Option::<String>::deserialize(deserializer)? else {
+            return Ok(Self::default());
+        };
+        match name.as_str() {
+            BARS => Ok(Self::Bars),
+            NOTHING => Ok(Self::Nothing),
+            _ => (Ratio::ALL.into_iter().find(|ratio| ratio.name == name))
+                .map(Self::Ratio)
+                .ok_or_else(|| D::Error::custom(format!("unknown crop {name:?}"))),
+        }
     }
 }

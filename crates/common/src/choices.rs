@@ -294,7 +294,7 @@ enum FlipNames {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::framing::{Ratio, Zoom};
+    use crate::framing::{Crop, Ratio, Zoom};
 
     #[test]
     fn written_then_read() {
@@ -314,7 +314,7 @@ mod tests {
                 },
                 zoom: Zoom::Fill,
                 aspect: Some(Ratio::ALL[2]),
-                crop: None,
+                crop: Crop::Ratio(Ratio::ALL[0]),
             },
             downloaded: vec![DownloadedFile {
                 file: serde_json::from_str("7").unwrap(),

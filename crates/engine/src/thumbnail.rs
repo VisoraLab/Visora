@@ -77,8 +77,9 @@ fn skip_start(input: &mut Input, origin: f64) {
     }
 }
 
-/// Decodes the first key frame that can be.
-fn key_frame(
+/// Decodes the first key frame that can be. Leaves `decoder` at the end of its
+/// stream: flush it before giving it more.
+pub(crate) fn key_frame(
     input: &mut Input,
     stream: usize,
     decoder: &mut decoder::Video,
@@ -90,7 +91,7 @@ fn key_frame(
             Ok(()) => {}
             Err(ffmpeg::Error::Eof) => return None,
             Err(e) => {
-                debug!("thumbnail: cannot read a packet: {e}");
+                debug!("cannot read a packet: {e}");
                 packets += 1;
                 continue;
             }
@@ -111,7 +112,7 @@ fn key_frame(
         let mut frame = frame::Video::empty();
         match sent.and_then(|()| decoder.receive_frame(&mut frame)) {
             Ok(()) => return Some(frame),
-            Err(e) => debug!("thumbnail: cannot decode a key frame: {e}"),
+            Err(e) => debug!("cannot decode a key frame: {e}"),
         }
         decoder.flush();
     }

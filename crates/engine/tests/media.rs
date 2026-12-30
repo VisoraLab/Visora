@@ -4,8 +4,10 @@
 
 use std::fs;
 use std::process::Command;
+use std::thread;
+use std::time::{Duration, Instant};
 
-use engine::{AudioMode, Options, Player};
+use engine::{AudioMode, Bars, Look, Options, Orientation, Player, Rotation};
 
 #[test]
 fn chapters_and_duration() {
@@ -44,4 +46,49 @@ fn chapters_and_duration() {
         .map(|chapter| (chapter.title.as_deref(), chapter.start))
         .collect();
     assert_eq!(found, [(Some("Winter"), 0.0), (None, 1.5)]);
+}
+
+#[test]
+fn black_bars_written_in_the_pictures() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("wide.mkv");
+    // A 2:1 film in a 16:9 picture, as many are sold.
+    let status = Command::new("ffmpeg")
+        .args(["-loglevel", "error", "-f", "lavfi"])
+        .args(["-i", "testsrc=size=320x160:rate=10:duration=6"])
+        .args(["-vf", "pad=320:180:0:10:black", "-c:v", "ffv1"])
+        .arg(&path)
+        .status();
+    match status {
+        Ok(status) => assert!(status.success()),
+        Err(e) => return eprintln!("skipping: cannot run ffmpeg ({e})"),
+    }
+
+    let options = Options {
+        audio: AudioMode::Disabled,
+        ..Options::default()
+    };
+    let mut player = Player::open_with(&path, options).unwrap();
+    let give_up = Instant::now() + Duration::from_secs(10);
+    while !player.poll(Instant::now()).bars_changed {
+        assert!(Instant::now() < give_up, "no bars found");
+        thread::sleep(Duration::from_millis(5));
+    }
+    let bar = 10.0 / 180.0;
+    let expected = Bars {
+        top: bar,
+        bottom: bar,
+        ..Bars::default()
+    };
+    assert_eq!(player.black_bars(), Some(expected));
+
+    player.set_look(Look {
+        orientation: Orientation {
+            rotation: Rotation::Quarter,
+            ..Orientation::default()
+        },
+        ..Look::default()
+    });
+    let turned = player.black_bars().unwrap();
+    assert_eq!((turned.left, turned.right, turned.top), (bar, bar, 0.0));
 }

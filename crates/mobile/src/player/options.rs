@@ -1,5 +1,5 @@
 //! The options of playback, a tab of the panel of the tracks opened by the gear: speed,
-//! zoom, repeat, the delays of the sound and of the subtitles, and the statistics. A
+//! zoom, crop, repeat, the delays of the sound and of the subtitles, and the statistics. A
 //! choice among several opens a page of its own in the tab, with a way back.
 
 use common::settings::Repeat;
@@ -8,7 +8,7 @@ use gpui::{
     prelude::*, rgb,
 };
 use ui::controls::{glyph, switch};
-use ui::framing::Zoom;
+use ui::framing::{Crop, Zoom};
 use ui::icons::icon;
 use ui::speed::{SPEEDS, speed_name};
 use ui::store;
@@ -26,6 +26,7 @@ pub enum Page {
     Main,
     Speed,
     Zoom,
+    Crop,
 }
 
 /// What stays above the rows of the tab while they scroll: on a page of choices,
@@ -33,7 +34,7 @@ pub enum Page {
 pub fn header(view: &PlayerView, cx: &mut Context<PlayerView>) -> Option<AnyElement> {
     match view.options_page {
         Page::Main => None,
-        Page::Speed | Page::Zoom => Some(back(cx)),
+        Page::Speed | Page::Zoom | Page::Crop => Some(back(cx)),
     }
 }
 
@@ -43,6 +44,7 @@ pub fn rows(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyElement> 
         Page::Main => main(view, cx),
         Page::Speed => speeds(view, cx),
         Page::Zoom => zooms(view, cx),
+        Page::Crop => crops(view, cx),
     }
 }
 
@@ -75,6 +77,17 @@ fn main(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
             cx,
             |view, _, cx| {
                 view.options_page = Page::Zoom;
+                cx.notify();
+            },
+        ),
+        row(
+            "crop",
+            icon!("crop"),
+            "Crop",
+            Some(media.chosen.framing.crop.name().into()),
+            cx,
+            |view, _, cx| {
+                view.options_page = Page::Crop;
                 cx.notify();
             },
         ),
@@ -187,6 +200,25 @@ fn zooms(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
                 cx,
                 move |view, _, cx| {
                     view.change_framing(cx, |framing| framing.zoom = zoom);
+                    view.options_page = Page::Main;
+                },
+            )
+        })
+        .collect()
+}
+
+fn crops(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
+    let current = view.media.as_ref().map(|media| media.chosen.framing.crop);
+    Crop::all()
+        .enumerate()
+        .map(|(index, crop)| {
+            choice(
+                ("crop", index),
+                crop.name().into(),
+                current == Some(crop),
+                cx,
+                move |view, _, cx| {
+                    view.change_framing(cx, |framing| framing.crop = crop);
                     view.options_page = Page::Main;
                 },
             )
