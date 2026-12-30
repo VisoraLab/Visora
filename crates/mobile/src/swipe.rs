@@ -1,12 +1,13 @@
 //! A finger that slides sideways to open or close a drawer, from the scroll events GPUI
 //! makes of it. As in Material 3, a fast slide goes its way, and a slow one, or one that
-//! stopped, goes to the nearest end. Its speed also decides where the player goes when
-//! a finger lets it go. Plain rules, tested on the desktop too.
+//! stopped, goes to the nearest end, unless it was going back. Every sheet and every
+//! move of the player that a finger slides lets go by the same rule. Plain rules,
+//! tested on the desktop too.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
-use gpui::{Pixels, TouchPhase};
+use gpui::{Pixels, Point, TouchPhase, point, px};
 
 /// Faster than that, in pixels per second, the slide goes its way wherever it stops.
 const FLING_SPEED: f32 = 400.0;
@@ -28,11 +29,11 @@ pub enum Step {
     Released { open: bool, shown: f32, speed: f32 },
 }
 
-/// How fast a finger moves along one axis, from where it was lately.
+/// How fast a finger moves, from where it was lately.
 #[derive(Debug, Default)]
 pub struct Speed {
     /// When the finger was where, lately.
-    samples: VecDeque<(Instant, Pixels)>,
+    samples: VecDeque<(Instant, Point<Pixels>)>,
 }
 
 /// Follows a finger that slides sideways, from the scroll events GPUI makes of it: they
@@ -81,7 +82,7 @@ impl Swipe {
             }
             let from = if open { 1.0 } else { 0.0 };
             let mut speed = Speed::default();
-            speed.record(now, dx);
+            speed.record(now, point(dx, px(0.0)));
             *state = SwipeState::Following {
                 from,
                 moved: dx,
@@ -99,18 +100,19 @@ impl Swipe {
             }
             (SwipeState::Following { from, moved, speed }, TouchPhase::Moved) => {
                 *moved += dx;
-                speed.record(now, *moved);
+                speed.record(now, point(*moved, px(0.0)));
                 Some(Step::Moved(shown(*from, *moved)))
             }
             (SwipeState::Following { from, moved, speed }, TouchPhase::Ended) => {
                 // The last step corrects where GPUI guessed the finger would be: it
                 // says nothing about its speed.
                 let shown = shown(*from, *moved + dx);
-                let speed = speed.per_second(now) / f32::from(width).max(1.0);
-                let open = match speed.abs() * f32::from(width) >= FLING_SPEED {
-                    true => speed > 0.0,
-                    false => shown >= 0.5,
+                let toward_open = speed.per_second(now).x;
+                let open = match *from == 1.0 {
+                    true => !goes_on(1.0 - shown, 0.5, -toward_open),
+                    false => goes_on(shown, 0.5, toward_open),
                 };
+                let speed = toward_open / f32::from(width).max(1.0);
                 self.state = SwipeState::Idle;
                 Some(Step::Released { open, shown, speed })
             }
@@ -139,7 +141,7 @@ impl Speed {
     }
 
     /// The finger is `at` at `now`. Not where GPUI guesses it to be once it left.
-    pub fn record(&mut self, now: Instant, at: Pixels) {
+    pub fn record(&mut self, now: Instant, at: Point<Pixels>) {
         self.samples.push_back((now, at));
         while self.samples.len() > 2
             && (self.samples)
@@ -150,19 +152,21 @@ impl Speed {
         }
     }
 
-    /// In pixels per second, toward larger positions: 0 if the finger had stopped by
-    /// `now`.
-    pub fn per_second(&self, now: Instant) -> f32 {
+    /// In pixels per second, toward the right and the bottom: 0 if the finger had
+    /// stopped by `now`.
+    pub fn per_second(&self, now: Instant) -> Point<f32> {
+        let still = point(0.0, 0.0);
         let (Some((first_at, first)), Some((last_at, last))) =
             (self.samples.front(), self.samples.back())
         else {
-            return 0.0;
+            return still;
         };
         let time = last_at.duration_since(*first_at).as_secs_f32();
         if now.duration_since(*last_at) > STOPPED || time <= 0.0 {
-            return 0.0;
+            return still;
         }
-        f32::from(*last - *first) / time
+        let moved = *last - *first;
+        point(f32::from(moved.x) / time, f32::from(moved.y) / time)
     }
 }
 
