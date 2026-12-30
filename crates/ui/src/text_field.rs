@@ -2,22 +2,28 @@
 //! whole: this follows its `input` example.
 
 use std::ops::Range;
+use std::time::Duration;
 
 use gpui::{
-    App, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId, ElementInputHandler,
-    Entity, EntityInputHandler, EventEmitter, FocusHandle, GlobalElementId, InspectorElementId,
-    InteractiveElement as _, IntoElement, KeyDownEvent, LayoutId, MouseButton, MouseDownEvent,
-    MouseMoveEvent, PaintQuad, ParentElement as _, Pixels, Point, Render, ShapedLine, SharedString,
-    Style, Styled as _, TextAlign, TextInputAction, TextInputConfiguration, TextRun,
-    UTF16Selection, UnderlineStyle, Window, div, fill, point, px, relative, rgb, rgba, size,
+    App, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, Element, ElementId,
+    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, GlobalElementId,
+    Hitbox, HitboxBehavior, InspectorElementId, InteractiveElement as _, IntoElement, KeyDownEvent,
+    LayoutId, LongPressEvent, MouseButton, MouseDownEvent, MouseMoveEvent, PaintQuad,
+    ParentElement as _, Pixels, Point, Render, ShapedLine, SharedString, Style, Styled as _, Task,
+    TextAlign, TextInputAction, TextInputConfiguration, TextRun, TouchPhase, UTF16Selection,
+    UnderlineStyle, Window, div, fill, point, px, relative, rgb, rgba, size,
 };
 use log::warn;
 use unicode_segmentation::UnicodeSegmentation as _;
 
 /// Width of the caret.
 const CARET: Pixels = px(1.5);
+/// Between the caret and the placeholder, which it would otherwise cover.
+const PLACEHOLDER_GAP: Pixels = px(3.0);
 /// Drawn in place of each character of a hidden text.
 const DOT: char = '•';
+/// How long the caret stays shown, then hidden, as it blinks.
+const BLINK: Duration = Duration::from_millis(500);
 /// Changes that can be undone, at most.
 const UNDOS: usize = 100;
 
@@ -85,6 +91,19 @@ impl History {
     }
 }
 
+/// The caret, which blinks while the field has the focus, and is shown again
+/// whenever it moves.
+#[derive(Default)]
+struct Blink {
+    hidden: bool,
+    /// Turns it on and off, as long as the field is drawn: dropped to stop.
+    task: Option<Task<()>>,
+    /// The task still runs: it ends once the field is no longer drawn.
+    running: bool,
+    /// The field was drawn since the last blink.
+    drawn: bool,
+}
+
 /// Whether the text can be read on screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shown {
@@ -106,6 +125,9 @@ pub struct TextField {
     marked: Option<Range<usize>>,
     /// The mouse is selecting.
     selecting: bool,
+    /// The word under a finger held on the field, which stays selected as
+    /// the finger extends the selection.
+    held: Option<Range<usize>>,
     /// The text as last drawn, and where: starts on the left of the field if it
     /// is too long to fit.
     drawn: Option<(ShapedLine, Bounds<Pixels>)>,
@@ -113,6 +135,7 @@ pub struct TextField {
     /// Where Enter and Tab go, instead of confirming the value.
     next: Option<Entity<TextField>>,
     history: History,
+    blink: Blink,
 }
 
 impl EventEmitter<FieldEvent> for TextField {}
@@ -127,10 +150,12 @@ impl TextField {
             reversed: false,
             marked: None,
             selecting: false,
+            held: None,
             drawn: None,
             shown: Shown::Plain,
             next: None,
             history: History::default(),
+            blink: Blink::default(),
         }
     }
 
@@ -193,6 +218,39 @@ impl TextField {
         cx.notify();
     }
 
+    /// Shows the caret, and starts it blinking from there.
+    fn wake(&mut self, cx: &mut Context<Self>) {
+        self.blink.hidden = false;
+        self.blink.drawn = true;
+        self.blink.running = true;
+        self.blink.task = Some(cx.spawn(async move |field, cx| {
+            loop {
+                cx.background_executor().timer(BLINK).await;
+                let seen = field.update(cx, |field, cx| {
+                    let seen = std::mem::take(&mut field.blink.drawn);
+                    // Stops here, to start again when it is drawn.
+                    field.blink.hidden = seen && !field.blink.hidden;
+                    field.blink.running = seen;
+                    cx.notify();
+                    seen
+                });
+                if !matches!(seen, Ok(true)) {
+                    break;
+                }
+            }
+        }));
+    }
+
+    /// Called as it is drawn: blinks only while it has the focus.
+    fn follow_focus(&mut self, focused: bool, cx: &mut Context<Self>) {
+        self.blink.drawn = true;
+        match (focused, self.blink.running) {
+            (true, false) => self.wake(cx),
+            (false, true) => self.blink = Blink::default(),
+            (true, true) | (false, false) => {}
+        }
+    }
+
     fn caret(&self) -> usize {
         if self.reversed {
             self.selected.start
@@ -211,6 +269,7 @@ impl TextField {
         self.reversed = to < anchor;
         self.selected = to.min(anchor)..to.max(anchor);
         self.history.last = None;
+        self.wake(cx);
         window.notify_text_selection_changed(&self.focus);
         cx.notify();
     }
@@ -242,6 +301,7 @@ impl TextField {
     }
 
     fn changed(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.wake(cx);
         window.notify_text_input_changed(&self.focus);
         cx.emit(FieldEvent::Changed);
         cx.notify();
@@ -377,11 +437,74 @@ impl TextField {
         }
     }
 
+    /// The word around `offset`, or the whole text if it is hidden: a password
+    /// does not show where its words are.
+    fn word_at(&self, offset: usize) -> Range<usize> {
+        if self.shown == Shown::Hidden {
+            return 0..self.text.len();
+        }
+        word_at(&self.text, offset)
+    }
+
+    /// Selects `range`, the caret at its end.
+    fn select(
+        &mut self,
+        range: Range<usize>,
+        reversed: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (start, end) = if reversed {
+            (range.end, range.start)
+        } else {
+            (range.start, range.end)
+        };
+        self.move_to(start, false, window, cx);
+        self.move_to(end, true, window, cx);
+    }
+
     fn mouse_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
-        self.selecting = true;
         window.request_virtual_keyboard();
         let to = self.index_at(event.position);
-        self.move_to(to, event.modifiers.shift, window, cx);
+        match event.click_count {
+            2 => self.select(self.word_at(to), false, window, cx),
+            3.. => self.select(0..self.text.len(), false, window, cx),
+            _ => {
+                self.selecting = true;
+                self.move_to(to, event.modifiers.shift, window, cx);
+            }
+        }
+    }
+
+    /// A finger held on the field selects the word under it, then moving it
+    /// extends the selection, as a mouse would.
+    fn long_pressed(
+        &mut self,
+        event: &LongPressEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event.phase {
+            TouchPhase::Started => {
+                window.focus(&self.focus, cx);
+                window.request_virtual_keyboard();
+                let word = self.word_at(self.index_at(event.position));
+                self.select(word.clone(), false, window, cx);
+                self.held = Some(word);
+            }
+            TouchPhase::Moved => {
+                let Some(word) = self.held.clone() else {
+                    return;
+                };
+                let to = self.index_at(event.position);
+                if to < word.start {
+                    self.select(to..word.end, true, window, cx);
+                } else {
+                    self.select(word.start..to.max(word.end), false, window, cx);
+                }
+            }
+            TouchPhase::Ended | TouchPhase::Cancelled => self.held = None,
+        }
     }
 
     fn mouse_moved(&mut self, event: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -398,6 +521,14 @@ impl TextField {
     fn range_in_utf16(&self, range: &Range<usize>) -> Range<usize> {
         to_utf16(&self.text, range.start)..to_utf16(&self.text, range.end)
     }
+}
+
+/// The word, or the spaces, around `offset`: before it at the end of the text.
+fn word_at(text: &str, offset: usize) -> Range<usize> {
+    (text.split_word_bound_indices())
+        .map(|(at, word)| at..at + word.len())
+        .find(|word| word.contains(&offset) || word.end == text.len())
+        .unwrap_or(offset..offset)
 }
 
 /// What is drawn: the text, or as many dots as it has characters.
@@ -490,6 +621,7 @@ impl EntityInputHandler for TextField {
     ) {
         self.selected = self.range_in_bytes(&range);
         self.reversed = false;
+        self.wake(cx);
         window.notify_text_selection_changed(&self.focus);
         cx.notify();
     }
@@ -615,8 +747,12 @@ struct Prepared {
     line: ShapedLine,
     /// Where the text is, which starts before the element if it is too long.
     bounds: Bounds<Pixels>,
+    /// Where the text starts in `bounds`: the placeholder stays clear of the caret.
+    indent: Pixels,
     selection: Option<PaintQuad>,
     caret: Option<PaintQuad>,
+    /// Where a finger can be held to select.
+    hitbox: Hitbox,
 }
 
 impl Element for Line {
@@ -653,8 +789,13 @@ impl Element for Line {
         window: &mut Window,
         cx: &mut App,
     ) -> Prepared {
+        let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         let field = self.field.read(cx);
         let line = shape(field, window);
+        let indent = match field.text.is_empty() {
+            true => CARET + PLACEHOLDER_GAP,
+            false => Pixels::ZERO,
+        };
         let focused = field.focus.is_focused(window);
 
         // Keeps the caret inside.
@@ -672,9 +813,13 @@ impl Element for Line {
         Prepared {
             selection: (focused && !field.selected.is_empty())
                 .then(|| part(start, end - start, rgba(theme::BRAND_DIM))),
-            caret: focused.then(|| part(caret, CARET, rgb(theme::BRAND))),
+            // A selection replaces the caret.
+            caret: (focused && field.selected.is_empty() && !field.blink.hidden)
+                .then(|| part(caret, CARET, rgb(theme::BRAND))),
             line,
             bounds,
+            indent,
+            hitbox,
         }
     }
 
@@ -696,17 +841,38 @@ impl Element for Line {
             window.paint_quad(selection);
         }
         let height = window.line_height();
-        let painted =
-            (prepared.line).paint(bounds.origin, height, TextAlign::Left, None, window, cx);
+        let origin = bounds.origin + point(prepared.indent, Pixels::ZERO);
+        let painted = (prepared.line).paint(origin, height, TextAlign::Left, None, window, cx);
         if let Err(e) = painted {
             warn!("cannot draw the text: {e:#}");
         }
         if let Some(caret) = prepared.caret.take() {
             window.paint_quad(caret);
         }
+        let (field, hitbox) = (self.field.clone(), prepared.hitbox.clone());
+        window.on_mouse_event(move |event: &LongPressEvent, phase, window, cx| {
+            if phase != DispatchPhase::Bubble {
+                return;
+            }
+            if event.phase == TouchPhase::Started {
+                if !hitbox.is_hovered(window) {
+                    return;
+                }
+                // Claims it: the finger is neither a tap nor a scroll.
+                window.prevent_default();
+                window.capture_long_press(&field);
+            } else if !window.has_long_press_capture(&field) {
+                return;
+            }
+            cx.stop_propagation();
+            field.update(cx, |field, cx| field.long_pressed(event, window, cx));
+        });
         let line = prepared.line.clone();
-        self.field
-            .update(cx, |field, _| field.drawn = Some((line, bounds)));
+        let focused = focus.is_focused(window);
+        self.field.update(cx, |field, cx| {
+            field.drawn = Some((line, bounds));
+            field.follow_focus(focused, cx);
+        });
     }
 }
 
@@ -772,6 +938,15 @@ mod tests {
             None,
             "a change forgets what was undone"
         );
+    }
+
+    #[test]
+    fn a_word_is_found_around_the_caret() {
+        let text = "ab cd";
+        assert_eq!(word_at(text, 0), 0..2);
+        assert_eq!(word_at(text, 2), 2..3, "the space after the word");
+        assert_eq!(word_at(text, 5), 3..5, "the last word, at the end");
+        assert_eq!(word_at("", 0), 0..0);
     }
 
     #[test]

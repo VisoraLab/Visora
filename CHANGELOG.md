@@ -32,6 +32,7 @@ that month.
 - Slide the tracks panel away on Android from anywhere on it, down when it is under the video, once its list is at the top, or to the right when it is beside it.
 - Read the library of your other devices on Android, under Stream in the drawer: add a device by pasting its id, browse its folders with their pictures and how far you played each video, and play its videos where you left them, with the tracks you chose and the subtitles it keeps.
 - Share the library of your phone with your other devices, from Share This Library in the menu of the library: it stays shared once Visora is closed, its notification lets in the devices that ask or stops sharing, and the phone stays awake while a device reads it. Share as soon as Visora starts in the library settings.
+- Select text in a field on Android by holding a finger on a word, then sliding it; tap twice to select a word, three times for the whole text, also with the mouse on the desktop.
 
 ### Changed
 
@@ -58,6 +59,7 @@ that month.
 - Watch the video on Android without it shaking for a moment after the tracks panel closes or opens, while the controls are hidden.
 - See the whole screen on Android after minimizing a video quickly turns the screen, rather than only its top, the rest staying black.
 - Keep what you played and chose when Visora and its sharing server start together, rather than one of them sometimes writing over what the other just saved.
+- See where you type in a field: the caret blinks, no longer covers the first letter of the hint in an empty field, and gives way to the selection.
 
 ## [26.12.1] - 2026-12-25
 
