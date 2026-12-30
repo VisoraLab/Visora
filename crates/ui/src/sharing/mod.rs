@@ -197,6 +197,14 @@ impl Sharing {
         receive
     }
 
+    /// Closes the connections and the network, as the interface ends. The network starts
+    /// again if something needs it after.
+    pub fn close(&mut self) {
+        self.links.clear();
+        self.waiting.clear();
+        self.network = Network::Off;
+    }
+
     /// The devices whose library the user added.
     pub fn devices<'a>(&self, cx: &'a gpui::App) -> &'a [Device] {
         &self.state.read(cx).data().sharing.servers

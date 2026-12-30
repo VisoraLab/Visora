@@ -578,9 +578,9 @@ impl PlayerView {
         }
     }
 
-    /// Saves the position and removes the notification: the app quits.
+    /// Saves the position, stops playback and removes the notification: the app quits.
     pub fn quit(&mut self, cx: &mut Context<Self>) {
-        self.save_position(cx);
+        self.stop(cx);
         java::end_session();
     }
 
