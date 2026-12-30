@@ -134,6 +134,9 @@ pub struct Options {
     /// of the CPU work: see [`Picture::Surface`]. Others are not affected.
     /// Linux and Android only for now, ignored elsewhere.
     pub gpu_pictures: bool,
+    /// The black bars of the media, if [`Poll::bars_found`] already told them:
+    /// they are not looked for again.
+    pub known_bars: Option<Bars>,
 }
 
 /// Which clock drives playback.
@@ -201,8 +204,10 @@ pub struct Poll<'a> {
     pub subtitles_changed: bool,
     /// [`Player::cue_times`] may have more than at the previous poll.
     pub cues_changed: bool,
-    /// [`Player::black_bars`] were found since the previous poll.
-    pub bars_changed: bool,
+    /// The black bars of the pictures, as decoded, once they are found: there
+    /// may be none. Told once, to be kept for [`Options::known_bars`].
+    /// [`Player::black_bars`] then has them, as shown.
+    pub bars_found: Option<Bars>,
 }
 
 /// What a [`Player`] is doing, as of the last [`Player::poll`].

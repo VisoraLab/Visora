@@ -51,6 +51,7 @@ fn open(path: &Path) -> Player {
         audio: AudioMode::Disabled,
         hw: HwMode::Disabled,
         gpu_pictures: false,
+        known_bars: None,
     };
     Player::open_with(path, options).unwrap()
 }

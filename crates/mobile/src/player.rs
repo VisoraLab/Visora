@@ -704,6 +704,7 @@ impl PlayerView {
         let options = Options {
             hw,
             gpu_pictures: true,
+            known_bars: wanted.chosen.bars,
             ..Options::default()
         };
         let opening = cx.background_spawn(async move { Player::open_with(location, options) });
@@ -1576,8 +1577,9 @@ impl PlayerView {
         let poll = media.player.poll(now);
         let (changed, deadline, ended, position) =
             (poll.changed, poll.next_deadline, poll.ended, poll.position);
+        let bars_found = poll.bars_found;
         // Found bars move the picture: the window must be drawn again.
-        let redraw = poll.subtitles_changed || poll.bars_changed;
+        let redraw = poll.subtitles_changed || bars_found.is_some();
         if ended && let Some(e) = media.player.error() {
             error!("playback stopped: {e}");
         }
@@ -1591,6 +1593,9 @@ impl PlayerView {
         }
         if redraw {
             cx.notify();
+        }
+        if let Some(bars) = bars_found {
+            self.choose(cx, |chosen| chosen.bars = Some(bars));
         }
         if (position - self.saved).abs() >= SAVE_EVERY
             && self

@@ -687,12 +687,14 @@ impl PlayerView {
             true => HwMode::Auto,
             false => HwMode::Disabled,
         };
+        let known_bars = chosen.bars;
         let opening = cx.background_spawn({
             let location = location.clone();
             async move {
                 let options = Options {
                     hw,
                     gpu_pictures: true,
+                    known_bars,
                     ..Options::default()
                 };
                 Player::open_with(location, options)
@@ -1213,7 +1215,8 @@ impl PlayerView {
 
         let poll = player.poll(now);
         let (changed, mut deadline, ended) = (poll.changed, poll.next_deadline, poll.ended);
-        if poll.subtitles_changed || poll.cues_changed && marks_cues || poll.bars_changed {
+        let bars_found = poll.bars_found;
+        if poll.subtitles_changed || poll.cues_changed && marks_cues || bars_found.is_some() {
             cx.notify();
         }
         let position = poll.position;
@@ -1261,6 +1264,9 @@ impl PlayerView {
             cx.notify();
         }
         self.shown_quarter = quarter;
+        if let Some(bars) = bars_found {
+            self.choose(cx, |chosen| chosen.bars = Some(bars));
+        }
         let moved = (position - self.reported).abs();
         if !seeking && (moved >= REPORT_EVERY || still && moved > 0.0) {
             self.report(cx);
