@@ -24,11 +24,10 @@ pub struct Phone {
 
 static PHONE: OnceLock<Phone> = OnceLock::new();
 
-/// Gives the calls into Java, once, before the first window.
+/// Gives the calls into Java, before the first window. Android may start the app
+/// again in the same process: they are the same then, and the first are kept.
 pub fn give(phone: Phone) {
-    if PHONE.set(phone).is_err() {
-        error!("the calls into java were given twice");
-    }
+    PHONE.get_or_init(|| phone);
 }
 
 pub fn device_name() -> Option<String> {

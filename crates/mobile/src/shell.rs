@@ -148,8 +148,10 @@ impl Shell {
                 ui::motion::apply_motion(&settings, cx)
             }),
             cx.on_app_quit(|shell, cx| {
+                // Android may start the app again in this process: nothing is to go on
+                // once the interface ends, even if something still holds it.
                 shell.player.update(cx, |player, cx| player.quit(cx));
-                // The process is killed right after: the files are written first.
+                shell.sharing.update(cx, |sharing, _| sharing.close());
                 shell.state.update(cx, |state, _| state.close());
                 shell.settings.update(cx, |settings, _| settings.close());
                 async {}
@@ -200,11 +202,21 @@ impl Shell {
             .resume()
             .next()
             .map(PathBuf::from);
+        // Android creates the activity again while the window is small over the other
+        // apps: it shows the video alone, as it did.
+        let small = java::is_in_picture_in_picture();
         if let Some(path) = resumed {
+            let placement = match small {
+                true => Placement::Watch,
+                false => Placement::Mini,
+            };
             player.update(cx, |player, cx| {
-                player.open(path, true, Placement::Mini, window, cx)
+                player.open(path, true, placement, window, cx);
+                if small {
+                    player.set_picture_in_picture(true, window, cx);
+                }
             });
-            library.update(cx, |library, cx| library.set_mini_below(true, cx));
+            library.update(cx, |library, cx| library.set_mini_below(!small, cx));
         }
         updater.update(cx, Updater::check_if_due);
         library.update(cx, |library, cx| {
@@ -682,6 +694,13 @@ impl Shell {
                 .update(cx, |player, _| player.keep_playing_away());
             java::go_back();
         }
+    }
+}
+
+impl Drop for Shell {
+    fn drop(&mut self) {
+        // Tells in the logs that nothing kept the interface once it ended.
+        log::info!("the shell is dropped");
     }
 }
 

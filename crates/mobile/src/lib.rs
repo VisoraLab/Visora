@@ -41,7 +41,9 @@ use gpui::{App, AppContext as _, KeyBinding, TaskExt as _, WindowOptions};
 #[cfg(target_os = "android")]
 use gpui_platform::android_activity::AndroidApp;
 #[cfg(target_os = "android")]
-use log::{LevelFilter, error};
+use log::{LevelFilter, error, info};
+#[cfg(target_os = "android")]
+use std::sync::{Mutex, PoisonError};
 #[cfg(target_os = "android")]
 use ui::phone::{self, Phone};
 #[cfg(target_os = "android")]
@@ -51,6 +53,12 @@ use ui::store::Access;
 /// whose crates tell each packet at `info`. The app is the crate `visora`.
 #[cfg(target_os = "android")]
 const LOG_FILTER: &str = "warn,visora=info,ui=info,common=info,share=info,engine=info";
+
+/// Held while GPUI runs. Android may create the next activity before it destroys the
+/// last one: the interface of the next waits for that of the last to end, as they share
+/// the files and the streams of Java.
+#[cfg(target_os = "android")]
+static RUNNING: Mutex<()> = Mutex::new(());
 
 /// Called by Android, through `android-activity`, on a thread of its own.
 #[cfg(target_os = "android")]
@@ -70,6 +78,11 @@ fn android_main(app: AndroidApp) {
             .with_tag("visora"),
     );
     engine::follow_log();
+    let running = RUNNING.try_lock().or_else(|_| {
+        info!("waiting for the interface of the last activity to end");
+        RUNNING.lock()
+    });
+    let _running = running.unwrap_or_else(PoisonError::into_inner);
     if let Err(e) = java::init(&app) {
         error!("{e:#}");
     }
@@ -98,7 +111,6 @@ fn android_main(app: AndroidApp) {
         })
         .detach_and_log_err(cx);
     });
-    // Android keeps the process for the next launch, which calls `android_main` again, but
-    // GPUI cannot run twice in a process. Leaving it makes the next launch start from scratch.
-    java::kill_process();
+    // Android keeps the process, and calls `android_main` again for the next activity.
+    info!("the interface ended");
 }

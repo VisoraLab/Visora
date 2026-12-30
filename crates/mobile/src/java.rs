@@ -8,7 +8,7 @@
 //! `native_method!`.
 
 use std::path::{Path, PathBuf};
-use std::sync::{LazyLock, Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard};
 
 use anyhow::{Context as _, Result};
 use gpui_platform::android_activity::AndroidApp;
@@ -35,18 +35,15 @@ static PERMISSION_ANSWER: Mutex<Option<async_channel::Sender<bool>>> = Mutex::ne
 static INSTALL_PERMISSION_ANSWER: Mutex<Option<async_channel::Sender<bool>>> = Mutex::new(None);
 /// Where the answer of the package installer goes, while it installs an update.
 static INSTALL_ANSWER: Mutex<Option<async_channel::Sender<Installation>>> = Mutex::new(None);
+// The streams below have a new channel for each interface: one that ended may still
+// hold a listener of its own, which nothing polls any more.
 /// Whether the window is a small one over the other apps, for
 /// [`picture_in_picture_changes`].
-static PICTURE_IN_PICTURE: LazyLock<(async_channel::Sender<bool>, async_channel::Receiver<bool>)> =
-    LazyLock::new(async_channel::unbounded);
+static PICTURE_IN_PICTURE: Mutex<Option<async_channel::Sender<bool>>> = Mutex::new(None);
 /// The taps on the notification of sharing, for [`sharing_shown`].
-static SHOW_SHARING: LazyLock<(async_channel::Sender<()>, async_channel::Receiver<()>)> =
-    LazyLock::new(async_channel::unbounded);
+static SHOW_SHARING: Mutex<Option<async_channel::Sender<()>>> = Mutex::new(None);
 /// The buttons of the media session, for [`session_commands`].
-static COMMANDS: LazyLock<(
-    async_channel::Sender<Command>,
-    async_channel::Receiver<Command>,
-)> = LazyLock::new(async_channel::unbounded);
+static COMMANDS: Mutex<Option<async_channel::Sender<Command>>> = Mutex::new(None);
 
 /// `MainActivity.onFolderPicked`, found by Java through the symbol this exports, like
 /// the next ones.
@@ -239,10 +236,10 @@ pub fn share() -> Result<()> {
     Ok(())
 }
 
-/// Each tap on the notification of sharing, which asks for the page of sharing. There
-/// is a single stream: only one listener is to take from it.
+/// Each tap on the notification of sharing, which asks for the page of sharing, from
+/// now on: the stream given before ends.
 pub fn sharing_shown() -> async_channel::Receiver<()> {
-    SHOW_SHARING.1.clone()
+    renewed(&SHOW_SHARING)
 }
 
 /// Hides the system bars, until the user swipes them in, or shows them again.
@@ -425,10 +422,23 @@ pub fn allow_picture_in_picture(allowed: bool, shape: gpui::Size<u32>) {
     ));
 }
 
-/// Whether the window is a small one over the other apps, each time that changes. There
-/// is a single stream: only one listener is to take from it.
+/// Whether the window is a small one over the other apps, each time that changes from
+/// now on: the stream given before ends.
 pub fn picture_in_picture_changes() -> async_channel::Receiver<bool> {
-    PICTURE_IN_PICTURE.1.clone()
+    renewed(&PICTURE_IN_PICTURE)
+}
+
+/// Whether the window is a small one over the other apps now, as when Android creates
+/// the activity again there.
+pub fn is_in_picture_in_picture() -> bool {
+    call(
+        jni_str!("isInPictureInPictureMode"),
+        jni_sig!(() -> boolean),
+        &[],
+    )
+    .and_then(|value| Ok(value.z()?))
+    .inspect_err(|e| error!("cannot know whether the window is in picture in picture: {e:#}"))
+    .unwrap_or(false)
 }
 
 /// Removes the notification and the controls of the lock screen.
@@ -436,34 +446,24 @@ pub fn end_session() {
     log_error(call(jni_str!("endSession"), jni_sig!(() -> void), &[]));
 }
 
-/// The buttons of the media session, as the user presses them. There is a single
-/// stream: only one listener is to take from it.
+/// The buttons of the media session, as the user presses them from now on: the stream
+/// given before ends.
 pub fn session_commands() -> async_channel::Receiver<Command> {
-    COMMANDS.1.clone()
+    renewed(&COMMANDS)
 }
 
-/// Ends the process at once, as Android ends apps in the background. Unlike
-/// [`std::process::exit`], runs no destructor of C++ libraries: Android's own threads,
-/// still running, would use what they destroy and crash.
-pub fn kill_process() -> ! {
-    let killed = (|| -> Result<()> {
-        let pid = i32::try_from(std::process::id())?;
-        let vm = JavaVM::singleton().context("cannot find the Java VM")?;
-        vm.attach_current_thread(|env| -> Result<_> {
-            env.call_static_method(
-                jni_str!("android/os/Process"),
-                jni_str!("killProcess"),
-                jni_sig!((int) -> void),
-                &[JValue::Int(pid)],
-            )?;
-            Ok(())
-        })
-    })();
-    if let Err(e) = killed {
-        log::error!("cannot kill the process: {e:#}");
+/// A new stream for `sender`, which replaces the last one.
+fn renewed<T>(sender: &Mutex<Option<async_channel::Sender<T>>>) -> async_channel::Receiver<T> {
+    let (send, receive) = async_channel::unbounded();
+    *lock(sender) = Some(send);
+    receive
+}
+
+/// Gives `value` to the stream of `sender`, if an interface follows it.
+fn send<T>(sender: &Mutex<Option<async_channel::Sender<T>>>, value: T) {
+    if let Some(sender) = lock(sender).as_ref() {
+        let _ = sender.try_send(value);
     }
-    // Only reached if the process could not be killed.
-    std::process::exit(0)
 }
 
 /// Calls a method of the activity that returns nothing but a primitive.
@@ -599,7 +599,7 @@ fn on_session_command<'local>(
             return Ok(());
         }
     };
-    let _ = COMMANDS.0.try_send(command);
+    send(&COMMANDS, command);
     Ok(())
 }
 
@@ -609,7 +609,7 @@ fn on_picture_in_picture<'local>(
     _activity: JObject<'local>,
     shown: bool,
 ) -> jni::errors::Result<()> {
-    let _ = PICTURE_IN_PICTURE.0.try_send(shown);
+    send(&PICTURE_IN_PICTURE, shown);
     Ok(())
 }
 
@@ -618,7 +618,7 @@ fn on_show_sharing<'local>(
     _env: &mut Env<'local>,
     _activity: JObject<'local>,
 ) -> jni::errors::Result<()> {
-    let _ = SHOW_SHARING.0.try_send(());
+    send(&SHOW_SHARING, ());
     Ok(())
 }
 
