@@ -4,17 +4,23 @@
 use std::ops::Range;
 use std::time::Duration;
 
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, Bounds, ClipboardItem, Context, CursorStyle, DispatchPhase, Element, ElementId,
-    ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle, GlobalElementId,
-    Hitbox, HitboxBehavior, InspectorElementId, InteractiveElement as _, IntoElement, KeyDownEvent,
-    LayoutId, LongPressEvent, MouseButton, MouseDownEvent, MouseMoveEvent, PaintQuad,
-    ParentElement as _, Pixels, Point, Render, ShapedLine, SharedString, Style, Styled as _, Task,
-    TextAlign, TextInputAction, TextInputConfiguration, TextRun, TouchPhase, UTF16Selection,
-    UnderlineStyle, Window, div, fill, point, px, relative, rgb, rgba, size,
+    AnyElement, App, AvailableSpace, Bounds, Context, CursorStyle, DispatchPhase, Element,
+    ElementId, ElementInputHandler, Entity, EntityInputHandler, EventEmitter, FocusHandle,
+    GlobalElementId, Hitbox, HitboxBehavior, InspectorElementId, InteractiveElement as _,
+    IntoElement, KeyDownEvent, LayoutId, LongPressEvent, MouseButton, MouseDownEvent,
+    MouseMoveEvent, PaintQuad, ParentElement as _, Pixels, Point, Render, ShapedLine, SharedString,
+    Style, Styled as _, Task, TextAlign, TextInputAction, TextInputConfiguration, TextRun,
+    TouchDragEvent, TouchPhase, UTF16Selection, UnderlineStyle, Window, anchored, canvas, deferred,
+    div, fill, point, px, relative, rgb, rgba, size,
 };
 use log::warn;
 use unicode_segmentation::UnicodeSegmentation as _;
+
+use crate::command::Command;
+use crate::menu::{self, Item, Menu, MenuHost, Shortcut};
+use crate::track_sources::Input;
 
 /// Width of the caret.
 const CARET: Pixels = px(1.5);
@@ -26,6 +32,20 @@ const DOT: char = '•';
 const BLINK: Duration = Duration::from_millis(500);
 /// Changes that can be undone, at most.
 const UNDOS: usize = 100;
+/// A tap is a finger, not a mouse: it shows the grips and the actions.
+const TAPPED_BY_FINGER: bool = cfg!(target_os = "android");
+/// How long the grip of the caret stays after a tap.
+const CARET_GRIP_SHOWN: Duration = Duration::from_secs(4);
+/// Width of a grip, under the text.
+const GRIP: Pixels = px(20.0);
+/// Where a finger takes a grip: wider than it.
+const GRIP_REACH: Pixels = px(44.0);
+/// Between the text and the actions above it.
+const ACTIONS_GAP: Pixels = px(8.0);
+/// Keeps the actions inside the window.
+const ACTIONS_MARGIN: Pixels = px(8.0);
+/// The grips and the actions are drawn above what is deferred, such as a popup.
+const ABOVE_ALL: usize = 100;
 
 pub enum FieldEvent {
     /// The user changed the text.
@@ -47,7 +67,7 @@ struct Snapshot {
 /// What a change of the text was: letters typed one after the other are
 /// undone together.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Edit {
+enum Change {
     Typing,
     Other,
 }
@@ -58,14 +78,14 @@ struct History {
     undos: Vec<Snapshot>,
     redos: Vec<Snapshot>,
     /// The last change, until the caret moves.
-    last: Option<Edit>,
+    last: Option<Change>,
 }
 
 impl History {
     /// To be called before a change, with the state it changes.
-    fn record(&mut self, before: Snapshot, edit: Edit) {
+    fn record(&mut self, before: Snapshot, edit: Change) {
         self.redos.clear();
-        if edit == Edit::Typing && self.last == Some(Edit::Typing) {
+        if edit == Change::Typing && self.last == Some(Change::Typing) {
             return;
         }
         self.last = Some(edit);
@@ -104,6 +124,84 @@ struct Blink {
     drawn: bool,
 }
 
+/// The marks under the text that a finger moves, on a touch screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Grips {
+    Hidden,
+    /// One under the caret, after a tap: it goes after a while.
+    Caret,
+    /// One under each end of the selection.
+    Selection,
+}
+
+/// One of the grips.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Grip {
+    Caret,
+    Start,
+    End,
+}
+
+/// The square corner of a grip, which touches the text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Corner {
+    TopLeft,
+    TopRight,
+    /// The grip of the caret hangs under it, round.
+    None,
+}
+
+/// The actions of a finger over the text: cut, copy, paste, select all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Actions {
+    Hidden,
+    Shown,
+}
+
+/// What the menu of a field, its shortcuts, or a finger's actions do to its text.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TextAction {
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+}
+
+/// A grip that a finger moves.
+#[derive(Debug, Clone, Copy)]
+struct Dragged {
+    /// Which end it moves now: the ends trade places as one passes the other.
+    grip: Grip,
+    /// The other end of the selection, which stays.
+    anchor: usize,
+    /// From the finger to the point of the grip, which stays where it is under the finger.
+    offset: Pixels,
+    /// It moved: else it was a tap.
+    moved: bool,
+}
+
+/// What a finger sees around the selection.
+struct Touch {
+    grips: Grips,
+    actions: Actions,
+    dragged: Option<Dragged>,
+    /// Hides the grip of the caret after a while: dropped to keep it.
+    fading: Option<Task<()>>,
+}
+
+impl Default for Touch {
+    fn default() -> Self {
+        Self {
+            grips: Grips::Hidden,
+            actions: Actions::Hidden,
+            dragged: None,
+            fading: None,
+        }
+    }
+}
+
 /// Whether the text can be read on screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shown {
@@ -131,11 +229,16 @@ pub struct TextField {
     /// The text as last drawn, and where: starts on the left of the field if it
     /// is too long to fit.
     drawn: Option<(ShapedLine, Bounds<Pixels>)>,
+    /// How much of the text is hidden on the left, to show the caret.
+    scrolled: Pixels,
+    touch: Touch,
     shown: Shown,
     /// Where Enter and Tab go, instead of confirming the value.
     next: Option<Entity<TextField>>,
     history: History,
     blink: Blink,
+    /// Opened by a right click.
+    menu: Option<Menu>,
 }
 
 impl EventEmitter<FieldEvent> for TextField {}
@@ -152,10 +255,13 @@ impl TextField {
             selecting: false,
             held: None,
             drawn: None,
+            scrolled: Pixels::ZERO,
+            touch: Touch::default(),
             shown: Shown::Plain,
             next: None,
             history: History::default(),
             blink: Blink::default(),
+            menu: None,
         }
     }
 
@@ -249,6 +355,9 @@ impl TextField {
             (false, true) => self.blink = Blink::default(),
             (true, true) | (false, false) => {}
         }
+        if !focused {
+            self.touch = Touch::default();
+        }
     }
 
     fn caret(&self) -> usize {
@@ -301,6 +410,7 @@ impl TextField {
     }
 
     fn changed(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.touch = Touch::default();
         self.wake(cx);
         window.notify_text_input_changed(&self.focus);
         cx.emit(FieldEvent::Changed);
@@ -308,7 +418,7 @@ impl TextField {
     }
 
     fn insert(&mut self, new: &str, window: &Window, cx: &mut Context<Self>) {
-        self.remember(Edit::Other);
+        self.remember(Change::Other);
         self.replace(None, new);
         self.changed(window, cx);
     }
@@ -322,7 +432,7 @@ impl TextField {
     }
 
     /// Keeps the text as it is before a change, to undo it.
-    fn remember(&mut self, edit: Edit) {
+    fn remember(&mut self, edit: Change) {
         self.history.record(self.snapshot(), edit);
     }
 
@@ -358,23 +468,33 @@ impl TextField {
         let shift = modifiers.shift;
         // Ctrl, or Cmd on a Mac.
         let secondary = modifiers.secondary(cx);
+        // A word at a time: Ctrl, or Alt on a Mac.
+        let by_word = match cfg!(target_os = "macos") {
+            true => modifiers.alt,
+            false => modifiers.control,
+        };
         // Other keys go on to the parents, such as Escape to close a popup.
         match event.keystroke.key.as_str() {
-            "a" if secondary => {
-                self.move_to(0, false, window, cx);
-                self.move_to(self.text.len(), true, window, cx);
-            }
+            "escape" if self.menu.is_some() => self.dismiss_popup(window, cx),
+            "a" if secondary => self.act(TextAction::SelectAll, window, cx),
             "c" if secondary => self.copy(cx),
-            "z" if secondary && !shift => self.undo(window, cx),
-            "z" | "y" if secondary => self.redo(window, cx),
-            "x" if secondary => {
-                self.copy(cx);
+            "z" if secondary && !shift => self.act(TextAction::Undo, window, cx),
+            "z" | "y" if secondary => self.act(TextAction::Redo, window, cx),
+            "x" if secondary => self.act(TextAction::Cut, window, cx),
+            "v" if secondary => self.act(TextAction::Paste, window, cx),
+            "left" if by_word => self.move_to(self.word_before(self.caret()), shift, window, cx),
+            "right" if by_word => self.move_to(self.word_after(self.caret()), shift, window, cx),
+            "backspace" if by_word => {
+                if self.selected.is_empty() {
+                    self.selected.start = self.word_before(self.selected.start);
+                }
                 self.insert("", window, cx);
             }
-            "v" if secondary => {
-                if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                    self.insert(&text.replace(['\n', '\r'], " "), window, cx);
+            "delete" if by_word => {
+                if self.selected.is_empty() {
+                    self.selected.end = self.word_after(self.selected.end);
                 }
+                self.insert("", window, cx);
             }
             _ if secondary => return,
             "left" if !shift && !self.selected.is_empty() => {
@@ -406,13 +526,227 @@ impl TextField {
             "enter" => cx.emit(FieldEvent::Confirmed),
             _ => return,
         }
+        self.touch = Touch::default();
         cx.stop_propagation();
     }
 
     fn copy(&self, cx: &mut Context<Self>) {
         if !self.selected.is_empty() && self.shown == Shown::Plain {
-            let text = self.text[self.selected.clone()].to_owned();
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            write_clipboard(self.text[self.selected.clone()].to_owned(), cx);
+        }
+    }
+
+    /// Does what a shortcut or a button of the actions asks.
+    fn act(&mut self, action: TextAction, window: &mut Window, cx: &mut Context<Self>) {
+        match action {
+            TextAction::Undo => self.undo(window, cx),
+            TextAction::Redo => self.redo(window, cx),
+            TextAction::Cut => {
+                self.copy(cx);
+                self.insert("", window, cx);
+            }
+            TextAction::Copy => {
+                self.copy(cx);
+                self.move_to(self.selected.end, false, window, cx);
+                self.touch = Touch::default();
+            }
+            TextAction::Paste => {
+                if let Some(text) = read_clipboard(cx) {
+                    self.insert(&text.replace(['\n', '\r'], " "), window, cx);
+                }
+            }
+            TextAction::SelectAll => {
+                self.select(0..self.text.len(), false, window, cx);
+                // From the actions of a finger: the keys put the grips away after it.
+                if TAPPED_BY_FINGER {
+                    self.show_grips(Grips::Selection, Actions::Shown, cx);
+                }
+            }
+        }
+    }
+
+    /// Whether `action` can do anything to the text and its selection.
+    fn can(&self, action: TextAction) -> bool {
+        let selected = !self.selected.is_empty();
+        let readable = self.shown == Shown::Plain;
+        match action {
+            TextAction::Undo => !self.history.undos.is_empty(),
+            TextAction::Redo => !self.history.redos.is_empty(),
+            TextAction::Cut | TextAction::Copy => selected && readable,
+            TextAction::Paste => true,
+            TextAction::SelectAll => self.selected != (0..self.text.len()),
+        }
+    }
+
+    /// The actions of a finger that make sense for the text and its selection.
+    fn actions(&self) -> Vec<TextAction> {
+        [
+            TextAction::Cut,
+            TextAction::Copy,
+            TextAction::Paste,
+            TextAction::SelectAll,
+        ]
+        .into_iter()
+        .filter(|&action| self.can(action))
+        .collect()
+    }
+
+    /// A right click: the menu of the actions, where the mouse is.
+    fn right_mouse_down(
+        &mut self,
+        event: &MouseDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        window.focus(&self.focus, cx);
+        // Inside the selection, it acts on it: elsewhere, the caret moves there first.
+        let at = self.index_at(event.position);
+        if self.selected.is_empty() || !(self.selected.start..=self.selected.end).contains(&at) {
+            self.move_to(at, false, window, cx);
+        }
+        let item = |name: &'static str, action: TextAction, shortcut: Shortcut| {
+            Item::new(name, Command::Text(action))
+                .shortcut(shortcut)
+                .enabled(self.can(action))
+        };
+        let redo = match cfg!(target_os = "macos") {
+            true => Shortcut::SecondaryShift("Z"),
+            false => Shortcut::Secondary("Y"),
+        };
+        let items = vec![
+            item("Undo", TextAction::Undo, Shortcut::Secondary("Z")),
+            item("Redo", TextAction::Redo, redo),
+            item("Cut", TextAction::Cut, Shortcut::Secondary("X")).separated(),
+            item("Copy", TextAction::Copy, Shortcut::Secondary("C")),
+            item("Paste", TextAction::Paste, Shortcut::Secondary("V")),
+            item(
+                "Select All",
+                TextAction::SelectAll,
+                Shortcut::Secondary("A"),
+            )
+            .separated(),
+        ];
+        self.menu = Some(Menu::new(event.position, items, Input::KeyboardAndMouse));
+        cx.stop_propagation();
+        cx.notify();
+    }
+
+    /// Shows what a finger can take, the grip of the caret for a while only.
+    fn show_grips(&mut self, grips: Grips, actions: Actions, cx: &mut Context<Self>) {
+        self.touch.grips = grips;
+        self.touch.actions = actions;
+        self.touch.fading = (grips == Grips::Caret && actions == Actions::Hidden).then(|| {
+            cx.spawn(async move |field, cx| {
+                cx.background_executor().timer(CARET_GRIP_SHOWN).await;
+                field
+                    .update(cx, |field, cx| {
+                        field.touch = Touch::default();
+                        cx.notify();
+                    })
+                    .ok();
+            })
+        });
+        cx.notify();
+    }
+
+    /// A finger moves one of the grips: the caret, or an end of the selection.
+    /// The finger is taken by `grip` as it starts: its moves come to [`Self::grip_moved`].
+    fn grip_taken(&mut self, grip: Grip, event: &TouchDragEvent, cx: &mut Context<Self>) {
+        let (at, anchor) = match grip {
+            Grip::Caret => (self.caret(), self.caret()),
+            Grip::Start => (self.selected.start, self.selected.end),
+            Grip::End => (self.selected.end, self.selected.start),
+        };
+        let offset = self.x_of(at).map_or(Pixels::ZERO, |x| x - event.position.x);
+        self.touch.dragged = Some(Dragged {
+            grip,
+            anchor,
+            offset,
+            moved: false,
+        });
+        self.touch.fading = None;
+        self.touch.actions = Actions::Hidden;
+        cx.notify();
+    }
+
+    /// The finger that took a grip moves it: the caret, or an end of the selection, which
+    /// goes ahead of the other as it passes it.
+    fn grip_moved(&mut self, event: &TouchDragEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match event.phase {
+            // Taken by the grip.
+            TouchPhase::Started => {}
+            TouchPhase::Moved => {
+                let Some(dragged) = self.touch.dragged.as_mut() else {
+                    return;
+                };
+                dragged.moved = true;
+                let Dragged {
+                    grip,
+                    anchor,
+                    offset,
+                    moved: _,
+                } = *dragged;
+                let to = self.index_at(point(event.position.x + offset, event.position.y));
+                if grip == Grip::Caret {
+                    self.move_to(to, false, window, cx);
+                    return;
+                }
+                // At least a character stays selected, on the side it was if there is one.
+                let to = match to == anchor {
+                    false => to,
+                    true => {
+                        let (before, after) = (self.previous(anchor), self.next(anchor));
+                        match grip {
+                            Grip::Start if before < anchor => before,
+                            Grip::Start | Grip::End | Grip::Caret if after > anchor => after,
+                            Grip::Start | Grip::End | Grip::Caret => before,
+                        }
+                    }
+                };
+                let grip = match to < anchor {
+                    true => Grip::Start,
+                    false => Grip::End,
+                };
+                if let Some(dragged) = self.touch.dragged.as_mut() {
+                    dragged.grip = grip;
+                }
+                self.select(to.min(anchor)..to.max(anchor), to < anchor, window, cx);
+            }
+            TouchPhase::Ended | TouchPhase::Cancelled => {
+                let Some(dragged) = self.touch.dragged.take() else {
+                    return;
+                };
+                match (self.touch.grips, dragged.moved, self.touch.actions) {
+                    // A tap on the grip of the caret shows the actions, or hides them.
+                    (Grips::Caret, false, Actions::Hidden) => {
+                        self.show_grips(Grips::Caret, Actions::Shown, cx)
+                    }
+                    (Grips::Caret, _, _) => self.show_grips(Grips::Caret, Actions::Hidden, cx),
+                    (grips, _, _) => self.show_grips(grips, Actions::Shown, cx),
+                }
+            }
+        }
+    }
+
+    /// Where `offset` in the text is drawn, across the window.
+    fn x_of(&self, offset: usize) -> Option<Pixels> {
+        let (line, bounds) = self.drawn.as_ref()?;
+        (line.text == self.on_screen())
+            .then(|| bounds.left() + line.x_for_index(self.to_screen(offset)))
+    }
+
+    /// Where the word before `offset` starts: all of the text if it is hidden.
+    fn word_before(&self, offset: usize) -> usize {
+        match self.shown {
+            Shown::Plain => word_before(&self.text, offset),
+            Shown::Hidden => 0,
+        }
+    }
+
+    fn word_after(&self, offset: usize) -> usize {
+        match self.shown {
+            Shown::Plain => word_after(&self.text, offset),
+            Shown::Hidden => self.text.len(),
         }
     }
 
@@ -470,9 +804,32 @@ impl TextField {
             2 => self.select(self.word_at(to), false, window, cx),
             3.. => self.select(0..self.text.len(), false, window, cx),
             _ => {
+                // A tap on the caret, with its grip, shows the actions or hides them.
+                let again = self.touch.grips == Grips::Caret
+                    && self.selected.is_empty()
+                    && self.caret() == to;
                 self.selecting = true;
                 self.move_to(to, event.modifiers.shift, window, cx);
+                if TAPPED_BY_FINGER {
+                    let actions = match (again, self.touch.actions) {
+                        (true, Actions::Hidden) => Actions::Shown,
+                        (true, Actions::Shown) | (false, _) => Actions::Hidden,
+                    };
+                    self.show_grips(Grips::Caret, actions, cx);
+                }
+                return;
             }
+        }
+        if TAPPED_BY_FINGER {
+            self.show_grips(Grips::Selection, Actions::Shown, cx);
+        }
+    }
+
+    /// A click or a tap elsewhere: what the finger had is put away.
+    fn mouse_down_out(&mut self, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
+        if self.touch.grips != Grips::Hidden {
+            self.touch = Touch::default();
+            cx.notify();
         }
     }
 
@@ -491,6 +848,7 @@ impl TextField {
                 let word = self.word_at(self.index_at(event.position));
                 self.select(word.clone(), false, window, cx);
                 self.held = Some(word);
+                self.show_grips(Grips::Selection, Actions::Hidden, cx);
             }
             TouchPhase::Moved => {
                 let Some(word) = self.held.clone() else {
@@ -503,7 +861,14 @@ impl TextField {
                     self.select(word.start..to.max(word.end), false, window, cx);
                 }
             }
-            TouchPhase::Ended | TouchPhase::Cancelled => self.held = None,
+            TouchPhase::Ended | TouchPhase::Cancelled => {
+                self.held = None;
+                let grips = match self.selected.is_empty() {
+                    true => Grips::Caret,
+                    false => Grips::Selection,
+                };
+                self.show_grips(grips, Actions::Shown, cx);
+            }
         }
     }
 
@@ -529,6 +894,56 @@ fn word_at(text: &str, offset: usize) -> Range<usize> {
         .map(|(at, word)| at..at + word.len())
         .find(|word| word.contains(&offset) || word.end == text.len())
         .unwrap_or(offset..offset)
+}
+
+/// Where the word before `offset` starts, past the spaces and the punctuation before it.
+fn word_before(text: &str, offset: usize) -> usize {
+    (text.split_word_bound_indices().rev())
+        .find(|&(at, word)| at < offset && is_word(word))
+        .map_or(0, |(at, _)| at)
+}
+
+/// Where the word after `offset` ends, past the spaces and the punctuation before it.
+fn word_after(text: &str, offset: usize) -> usize {
+    (text.split_word_bound_indices())
+        .map(|(at, word)| (at + word.len(), word))
+        .find(|&(end, word)| end > offset && is_word(word))
+        .map_or(text.len(), |(end, _)| end)
+}
+
+/// A part of the text between two word bounds is a word, not spaces or punctuation.
+fn is_word(part: &str) -> bool {
+    part.chars().any(char::is_alphanumeric)
+}
+
+/// How much of the text to hide on the left: as before, unless the caret would leave
+/// the field, and never more than to show the end of the text.
+fn scrolled(before: Pixels, caret: Pixels, text: Pixels, width: Pixels) -> Pixels {
+    let most = (text + CARET - width).max(Pixels::ZERO);
+    (before.min(caret).max(caret + CARET - width))
+        .min(most)
+        .max(Pixels::ZERO)
+}
+
+/// Puts `text` in the clipboard, which only Java reaches on Android.
+fn write_clipboard(text: String, cx: &mut App) {
+    #[cfg(target_os = "android")]
+    {
+        let _ = cx;
+        crate::phone::copy_text(&text);
+    }
+    #[cfg(not(target_os = "android"))]
+    cx.write_to_clipboard(gpui::ClipboardItem::new_string(text));
+}
+
+fn read_clipboard(cx: &mut App) -> Option<String> {
+    #[cfg(target_os = "android")]
+    {
+        let _ = cx;
+        crate::phone::pasted_text()
+    }
+    #[cfg(not(target_os = "android"))]
+    cx.read_from_clipboard().and_then(|item| item.text())
 }
 
 /// What is drawn: the text, or as many dots as it has characters.
@@ -619,7 +1034,13 @@ impl EntityInputHandler for TextField {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.selected = self.range_in_bytes(&range);
+        let selected = self.range_in_bytes(&range);
+        if selected != self.selected {
+            // The keyboard moves the caret, not a finger on the field.
+            self.touch = Touch::default();
+            self.history.last = None;
+        }
+        self.selected = selected;
         self.reversed = false;
         self.wake(cx);
         window.notify_text_selection_changed(&self.focus);
@@ -648,7 +1069,7 @@ impl EntityInputHandler for TextField {
         cx: &mut Context<Self>,
     ) {
         let range = range.map(|range| self.range_in_bytes(&range));
-        self.remember(Edit::Typing);
+        self.remember(Change::Typing);
         self.replace(range, new);
         self.changed(window, cx);
     }
@@ -662,7 +1083,16 @@ impl EntityInputHandler for TextField {
         cx: &mut Context<Self>,
     ) {
         let range = range.map(|range| self.range_in_bytes(&range));
-        self.remember(Edit::Typing);
+        let target =
+            (range.clone().or_else(|| self.marked.clone())).unwrap_or(self.selected.clone());
+        if selected.is_none() && !new.is_empty() && self.text.get(target.clone()) == Some(new) {
+            // The keyboard only marks a part of the text, such as the word under the
+            // caret, to suggest others: the text, its selection and the grips stay.
+            self.marked = Some(target);
+            cx.notify();
+            return;
+        }
+        self.remember(Change::Typing);
         let start = self.replace(range, new);
         self.marked = (!new.is_empty()).then(|| start..start + new.len());
         if let Some(selected) = selected {
@@ -753,6 +1183,7 @@ struct Prepared {
     caret: Option<PaintQuad>,
     /// Where a finger can be held to select.
     hitbox: Hitbox,
+    scrolled: Pixels,
 }
 
 impl Element for Line {
@@ -800,7 +1231,8 @@ impl Element for Line {
 
         // Keeps the caret inside.
         let caret = line.x_for_index(field.to_screen(field.caret()));
-        let hidden = (caret + CARET - bounds.size.width).max(Pixels::ZERO);
+        let hidden = scrolled(field.scrolled, caret, line.width, bounds.size.width);
+        let visible = bounds;
         let bounds = Bounds::new(bounds.origin - point(hidden, Pixels::ZERO), bounds.size);
         let part = |from: Pixels, width: Pixels, color| {
             let origin = bounds.origin + point(from, Pixels::ZERO);
@@ -810,7 +1242,40 @@ impl Element for Line {
             line.x_for_index(field.to_screen(field.selected.start)),
             line.x_for_index(field.to_screen(field.selected.end)),
         );
-        Prepared {
+        let mut deferred: Vec<(AnyElement, Point<Pixels>)> = Vec::new();
+        if focused {
+            let x = |at| bounds.left() + line.x_for_index(field.to_screen(at));
+            let shown = |x: Pixels| x >= visible.left() - px(1.0) && x <= visible.right() + px(1.0);
+            let grips = match field.touch.grips {
+                Grips::Hidden => vec![],
+                Grips::Caret => vec![(Grip::Caret, x(field.caret()))],
+                Grips::Selection => vec![
+                    (Grip::Start, x(field.selected.start)),
+                    (Grip::End, x(field.selected.end)),
+                ],
+            };
+            let dragged = field.touch.dragged.map(|dragged| dragged.grip);
+            for (grip, x) in grips.into_iter().filter(|&(_, x)| shown(x)) {
+                let element = grip_element(self.field.clone(), grip, dragged == Some(grip));
+                let offset = point(x - grip_point(grip), visible.bottom());
+                deferred.push((element.into_any_element(), offset));
+            }
+            let actions = field.actions();
+            if field.touch.grips != Grips::Hidden
+                && field.touch.actions == Actions::Shown
+                && !actions.is_empty()
+            {
+                let (from, to) = match field.touch.grips {
+                    Grips::Selection => (x(field.selected.start), x(field.selected.end)),
+                    Grips::Hidden | Grips::Caret => (x(field.caret()), x(field.caret())),
+                };
+                let middle = ((from + to) / 2.0).clamp(visible.left(), visible.right());
+                let above = point(middle, visible.top() - ACTIONS_GAP);
+                let element = actions_element(self.field.clone(), actions, above);
+                deferred.push((element.into_any_element(), Point::default()));
+            }
+        }
+        let prepared = Prepared {
             selection: (focused && !field.selected.is_empty())
                 .then(|| part(start, end - start, rgba(theme::BRAND_DIM))),
             // A selection replaces the caret.
@@ -820,7 +1285,12 @@ impl Element for Line {
             bounds,
             indent,
             hitbox,
+            scrolled: hidden,
+        };
+        for (element, offset) in deferred {
+            defer(element, offset, window, cx);
         }
+        prepared
     }
 
     fn paint(
@@ -849,6 +1319,16 @@ impl Element for Line {
         if let Some(caret) = prepared.caret.take() {
             window.paint_quad(caret);
         }
+        // The moves of a grip come here, where it is drawn or not, scrolled out of the field.
+        let field = self.field.clone();
+        window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
+            let taken = field.read(cx).touch.dragged.is_some();
+            if phase != DispatchPhase::Bubble || event.phase == TouchPhase::Started || !taken {
+                return;
+            }
+            cx.stop_propagation();
+            field.update(cx, |field, cx| field.grip_moved(event, window, cx));
+        });
         let (field, hitbox) = (self.field.clone(), prepared.hitbox.clone());
         window.on_mouse_event(move |event: &LongPressEvent, phase, window, cx| {
             if phase != DispatchPhase::Bubble {
@@ -869,15 +1349,177 @@ impl Element for Line {
         });
         let line = prepared.line.clone();
         let focused = focus.is_focused(window);
+        let scrolled = prepared.scrolled;
         self.field.update(cx, |field, cx| {
             field.drawn = Some((line, bounds));
+            field.scrolled = scrolled;
             field.follow_focus(focused, cx);
         });
     }
 }
 
+/// Draws `element` at `offset` in the window, above the rest: out of the field, which
+/// would cut it.
+fn defer(mut element: AnyElement, offset: Point<Pixels>, window: &mut Window, cx: &mut App) {
+    element.layout_as_root(AvailableSpace::min_size(), window, cx);
+    window.defer_draw(element, offset, ABOVE_ALL, None);
+}
+
+/// From the left of a grip's reach to its point, at the end of the text it moves.
+fn grip_point(grip: Grip) -> Pixels {
+    let mark = (GRIP_REACH - GRIP) / 2.0;
+    match grip {
+        // Hangs on the left of the start, its corner on it.
+        Grip::Start => mark + GRIP,
+        Grip::End => mark,
+        Grip::Caret => GRIP_REACH / 2.0,
+    }
+}
+
+/// A grip under the text, which a finger takes to move the caret or an end of the
+/// selection: a drop whose pointed corner touches the text.
+fn grip_element(field: Entity<TextField>, grip: Grip, dragged: bool) -> impl IntoElement {
+    let round = GRIP / 2.0;
+    // The corner on the text is square.
+    let pointed = match grip {
+        Grip::Start => Corner::TopRight,
+        Grip::End => Corner::TopLeft,
+        Grip::Caret => Corner::None,
+    };
+    let color = match dragged {
+        true => theme::BRAND_STRONG,
+        false => theme::BRAND,
+    };
+    let mark = div()
+        .absolute()
+        .top(px(2.0))
+        .left((GRIP_REACH - GRIP) / 2.0)
+        .size(GRIP)
+        .bg(rgb(color))
+        .rounded_bl(round)
+        .rounded_br(round)
+        .when(pointed != Corner::TopLeft, |mark| mark.rounded_tl(round))
+        .when(pointed != Corner::TopRight, |mark| mark.rounded_tr(round));
+    // The drop of the caret hangs from it by a stem.
+    let stem = (grip == Grip::Caret).then(|| {
+        div()
+            .absolute()
+            .left((GRIP_REACH - px(2.0)) / 2.0)
+            .w(px(2.0))
+            .h(px(4.0))
+            .bg(rgb(color))
+    });
+    let reach = canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::BlockMouse),
+        move |_, hitbox, window, _| {
+            window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
+                if phase != DispatchPhase::Bubble {
+                    return;
+                }
+                if event.phase != TouchPhase::Started || !hitbox.is_hovered(window) {
+                    return;
+                }
+                // Claims the finger, which neither taps nor scrolls.
+                window.prevent_default();
+                cx.stop_propagation();
+                field.update(cx, |field, cx| field.grip_taken(grip, event, cx));
+            });
+        },
+    )
+    .absolute()
+    .inset_0();
+    div()
+        .relative()
+        .w(GRIP_REACH)
+        .h(GRIP_REACH)
+        .children(stem)
+        .child(mark.when(grip == Grip::Caret, |mark| mark.top(px(4.0))))
+        .child(reach)
+}
+
+/// The actions over the text, in a row above `above`, the middle of what they act on.
+fn actions_element(
+    field: Entity<TextField>,
+    actions: Vec<TextAction>,
+    above: Point<Pixels>,
+) -> impl IntoElement {
+    let button = |action: TextAction| {
+        let label = match action {
+            TextAction::Undo => "Undo",
+            TextAction::Redo => "Redo",
+            TextAction::Cut => "Cut",
+            TextAction::Copy => "Copy",
+            TextAction::Paste => "Paste",
+            TextAction::SelectAll => "Select All",
+        };
+        let field = field.clone();
+        div()
+            .px_3()
+            .py_2()
+            .child(label)
+            .on_mouse_down(MouseButton::Left, move |_, window, cx| {
+                cx.stop_propagation();
+                field.update(cx, |field, cx| field.act(action, window, cx));
+            })
+    };
+    anchored()
+        .position(above)
+        .anchor(gpui::Anchor::BottomCenter)
+        .snap_to_window_with_margin(ACTIONS_MARGIN)
+        .child(
+            div()
+                .flex()
+                .occlude()
+                .rounded(theme::CORNER)
+                .border_1()
+                .border_color(rgb(theme::BORDER))
+                .bg(rgb(theme::SURFACE_200))
+                .text_color(rgb(theme::INK))
+                .text_sm()
+                .children(actions.into_iter().map(button)),
+        )
+}
+
+/// The menu of a right click: the field runs its items itself, with no shell.
+impl MenuHost for TextField {
+    fn menu(&mut self) -> Option<&mut Menu> {
+        self.menu.as_mut()
+    }
+
+    fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
+        match command {
+            Command::Text(action) => self.act(action, window, cx),
+            command => warn!("{command:?} is not for a text field"),
+        }
+    }
+
+    fn close_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.dismiss_popup(window, cx);
+    }
+
+    fn dismiss_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.menu = None;
+        // An item took the focus as it was clicked.
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+}
+
 impl Render for TextField {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Over the whole window, which its backdrop covers.
+        let menu = self.menu.as_ref().map(|menu| {
+            let window_size = window.viewport_size();
+            deferred(
+                anchored().position(Point::default()).child(
+                    div()
+                        .w(window_size.width)
+                        .h(window_size.height)
+                        .child(menu::overlay(menu, window, cx)),
+                ),
+            )
+            .with_priority(ABOVE_ALL)
+        });
         div()
             .w_full()
             .track_focus(&self.focus)
@@ -885,8 +1527,11 @@ impl Render for TextField {
             .cursor(CursorStyle::IBeam)
             .on_key_down(cx.listener(Self::key_pressed))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
+            .on_mouse_down(MouseButton::Right, cx.listener(Self::right_mouse_down))
+            .on_mouse_down_out(cx.listener(Self::mouse_down_out))
             .on_mouse_move(cx.listener(Self::mouse_moved))
             .child(Line { field: cx.entity() })
+            .children(menu)
     }
 }
 
@@ -912,12 +1557,12 @@ mod tests {
             reversed: false,
         };
         let mut history = History::default();
-        history.record(state(""), Edit::Typing);
-        history.record(state("a"), Edit::Typing);
-        history.record(state("ab"), Edit::Other); // " cd" pasted
-        history.record(state("ab cd"), Edit::Typing);
+        history.record(state(""), Change::Typing);
+        history.record(state("a"), Change::Typing);
+        history.record(state("ab"), Change::Other); // " cd" pasted
+        history.record(state("ab cd"), Change::Typing);
         history.last = None; // the caret moved
-        history.record(state("ab cde"), Edit::Typing);
+        history.record(state("ab cde"), Change::Typing);
 
         let current = state("ab cdef");
         let back = history.undo(current.clone()).unwrap();
@@ -932,7 +1577,7 @@ mod tests {
 
         let ahead = history.redo(back).unwrap();
         assert_eq!(ahead, state("ab"));
-        history.record(ahead, Edit::Other);
+        history.record(ahead, Change::Other);
         assert_eq!(
             history.redo(state("x")),
             None,
@@ -947,6 +1592,41 @@ mod tests {
         assert_eq!(word_at(text, 2), 2..3, "the space after the word");
         assert_eq!(word_at(text, 5), 3..5, "the last word, at the end");
         assert_eq!(word_at("", 0), 0..0);
+    }
+
+    #[test]
+    fn a_word_at_a_time_skips_the_spaces_and_the_punctuation() {
+        let text = "the  house, of";
+        assert_eq!(word_before(text, 14), 12, "from the end");
+        assert_eq!(word_before(text, 12), 5, "past the comma and the space");
+        assert_eq!(word_before(text, 7), 5, "from inside a word, to its start");
+        assert_eq!(word_before(text, 3), 0);
+        assert_eq!(word_before(text, 0), 0);
+        assert_eq!(word_after(text, 0), 3);
+        assert_eq!(word_after(text, 3), 10, "past the spaces");
+        assert_eq!(word_after(text, 10), 14, "past the comma");
+        assert_eq!(word_after(text, 14), 14);
+        assert_eq!(word_after("a, ", 1), 3, "no word after: the end");
+    }
+
+    #[test]
+    fn the_text_scrolls_only_when_the_caret_would_leave_the_field() {
+        let (text, width) = (px(300.0), px(100.0));
+        let scroll = |before: f32, caret: f32| scrolled(px(before), px(caret), text, width);
+        assert_eq!(scroll(0.0, 50.0), px(0.0));
+        assert_eq!(
+            scroll(0.0, 150.0),
+            px(150.0) + CARET - width,
+            "past the right"
+        );
+        assert_eq!(scroll(120.0, 150.0), px(120.0), "inside: stays");
+        assert_eq!(scroll(120.0, 80.0), px(80.0), "past the left");
+        assert_eq!(
+            scroll(250.0, 300.0),
+            px(200.0) + CARET,
+            "no room after the end"
+        );
+        assert_eq!(scroll(120.0, 0.0), px(0.0));
     }
 
     #[test]

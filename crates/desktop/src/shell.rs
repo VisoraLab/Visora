@@ -995,6 +995,8 @@ impl Shell {
 
     pub fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
         match command {
+            // Run by the field whose menu it is.
+            Command::Text(_) => {}
             Command::OpenFiles => self.ask_files(window, cx),
             Command::OpenFolder => self.ask_folder(window, cx),
             Command::AddFolder => {

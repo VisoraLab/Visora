@@ -49,6 +49,7 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.media.app.NotificationCompat.MediaStyle;
 import com.google.androidgamesdk.GameActivity;
+import com.google.androidgamesdk.SelectionReportingConnection;
 import com.journeyapps.barcodescanner.ScanContract;
 import com.journeyapps.barcodescanner.ScanOptions;
 import java.io.File;
@@ -193,11 +194,13 @@ public class MainActivity extends GameActivity {
     /**
      * The surface GPUI draws on lets what is beneath it show through where it is transparent:
      * the layer where Android's compositor shows the video's frames itself, under the window.
+     * Its connection to the soft keyboard tells the app of each move of the caret.
      */
     @Override
     protected InputEnabledSurfaceView createSurfaceView() {
         InputEnabledSurfaceView view = super.createSurfaceView();
         view.getHolder().setFormat(PixelFormat.TRANSLUCENT);
+        SelectionReportingConnection.install(this, view);
         return view;
     }
 

@@ -12,6 +12,8 @@ pub struct Phone {
     pub device_name: fn() -> Option<String>,
     /// The text in the clipboard, which GPUI cannot reach yet.
     pub pasted_text: fn() -> Option<String>,
+    /// Puts a text in the clipboard, which GPUI cannot reach yet.
+    pub copy_text: fn(&str),
     /// Asks the system to let the user choose a subtitle file: the answer
     /// comes later, `None` if the user chose nothing.
     pub pick_subtitles: fn() -> anyhow::Result<async_channel::Receiver<Option<PathBuf>>>,
@@ -36,6 +38,12 @@ pub fn device_name() -> Option<String> {
 
 pub fn pasted_text() -> Option<String> {
     (phone()?.pasted_text)()
+}
+
+pub fn copy_text(text: &str) {
+    if let Some(phone) = phone() {
+        (phone.copy_text)(text);
+    }
 }
 
 pub fn pick_subtitles() -> anyhow::Result<async_channel::Receiver<Option<PathBuf>>> {
