@@ -1,6 +1,7 @@
 //! A finger that slides sideways to open or close a drawer, from the scroll events GPUI
 //! makes of it. As in Material 3, a fast slide goes its way, and a slow one, or one that
-//! stopped, goes to the nearest end. Plain rules, tested on the desktop too.
+//! stopped, goes to the nearest end. Its speed also decides where the player goes when
+//! a finger lets it go. Plain rules, tested on the desktop too.
 
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
@@ -13,6 +14,9 @@ const FLING_SPEED: f32 = 400.0;
 const SPEED_WINDOW: Duration = Duration::from_millis(100);
 /// A finger that did not move for that long before leaving had stopped.
 const STOPPED: Duration = Duration::from_millis(50);
+/// Faster than that, in pixels per second, a finger going back toward where it started
+/// takes back what it began.
+const BACK_SPEED: f32 = 100.0;
 
 /// What a slide of the finger does to the drawer.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -22,6 +26,13 @@ pub enum Step {
     /// The finger left: the drawer goes to `open`, from `shown`, at `speed` in widths
     /// per second. Nothing must fling after it.
     Released { open: bool, shown: f32, speed: f32 },
+}
+
+/// How fast a finger moves along one axis, from where it was lately.
+#[derive(Debug, Default)]
+pub struct Speed {
+    /// When the finger was where, lately.
+    samples: VecDeque<(Instant, Pixels)>,
 }
 
 /// Follows a finger that slides sideways, from the scroll events GPUI makes of it: they
@@ -42,8 +53,7 @@ enum SwipeState {
         /// How much of the drawer was shown when it started.
         from: f32,
         moved: Pixels,
-        /// When the finger was where, lately: they give its speed.
-        samples: VecDeque<(Instant, Pixels)>,
+        speed: Speed,
     },
 }
 
@@ -70,10 +80,12 @@ impl Swipe {
                 return None;
             }
             let from = if open { 1.0 } else { 0.0 };
+            let mut speed = Speed::default();
+            speed.record(now, dx);
             *state = SwipeState::Following {
                 from,
                 moved: dx,
-                samples: VecDeque::from([(now, dx)]),
+                speed,
             };
             Some(Step::Moved(shown(from, dx)))
         };
@@ -85,37 +97,16 @@ impl Swipe {
             (_, TouchPhase::Started) | (SwipeState::Caught, TouchPhase::Moved) => {
                 start(&mut self.state)
             }
-            (
-                SwipeState::Following {
-                    from,
-                    moved,
-                    samples,
-                },
-                TouchPhase::Moved,
-            ) => {
+            (SwipeState::Following { from, moved, speed }, TouchPhase::Moved) => {
                 *moved += dx;
-                samples.push_back((now, *moved));
-                while samples.len() > 2
-                    && samples
-                        .front()
-                        .is_some_and(|(at, _)| *at + SPEED_WINDOW < now)
-                {
-                    samples.pop_front();
-                }
+                speed.record(now, *moved);
                 Some(Step::Moved(shown(*from, *moved)))
             }
-            (
-                SwipeState::Following {
-                    from,
-                    moved,
-                    samples,
-                },
-                TouchPhase::Ended,
-            ) => {
+            (SwipeState::Following { from, moved, speed }, TouchPhase::Ended) => {
                 // The last step corrects where GPUI guessed the finger would be: it
                 // says nothing about its speed.
                 let shown = shown(*from, *moved + dx);
-                let speed = speed(samples, now) / f32::from(width).max(1.0);
+                let speed = speed.per_second(now) / f32::from(width).max(1.0);
                 let open = match speed.abs() * f32::from(width) >= FLING_SPEED {
                     true => speed > 0.0,
                     false => shown >= 0.5,
@@ -141,16 +132,51 @@ impl Swipe {
     }
 }
 
-/// In pixels per second, toward the right: 0 if the finger had stopped by `now`.
-fn speed(samples: &VecDeque<(Instant, Pixels)>, now: Instant) -> f32 {
-    let (Some((first_at, first)), Some((last_at, last))) = (samples.front(), samples.back()) else {
-        return 0.0;
-    };
-    let time = last_at.duration_since(*first_at).as_secs_f32();
-    if now.duration_since(*last_at) > STOPPED || time <= 0.0 {
-        return 0.0;
+impl Speed {
+    /// Forgets the finger before, for a new one.
+    pub fn clear(&mut self) {
+        self.samples.clear();
     }
-    f32::from(*last - *first) / time
+
+    /// The finger is `at` at `now`. Not where GPUI guesses it to be once it left.
+    pub fn record(&mut self, now: Instant, at: Pixels) {
+        self.samples.push_back((now, at));
+        while self.samples.len() > 2
+            && (self.samples)
+                .front()
+                .is_some_and(|(at, _)| *at + SPEED_WINDOW < now)
+        {
+            self.samples.pop_front();
+        }
+    }
+
+    /// In pixels per second, toward larger positions: 0 if the finger had stopped by
+    /// `now`.
+    pub fn per_second(&self, now: Instant) -> f32 {
+        let (Some((first_at, first)), Some((last_at, last))) =
+            (self.samples.front(), self.samples.back())
+        else {
+            return 0.0;
+        };
+        let time = last_at.duration_since(*first_at).as_secs_f32();
+        if now.duration_since(*last_at) > STOPPED || time <= 0.0 {
+            return 0.0;
+        }
+        f32::from(*last - *first) / time
+    }
+}
+
+/// Whether what a finger moved goes on to its end when it lets go, rather than back:
+/// fast its way, or past `at` of the way, its `progress`, unless it was going back.
+/// `speed` is in pixels per second, toward the end.
+pub fn goes_on(progress: f32, at: f32, speed: f32) -> bool {
+    if speed >= FLING_SPEED {
+        true
+    } else if speed <= -BACK_SPEED {
+        false
+    } else {
+        progress > at
+    }
 }
 
 #[cfg(test)]
@@ -249,6 +275,17 @@ mod tests {
         finger.step(TouchPhase::Moved, 316, -20.0, 0.0);
         finger.step(TouchPhase::Moved, 332, -20.0, 0.0);
         assert!(!finger.released(340), "back fast from three quarters");
+    }
+
+    #[test]
+    fn a_finger_going_back_takes_back_what_it_began() {
+        assert!(
+            goes_on(0.6, 0.15, -50.0),
+            "barely back: where it is decides"
+        );
+        assert!(!goes_on(0.6, 0.15, -150.0), "back past the threshold");
+        assert!(goes_on(0.05, 0.15, 500.0), "a fling, not far yet");
+        assert!(!goes_on(0.1, 0.15, 0.0), "stopped before the threshold");
     }
 
     #[test]
