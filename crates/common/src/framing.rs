@@ -21,6 +21,12 @@ pub struct Framing {
     pub crop: Crop,
 }
 
+impl Framing {
+    /// What [`Framing::aspect`] is for.
+    pub const ASPECT_ABOUT: &str =
+        "Forces the shape of the whole picture, for a video that looks squeezed or stretched";
+}
+
 /// Another value for a part of [`Framing`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum FramingChange {
@@ -57,6 +63,9 @@ pub enum Zoom {
 }
 
 impl Zoom {
+    /// What the choice is about.
+    pub const ABOUT: &str = "How large the picture is drawn in the space there is";
+
     pub const ALL: [Self; 6] = [
         Self::Fit,
         Self::Fill,

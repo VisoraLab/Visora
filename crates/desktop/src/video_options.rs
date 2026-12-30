@@ -146,20 +146,25 @@ impl VideoOptions {
                 move |_: &App| rotations(orientation),
                 cx,
             )))
-            .child(row("Zoom").child(options::dropdown(
-                "zoom",
-                zoom.name().into(),
-                move |_: &App| {
-                    let choice = |choice: Zoom| {
-                        Item::new(choice.name(), Command::Framing(FramingChange::Zoom(choice)))
-                            .about(choice.about())
-                            .checked(choice == zoom)
-                    };
-                    Zoom::ALL.map(choice).into()
-                },
-                cx,
-            )))
-            .child(row("Aspect Ratio").child(aspects(aspect, cx)))
+            .child(
+                options::explained_row("Zoom", Zoom::ABOUT).child(options::dropdown(
+                    "zoom",
+                    zoom.name().into(),
+                    move |_: &App| {
+                        let choice = |choice: Zoom| {
+                            Item::new(choice.name(), Command::Framing(FramingChange::Zoom(choice)))
+                                .about(choice.about())
+                                .checked(choice == zoom)
+                        };
+                        Zoom::ALL.map(choice).into()
+                    },
+                    cx,
+                )),
+            )
+            .child(
+                options::explained_row("Aspect Ratio", Framing::ASPECT_ABOUT)
+                    .child(aspects(aspect, cx)),
+            )
             .child(
                 options::explained_row("Crop", Crop::ABOUT).child(options::dropdown(
                     "crop",

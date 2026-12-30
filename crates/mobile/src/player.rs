@@ -41,6 +41,7 @@ use ui::track_sources::{self, Input, Media as MediaFile, SourcesEvent, TrackSour
 use ui::tracks::Selection;
 
 use crate::gesture::{self, DragKind, Gesture, Hold, Recognizer, Room, Side};
+use crate::hint::Hint;
 use crate::java;
 use crate::swipe::{self, Speed};
 use crate::touch::{Push, Pushed, in_system_band, long_press_area, push_area, touch_area};
@@ -178,6 +179,8 @@ pub struct PlayerView {
     picture_in_picture_allowed: Option<(bool, Size<u32>)>,
     /// The page of the tab of the options, in the panel of the tracks.
     options_page: OptionsPage,
+    /// The tooltip of an option, shown by a finger held on it.
+    hint: Hint,
     queue_shown: bool,
     /// How much of the queue is shown, as it slides.
     queue_presence: Presence,
@@ -535,6 +538,7 @@ impl PlayerView {
             picture_in_picture: false,
             picture_in_picture_allowed: None,
             options_page: OptionsPage::Main,
+            hint: Hint::default(),
             queue_shown: false,
             queue_presence: Presence::wide(false),
             queue_drag: None,

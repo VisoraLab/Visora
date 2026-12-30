@@ -11,6 +11,8 @@
 mod drawer;
 mod gesture;
 #[cfg(target_os = "android")]
+mod hint;
+#[cfg(target_os = "android")]
 mod java;
 #[cfg(target_os = "android")]
 mod library;
