@@ -5,11 +5,11 @@
 
 use common::sharing::server::{self, Network};
 use gpui::{
-    AnyElement, Context, Div, Entity, EventEmitter, IntoElement, Render, SharedString, Task,
-    Window, div, prelude::*, px, rgb,
+    AnyElement, Context, Div, Entity, EventEmitter, IntoElement, Render, SharedString, Window, div,
+    prelude::*, px, rgb,
 };
 use share::EndpointId;
-use ui::controls::COPIED_FOR;
+use ui::controls::Copied;
 use ui::popup::{Emphasis, text_button, wide_button};
 use ui::sharing::Device;
 use ui::sharing::server::{Server, Status};
@@ -25,7 +25,7 @@ pub enum SharingEvent {
 pub struct SharingPage {
     server: Entity<Server>,
     /// The id was copied: the page says so, for a moment.
-    copied: Option<Task<()>>,
+    copied: Copied,
 }
 
 impl SharingPage {
@@ -33,20 +33,13 @@ impl SharingPage {
         cx.observe(&server, |_, _, cx| cx.notify()).detach();
         Self {
             server,
-            copied: None,
+            copied: Copied::default(),
         }
     }
 
     fn copy(&mut self, id: EndpointId, cx: &mut Context<Self>) {
         java::copy_text(&id.to_string());
-        self.copied = Some(cx.spawn(async |page, cx| {
-            cx.background_executor().timer(COPIED_FOR).await;
-            let _ = page.update(cx, |page, cx| {
-                page.copied = None;
-                cx.notify();
-            });
-        }));
-        cx.notify();
+        self.copied.start(|page| &mut page.copied, cx);
     }
 
     /// Starting or stopping, and the id to give to the others.
@@ -80,41 +73,37 @@ impl SharingPage {
             Status::Running(server::Status {
                 network: Network::On(id),
                 ..
-            }) => {
-                let copied = self.copied.is_some();
-                section
-                    .child(title("This Device"))
-                    .child(muted(
-                        "On another device, open Stream in the library and add this id, \
+            }) => section
+                .child(title("This Device"))
+                .child(muted(
+                    "On another device, open Stream in the library and add this id, \
                          or scan this code with another phone.",
-                    ))
-                    .children(id_code(id))
-                    .child(
-                        div()
-                            .id("id")
-                            .p_3()
-                            .rounded(px(8.0))
-                            .bg(rgb(theme::SURFACE_200))
-                            .active(|style| style.bg(rgb(theme::SURFACE_300)))
-                            .on_click(cx.listener(move |page, _, _, cx| page.copy(id, cx)))
-                            .child(
-                                div()
-                                    .truncate()
-                                    .when(copied, |text| text.text_color(rgb(theme::MUTED)))
-                                    .child(match copied {
-                                        true => SharedString::from("Copied"),
-                                        false => id.to_string().into(),
-                                    }),
-                            ),
-                    )
-                    .child(muted("Tap the id to copy it."))
-                    .child(wide_button("Stop Sharing", true).on_click(cx.listener(
-                        |page, _, _, cx| {
-                            page.server
-                                .update(cx, |server, cx| server.stop(cx).detach());
-                        },
-                    )))
-            }
+                ))
+                .children(id_code(id))
+                .child(
+                    div()
+                        .id("id")
+                        .p_3()
+                        .rounded(px(8.0))
+                        .bg(rgb(theme::SURFACE_200))
+                        .active(|style| style.bg(rgb(theme::SURFACE_300)))
+                        .on_click(cx.listener(move |page, _, _, cx| page.copy(id, cx)))
+                        .child(
+                            div()
+                                .truncate()
+                                .when(self.copied.shown(), |text| {
+                                    text.text_color(rgb(theme::MUTED))
+                                })
+                                .child(self.copied.or(id.to_string())),
+                        ),
+                )
+                .child(muted("Tap the id to copy it."))
+                .child(wide_button("Stop Sharing", true).on_click(cx.listener(
+                    |page, _, _, cx| {
+                        page.server
+                            .update(cx, |server, cx| server.stop(cx).detach());
+                    },
+                ))),
         }
     }
 

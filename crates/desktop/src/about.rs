@@ -13,20 +13,18 @@ use ui::{menu, motion};
 
 use crate::shell::Shell;
 
-/// Covers the window, until a click outside of the card. `copied` once the
-/// version was copied, a moment ago.
-pub fn overlay(copied: bool, cx: &mut Context<Shell>) -> impl IntoElement {
-    let version = line("version")
+/// Covers the window, until a click outside of the card. `version` is the
+/// version, or what the shell says in its place once it was copied.
+pub fn overlay(version: SharedString, cx: &mut Context<Shell>) -> impl IntoElement {
+    let line_of_version = line("version")
         .on_click(cx.listener(|shell, _, _, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(ui::app_info::VERSION.into()));
-            shell.version_copied(cx);
+            shell
+                .version_copied
+                .start(|shell| &mut shell.version_copied, cx);
         }))
         .child(div().flex_1().child("Version"))
-        .child(div().text_color(rgb(theme::MUTED)).child(if copied {
-            "Copied"
-        } else {
-            ui::app_info::VERSION
-        }))
+        .child(div().text_color(rgb(theme::MUTED)).child(version))
         .tooltip(tooltip("Click to Copy"));
     let card = div()
         .w(px(360.0))
@@ -53,7 +51,7 @@ pub fn overlay(copied: bool, cx: &mut Context<Shell>) -> impl IntoElement {
                 .child(div().text_xl().child(ui::app_info::NAME))
                 .child(div().text_color(rgb(theme::MUTED)).child(DESCRIPTION)),
         )
-        .child(version)
+        .child(line_of_version)
         .child(link("License", Some(LICENSE), license_url().into(), cx))
         .child(link("Source Code", None, REPOSITORY.into(), cx))
         .child(link("Report an Issue", None, issues_url().into(), cx));

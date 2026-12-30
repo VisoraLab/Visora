@@ -15,7 +15,7 @@ use gpui::{
 };
 use log::{error, warn};
 use ui::command::Command;
-use ui::controls::COPIED_FOR;
+use ui::controls::Copied;
 use ui::dialog::{self, Wanted};
 use ui::icons::icon;
 use ui::layout;
@@ -115,7 +115,7 @@ pub struct Shell {
     request_form: Entity<RequestForm>,
     add_device: Entity<AddDevice>,
     /// The version was copied from the About popup, which says so until it ends.
-    version_copied: Option<Task<()>>,
+    pub version_copied: Copied,
     /// The preferences are over the rest.
     shows_preferences: bool,
     /// How much is shown of the library and the lists beside the video, and of
@@ -227,7 +227,7 @@ impl Shell {
             sign_in,
             request_form,
             add_device,
-            version_copied: None,
+            version_copied: Copied::default(),
             shows_preferences: false,
             // Not there at all if there is something to play.
             library_shown: Presence::new(!matches!(target, Some(Target::Media(_)))),
@@ -954,18 +954,6 @@ impl Shell {
 
     fn show_about(&mut self, cx: &mut Context<Self>) {
         self.popup = Some(Popup::About);
-        cx.notify();
-    }
-
-    /// The About popup says that the version was copied, for a moment.
-    pub fn version_copied(&mut self, cx: &mut Context<Self>) {
-        self.version_copied = Some(cx.spawn(async |shell, cx| {
-            cx.background_executor().timer(COPIED_FOR).await;
-            let _ = shell.update(cx, |shell, cx| {
-                shell.version_copied = None;
-                cx.notify();
-            });
-        }));
         cx.notify();
     }
 
@@ -2041,7 +2029,10 @@ impl Render for Shell {
                         .child(motion::rise(id, div().child(view)))
                 };
                 match popup {
-                    Popup::About => root.child(about::overlay(self.version_copied.is_some(), cx)),
+                    Popup::About => root.child(about::overlay(
+                        self.version_copied.or(ui::app_info::VERSION),
+                        cx,
+                    )),
                     Popup::SignIn => {
                         root.child(centered("sign-in-rises", self.sign_in.clone().into(), cx))
                     }

@@ -10,8 +10,7 @@ use gpui::{
     WindowBounds, WindowHandle, WindowOptions, div, prelude::FluentBuilder as _, px, rgb, size,
 };
 use share::EndpointId;
-use ui::controls::COPIED_FOR;
-use ui::controls::{button, glyph};
+use ui::controls::{Copied, button, glyph};
 use ui::icons::icon;
 use ui::popup::{Emphasis, text_button, wide_button};
 use ui::tooltip::tooltip;
@@ -27,7 +26,7 @@ use crate::title_bar;
 pub struct ServerWindow {
     server: Entity<Server>,
     /// The id was copied: the window says so, for a moment.
-    copied: Option<Task<()>>,
+    copied: Copied,
     _server: Subscription,
 }
 
@@ -52,21 +51,14 @@ impl ServerWindow {
             cx.new(|cx| Self {
                 _server: cx.observe(&server, |_, _, cx| cx.notify()),
                 server,
-                copied: None,
+                copied: Copied::default(),
             })
         })
     }
 
     fn copy(&mut self, id: EndpointId, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(id.to_string()));
-        self.copied = Some(cx.spawn(async |window, cx| {
-            cx.background_executor().timer(COPIED_FOR).await;
-            let _ = window.update(cx, |window, cx| {
-                window.copied = None;
-                cx.notify();
-            });
-        }));
-        cx.notify();
+        self.copied.start(|window| &mut window.copied, cx);
     }
 
     /// Starting or stopping, and the id to give to the others.
@@ -101,7 +93,6 @@ impl ServerWindow {
                 network: Network::On(id),
                 ..
             }) => {
-                let copied = self.copied.is_some();
                 section
                     .child(title("This device"))
                     .child(muted(
@@ -123,11 +114,10 @@ impl ServerWindow {
                             .child(
                                 div()
                                     .truncate()
-                                    .when(copied, |text| text.text_color(rgb(theme::MUTED)))
-                                    .child(match copied {
-                                        true => SharedString::from("Copied"),
-                                        false => id.to_string().into(),
-                                    }),
+                                    .when(self.copied.shown(), |text| {
+                                        text.text_color(rgb(theme::MUTED))
+                                    })
+                                    .child(self.copied.or(id.to_string())),
                             ),
                     )
                     .child(wide_button("Stop Sharing", true).on_click(cx.listener(

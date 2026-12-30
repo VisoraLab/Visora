@@ -5,9 +5,9 @@ use std::time::Duration;
 use gpui::{
     AnimationExt as _, AnimationPhase, App, Bounds, Canvas, Context, DispatchPhase, Div, ElementId,
     Entity, Hitbox, HitboxBehavior, InteractiveElement, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, SpringAnimation, Stateful,
-    StatefulInteractiveElement, Styled, Svg, Window, canvas, div, prelude::FluentBuilder as _, px,
-    relative, rgb, rgba, svg,
+    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, SharedString, SpringAnimation,
+    Stateful, StatefulInteractiveElement, Styled, Svg, Task, Window, canvas, div,
+    prelude::FluentBuilder as _, px, relative, rgb, rgba, svg,
 };
 
 use crate::{layout, motion};
@@ -16,8 +16,8 @@ use crate::{layout, motion};
 /// How long a button that erases waits for its second click or tap.
 pub const CONFIRM_WITHIN: Duration = Duration::from_secs(4);
 
-/// How long a popup says that something was copied.
-pub const COPIED_FOR: Duration = Duration::from_secs(2);
+/// How long a view says that something was copied.
+const COPIED_FOR: Duration = Duration::from_secs(2);
 
 /// Side of a button.
 pub const BUTTON: Pixels = px(24.0);
@@ -36,6 +36,38 @@ pub trait Reachable: InteractiveElement + StatefulInteractiveElement + Styled + 
 }
 
 impl<E: InteractiveElement + StatefulInteractiveElement + Styled> Reachable for E {}
+
+/// Says, for a moment, that a text was copied: "Copied" is shown in its place.
+#[derive(Default)]
+pub struct Copied(Option<Task<()>>);
+
+impl Copied {
+    /// Starts saying it, again from the start if it already did. The caller writes
+    /// the text to the clipboard; `field` finds this in the view, to stop.
+    pub fn start<V: 'static>(&mut self, field: fn(&mut V) -> &mut Copied, cx: &mut Context<V>) {
+        self.0 = Some(cx.spawn(async move |view, cx| {
+            cx.background_executor().timer(COPIED_FOR).await;
+            let _ = view.update(cx, |view, cx| {
+                field(view).0 = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    /// While "Copied" is shown.
+    pub fn shown(&self) -> bool {
+        self.0.is_some()
+    }
+
+    /// `text`, or "Copied" in its place.
+    pub fn or(&self, text: impl Into<SharedString>) -> SharedString {
+        match self.shown() {
+            true => "Copied".into(),
+            false => text.into(),
+        }
+    }
+}
 
 /// A view with sliders. Places go from 0 to 1.
 pub trait Drags: Sized + 'static {
