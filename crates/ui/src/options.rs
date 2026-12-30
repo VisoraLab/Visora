@@ -5,9 +5,9 @@ use std::rc::Rc;
 
 use common::language::Language;
 use gpui::{
-    App, Bounds, Context, Div, Entity, InteractiveElement as _, ParentElement as _, Pixels, Point,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window, canvas, div,
-    prelude::FluentBuilder as _, px, rgb,
+    App, Bounds, Context, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Pixels, Point, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window,
+    canvas, div, prelude::FluentBuilder as _, px, rgb,
 };
 
 use crate::command::Command;
@@ -16,6 +16,7 @@ use crate::controls::{self, Drags, glyph};
 use crate::icons::icon;
 use crate::menu::Item;
 use crate::text_field::TextField;
+use crate::tooltip::tooltip;
 
 /// A view with values to type, or to choose in a menu.
 pub trait Form: Sized + 'static {
@@ -77,12 +78,14 @@ pub fn separator() -> Div {
 }
 
 pub fn row(name: &'static str) -> Div {
-    div()
-        .min_h(px(36.0))
-        .flex()
-        .items_center()
-        .gap_2()
-        .child(div().flex_1().min_w_0().truncate().child(name))
+    named(div().flex_1().min_w_0().truncate().child(name))
+}
+
+/// Like [`row`], with a tooltip on the name, for an option that it does not
+/// explain.
+pub fn explained_row(name: &'static str, about: &'static str) -> Div {
+    let label = div().id(name).flex_1().min_w_0().truncate().child(name);
+    named(label.tooltip(tooltip(about)))
 }
 
 /// An option to turn on or off.
@@ -274,4 +277,14 @@ fn opens_menu<V: Form>(
             view.choose(items(cx), bounds.get().bottom_left(), cx);
         }))
         .child(measure.absolute().inset_0())
+}
+
+/// A line of an option, after its `name`.
+fn named(name: impl IntoElement) -> Div {
+    div()
+        .min_h(px(36.0))
+        .flex()
+        .items_center()
+        .gap_2()
+        .child(name)
 }

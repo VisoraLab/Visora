@@ -152,6 +152,7 @@ impl VideoOptions {
                 move |_: &App| {
                     let choice = |choice: Zoom| {
                         Item::new(choice.name(), Command::Framing(FramingChange::Zoom(choice)))
+                            .about(choice.about())
                             .checked(choice == zoom)
                     };
                     Zoom::ALL.map(choice).into()
@@ -159,18 +160,21 @@ impl VideoOptions {
                 cx,
             )))
             .child(row("Aspect Ratio").child(aspects(aspect, cx)))
-            .child(row("Crop").child(options::dropdown(
-                "crop",
-                crop.name().into(),
-                move |_: &App| {
-                    let choice = |choice: Crop| {
-                        Item::new(choice.name(), Command::Framing(FramingChange::Crop(choice)))
-                            .checked(choice == crop)
-                    };
-                    Crop::all().map(choice).collect()
-                },
-                cx,
-            )))
+            .child(
+                options::explained_row("Crop", Crop::ABOUT).child(options::dropdown(
+                    "crop",
+                    crop.name().into(),
+                    move |_: &App| {
+                        let choice = |choice: Crop| {
+                            Item::new(choice.name(), Command::Framing(FramingChange::Crop(choice)))
+                                .about(choice.about())
+                                .checked(choice == crop)
+                        };
+                        Crop::all().map(choice).collect()
+                    },
+                    cx,
+                )),
+            )
     }
 
     fn colors(&self, cx: &mut Context<PlayerView>) -> Div {

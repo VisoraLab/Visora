@@ -15,6 +15,7 @@ use crate::controls::Reachable as _;
 use crate::controls::glyph;
 use crate::icons::{icon, two_tone};
 use crate::motion;
+use crate::tooltip::tooltip;
 use crate::track_sources::Input;
 
 /// Height of an item, with a mouse.
@@ -95,6 +96,8 @@ pub struct Item {
     action: Action,
     icon: Option<Arc<Image>>,
     shortcut: Option<Shortcut>,
+    /// What it does, in a tooltip.
+    about: Option<SharedString>,
     mark: Mark,
     separated: bool,
 }
@@ -123,6 +126,7 @@ impl Item {
             action,
             icon: None,
             shortcut: None,
+            about: None,
             mark: Mark::Check(false),
             separated: false,
         }
@@ -136,6 +140,12 @@ impl Item {
 
     pub fn shortcut(mut self, shortcut: Shortcut) -> Self {
         self.shortcut = Some(shortcut);
+        self
+    }
+
+    /// Says what it does when the mouse stays over it, if its name is not enough.
+    pub fn about(mut self, about: Option<&'static str>) -> Self {
+        self.about = about.map(SharedString::from);
         self
     }
 
@@ -344,6 +354,7 @@ fn row<V: MenuHost>(
                     }
                 })),
         })
+        .when_some(item.about.clone(), |row, about| row.tooltip(tooltip(about)))
         .when_some(item.icon.clone(), |row, icon| {
             row.child(img(icon).flex_none().size(px(20.0)))
         })

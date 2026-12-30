@@ -76,6 +76,15 @@ impl Zoom {
             Self::Double => "2:1 Double",
         }
     }
+
+    /// What it does, when its name does not say it.
+    pub fn about(self) -> Option<&'static str> {
+        match self {
+            Self::Fit => Some("The whole picture, as large as it fits: bars may be left around it"),
+            Self::Fill => Some("No bars around the picture: some of its edges are hidden instead"),
+            Self::Quarter | Self::Half | Self::Original | Self::Double => None,
+        }
+    }
 }
 
 /// What is kept of the picture.
@@ -91,12 +100,24 @@ pub enum Crop {
 }
 
 impl Crop {
+    /// What the choice is about.
+    pub const ABOUT: &str = "Leaves out a part of the picture, which then fills more of the screen";
+
     /// What the user sees in a menu.
     pub fn name(self) -> &'static str {
         match self {
             Self::Bars => "Black Bars",
             Self::Nothing => "None",
             Self::Ratio(ratio) => ratio.name,
+        }
+    }
+
+    /// What it does, when its name does not say it.
+    pub fn about(self) -> Option<&'static str> {
+        match self {
+            Self::Bars => Some("Leaves out the black bars written in the picture of the video"),
+            Self::Nothing => Some("Shows the whole picture, black bars included"),
+            Self::Ratio(_) => None,
         }
     }
 
