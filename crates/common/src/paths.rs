@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 
 use anyhow::{bail, ensure};
 
-use crate::channel::CHANNEL;
+use crate::variant::VARIANT;
 
 /// The private folder of the app, given by Android at launch.
 #[cfg(target_os = "android")]
@@ -97,7 +97,7 @@ fn place(name: &str, system: impl FnOnce() -> Option<PathBuf>) -> PathBuf {
     within_profile(
         system()
             .unwrap_or_else(env::temp_dir)
-            .join(CHANNEL.folder()),
+            .join(VARIANT.folder()),
     )
 }
 

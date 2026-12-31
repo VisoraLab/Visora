@@ -5,6 +5,7 @@ use std::time::Instant;
 
 use common::paths;
 use common::settings::Repeat;
+use common::variant::{VARIANT, Variant};
 use gpui::ForegroundExecutor;
 use log::{debug, warn};
 use mpris_server::zbus;
@@ -54,10 +55,10 @@ pub async fn serve(
 }
 
 async fn build() -> zbus::Result<Player> {
-    let name = common::channel::CHANNEL.folder();
+    let name = VARIANT.folder();
     // Another one may run beside it, which already has the name: the installed app
     // beside a debug build, or another profile.
-    let suffix = if common::channel::DEBUG || paths::profile().is_some() {
+    let suffix = if VARIANT == Variant::Debug || paths::profile().is_some() {
         format!("{name}.instance{}", std::process::id())
     } else {
         name.to_owned()

@@ -9,10 +9,10 @@ mod tray;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use common::channel::VERSION;
 use common::paths;
 use common::sharing::key::{self, Key};
 use common::sharing::server::{self, Ask, Network, Status};
+use common::variant::VERSION;
 use share::EndpointId;
 
 /// What is logged without `RUST_LOG`: what the server does, and only the

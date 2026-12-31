@@ -14,9 +14,9 @@ use engine::subtitles::is_subtitle_file;
 use log::warn;
 use opensubtitles::{Client, Downloaded, FileId, Found, MovieHash, Query};
 
-use crate::channel::{CHANNEL, VERSION};
 use crate::language::Language;
 use crate::subtitle_files;
+use crate::variant::{VARIANT, VERSION};
 
 pub use guess::Guess;
 
@@ -192,7 +192,7 @@ fn client() -> Result<&'static Client, String> {
     let client = CLIENT.get_or_init(|| {
         let started = std::env::var(KEY_VARIABLE).ok();
         let key = pick_key(started.as_deref(), BUILT_KEY)?;
-        let application = format!("{} v{VERSION}", CHANNEL.name());
+        let application = format!("{} v{VERSION}", VARIANT.name());
         Some(Client::new(key, &application))
     });
     let missing = || format!("This build has no OpenSubtitles API key: set {KEY_VARIABLE}");

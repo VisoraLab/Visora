@@ -12,10 +12,10 @@ use anyhow::{Context as _, ensure};
 use log::warn;
 use share::SecretKey;
 
-use crate::channel::{CHANNEL, Secret};
+use crate::variant::{Secret, VARIANT};
 use crate::{keychain, paths};
 
-const SERVICE: &str = CHANNEL.keychain_service(Secret::DeviceKey);
+const SERVICE: &str = VARIANT.keychain_service(Secret::DeviceKey);
 
 /// Which key of this device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

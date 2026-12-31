@@ -2,15 +2,15 @@
 
 use std::sync::{Arc, LazyLock};
 
-use common::channel::CHANNEL;
+use common::variant::VARIANT;
 use gpui::{Image, ImageFormat};
 
-pub const NAME: &str = CHANNEL.name();
+pub const NAME: &str = VARIANT.name();
 /// `26.12-release-1a2b3c4`: the release, the variant and the commit.
-pub const VERSION: &str = common::channel::VERSION;
+pub const VERSION: &str = common::variant::VERSION;
 /// Also names the launcher and the icon, in `assets/linux`.
-pub const APP_ID: &str = CHANNEL.app_id();
-pub const ICON: &[u8] = CHANNEL.icon();
+pub const APP_ID: &str = VARIANT.app_id();
+pub const ICON: &[u8] = VARIANT.icon();
 
 /// Where the application is made.
 pub const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");

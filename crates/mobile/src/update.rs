@@ -1,7 +1,7 @@
 //! The popup of an update: what changed, then the button that downloads it, or
 //! installs it once downloaded.
 
-use common::channel::{CHANNEL, Channel};
+use common::variant::{VARIANT, Variant};
 use gpui::{
     Context, Entity, EventEmitter, IntoElement, Render, SharedString, Window, div, prelude::*, px,
     rgb,
@@ -36,7 +36,7 @@ impl Render for UpdatePopup {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let status = self.updater.read(cx).status().clone();
         // Within the screen, all of it scrolls.
-        let card = popup::card(CHANNEL.name(), cx, |_, _, cx| {
+        let card = popup::card(VARIANT.name(), cx, |_, _, cx| {
             cx.emit(UpdatePopupEvent::Close)
         })
         .id("update-popup")
@@ -45,12 +45,13 @@ impl Render for UpdatePopup {
         let Some(update) = status.update().cloned() else {
             return card.child(muted("No update for now."));
         };
-        let (about, notes_title) = match CHANNEL {
-            Channel::Stable => (
+        let (about, notes_title) = match VARIANT {
+            // A debug build sees only the fake update, of the release.
+            Variant::Debug | Variant::Release => (
                 format!("Version {} is available.", update.version),
                 "What's New",
             ),
-            Channel::Nightly => (
+            Variant::Nightly => (
                 format!(
                     "A newer nightly is available, {}. Built from the latest changes, it may break.",
                     update.version

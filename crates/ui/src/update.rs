@@ -10,9 +10,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
-use common::channel::{CHANNEL, Channel};
 use common::settings::Settings;
 use common::state::State;
+use common::variant::VARIANT;
 use gpui::{AppContext as _, Context, Entity, EventEmitter, SharedString, Task};
 use log::{info, warn};
 use updates::{Arch, Build, Check, Client, Installed, Platform, Progress, Update};
@@ -104,20 +104,19 @@ impl Status {
 impl Updater {
     pub fn new(state: Entity<Store<State>>, settings: Entity<Store<Settings>>) -> Self {
         let installed = installed();
-        let client = installed.map(|_| {
+        let client = installed.and_then(|_| {
             let application = format!("{}/{}", crate::app_info::NAME, crate::app_info::VERSION);
             if cfg!(feature = "fake-update") {
-                return Arc::new(Client::with_manifest(FAKE_MANIFEST.into(), &application));
+                return Some(Arc::new(Client::with_manifest(
+                    FAKE_MANIFEST.into(),
+                    &application,
+                )));
             }
-            let channel = match CHANNEL {
-                Channel::Stable => updates::Channel::Stable,
-                Channel::Nightly => updates::Channel::Nightly,
-            };
-            Arc::new(Client::new(
+            Some(Arc::new(Client::new(
                 crate::app_info::REPOSITORY,
-                channel,
+                VARIANT.update_channel()?,
                 &application,
-            ))
+            )))
         });
         Self {
             state,
@@ -377,13 +376,13 @@ impl Updater {
 
 impl EventEmitter<UpdaterEvent> for Updater {}
 
-/// What runs, if it updates itself: a release or a nightly, whose build the
-/// justfile gives, or any build with the fake update.
+/// What runs, if it updates itself (`Variant::update_channel`), whose build
+/// the justfile gives, or any build with the fake update.
 fn installed() -> Option<Installed> {
     let build = if cfg!(feature = "fake-update") {
         // Older than the fake update.
         0
-    } else if common::channel::DEBUG {
+    } else if VARIANT.update_channel().is_none() {
         // The justfile gives it a build too, that of the release.
         return None;
     } else {

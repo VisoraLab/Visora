@@ -115,7 +115,7 @@ impl Inhibitor {
             Some(bus) => bus,
             None => self.bus.insert(zbus::blocking::Connection::system()?),
         };
-        let who = common::channel::CHANNEL.name();
+        let who = common::variant::VARIANT.name();
         let reply = bus.call_method(
             Some("org.freedesktop.login1"),
             "/org/freedesktop/login1",
@@ -186,8 +186,8 @@ impl Inhibitor {
             .idle(true)
             .sleep(true)
             .reason(&why)
-            .app_name(common::channel::CHANNEL.name())
-            .app_reverse_domain(common::channel::CHANNEL.app_id())
+            .app_name(common::variant::VARIANT.name())
+            .app_reverse_domain(common::variant::VARIANT.app_id())
             .create();
         match request {
             Ok(held) => {

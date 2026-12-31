@@ -10,10 +10,10 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Sender};
 use std::thread;
 
-use common::channel::CHANNEL;
 use common::launch::{self, Program};
 use common::paths;
 use common::sharing::server::{Ask, Status};
+use common::variant::VARIANT;
 use log::warn;
 use resvg::{tiny_skia, usvg};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
@@ -98,7 +98,7 @@ impl Built {
         let items = menu.append_items(&[
             &status,
             &PredefinedMenuItem::separator(),
-            &MenuItem::with_id(OPEN, format!("Open {}", CHANNEL.name()), true, None),
+            &MenuItem::with_id(OPEN, format!("Open {}", VARIANT.name()), true, None),
             &MenuItem::with_id(LOCK, "Lock and Turn Off the Screen", true, None),
             &MenuItem::with_id(STOP, "Stop Sharing", true, None),
         ]);
@@ -106,7 +106,7 @@ impl Built {
             warn!("cannot fill the menu of the tray: {e}");
         }
         let tray = TrayIconBuilder::new()
-            .with_id(CHANNEL.app_id())
+            .with_id(VARIANT.app_id())
             .with_title(title())
             .with_tooltip(format!("{} shares the library", title()))
             .with_icon(icon)
@@ -160,7 +160,7 @@ fn open_app(activation_token: Option<String>) {
 /// The icon of the app, in RGBA, with its width and height.
 fn picture() -> Option<(Vec<u8>, u32, u32)> {
     let options = usvg::Options::default();
-    let tree = usvg::Tree::from_data(CHANNEL.icon(), &options, &usvg::Resolvers::default())
+    let tree = usvg::Tree::from_data(VARIANT.icon(), &options, &usvg::Resolvers::default())
         .inspect_err(|e| warn!("cannot read the icon: {e}"))
         .ok()?;
     let scale = SIZE as f32 / tree.size().width().max(tree.size().height());
@@ -179,8 +179,8 @@ fn picture() -> Option<(Vec<u8>, u32, u32)> {
 /// That of the app, with the profile, to tell it apart from the others.
 fn title() -> String {
     match paths::profile() {
-        Some(profile) => format!("{} ({profile})", CHANNEL.name()),
-        None => CHANNEL.name().to_owned(),
+        Some(profile) => format!("{} ({profile})", VARIANT.name()),
+        None => VARIANT.name().to_owned(),
     }
 }
 
