@@ -29,6 +29,8 @@ use ui::page::Page;
 use ui::store::{self, Store};
 use ui::tab::{Tab, TracksTab};
 use ui::track_sources::{Input, TrackSources};
+use ui::update::Updater;
+use ui::update::popup::{UpdatePopup, UpdatePopupEvent};
 
 use crate::about;
 use crate::background::Background;
@@ -40,6 +42,7 @@ use crate::player_controls::{self, Around};
 use crate::preferences::{self, Preferences, PreferencesEvent, Step};
 use crate::sharing::{AddDevice, AddDeviceEvent, ServerWindow, Sharing};
 use crate::title_bar::{self, PanelButton};
+use crate::update;
 use crate::view::{Placement, PlayerEvent, PlayerView};
 use crate::window_bounds::{self, SavedBounds};
 
@@ -87,6 +90,7 @@ enum Popup {
     /// Changes the request of the subtitles searched on the internet.
     Request,
     AddDevice,
+    Update,
 }
 
 /// What takes most of the window.
@@ -114,6 +118,8 @@ pub struct Shell {
     sign_in: Entity<SignIn>,
     request_form: Entity<RequestForm>,
     add_device: Entity<AddDevice>,
+    updater: Entity<Updater>,
+    update_popup: Entity<UpdatePopup>,
     /// The version was copied from the About popup, which says so until it ends.
     pub version_copied: Copied,
     /// The preferences are over the rest.
@@ -161,7 +167,7 @@ pub struct Shell {
     background: WeakEntity<Background>,
     /// The window where the shell or the picture in picture is.
     window: AnyWindowHandle,
-    _events: [Subscription; 3],
+    _events: [Subscription; 4],
     /// Those that end with [`Self::window`].
     attached: Vec<Subscription>,
 }
@@ -188,8 +194,12 @@ impl Shell {
         let library =
             cx.new(|cx| Library::new(state.clone(), settings.clone(), sharing.clone(), cx));
         let lists = cx.new(|cx| Lists::new(state.clone(), settings.clone(), cx));
-        let preferences =
-            cx.new(|cx| Preferences::new(state.clone(), settings.clone(), window, cx));
+        let updater = cx.new(|_| Updater::new(state.clone(), settings.clone()));
+        updater.update(cx, Updater::check_if_due);
+        let update_popup = cx.new(|cx| UpdatePopup::new(updater.clone(), cx));
+        let preferences = cx.new(|cx| {
+            Preferences::new(state.clone(), settings.clone(), updater.clone(), window, cx)
+        });
         let sign_in = cx.new(|cx| SignIn::new(state.clone(), cx));
         let request_form = cx.new(|cx| RequestForm::new(settings.clone(), cx));
         let add_device = cx.new(AddDevice::new);
@@ -212,6 +222,8 @@ impl Shell {
                 cx.notify();
             }),
             cx.observe(&player, |shell, _, cx| shell.show_media_controls(cx)),
+            // For the button of the title bar.
+            cx.observe(&updater, |_, _, cx| cx.notify()),
         ];
         let (media_controls, media_requests) = MediaControls::start(cx);
         apply_motion(&settings, cx);
@@ -227,6 +239,8 @@ impl Shell {
             sign_in,
             request_form,
             add_device,
+            updater,
+            update_popup,
             version_copied: Copied::default(),
             shows_preferences: false,
             // Not there at all if there is something to play.
@@ -294,6 +308,7 @@ impl Shell {
             cx.subscribe_in(&self.sign_in, window, Self::sign_in_event),
             cx.subscribe_in(&self.request_form, window, Self::request_form_event),
             cx.subscribe_in(&self.add_device, window, Self::add_device_event),
+            cx.subscribe_in(&self.update_popup, window, Self::update_popup_event),
             // What had the focus is gone (a tab once chosen, the search once
             // closed): without this, the keys would not reach the shell anymore.
             cx.on_focus_lost(window, |shell, window, cx| {
@@ -958,6 +973,48 @@ impl Shell {
         .detach();
     }
 
+    /// Shows what the update found changes, and its button to install it.
+    pub fn show_update(&mut self, cx: &mut Context<Self>) {
+        self.popup = Some(Popup::Update);
+        cx.notify();
+    }
+
+    fn update_popup_event(
+        &mut self,
+        _: &Entity<UpdatePopup>,
+        event: &UpdatePopupEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            UpdatePopupEvent::Close => self.dismiss_popup(window, cx),
+            UpdatePopupEvent::Install => self.install_update(cx),
+        }
+    }
+
+    /// Starts the installer downloaded, then quits for it to replace the app, which it
+    /// opens again.
+    fn install_update(&mut self, cx: &mut Context<Self>) {
+        let Some(installer) = self.updater.update(cx, Updater::install) else {
+            return;
+        };
+        let starting = cx.background_spawn(async move { update::start(&installer) });
+        cx.spawn(async move |shell, cx| {
+            let started = starting.await;
+            let _ = shell.update(cx, |shell, cx| match started {
+                Ok(()) => shell.quit(cx),
+                Err(e) => {
+                    warn!("{e:#}");
+                    let error = format!("cannot install the update: {e:#}").into();
+                    (shell.updater).update(cx, |updater, cx| {
+                        updater.not_installed(Some(error), cx);
+                    });
+                }
+            });
+        })
+        .detach();
+    }
+
     fn show_about(&mut self, cx: &mut Context<Self>) {
         self.popup = Some(Popup::About);
         cx.notify();
@@ -1270,6 +1327,7 @@ impl Shell {
             PreferencesEvent::Choose { items, at } => {
                 self.show_items_from(items.clone(), *at, window, cx)
             }
+            PreferencesEvent::ShowUpdate => self.show_update(cx),
             PreferencesEvent::Typed => window.focus(&self.focus, cx),
         }
     }
@@ -1989,7 +2047,8 @@ impl Render for Shell {
             .on_drop(cx.listener(Self::dropped))
             // The library needs it to leave full screen.
             .when((!fullscreen || !in_player) && !hides_ui, |root| {
-                let bar = title_bar::title_bar(title, panel_button, has_video, window, cx);
+                let update = self.updater.read(cx).announced(cx).is_some();
+                let bar = title_bar::title_bar(title, panel_button, update, has_video, window, cx);
                 root.child(
                     div()
                         .relative()
@@ -2073,6 +2132,20 @@ impl Render for Shell {
                         self.add_device.clone().into(),
                         cx,
                     )),
+                    // Within the window, where what changed scrolls.
+                    Popup::Update => root.child(
+                        menu::backdrop(cx)
+                            .track_focus(area)
+                            .p_4()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .child(motion::rise(
+                                "update-rises",
+                                (div().max_h_full().flex().flex_col())
+                                    .child(self.update_popup.clone()),
+                            )),
+                    ),
                 }
             })
             .when_some(self.menu.as_ref(), |root, menu| {

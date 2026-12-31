@@ -245,6 +245,32 @@ fake-update version='Unreleased' rate='100M' damaged='false':
     adb reverse tcp:{{ fake-update-port }} tcp:{{ fake-update-port }}
     cargo run -p updates --example serve -- "$folder" {{ quote(android-app-apk) }} {{ fake-update-port }} {{ quote(rate) }} {{ if damaged == 'true' { '--damaged' } else { '' } }}
 
+# The same for Windows: serve a fake update to the app installed from the installer built with the
+# feature (`just variant=nightly features=fake-update windows-installer`, with the same variant here).
+# Its file is that installer.
+[arg('damaged', long, value='true')]
+[arg('rate', long)]
+[extension('.ps1')]
+[script('powershell.exe', '-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File')]
+[windows]
+windows-fake-update rate='5M' damaged='false':
+    $ErrorActionPreference = 'Stop'
+    $installer = 'packaging/windows/output/visora-{{ if variant == 'nightly' { 'nightly' } else { version } }}-x86_64-setup.exe'
+    if (-not (Test-Path $installer)) { throw "no installer, build it first: just variant={{ variant }} features=fake-update windows-installer" }
+    $folder = 'debug/fake-update'
+    New-Item -ItemType Directory -Force $folder | Out-Null
+    # The server gives the size and the digest of the installer when asked.
+    $manifest = @{
+        version = '99.99'
+        build = 999999
+        notes = @(@{ section = 'Added'; items = @('Try the update of Visora on Windows.', 'Read what changed before it is downloaded.') })
+        assets = @(@{ platform = 'windows'; arch = 'x86_64'; url = 'http://127.0.0.1:{{ fake-update-port }}/visora-setup.exe'; size = 0; sha256 = '0' * 64 })
+    }
+    # Without the mark that PowerShell 5 writes first, which is not JSON.
+    [IO.File]::WriteAllText("$PWD/$folder/update.json", ($manifest | ConvertTo-Json -Depth 5))
+    cargo run -p updates --example serve -- $folder $installer {{ fake-update-port }} {{ rate }} {{ if damaged == 'true' { '--damaged' } else { '' } }}
+    exit $LASTEXITCODE
+
 # Build the Flatpak and install it for the current user: the nightly with `variant=nightly`, else the release.
 flatpak:
     packaging/flatpak/build.sh {{ if variant == 'nightly' { 'nightly' } else { 'release' } }}

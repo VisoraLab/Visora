@@ -7,15 +7,15 @@ use gpui::{
     rgb,
 };
 
-use ui::controls::progress;
-use ui::popup;
-use ui::update::{Status, Updater};
+use super::{Status, Updater};
+use crate::controls::progress;
+use crate::popup;
 
 /// Sent to the shell, which shows the popup.
 pub enum UpdatePopupEvent {
     Close,
-    /// The user wants the update downloaded: the shell asks the system for the
-    /// permission, then installs it.
+    /// The user wants the update downloaded: the shell installs it, as its system
+    /// lets it.
     Install,
 }
 

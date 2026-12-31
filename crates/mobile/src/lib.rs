@@ -35,8 +35,6 @@ mod stepper;
 mod swipe;
 #[cfg(target_os = "android")]
 mod touch;
-#[cfg(target_os = "android")]
-mod update;
 
 #[cfg(target_os = "android")]
 use gpui::{App, AppContext as _, KeyBinding, TaskExt as _, WindowOptions};

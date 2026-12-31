@@ -25,6 +25,7 @@ use ui::online_subtitles::sign_in::{SignIn, SignInEvent};
 use ui::sharing::{AddDevice, AddDeviceEvent, Server, Sharing};
 use ui::store::{self, Store};
 use ui::track_sources::{Input, TrackSources};
+use ui::update::popup::{UpdatePopup, UpdatePopupEvent};
 use ui::update::{Updater, UpdaterEvent};
 
 use crate::drawer::{Destination, Drawer, Panel};
@@ -34,7 +35,6 @@ use crate::player::{Over, Placement, PlayerEvent, PlayerView};
 use crate::settings::{SettingsEvent, SettingsPage};
 use crate::sharing::{SharingEvent, SharingPage};
 use crate::touch::in_system_band;
-use crate::update::{UpdatePopup, UpdatePopupEvent};
 
 /// The key context of the whole app, where the back button is handled.
 pub const KEY_CONTEXT: &str = "Shell";
