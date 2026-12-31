@@ -1,0 +1,67 @@
+# Builds the installer of the Windows app, for x86_64: the release, or the nightly, a second app
+# installed beside it. It is not signed. Called by release.yml for a tag and by nightly.yml. A pull
+# request that touches the packaging only builds the release.
+name: Windows
+
+on:
+  pull_request:
+    paths:
+      - packaging/windows/**
+      - .github/actions/setup-windows/**
+      - .github/workflows/windows.yml
+  workflow_call:
+    inputs:
+      variant:
+        description: release or nightly
+        type: string
+        default: release
+  workflow_dispatch:
+    inputs:
+      variant:
+        type: choice
+        options: [release, nightly]
+        default: release
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ inputs.variant || 'release' }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  # Compiled into the application, to search subtitles on OpenSubtitles.com.
+  VISORA_OPENSUBTITLES_KEY: ${{ secrets.VISORA_OPENSUBTITLES_KEY }}
+  # A pull request has no inputs: the release.
+  VARIANT: ${{ inputs.variant || 'release' }}
+
+jobs:
+  installer:
+    name: Installer (x86_64)
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/setup-windows
+
+      # The nightly builds on main, in release as the releases: its cache serves the next nightly,
+      # and a tag, which sees the caches of main.
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-release
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install Inno Setup
+        run: choco upgrade innosetup --yes --no-progress
+
+      - name: Build the installer
+        shell: bash
+        run: just variant="$VARIANT" windows-installer
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-x86_64
+          path: packaging/windows/output/*.exe
+          if-no-files-found: error

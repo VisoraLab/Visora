@@ -53,3 +53,14 @@ jobs:
         uses: ./.github/actions/setup-android
         with:
           abi: ${{ matrix.abi }}
+
+  # FFmpeg for the installer of Windows (windows.yml), for the same reason: ci.yml takes another.
+  windows-ffmpeg:
+    name: FFmpeg (Windows)
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+
+      # Builds FFmpeg and saves its cache, when it is missing.
+      - uses: ./.github/actions/setup-windows

@@ -1,7 +1,7 @@
 # Publishes a release for a tag vAA.MM or vAA.MM.N: the Flatpak, in its repository (flatpak.yml), and a GitHub
-# release with the Flatpak bundles, one signed APK for each processor (android.yml), the
-# update.json that the app reads to update itself, their checksums, and the section of the version
-# in CHANGELOG.md as notes.
+# release with the Flatpak bundles, one signed APK for each processor (android.yml), the installer
+# for Windows (windows.yml), the update.json that the app reads to update itself, their checksums,
+# and the section of the version in CHANGELOG.md as notes.
 name: Release
 
 on:
@@ -53,8 +53,13 @@ jobs:
     uses: ./.github/workflows/android.yml
     secrets: inherit
 
+  windows:
+    needs: check
+    uses: ./.github/workflows/windows.yml
+    secrets: inherit
+
   release:
-    needs: [flatpak, android]
+    needs: [flatpak, android, windows]
     runs-on: ubuntu-26.04
     permissions:
       contents: write
@@ -80,6 +85,12 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           pattern: android-*
+          path: dist
+          merge-multiple: true
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: windows-*
           path: dist
           merge-multiple: true
 

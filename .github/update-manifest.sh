@@ -1,11 +1,11 @@
 #!/bin/bash
 # Writes update.json in the folder of the files of a release: what the app reads to find out that
-# a newer build exists (crates/updates), with its notes and, for each APK, its processor, its link,
-# its size and its digest.
+# a newer build exists (crates/updates), with its notes and, for each APK and each installer for
+# Windows, its processor, its link, its size and its digest.
 # Usage: update-manifest.sh <tag> <version> <build> <notes.md> <folder>
 #   tag      the tag of the GitHub release, such as v26.12.2 or nightly
 #   version  as the user reads it
-#   build    the versionCode of the APKs
+#   build    the versionCode of the APKs, also given to the app for Windows
 #   notes.md a section of CHANGELOG.md, as release-notes.sh prints it; may be empty
 set -euo pipefail
 
@@ -28,8 +28,13 @@ notes="$(jq -R -s '
 ' "$NOTES")"
 
 assets='[]'
-for apk in "$FOLDER"/*.apk; do
-  file="$(basename "$apk")"
+shopt -s nullglob
+for path in "$FOLDER"/*.apk "$FOLDER"/*-setup.exe; do
+  file="$(basename "$path")"
+  case "$file" in
+    *.apk) platform=android ;;
+    *) platform=windows ;;
+  esac
   # As Rust names the processor (target_arch).
   case "$file" in
     *arm64-v8a*) arch=aarch64 ;;
@@ -41,15 +46,16 @@ for apk in "$FOLDER"/*.apk; do
       ;;
   esac
   assets="$(jq \
+    --arg platform "$platform" \
     --arg arch "$arch" \
     --arg url "https://github.com/$REPOSITORY/releases/download/$TAG/$file" \
-    --argjson size "$(stat -c %s "$apk")" \
-    --arg sha256 "$(sha256sum "$apk" | cut -d ' ' -f 1)" \
-    '. + [{platform: "android", arch: $arch, url: $url, size: $size, sha256: $sha256}]' \
+    --argjson size "$(stat -c %s "$path")" \
+    --arg sha256 "$(sha256sum "$path" | cut -d ' ' -f 1)" \
+    '. + [{platform: $platform, arch: $arch, url: $url, size: $size, sha256: $sha256}]' \
     <<< "$assets")"
 done
 if [[ "$assets" == '[]' ]]; then
-  echo "error: no APK in $FOLDER" >&2
+  echo "error: neither an APK nor an installer in $FOLDER" >&2
   exit 1
 fi
 
