@@ -59,6 +59,7 @@ that month.
 - See the video glide into the small player card on the desktop, and out of it back to its place, the card fading in, with the library drawn whole while it grows or shrinks.
 - See buttons, rows and the cards of the library fade into their color when hovered, clicked or touched, and back out of it, even after a quick tap; turned off with the animations.
 - Tell Visora Nightly from Visora in the Windows taskbar by its yellow icon.
+- See a single title bar on Windows, that of Visora, with the title and the buttons of the window, rather than that of Windows above it.
 
 ### Fixed
 

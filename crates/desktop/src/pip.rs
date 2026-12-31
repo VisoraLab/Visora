@@ -122,10 +122,9 @@ impl Render for Pip {
                 (pip.player).update(cx, |player, cx| player.mouse_moved(event, window, cx));
             }))
             .child(self.player.clone())
-            .when(
-                title_bar::owns_frame(window) && !window.is_maximized(),
-                |root| root.children(title_bar::resize_borders()),
-            )
+            .when(title_bar::needs_borders(window), |root| {
+                root.children(title_bar::resize_borders())
+            })
     }
 }
 

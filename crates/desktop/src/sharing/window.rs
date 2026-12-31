@@ -5,10 +5,9 @@ use common::sharing::server;
 use gpui::WindowDecorations;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClipboardItem, Context, Div, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, KeyDownEvent, MouseButton, ParentElement as _, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
-    TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, div,
-    prelude::FluentBuilder as _, px, rgb, size,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Task, TitlebarOptions, Window,
+    WindowBounds, WindowHandle, WindowOptions, div, prelude::FluentBuilder as _, px, rgb, size,
 };
 use share::EndpointId;
 use ui::controls::{Copied, button, glyph};
@@ -43,6 +42,7 @@ impl ServerWindow {
             window_min_size: Some(size(px(360.0), px(360.0))),
             titlebar: Some(TitlebarOptions {
                 title: Some(format!("Sharing - {}", crate::window_title()).into()),
+                appears_transparent: cfg!(windows), // its header is ours
                 ..Default::default()
             }),
             app_id: Some(ui::app_info::APP_ID.into()),
@@ -209,7 +209,6 @@ impl ServerWindow {
 
 impl Render for ServerWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let owns_frame = title_bar::owns_frame(window);
         div()
             .track_focus(&self.focus)
             .on_key_down(|event: &KeyDownEvent, window, _| {
@@ -224,7 +223,7 @@ impl Render for ServerWindow {
             .bg(rgb(theme::SURFACE_100))
             .text_color(rgb(theme::INK))
             .text_sm()
-            .when(owns_frame, |root| root.child(header(cx)))
+            .when(title_bar::owns_frame(window), |root| root.child(header(cx)))
             .child(
                 div()
                     .id("sharing")
@@ -243,7 +242,7 @@ impl Render for ServerWindow {
                     .children(self.asking(cx))
                     .child(self.clients(cx)),
             )
-            .when(owns_frame && !window.is_maximized(), |root| {
+            .when(title_bar::needs_borders(window), |root| {
                 root.children(title_bar::resize_borders())
             })
     }
@@ -251,25 +250,22 @@ impl Render for ServerWindow {
 
 /// Where the system draws no title bar: one to move and close the window.
 fn header(cx: &mut Context<ServerWindow>) -> Div {
-    div()
+    title_bar::grabs_window(div())
         .flex_none()
         .h(px(40.0))
         .px_3()
         .flex()
         .items_center()
         .gap_2()
-        .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
         .child(glyph(icon!("streaming"), theme::INK))
         .child(div().flex_1().child("Sharing"))
         .child(
-            div()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(
-                    button("close", icon!("close"), cx, |_, window, _| {
-                        window.remove_window()
-                    })
-                    .tooltip(tooltip("Close")),
-                ),
+            div().occlude().child(
+                button("close", icon!("close"), cx, |_, window, _| {
+                    window.remove_window()
+                })
+                .tooltip(tooltip("Close")),
+            ),
         )
 }
 

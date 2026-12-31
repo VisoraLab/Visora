@@ -1,9 +1,9 @@
 //! The top of the window, and its borders when the system draws none.
 
 use gpui::{
-    AnyElement, Context, CursorStyle, Decorations, Div, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, Pixels, ResizeEdge, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, img, point,
+    AnyElement, Context, CursorStyle, Decorations, Div, InteractiveElement, IntoElement,
+    MouseButton, ParentElement as _, Pixels, ResizeEdge, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea, div, img, point,
     prelude::FluentBuilder as _, px, relative, rgb,
 };
 use ui::app_info::LOGO;
@@ -91,9 +91,51 @@ fn menu_button(cx: &mut Context<Shell>) -> Div {
         .child(button("menu", icon!("more"), cx, Shell::show_menu).tooltip(tooltip("Menu")))
 }
 
-/// Whether we draw the borders and the buttons of the window ourselves.
+/// Whether we draw the top of the window ourselves, with its buttons. Windows is
+/// asked for it when the window opens (`appears_transparent`).
 pub fn owns_frame(window: &Window) -> bool {
-    matches!(window.window_decorations(), Decorations::Client { .. }) && !window.is_fullscreen()
+    let is_ours =
+        cfg!(windows) || matches!(window.window_decorations(), Decorations::Client { .. });
+    is_ours && !window.is_fullscreen()
+}
+
+/// Whether the window needs [`resize_borders`]. Windows keeps its own, even where
+/// we draw the top of the window.
+pub fn needs_borders(window: &Window) -> bool {
+    cfg!(not(windows)) && owns_frame(window) && !window.is_maximized()
+}
+
+/// Makes `area` a place to grab the window from, or to maximize it with two
+/// clicks. On Windows, the system does it, and opens its menu with a right click.
+/// What is not to be grabbed in it, such as a button, must block the mouse.
+pub fn grabs_window<E: InteractiveElement>(area: E) -> E {
+    if cfg!(windows) {
+        return area.window_control_area(WindowControlArea::Drag);
+    }
+    area.on_mouse_down(MouseButton::Left, |event, window, _| {
+        if event.click_count == 2 && window.window_controls().maximize {
+            window.zoom_window();
+        } else {
+            window.start_window_move();
+        }
+    })
+}
+
+/// A button of the window. Windows acts itself on a click there, and offers its
+/// layouts over the one that maximizes: `run` is for the others.
+fn window_button(
+    id: &'static str,
+    icon: &'static [u8],
+    area: WindowControlArea,
+    cx: &mut Context<Shell>,
+    run: fn(&mut Window),
+) -> Stateful<Div> {
+    button(id, icon, cx, move |_, window, _| {
+        if cfg!(not(windows)) {
+            run(window);
+        }
+    })
+    .window_control_area(area)
 }
 
 /// Our title bar. Where the system draws one, a toolbar below it.
@@ -109,25 +151,10 @@ pub fn title_bar(
     // Both sides are as wide, to centre the title.
     let side = || div().flex_1().min_w_0().flex().items_center().gap_2();
     // Not places to grab the window from.
-    let buttons = || {
-        div()
-            .min_w_0()
-            .flex()
-            .items_center()
-            .gap_2()
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-    };
+    let buttons = || div().min_w_0().flex().items_center().gap_2().occlude();
     bar("title")
         .h(px(32.0))
-        .when(owns_frame, |bar| {
-            bar.on_mouse_down(MouseButton::Left, |event, window, _| {
-                if event.click_count == 2 {
-                    window.zoom_window();
-                } else {
-                    window.start_window_move();
-                }
-            })
-        })
+        .when(owns_frame, grabs_window)
         .child(
             side()
                 .child(img(LOGO.clone()).flex_none().size(px(18.0)).mx_1())
@@ -169,16 +196,18 @@ pub fn title_bar(
                         )
                     })
                     .when(owns_frame && supported.minimize, |buttons| {
+                        let (icon, area) = (icon!("minimize"), WindowControlArea::Min);
                         buttons.child(
-                            button("minimize", icon!("minimize"), cx, |_, window, _| {
+                            window_button("minimize", icon, area, cx, |window| {
                                 window.minimize_window();
                             })
                             .tooltip(tooltip("Minimize")),
                         )
                     })
                     .when(owns_frame && supported.maximize, |buttons| {
+                        let (icon, area) = (icon!("maximize"), WindowControlArea::Max);
                         buttons.child(
-                            button("maximize", icon!("maximize"), cx, |_, window, _| {
+                            window_button("maximize", icon, area, cx, |window| {
                                 window.zoom_window();
                             })
                             .tooltip(tooltip("Maximize")),
@@ -192,8 +221,9 @@ pub fn title_bar(
                         .tooltip(tooltip(name))
                     })
                     .when(owns_frame, |buttons| {
+                        let (icon, area) = (icon!("close"), WindowControlArea::Close);
                         buttons.child(
-                            button("close", icon!("close"), cx, |_, window, _| {
+                            window_button("close", icon, area, cx, |window| {
                                 window.remove_window();
                             })
                             .tooltip(tooltip("Close")),

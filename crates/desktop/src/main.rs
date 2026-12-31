@@ -101,6 +101,8 @@ fn window_options(bounds: WindowBounds, cx: &App) -> WindowOptions {
         window_min_size: Some(window_bounds::SMALLEST),
         titlebar: Some(TitlebarOptions {
             title: Some(window_title().into()),
+            // Our title bar, rather than that of Windows above it.
+            appears_transparent: cfg!(windows),
             ..Default::default()
         }),
         app_id: Some(APP_ID.into()),

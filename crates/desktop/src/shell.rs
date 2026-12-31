@@ -2079,9 +2079,8 @@ impl Render for Shell {
                 // On the backdrop itself: a box around it would be what it covers.
                 root.child(menu::overlay(menu, window, cx).track_focus(&self.menu_area))
             })
-            .when(
-                title_bar::owns_frame(window) && !window.is_maximized(),
-                |root| root.children(title_bar::resize_borders()),
-            )
+            .when(title_bar::needs_borders(window), |root| {
+                root.children(title_bar::resize_borders())
+            })
     }
 }
