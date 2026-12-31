@@ -1,0 +1,41 @@
+# What a build of the Windows app needs on a Windows runner: Rust, just, and FFmpeg, restored from
+# its cache or built with MSYS2, which the runner has.
+name: Set up Windows
+description: Install the tools of the Windows build and FFmpeg.
+
+runs:
+  using: composite
+  steps:
+    - name: Install Rust
+      shell: bash
+      # The version of `rust-toolchain.toml`.
+      run: |
+        rustup toolchain install
+        echo "LIBCLANG_PATH=C:\\Program Files\\LLVM\\bin" >> "$GITHUB_ENV"
+
+    - uses: taiki-e/install-action@v2
+      with:
+        tool: just
+
+    - name: Cache key of FFmpeg
+      id: ffmpeg
+      shell: bash
+      run: echo "key=$(just windows-ffmpeg-cache-key | tr -d '\r')" >> "$GITHUB_OUTPUT"
+
+    # The longest step: only when the script changes.
+    - uses: actions/cache@v6
+      id: cache
+      with:
+        path: packaging/windows/ffmpeg/x86_64
+        key: ${{ steps.ffmpeg.outputs.key }}
+
+    - name: Build FFmpeg
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: pwsh
+      run: |
+        # Those the script names.
+        $packages = (Select-String '^PACKAGES="(.*)"' packaging/windows/ffmpeg/build.sh).Matches[0].Groups[1].Value
+        C:\msys64\usr\bin\bash.exe -lc "pacman -Sy --needed --noconfirm $packages"
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        just windows-ffmpeg
+        exit $LASTEXITCODE

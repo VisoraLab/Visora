@@ -1,8 +1,8 @@
 # Publishes the nightly, started by hand: a second app built from the commit of the run, beside the
 # release. The Flatpak goes to the branch `nightly` of the repository (flatpak.yml), and the GitHub
-# prerelease `nightly`, whose tag moves to the commit, has its bundles and its APK, signed with the
-# key of the repository (android.yml), and its update.json, replaced. Its notes are those under
-# [Unreleased] in CHANGELOG.md.
+# prerelease `nightly`, whose tag moves to the commit, has its bundles, its APK, signed with the
+# key of the repository (android.yml), its installer for Windows (windows.yml) and its update.json,
+# replaced. Its notes are those under [Unreleased] in CHANGELOG.md.
 name: Nightly
 
 on:
@@ -32,8 +32,14 @@ jobs:
       variant: nightly
     secrets: inherit
 
+  windows:
+    uses: ./.github/workflows/windows.yml
+    with:
+      variant: nightly
+    secrets: inherit
+
   release:
-    needs: [flatpak, android]
+    needs: [flatpak, android, windows]
     runs-on: ubuntu-26.04
     permissions:
       contents: write
@@ -54,6 +60,12 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           pattern: android-*
+          path: dist
+          merge-multiple: true
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: windows-*
           path: dist
           merge-multiple: true
 
