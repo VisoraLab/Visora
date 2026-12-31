@@ -1096,6 +1096,14 @@ impl PlayerView {
         cx.notify();
     }
 
+    /// A click on what surrounds the video closes the panel, as one on the video.
+    pub fn pressed_around(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.panel_open.is_some() {
+            // Once the click gave the focus to a field, which keeps it.
+            cx.defer_in(window, |view, window, cx| view.show_panel(None, window, cx));
+        }
+    }
+
     /// Opens the panel on a tab, or closes it if it shows that tab.
     pub fn toggle_panel(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
         let tab = (self.panel_open != Some(tab)).then_some(tab);

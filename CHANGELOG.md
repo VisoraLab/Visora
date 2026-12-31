@@ -68,6 +68,7 @@ that month.
 - See the whole screen on Android after minimizing a video quickly turns the screen, rather than only its top, the rest staying black.
 - Keep what you played and chose when Visora and its sharing server start together, rather than one of them sometimes writing over what the other just saved.
 - See where you type in a field: the caret blinks, no longer covers the first letter of the hint in an empty field, and gives way to the selection.
+- Close the panel of the tracks and options with a click on any button around the video on the desktop, or on the library, the queue or the title bar, as with one on the video.
 
 ## [26.12.1] - 2026-12-25
 

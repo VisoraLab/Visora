@@ -297,6 +297,17 @@ fn volume_wedge(volume: f32) -> impl IntoElement {
     .h(px(16.0))
 }
 
+/// A part of the bottom bar where a click closes the panel over the video, as one
+/// on the video does. The buttons of the panel are not in it: they close it
+/// themselves, or show another tab.
+fn closes_panel(cx: &mut Context<PlayerView>) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .capture_any_mouse_down(cx.listener(|view, _, window, cx| view.pressed_around(window, cx)))
+}
+
 /// Below the video, or over it in full screen.
 pub fn bottom_bar(
     status: &Status,
@@ -329,37 +340,42 @@ pub fn bottom_bar(
                 bar.h(px(44.0))
             }
         })
-        .child(step_button(
-            "previous",
-            icon!("previous"),
-            PlayerEvent::Previous,
-            around.has_previous,
-            cx,
-        ))
-        .child(play_button(status.playing, cx))
-        .child(step_button(
-            "next",
-            icon!("next"),
-            PlayerEvent::Next,
-            around.has_next,
-            cx,
-        ))
-        .child(clock(status.position))
         .child(
-            slider(
-                Slider::Timeline,
-                timeline(status.done(), cues),
-                view.clone(),
-            )
-            .flex_1()
-            .min_w_0(),
-        )
-        .child(clock(status.duration))
-        .child(button("mute", speaker, cx, PlayerView::toggle_mute))
-        .child(
-            slider(Slider::Volume, volume_wedge(filled), view)
-                .flex_none()
-                .w(px(56.0)),
+            closes_panel(cx)
+                .flex_1()
+                .min_w_0()
+                .child(step_button(
+                    "previous",
+                    icon!("previous"),
+                    PlayerEvent::Previous,
+                    around.has_previous,
+                    cx,
+                ))
+                .child(play_button(status.playing, cx))
+                .child(step_button(
+                    "next",
+                    icon!("next"),
+                    PlayerEvent::Next,
+                    around.has_next,
+                    cx,
+                ))
+                .child(clock(status.position))
+                .child(
+                    slider(
+                        Slider::Timeline,
+                        timeline(status.done(), cues),
+                        view.clone(),
+                    )
+                    .flex_1()
+                    .min_w_0(),
+                )
+                .child(clock(status.duration))
+                .child(button("mute", speaker, cx, PlayerView::toggle_mute))
+                .child(
+                    slider(Slider::Volume, volume_wedge(filled), view)
+                        .flex_none()
+                        .w(px(56.0)),
+                ),
         )
         .children(
             [
@@ -390,22 +406,26 @@ pub fn bottom_bar(
                 })
             }),
         )
-        .child(colored_button(
-            "lists",
-            icon!("lists"),
-            if around.lists_open {
-                theme::BRAND
-            } else {
-                theme::INK
-            },
-            cx,
-            |_, _, cx| cx.emit(PlayerEvent::ToggleLists),
-        ))
-        .when(window.is_fullscreen(), |bar| {
-            let (icon, _) = fullscreen_icon(window);
-            bar.child(button("windowed", icon, cx, |_, window, _| {
-                window.toggle_fullscreen()
-            }))
-        })
+        .child(
+            closes_panel(cx)
+                .flex_none()
+                .child(colored_button(
+                    "lists",
+                    icon!("lists"),
+                    if around.lists_open {
+                        theme::BRAND
+                    } else {
+                        theme::INK
+                    },
+                    cx,
+                    |_, _, cx| cx.emit(PlayerEvent::ToggleLists),
+                ))
+                .when(window.is_fullscreen(), |bar| {
+                    let (icon, _) = fullscreen_icon(window);
+                    bar.child(button("windowed", icon, cx, |_, window, _| {
+                        window.toggle_fullscreen()
+                    }))
+                }),
+        )
         .into_any_element()
 }
