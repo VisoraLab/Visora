@@ -8,7 +8,7 @@
 
 ## Install
 
-Visora runs on Linux, Windows and Android, and aims to run on macOS. For now, it is only packaged as a Flatpak, for x86_64 and aarch64 Linux (on Windows, [build it from source](BUILD.md#windows)):
+Visora runs on Linux, Windows and Android, and aims to run on macOS. On Windows, run `visora-…-setup.exe` from the [latest release](https://github.com/VisoraLab/Visora/releases/latest), or [build it from source](BUILD.md#windows). On Linux, it is packaged as a Flatpak, for x86_64 and aarch64:
 
 ```sh
 flatpak install --user https://visoralab.github.io/Visora-Flatpak/visora.flatpakref
@@ -30,7 +30,7 @@ To build it yourself, see [BUILD.md](BUILD.md).
 
 ## Features
 
-- **Playback**: hardware decoding with VAAPI, falling back to the CPU; frames stay on the GPU until they are drawn. Speed changes without pitch shift, and playback in reverse.
+- **Playback**: hardware decoding with VAAPI on Linux, where frames stay on the GPU until they are drawn, and with D3D11VA on Windows, falling back to the CPU. Speed changes without pitch shift, and playback in reverse.
 - **Subtitles**: embedded tracks and external files, any text encoding. Search and download from [OpenSubtitles](https://www.opensubtitles.com), with an optional account. Delay, size and style.
 - **Audio**: track choice, delay, stereo modes, a 10-band equalizer with presets, night mode, volume up to 200 %.
 - **Picture**: rotation, zoom, aspect ratio, cropping, brightness, contrast, saturation and hue.

@@ -1,6 +1,6 @@
 # Visora
 
-Un lecteur multimédia de bureau, alternative à VLC. Le but est de le proposer sous Linux, Windows, macOS et Android. Linux, Windows et Android sont pris en charge ; sur le bureau, seul Linux est distribué aujourd'hui (Flatpak) : Windows n'a pas encore de packaging.
+Un lecteur multimédia de bureau, alternative à VLC. Le but est de le proposer sous Linux, Windows, macOS et Android. Linux, Windows et Android sont pris en charge ; Linux est distribué par un Flatpak, Windows par un installeur.
 
 Écrit en Rust, avec un moteur de lecture construit sur FFmpeg et une interface en [GPUI](https://github.com/zed-industries/zed), le framework de Zed.
 Workspace Cargo, edition 2024, resolver 3. La version de Rust est fixée par `rust-toolchain.toml`, avec clippy, rustfmt et les cibles d'Android, que rustup installe tout seul ; la CI l'installe par `rustup toolchain install`. Le Flatpak, sans rustup, prend celle de son SDK (`rust-stable`).
@@ -22,7 +22,7 @@ crates/
 packaging/
   flatpak/  manifeste et scripts du Flatpak
   android/  projet Gradle de l'application (module `app`)
-  windows/  script qui compile FFmpeg pour Windows
+  windows/  script qui compile FFmpeg pour Windows, et installeur (Inno Setup)
 ```
 
 Le sens des dépendances est strict, ne jamais créer d'arête inverse :
@@ -151,6 +151,7 @@ just                                     # compiler en debug (`just variant=rele
 just install                             # installer ce qui est compilé (Linux), dans ~/.local par défaut
 just metainfo-check                      # valider le metainfo
 just flatpak                             # compiler le Flatpak et l'installer (packaging/flatpak/build.sh)
+just variant=release windows-installer   # compiler l'installeur de Windows (packaging/windows/output)
 just android-app                         # compiler l'application pour Android, l'installer sur le téléphone branché (adb), la lancer et suivre ses logs
 just android-logs                        # suivre les logs de l'app Android, sans la compiler ni la lancer
 just android-app-build                   # seulement compiler l'APK, pour chaque processeur de `android-abi`
@@ -187,6 +188,8 @@ sudo dnf install ffmpeg-free-devel clang pkg-config fontconfig-devel libxkbcommo
 ## Windows
 
 FFmpeg, dav1d et zlib (que Windows n'a pas) sont compilés avec MSVC par `packaging/windows/ffmpeg/build.sh` (`just windows-ffmpeg`), dans `packaging/windows/ffmpeg/x86_64/`, ignoré par git : mêmes versions et options que le Flatpak, sans devices. FFmpeg y est en DLL, dans `bin/`, dav1d et zlib liés dedans. Prérequis : les Build Tools C++ de Visual Studio, et MSYS2 dans `C:\msys64` (ou `MSYS2_ROOT`) avec les paquets que nomme le script. Sous Windows, le justfile exporte `FFMPEG_DIR` vers ce dossier (sauf s'il est déjà défini) et ajoute son `bin/` au `PATH`, où Windows cherche les DLL au lancement ; pour lancer `cargo` sans `just`, le faire à la main.
+
+L'installeur (`just variant=release windows-installer`, ou `variant=nightly`) est fait par Inno Setup : `packaging/windows/build.ps1` trouve `ISCC` et le runtime C de MSVC, puis compile `visora.iss`. Il installe pour le seul utilisateur, sans demander d'administrateur, ce qui laisse les mises à jour se faire sans question ; la nightly a son propre `AppId` et s'installe à côté de la release. Il met les DLL de FFmpeg à côté du programme, et propose l'app dans « Ouvrir avec », sans prendre aucun type de fichier. Sa liste d'extensions suit celle de `engine::media`. Il n'est pas signé : SmartScreen avertit quand on le télécharge à la main.
 
 ## Android
 

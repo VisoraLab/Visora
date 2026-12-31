@@ -42,6 +42,7 @@ that month.
 - Move the caret by sliding on the space bar of the keyboard on Android, and see the text of a long field scroll with it, rather than jump.
 - Open the quick settings over the video with , on the desktop, and close them with it, also from the menu of the video.
 - Play videos on Windows with hardware decoding through D3D11VA, falling back to the CPU: about a third of the processor for a 4K HEVC video.
+- Install Visora on Windows with an installer, for the current user only and without an administrator, and open videos and music with it from Open With in the file explorer. Visora Nightly installs beside it.
 
 ### Changed
 

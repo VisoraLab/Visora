@@ -44,3 +44,10 @@ just run path\to\video.mkv
 ```
 
 `just` tells Cargo and Windows where FFmpeg is. To call `cargo` directly, set `FFMPEG_DIR` to `packaging\windows\ffmpeg\x86_64` (its full path) and add its `bin` to `PATH`.
+
+To build the installer, into `packaging\windows\output`, install [Inno Setup](https://jrsoftware.org/isinfo.php), then run the recipe for the release, or for the nightly with `variant=nightly`:
+
+```powershell
+winget install --exact --id JRSoftware.InnoSetup
+just variant=release windows-installer
+```
