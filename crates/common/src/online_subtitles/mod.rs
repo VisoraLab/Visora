@@ -251,8 +251,6 @@ pub fn save(
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use super::*;
 
     #[test]
@@ -361,7 +359,9 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn in_the_cache_when_the_folder_is_read_only() {
+        use std::fs;
         use std::os::unix::fs::PermissionsExt as _;
+
         let dir = tempfile::tempdir().unwrap();
         let videos = dir.path().join("videos");
         fs::create_dir(&videos).unwrap();
