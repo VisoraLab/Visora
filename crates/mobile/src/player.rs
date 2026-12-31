@@ -65,10 +65,11 @@ const LEVEL_PER_HEIGHT: f32 = 1.2;
 /// How far down the video must be dragged to shrink, in fraction of the height, unless
 /// the finger went back up, or flung it.
 const MINIMIZE_AT: f32 = 0.15;
-/// How far a finger moves the video for it to swell all it does, as it goes over the
-/// whole screen sideways.
+/// How far a finger moves the video for it to swell all it does, as it goes to full
+/// screen.
 const ZOOM_WAY: Pixels = px(72.0);
-/// How far it must let go for the video to go there: the screen turns.
+/// How far it must let go for the video to go there: the screen turns, or the video
+/// glides over the whole upright window.
 const ZOOM_AT: Pixels = px(32.0);
 /// How far a finger moves the video for it to shrink all it does, as it comes out of
 /// full screen sideways. It goes down meanwhile, until `DROP_WAY`.
@@ -78,8 +79,10 @@ const DROP_WAY: Pixels = px(200.0);
 const DROP: Pixels = px(48.0);
 /// How far it must let go for the video to go back into its box: the screen turns.
 const SHRINK_AT: Pixels = px(56.0);
-/// How much bigger, or smaller, the video is then, in fraction of its size.
-const SWELL: f32 = 0.1;
+/// How much bigger the video swells toward full screen, in fraction of its size.
+const SWELL: f32 = 0.2;
+/// How much smaller it shrinks out of full screen sideways.
+const SHRINK: f32 = 0.1;
 /// How far the video must be moved from its box toward the whole upright window to go
 /// over the whole screen, or back, in fraction of the way.
 const GROW_AT: f32 = 0.15;
@@ -167,9 +170,6 @@ pub struct PlayerView {
     /// A finger scrolling the list of the panel, which pushes it away.
     panel_push: Push,
     panel_tab: Tab,
-    /// The tab of the panel of the tracks, which closed as a finger began to grow the
-    /// video from its box: it opens again if the video goes back there.
-    panel_before_growth: Option<Tab>,
     /// How far the player is from minimized to over the whole window.
     full: Presence,
     /// The window is a small one over the other apps, which shows only the video.
@@ -540,7 +540,6 @@ impl PlayerView {
             panel_drag: None,
             panel_push: Push::default(),
             panel_tab: Tab::Subtitles,
-            panel_before_growth: None,
             full: Presence::slow(false),
             picture_in_picture: false,
             picture_in_picture_allowed: None,
@@ -869,7 +868,6 @@ impl PlayerView {
     ) {
         self.expanding = None;
         self.expanded.release(full, expansion);
-        self.reopen_panel(!full);
         let placement = match full {
             true => Placement::Full(Turn::Upright),
             false => Placement::Watch,
@@ -877,43 +875,26 @@ impl PlayerView {
         self.place(placement, window, cx);
     }
 
-    /// A finger moved the video `expansion` of the way from its box to the whole
-    /// upright window: it follows, and goes over the whole screen if it let go past
-    /// `GROW_AT`, or back if it did not, `from_full` the other way. `speed` is that of
-    /// the finger toward where it goes, in pixels per second.
-    fn expand_with(
+    /// A finger moved the video from over the whole upright window `expansion` of the
+    /// way back to its box: it follows, and goes back there if it let go past
+    /// `GROW_AT`, or over the whole screen if it did not. `speed` is that of the finger
+    /// toward the box, in pixels per second.
+    fn shrink_with(
         &mut self,
         expansion: f32,
         speed: f32,
-        from_full: bool,
         phase: gesture::Phase,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.hide_controls_at_once();
-        // Over the whole window, the video has no room for the panel of the tracks.
-        if !from_full && self.expanding.is_none() {
-            self.panel_before_growth = self.panel.take();
-        }
         let expansion = expansion.clamp(0.0, 1.0);
         self.expanding = Some(expansion);
-        let far = match from_full {
-            true => swipe::goes_on(1.0 - expansion, GROW_AT, speed),
-            false => swipe::goes_on(expansion, GROW_AT, speed),
-        };
+        let back = swipe::goes_on(1.0 - expansion, GROW_AT, speed);
         match phase {
             gesture::Phase::Moved => cx.notify(),
-            gesture::Phase::Ended => self.let_expansion_go(expansion, far != from_full, window, cx),
-            gesture::Phase::Cancelled => self.let_expansion_go(expansion, from_full, window, cx),
-        }
-    }
-
-    /// Opens again the panel of the tracks that a finger growing the video closed, if
-    /// `back` in its box, or forgets it.
-    fn reopen_panel(&mut self, back: bool) {
-        let tab = self.panel_before_growth.take();
-        if back && tab.is_some() {
-            self.panel = tab;
+            gesture::Phase::Ended => self.let_expansion_go(expansion, !back, window, cx),
+            gesture::Phase::Cancelled => self.let_expansion_go(expansion, true, window, cx),
         }
     }
 
@@ -936,9 +917,13 @@ impl PlayerView {
         match placement {
             Some(placement) => {
                 self.place(placement, window, cx);
-                // What was drawn stays until the window turned.
                 match self.turning_upright || self.turning_sideways {
+                    // What was drawn stays until the window turned.
                     true => self.held_swell = Some(swelled),
+                    // It glides on from there over the whole upright window.
+                    false if placement == Placement::Full(Turn::Upright) => {
+                        self.swell.release(false, swelled)
+                    }
                     false => self.swell.jump(false),
                 }
             }
@@ -1503,7 +1488,6 @@ impl PlayerView {
         if let Some(expansion) = self.expanding.take() {
             let full_screen = self.placement == Placement::Full(Turn::Upright);
             self.expanded.release(full_screen, expansion);
-            self.reopen_panel(!full_screen);
         }
         if let Some(shown) = self.panel_drag.take() {
             self.panel_shown.release(self.panel.is_some(), shown);
@@ -2068,26 +2052,17 @@ impl PlayerView {
                 } else {
                     // Back into its box, the queue coming up under it.
                     let expansion = 1.0 - moved / self.growth_way(window).min(GROW_WAY);
-                    self.expand_with(expansion, speed, true, phase, window, cx);
+                    self.shrink_with(expansion, speed, phase, window, cx);
                 }
             }
-            // Into full screen: a video taller than wide grows over the upright window,
-            // the queue going down; another swells a little, over the queue.
+            // Into full screen, upright for a video taller than wide: the video swells a
+            // little, upward.
             DragKind::Grow => {
                 let (start, now) = self.finger;
-                match self.full_screen_turn() {
-                    Turn::Upright => {
-                        let expansion = (start - now) / self.growth_way(window).min(GROW_WAY);
-                        let speed = -self.speed_down();
-                        self.expand_with(expansion, speed, false, phase, window, cx);
-                    }
-                    turn => {
-                        let to = Placement::Full(turn);
-                        let moved = start - now;
-                        let speed = -self.speed_down();
-                        self.swell_with(moved, speed, ZOOM_WAY, ZOOM_AT, to, phase, window, cx);
-                    }
-                }
+                let to = Placement::Full(self.full_screen_turn());
+                let moved = start - now;
+                let speed = -self.speed_down();
+                self.swell_with(moved, speed, ZOOM_WAY, ZOOM_AT, to, phase, window, cx);
             }
             DragKind::Queue => {
                 let viewport = window.viewport_size();
@@ -2885,7 +2860,7 @@ impl PlayerView {
         let (gliding, moving) = (motion.gliding(), motion.moving());
         let shrunk = scaled(
             Bounds::new(Point::default(), area),
-            1.0 - SWELL * motion.shrunk(),
+            1.0 - SHRINK * motion.shrunk(),
         );
         let video_area = div()
             .id("video-area")
@@ -3003,7 +2978,7 @@ impl PlayerView {
 
     /// Upright: the video in its box under the status bar, then its title and the
     /// queue, or the panel of the tracks over them, as `motion` moves them: the video
-    /// swelled over the queue, or growing over the whole window as the queue goes
+    /// swelled upward, or growing over the whole window as the queue goes
     /// down, or the queue going down as it fades, minimized.
     fn watch_page(
         &mut self,
@@ -3023,7 +2998,7 @@ impl PlayerView {
         };
         let panel_tab = self.panel_tab;
         // Out of its box, the video leaves the panel of the tracks its room.
-        let video_bounds = scaled(
+        let video_bounds = swelled_up(
             self.raised_bounds(motion, panel_shown, window),
             1.0 + SWELL * motion.zoomed(),
         );
@@ -3508,6 +3483,14 @@ fn scaled(bounds: Bounds<Pixels>, factor: f32) -> Bounds<Pixels> {
             (grown.height - bounds.size.height) / 2.0,
         );
     Bounds::new(origin, grown)
+}
+
+/// `bounds` grown by `factor` upward and on both sides, its bottom where it was: the
+/// video swells toward full screen over the status bar, not over the queue.
+fn swelled_up(bounds: Bounds<Pixels>, factor: f32) -> Bounds<Pixels> {
+    let grown = scaled(bounds, factor);
+    let origin = gpui::point(grown.origin.x, bounds.bottom() - grown.size.height);
+    Bounds::new(origin, grown.size)
 }
 
 /// The bounds `amount` of the way from `from`, 0, to `to`, 1.
