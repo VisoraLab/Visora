@@ -14,7 +14,7 @@ use log::{debug, warn};
 use share::EndpointId;
 
 use super::Device;
-use crate::store::Store;
+use crate::store::{self, Store};
 
 /// How long a server that was just started has to listen.
 const START_PATIENCE: Duration = Duration::from_secs(10);
@@ -122,9 +122,17 @@ impl Server {
         self.ask(Ask::Refuse(client), cx).detach();
     }
 
-    /// Lets the device out, to be asked about again if it comes back.
+    /// Lets the device out, to be asked about again if it comes back. Written
+    /// here too, as no server may run; one that runs lets in those of the state
+    /// it started with, and is told to close the connection.
     pub fn forget(&mut self, client: EndpointId, cx: &mut Context<Self>) {
-        self.ask(Ask::Forget(client), cx).detach();
+        store::update(&self.state, cx, move |state| {
+            state.sharing.forget_client(client)
+        });
+        match self.status {
+            Status::Starting | Status::Running(_) => self.ask(Ask::Forget(client), cx).detach(),
+            Status::Off | Status::Failed(_) => {}
+        }
     }
 
     /// Sends `ask` to the server. What changes comes back by [`Self::follow`].
