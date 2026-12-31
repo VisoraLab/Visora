@@ -188,8 +188,9 @@ pub struct PlayerView {
     queue_drag: Option<f32>,
     /// A finger scrolling the queue, which pushes it down.
     queue_push: Push,
-    /// The pictures of the media of the queue, for its cards.
-    queue_thumbnails: HashMap<PathBuf, Arc<RenderImage>>,
+    /// The pictures of the media of the queue, `None` for those that have none: they
+    /// are not made again.
+    queue_thumbnails: HashMap<PathBuf, Option<Arc<RenderImage>>>,
     queue_thumbnailing: Option<Task<()>>,
     queue_scroll: ScrollHandle,
     gestures: Recognizer,
@@ -501,6 +502,12 @@ impl PlayerView {
             }
         });
         let observed = cx.observe(&settings, |view, _, cx| view.apply_settings(cx));
+        // The queue under the video shows the pictures of what was added to it.
+        let queue_changed = cx.observe(&state, |view, _, cx| {
+            if view.placement == Placement::Watch || view.queue_shown {
+                view.load_queue_thumbnails(cx);
+            }
+        });
         let tracks_scroll = ScrollHandle::new();
         let anchor = ScrollAnchor::for_handle(tracks_scroll.clone());
         let sources = cx.new(|_| TrackSources::new(settings.clone(), Input::Touch, anchor));
@@ -578,7 +585,14 @@ impl PlayerView {
             session: None,
             awake: false,
             over: Over::Nothing,
-            _subscriptions: vec![lifecycle, observed, sources_events, sources_changed, turned],
+            _subscriptions: vec![
+                lifecycle,
+                observed,
+                queue_changed,
+                sources_events,
+                sources_changed,
+                turned,
+            ],
         }
     }
 
@@ -743,7 +757,7 @@ impl PlayerView {
         self.message = None;
         self.show_picture(None, window, cx);
         self.queue_thumbnailing = None;
-        for (_, image) in self.queue_thumbnails.drain() {
+        for image in self.queue_thumbnails.drain().filter_map(|(_, image)| image) {
             cx.drop_image(image, Some(window));
         }
         self.leave_screen();
@@ -793,6 +807,7 @@ impl PlayerView {
                 self.minimizing = None;
                 self.leave_screen();
                 self.over = Over::Nothing;
+                self.load_queue_thumbnails(cx);
                 if changed && let Some(current) = self.state.read(cx).data().queue.current_index() {
                     self.queue_scroll.scroll_to_item(current);
                 }
@@ -2528,8 +2543,12 @@ impl PlayerView {
         cx.notify();
     }
 
-    /// Makes the pictures of the media of the queue that have none yet, one at a time.
+    /// Makes the pictures of the media of the queue that have none yet, one at a time,
+    /// then those added to it meanwhile.
     fn load_queue_thumbnails(&mut self, cx: &mut Context<Self>) {
+        if self.queue_thumbnailing.is_some() {
+            return;
+        }
         let missing: Vec<PathBuf> = (self.state.read(cx).data().queue.entries().iter())
             .map(|entry| entry.path.clone())
             .filter(|path| !self.queue_thumbnails.contains_key(path))
@@ -2545,17 +2564,18 @@ impl PlayerView {
                         async move { ui::library::thumbnail(&path) }
                     })
                     .await;
-                let Some(image) = image else {
-                    continue;
-                };
                 let kept = view.update(cx, |view, cx| {
                     view.queue_thumbnails.insert(path, image);
                     cx.notify();
                 });
                 if kept.is_err() {
-                    break;
+                    return;
                 }
             }
+            let _ = view.update(cx, |view, cx| {
+                view.queue_thumbnailing = None;
+                view.load_queue_thumbnails(cx);
+            });
         }));
     }
 
