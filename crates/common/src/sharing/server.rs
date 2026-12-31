@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use anyhow::Context as _;
 use interprocess::local_socket::{
-    Listener, ListenerOptions, Stream,
+    Stream,
     traits::{ListenerExt as _, Stream as _},
 };
 use log::{debug, warn};
@@ -112,12 +112,7 @@ pub fn follow() -> anyhow::Result<impl Iterator<Item = Status> + use<>> {
 }
 
 fn listen_in(folder: &Path) -> io::Result<async_channel::Receiver<Incoming>> {
-    let listener: Listener = ListenerOptions::new()
-        .name(instance::socket_name(folder, NAME)?)
-        .try_overwrite(true)
-        // By then, it may be the socket of the next server.
-        .reclaim_name(false)
-        .create_sync()?;
+    let listener = instance::listener(folder, NAME)?;
     let (sender, incoming) = async_channel::unbounded();
     thread::Builder::new()
         .name("server-socket".into())

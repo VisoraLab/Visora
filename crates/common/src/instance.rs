@@ -21,6 +21,8 @@ use serde::{Deserialize, Serialize};
 const PATIENCE: Duration = Duration::from_secs(5);
 /// Between two attempts to reach it.
 const RETRY: Duration = Duration::from_millis(50);
+/// How long the socket of a process that has just ended may take to close.
+const CLOSING: Duration = Duration::from_secs(1);
 /// Longest request read, in bytes. A path is written as a list of numbers.
 const MAX_REQUEST: u64 = 1 << 20;
 const TAKEN: &str = "taken\n";
@@ -145,15 +147,37 @@ pub(crate) fn socket_name(folder: &Path, name: &str) -> io::Result<Name<'static>
     }
 }
 
+/// The socket of the process named `name`. To be called with its lock: this
+/// replaces the socket of a previous process. Blocks.
+pub(crate) fn listener(folder: &Path, name: &str) -> io::Result<Listener> {
+    let name = socket_name(folder, name)?;
+    let deadline = Instant::now() + CLOSING;
+    loop {
+        let created = ListenerOptions::new()
+            .name(name.clone())
+            .try_overwrite(true)
+            // By then, it may be the socket of the next process.
+            .reclaim_name(false)
+            .create_sync();
+        match created {
+            // Windows may release the lock of a process that ends before it
+            // closes its pipe, which cannot be replaced until then.
+            Err(e)
+                if cfg!(windows)
+                    && e.kind() == io::ErrorKind::PermissionDenied
+                    && Instant::now() < deadline =>
+            {
+                thread::sleep(RETRY);
+            }
+            created => return created,
+        }
+    }
+}
+
 /// Receives requests, from threads that last as long as the process. To be
-/// called with the lock: this replaces the socket of a previous process.
+/// called with the lock.
 fn listen(folder: &Path) -> io::Result<Requests> {
-    let listener: Listener = ListenerOptions::new()
-        .name(socket_name(folder, NAME)?)
-        .try_overwrite(true)
-        // By then, it may be the socket of the next process.
-        .reclaim_name(false)
-        .create_sync()?;
+    let listener = listener(folder, NAME)?;
     let (sender, requests) = async_channel::unbounded();
     thread::Builder::new()
         .name("instance".into())
@@ -266,6 +290,23 @@ mod tests {
         // Its socket is still there.
         let (_lock, requests) = expect_first(claim(dir.path(), &request()));
         window.join().unwrap();
+
+        let window = thread::spawn(move || requests.recv_blocking().unwrap().take());
+        assert!(matches!(claim(dir.path(), &request()), Role::Forwarded));
+        window.join().unwrap();
+    }
+
+    #[test]
+    fn listens_once_the_previous_one_has_ended() {
+        let dir = tempfile::tempdir().unwrap();
+        // The system released its lock before closing its socket.
+        let previous = listener(dir.path(), NAME).unwrap();
+        let ending = thread::spawn(move || {
+            thread::sleep(RETRY * 3);
+            drop(previous);
+        });
+        let (_lock, requests) = expect_first(claim(dir.path(), &Request::default()));
+        ending.join().unwrap();
 
         let window = thread::spawn(move || requests.recv_blocking().unwrap().take());
         assert!(matches!(claim(dir.path(), &request()), Role::Forwarded));
