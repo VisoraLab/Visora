@@ -13,11 +13,7 @@ use mpris_server::{LoopStatus, Metadata, PlaybackStatus, Player, Time, TrackId};
 use ui::media_session::{Command, Session};
 use url::Url;
 
-use super::{Request, Shown};
-
-/// Further than this from where playback should be, in seconds, the position was
-/// moved: the controls are told, to move their progress bar.
-const JUMP: f64 = 1.0;
+use super::{Request, Shown, jumped};
 
 /// What was last given to the controls.
 #[derive(Default)]
@@ -25,8 +21,8 @@ struct Applied {
     shown: Option<Shown>,
     /// Counts the media played, to name each one ([`TrackId`]).
     tracks: u64,
-    /// Where playback was, and when.
-    moving: Option<(f64, Instant)>,
+    /// When it was given.
+    at: Option<Instant>,
 }
 
 /// Shows each of `updates`, and sends what the user asks to `requests`, until
@@ -125,12 +121,9 @@ fn connect(player: &Player, requests: &async_channel::Sender<Request>) {
 async fn apply(player: &Player, shown: Shown, applied: &mut Applied) -> zbus::Result<()> {
     let before = applied.shown.take();
     let before = before.as_ref();
-    let same_media = before.is_some_and(|before| {
-        before.media == shown.media && same_track(before.session.as_ref(), shown.session.as_ref())
-    });
+    let same_media = before.is_some_and(|before| before.same_media(&shown));
     if !same_media {
         applied.tracks += 1;
-        applied.moving = None;
     }
     let session = shown.session.as_ref();
     if !same_media || before.map(described) != Some(described(&shown)) {
@@ -174,19 +167,13 @@ async fn apply(player: &Player, shown: Shown, applied: &mut Applied) -> zbus::Re
         // they are only told when it jumps.
         player.set_position(time(session.position));
         let now = Instant::now();
-        let expected = applied.moving.map(|(position, at)| {
-            let speed = before
-                .and_then(|before| before.session.as_ref())
-                .map_or(0.0, |before| match before.playing {
-                    true => before.speed,
-                    false => 0.0,
-                });
-            position + now.duration_since(at).as_secs_f64() * speed
-        });
-        if expected.is_some_and(|expected| (session.position - expected).abs() > JUMP) {
+        let last = (before.and_then(|before| before.session.as_ref())).zip(applied.at);
+        if same_media
+            && last.is_some_and(|(before, at)| jumped(before, session, now.duration_since(at)))
+        {
             player.seeked(time(session.position)).await?;
         }
-        applied.moving = Some((session.position, now));
+        applied.at = Some(now);
     }
     applied.shown = Some(shown);
     Ok(())
@@ -196,16 +183,6 @@ async fn apply(player: &Player, shown: Shown, applied: &mut Applied) -> zbus::Re
 fn described(shown: &Shown) -> Option<(&str, &str, f64)> {
     let session = shown.session.as_ref()?;
     Some((&session.title, &session.subtitle, session.duration))
-}
-
-/// Both say the same media: only its position, its speed or its duration (once
-/// known) may change.
-fn same_track(before: Option<&Session>, now: Option<&Session>) -> bool {
-    match (before, now) {
-        (Some(before), Some(now)) => before.title == now.title && before.subtitle == now.subtitle,
-        (None, None) => true,
-        _ => false,
-    }
 }
 
 fn time(seconds: f64) -> Time {

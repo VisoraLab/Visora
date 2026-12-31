@@ -1558,6 +1558,7 @@ dependencies = [
  "trash",
  "ui",
  "url",
+ "windows",
 ]
 
 [[package]]

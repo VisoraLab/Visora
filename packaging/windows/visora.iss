@@ -73,8 +73,10 @@ Source: "{#Runtime}\vcruntime140_1.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Root}LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\{#Name}"; Filename: "{app}\{#Exe}.exe"
-Name: "{autodesktop}\{#Name}"; Filename: "{app}\{#Exe}.exe"; Tasks: desktopicon
+; Named as the app names itself (`set_app_identity`), for Windows to know it by its name and its
+; icon in the media controls.
+Name: "{autoprograms}\{#Name}"; Filename: "{app}\{#Exe}.exe"; AppUserModelID: "{#Id}"
+Name: "{autodesktop}\{#Name}"; Filename: "{app}\{#Exe}.exe"; AppUserModelID: "{#Id}"; Tasks: desktopicon
 
 [Registry]
 ; Offered in "Open With" and in the default apps of the system, without taking any type of file.
