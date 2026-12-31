@@ -17,7 +17,7 @@ that month.
 - Use new shortcuts on the desktop: Ctrl + H for Recent, B for the library beside the video, L for the queue, bookmarks and chapters, A for the audio tracks and S for the subtitle tracks, also shown in the menu of the video.
 - Change the volume with ↑ and ↓, skip further with Ctrl + ← and Ctrl + →, change the speed with [ and ], back to normal with =, and hide or show the UI with H, on the desktop.
 - Control Visora from the media controls of the Linux desktop and the media keys of the keyboard: see what plays, play, pause, seek, go to the next or previous media, change the volume and the repeat mode (MPRIS).
-- Control Visora from the media controls of Windows, beside the volume and on the lock screen, and the media keys of the keyboard: see what plays with its picture, play, pause, seek, and go to the next or previous media.
+- Control Visora from the media controls of Windows, beside the volume and on the lock screen, and the media keys of the keyboard: see what plays with its picture, click it to come back to Visora, play, pause, seek, and go to the next or previous media.
 - Go back and forward in the library with Alt + ← and Alt + →, or the side buttons of the mouse.
 - Go through the library, the panel over the video, its menus, its popups and the settings with the keyboard on the desktop: Tab and Shift + Tab move from one thing to the next, the arrows move in the grid of the library and in a menu, and Enter opens or chooses what is outlined, or the first result of a search in the library.
 - Run Visora twice with `--profile`, each profile with its own library, history and settings, named in the title of its window.
