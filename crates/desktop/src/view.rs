@@ -560,7 +560,7 @@ impl PlayerView {
     /// The width of the video divided by its height. `None` without a picture.
     pub fn aspect(&self) -> Option<f32> {
         let size = self.picture.as_ref()?.size;
-        (size.height > 0.0).then(|| size.width / size.height)
+        (size.height > 0.0).then_some(size.width / size.height)
     }
 
     /// Goes on in `window`, where it is now shown: what waited in another one
