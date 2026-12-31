@@ -10,15 +10,15 @@ use log::warn;
 use opensubtitles::{Rights, Session};
 
 use super::client;
-use crate::channel::{CHANNEL, Secret};
 use crate::keychain;
+use crate::variant::{Secret, VARIANT};
 
 /// What an account changes, as OpenSubtitles counts.
 pub const LIMITS: &str = "5 downloads a day without an account, 20 with a free one";
 
 /// Names the passwords of Visora in the keychain: the nightly and a debug build
 /// have their own account.
-const SERVICE: &str = CHANNEL.keychain_service(Secret::OpenSubtitles);
+const SERVICE: &str = VARIANT.keychain_service(Secret::OpenSubtitles);
 
 /// Who is signed in, and their session once it is open.
 struct Account {

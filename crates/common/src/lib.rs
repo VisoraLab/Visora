@@ -3,7 +3,6 @@
 //! or found online, and what the server of the shared library shows. The desktop,
 //! the phone and the server all build on it.
 
-pub mod channel;
 pub mod choices;
 pub mod framing;
 pub mod history;
@@ -21,4 +20,5 @@ pub mod state;
 pub mod store;
 pub mod subtitle_files;
 pub mod track_choice;
+pub mod variant;
 pub mod window_bounds;

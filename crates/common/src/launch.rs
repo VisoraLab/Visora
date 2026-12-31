@@ -100,7 +100,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn each_program_finds_the_other_of_its_channel() {
+    fn each_program_finds_the_other_of_its_variant() {
         let exe = env::consts::EXE_SUFFIX;
         for (this, app, server) in [
             ("visora", "visora", "visora-server"),
