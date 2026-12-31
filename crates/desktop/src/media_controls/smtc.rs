@@ -3,6 +3,9 @@
 //! window: a hidden one, as in Firefox, since the main one closes for the picture in
 //! picture.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::Once;
 use std::time::{Duration, Instant};
 
 use common::library::thumbnail_jpeg;
@@ -23,12 +26,13 @@ use windows::Media::{
 use windows::Storage::Streams::{
     DataWriter, InMemoryRandomAccessStream, RandomAccessStreamReference,
 };
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::WinRT::ISystemMediaTransportControlsInterop;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WINDOW_STYLE,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, RegisterClassW, WA_INACTIVE, WINDOW_EX_STYLE,
+    WINDOW_STYLE, WM_ACTIVATE, WNDCLASSW,
 };
-use windows::core::{HSTRING, Result, factory, w};
+use windows::core::{HSTRING, PCWSTR, Result, factory, w};
 
 use super::{Request, Shown, jumped};
 
@@ -36,7 +40,15 @@ use super::{Request, Shown, jumped};
 /// everything that shows it moves it on by itself.
 const TIMELINE_PERIOD: Duration = Duration::from_secs(5);
 
-/// A window never shown, which only holds the controls. It must be dropped on the
+const CLASS: PCWSTR = w!("VisoraMediaControls");
+
+thread_local! {
+    /// Where each hidden window of this thread sends what is asked from it, by its handle.
+    static REQUESTS: RefCell<HashMap<usize, async_channel::Sender<Request>>> = RefCell::default();
+}
+
+/// A window never shown, which only holds the controls. Windows activates it when the
+/// user clicks what plays: it then asks to show the player. It must be dropped on the
 /// thread that made it.
 struct HiddenWindow(HWND);
 
@@ -88,14 +100,24 @@ pub async fn serve(
 
 impl HiddenWindow {
     #[allow(unsafe_code)]
-    fn new() -> Result<Self> {
-        // SAFETY: the class is one of the system, both texts are static, and the
-        // window has no parent, menu nor data. The messages it gets are handled by
-        // that class, from the event loop of GPUI, on this thread.
+    fn new(requests: &async_channel::Sender<Request>) -> Result<Self> {
+        static REGISTER: Once = Once::new();
+        REGISTER.call_once(|| {
+            let class = WNDCLASSW {
+                lpfnWndProc: Some(window_proc),
+                lpszClassName: CLASS,
+                ..Default::default()
+            };
+            // SAFETY: the name is static, and `window_proc` has the signature of a window
+            // procedure. If it fails, so does the window below.
+            unsafe { RegisterClassW(&class) };
+        });
+        // SAFETY: both texts are static, and the window has no parent, menu nor data. Its
+        // messages come from the event loop of GPUI, on this thread.
         let window = unsafe {
             CreateWindowExW(
                 WINDOW_EX_STYLE::default(),
-                w!("STATIC"),
+                CLASS,
                 w!("Visora Media Controls"),
                 WINDOW_STYLE::default(), // without WS_VISIBLE
                 0,
@@ -108,6 +130,7 @@ impl HiddenWindow {
                 None,
             )
         }?;
+        REQUESTS.with_borrow_mut(|all| all.insert(window.0 as usize, requests.clone()));
         Ok(Self(window))
     }
 
@@ -123,6 +146,7 @@ impl HiddenWindow {
 impl Drop for HiddenWindow {
     #[allow(unsafe_code)]
     fn drop(&mut self) {
+        REQUESTS.with_borrow_mut(|all| all.remove(&(self.0.0 as usize)));
         // SAFETY: made by `new`, on this thread, and destroyed only here.
         if let Err(e) = unsafe { DestroyWindow(self.0) } {
             warn!("cannot close the window of the media controls: {e}");
@@ -130,9 +154,29 @@ impl Drop for HiddenWindow {
     }
 }
 
+/// Asks to show the player when Windows activates the hidden window: this process then
+/// has the right to bring its other windows to the front.
+#[allow(unsafe_code)]
+extern "system" fn window_proc(
+    window: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    // The low word says how, the high one whether the window is minimized.
+    if message == WM_ACTIVATE && (wparam.0 & 0xffff) as u32 != WA_INACTIVE {
+        let requests = REQUESTS.with_borrow(|all| all.get(&(window.0 as usize)).cloned());
+        if let Some(requests) = requests {
+            let _ = requests.try_send(Request::Player(Command::Show));
+        }
+    }
+    // SAFETY: given as received from Windows, which calls this for a window that exists.
+    unsafe { DefWindowProcW(window, message, wparam, lparam) }
+}
+
 impl Controls {
     fn new(requests: &async_channel::Sender<Request>) -> Result<Self> {
-        let window = HiddenWindow::new()?;
+        let window = HiddenWindow::new(requests)?;
         let smtc = window.controls()?;
         smtc.SetIsEnabled(false)?; // until there is a media
         smtc.SetIsPlayEnabled(true)?;
@@ -328,5 +372,26 @@ fn stream(image: &[u8]) -> Result<RandomAccessStreamReference> {
 fn time(seconds: f64) -> TimeSpan {
     TimeSpan {
         Duration: (seconds.max(0.0) * 10_000_000.0) as i64, // in 100 ns
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shows_the_player_when_its_window_is_activated() {
+        let (requests, requested) = async_channel::unbounded();
+        let window = HiddenWindow::new(&requests).unwrap();
+        let activate = |how: u32| {
+            window_proc(window.0, WM_ACTIVATE, WPARAM(how as usize), LPARAM(0));
+            // More than once: the default procedure gives it the focus, which activates it.
+            std::iter::from_fn(|| requested.try_recv().ok()).last()
+        };
+        assert_eq!(activate(1), Some(Request::Player(Command::Show)));
+        assert_eq!(activate(WA_INACTIVE), None);
+        // The receiver closes with the controls.
+        drop((window, requests));
+        assert!(requested.is_closed());
     }
 }
