@@ -12,6 +12,7 @@ use share::EndpointId;
 use crate::choices::Chosen;
 use crate::history::Progress;
 use crate::paths;
+use crate::variant::VARIANT;
 
 /// What the device that shares a media remembers of it.
 #[derive(Debug, Clone, Default)]
@@ -72,11 +73,17 @@ impl SharingMemory {
 }
 
 /// What this device calls itself, for the others: `host`, the name of the
-/// machine, and the profile that runs.
+/// machine, then the variant and the profile that run, if not the release's
+/// own: `laptop (Nightly, b)`.
 pub fn device_name(host: String) -> String {
-    match paths::profile() {
-        Some(profile) => format!("{host} ({profile})"),
-        None => host,
+    let profile = paths::profile().map(|profile| profile.to_string());
+    let what: Vec<&str> = [VARIANT.tag(), profile.as_deref()]
+        .into_iter()
+        .flatten()
+        .collect();
+    match what.is_empty() {
+        true => host,
+        false => format!("{host} ({})", what.join(", ")),
     }
 }
 
