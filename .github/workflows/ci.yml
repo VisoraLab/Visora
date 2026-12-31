@@ -1,6 +1,5 @@
-# Builds and tests on Linux, the only desktop system checked for now (see CLAUDE.md), and for
-# Android. No machine here has a screen or a GPU: this catches what does not compile, not what
-# looks wrong.
+# Builds and tests on Linux and Windows, and for Android. No machine here has a screen or a GPU:
+# this catches what does not compile, not what looks wrong.
 name: CI
 
 on:
@@ -34,12 +33,12 @@ jobs:
           - name: Linux
             os: ubuntu-26.04
             container: fedora:45
-          # Off for now: the Flatpak comes first (see CLAUDE.md). Their steps
-          # below are kept, to turn them back on by uncommenting these lines.
+          - name: Windows
+            os: windows-2025
+          # Off for now (see CLAUDE.md). Its steps below are kept, to turn it
+          # back on by uncommenting these lines.
           # - name: macOS
           #   os: macos-15
-          # - name: Windows
-          #   os: windows-2025
     defaults:
       run:
         shell: bash
@@ -57,6 +56,8 @@ jobs:
         if: runner.os == 'macOS'
         run: brew install ffmpeg pkgconf
 
+      # Not built by `just windows-ffmpeg`, which leaves out the `ffmpeg` program and the encoders:
+      # the tests make their media with them.
       - name: Install dependencies (Windows)
         if: runner.os == 'Windows'
         env:
