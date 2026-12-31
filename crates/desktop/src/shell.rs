@@ -1837,11 +1837,27 @@ impl Render for Shell {
         let lists_shown = self.lists_shown.follow(shows_lists, window, cx);
         let bar_shown = (self.player).update(cx, |player, cx| player.bottom_bar(window, cx));
         let preferences_shown = (self.preferences_shown).follow(self.shows_preferences, window, cx);
+        // Last in what surrounds the video: a click there closes the panel over it.
+        // In front, as what blocks the mouse would hide a click from its parent,
+        // it lets the click through.
+        let press_around = || {
+            let player = self.player.clone();
+            shows_panel.then(|| {
+                div()
+                    .absolute()
+                    .inset_0()
+                    .capture_any_mouse_down(move |_, window, cx| {
+                        player.update(cx, |player, cx| player.pressed_around(window, cx));
+                    })
+            })
+        };
         let lists = div()
+            .relative()
             .flex_none()
             .w(lists::PANEL_WIDTH)
             .px(LISTS_MARGIN)
-            .child((self.lists.clone()).cached(StyleRefinement::default().size_full()));
+            .child((self.lists.clone()).cached(StyleRefinement::default().size_full()))
+            .children(press_around());
 
         let library = (library_shown > 0.0).then(|| {
             let (covered, width) = (self.library).update(cx, |library, cx| {
@@ -1873,6 +1889,7 @@ impl Render for Shell {
                         .h_full()
                         .child(library),
                 )
+                .children(press_around())
         });
         if library.is_none() {
             self.library.update(cx, |library, _| library.settle());
@@ -1967,13 +1984,14 @@ impl Render for Shell {
             .on_drop(cx.listener(Self::dropped))
             // The library needs it to leave full screen.
             .when((!fullscreen || !in_player) && !hides_ui, |root| {
-                root.child(title_bar::title_bar(
-                    title,
-                    panel_button,
-                    has_video,
-                    window,
-                    cx,
-                ))
+                let bar = title_bar::title_bar(title, panel_button, has_video, window, cx);
+                root.child(
+                    div()
+                        .relative()
+                        .flex_none()
+                        .child(bar)
+                        .children(press_around()),
+                )
             })
             .child(content.relative().flex_1().min_h(px(0.0)).w_full())
             .when(in_player && bar_shown > 0.0, |root| {
