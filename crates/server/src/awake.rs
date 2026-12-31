@@ -16,6 +16,8 @@ use std::sync::mpsc::{self, Sender};
 use std::thread;
 use std::time::SystemTime;
 
+#[cfg(target_os = "linux")]
+use futures_lite::StreamExt as _;
 use log::{debug, warn};
 
 use crate::{Awake, Lid, Stay, Why};
@@ -59,8 +61,8 @@ impl Stay for System {
 #[cfg(target_os = "linux")]
 #[derive(Default)]
 struct Inhibitor {
-    bus: Option<zbus::blocking::Connection>,
-    held: Option<zbus::zvariant::OwnedFd>,
+    bus: Option<zbus::Connection>,
+    held: Option<zbus::OwnedFd>,
     /// Set while closing the lid does not put the machine to sleep; watched
     /// from the first time it is.
     lid: Option<Arc<AtomicBool>>,
@@ -110,19 +112,19 @@ impl Inhibitor {
         }
     }
 
-    fn inhibit(&mut self, what: &str, why: &str) -> zbus::Result<zbus::zvariant::OwnedFd> {
+    fn inhibit(&mut self, what: &str, why: &str) -> zbus::Result<zbus::OwnedFd> {
         let bus = match &self.bus {
             Some(bus) => bus,
-            None => self.bus.insert(zbus::blocking::Connection::system()?),
+            None => self.bus.insert(zbus::block_on(zbus::Connection::system())?),
         };
         let who = common::variant::VARIANT.name();
-        let reply = bus.call_method(
+        let reply = zbus::block_on(bus.call_method(
             Some("org.freedesktop.login1"),
             "/org/freedesktop/login1",
             Some("org.freedesktop.login1.Manager"),
             "Inhibit",
             &(what, who, why, "block"),
-        )?;
+        ))?;
         reply.body().deserialize()
     }
 }
@@ -146,20 +148,24 @@ fn watch_lid() -> Arc<AtomicBool> {
 
 #[cfg(target_os = "linux")]
 fn follow_lid(lid_awake: &AtomicBool) -> zbus::Result<()> {
-    let bus = zbus::blocking::Connection::system()?;
-    let login = zbus::blocking::Proxy::new(
-        &bus,
-        "org.freedesktop.login1",
-        "/org/freedesktop/login1",
-        "org.freedesktop.login1.Manager",
-    )?;
-    for change in login.receive_property_changed::<bool>("LidClosed") {
-        if change.get()? && lid_awake.load(Ordering::Relaxed) {
-            debug!("the lid closed: locking the screen");
-            crate::screen::lock();
+    zbus::block_on(async {
+        let bus = zbus::Connection::system().await?;
+        let login = zbus::Proxy::new(
+            &bus,
+            "org.freedesktop.login1",
+            "/org/freedesktop/login1",
+            "org.freedesktop.login1.Manager",
+        )
+        .await?;
+        let mut changes = login.receive_property_changed::<bool>("LidClosed").await;
+        while let Some(change) = changes.next().await {
+            if change.get().await? && lid_awake.load(Ordering::Relaxed) {
+                debug!("the lid closed: locking the screen");
+                crate::screen::lock();
+            }
         }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 #[cfg(not(target_os = "linux"))]

@@ -28,6 +28,7 @@ log.workspace = true
 # The icon in the tray, a StatusNotifierItem on D-Bus: the other systems want it on
 # the thread of an event loop, which the server does not have.
 [target.'cfg(target_os = "linux")'.dependencies]
+futures-lite.workspace = true
 resvg.workspace = true
 tray-icon.workspace = true
 zbus.workspace = true
