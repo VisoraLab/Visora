@@ -26,3 +26,4 @@
 # Written by packaging/windows/build.ps1.
 /packaging/windows/output/
 /.env
+.claude/worktrees/
