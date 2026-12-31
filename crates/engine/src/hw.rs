@@ -1,4 +1,5 @@
-//! Hardware decoding through VAAPI, the Linux API to the GPU's video decoder.
+//! Hardware decoding through the system's API to the GPU's video decoder: D3D11VA
+//! on Windows, VAAPI elsewhere.
 //!
 //! `ffmpeg-next` has no wrapper for FFmpeg's hardware contexts, so this module
 //! calls the C API directly. All of that is behind safe functions. Android
@@ -14,7 +15,15 @@ use ffmpeg_next::{self as ffmpeg, ffi, format::Pixel, util::frame};
 use ffmpeg_next::{Codec, codec};
 use log::debug;
 
-#[cfg(not(target_os = "android"))]
+/// The API, for the logs.
+#[cfg(windows)]
+pub(crate) const API: &str = "D3D11VA";
+#[cfg(not(any(windows, target_os = "android")))]
+pub(crate) const API: &str = "VAAPI";
+
+#[cfg(windows)]
+const DEVICE_TYPE: ffi::AVHWDeviceType = ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_D3D11VA;
+#[cfg(not(any(windows, target_os = "android")))]
 const DEVICE_TYPE: ffi::AVHWDeviceType = ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_VAAPI;
 
 /// Pictures a front-end drawing with the GPU keeps from the decoder: waiting
@@ -22,7 +31,7 @@ const DEVICE_TYPE: ffi::AVHWDeviceType = ffi::AVHWDeviceType::AV_HWDEVICE_TYPE_V
 #[cfg(not(target_os = "android"))]
 const HELD_SURFACES: i32 = 12;
 
-/// Whether FFmpeg can run `codec` on a VAAPI device.
+/// Whether FFmpeg can run `codec` on a device of [`API`].
 ///
 /// Says nothing about the actual GPU: that is only known once decoding starts,
 /// and FFmpeg then falls back to the CPU by itself.
@@ -38,7 +47,7 @@ pub(crate) fn supports(codec: &Codec) -> bool {
         .any(|config| config.device_type == DEVICE_TYPE && config.methods & method != 0)
 }
 
-/// An open VAAPI device (a reference-counted `AVHWDeviceContext`).
+/// An open device of [`API`] (a reference-counted `AVHWDeviceContext`).
 #[cfg(not(target_os = "android"))]
 pub(crate) struct HwDevice(*mut ffi::AVBufferRef);
 
@@ -104,13 +113,16 @@ impl Drop for HwDevice {
 /// Whether `frame` is a GPU surface, whose pixels the CPU may not be able to
 /// read: those of MediaCodec drawing to a window never are.
 pub(crate) fn is_surface(frame: &frame::Video) -> bool {
-    matches!(frame.format(), Pixel::VAAPI | Pixel::MEDIACODEC)
+    matches!(
+        frame.format(),
+        Pixel::VAAPI | Pixel::D3D11 | Pixel::MEDIACODEC
+    )
 }
 
 /// Makes the pixels of GPU surfaces readable by the CPU.
 #[derive(Default)]
 pub(crate) struct SurfaceReader {
-    /// Mapping failed once on this GPU: do not try again.
+    /// Mapping failed once on this GPU, as always with D3D11VA: do not try again.
     cannot_map: bool,
 }
 

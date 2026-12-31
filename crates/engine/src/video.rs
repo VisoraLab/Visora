@@ -152,7 +152,7 @@ impl Source {
     fn open_on_gpu(&self, keep_surfaces: bool) -> Option<(decoder::Video, Accel)> {
         let codec = decoder::find(self.parameters.id())?;
         if !hw::supports(&codec) {
-            debug!("video: no VAAPI support in decoder {}", codec.name());
+            debug!("video: no {} support in decoder {}", hw::API, codec.name());
             return None;
         }
         let device = HwDevice::open()
@@ -162,7 +162,7 @@ impl Source {
             .open_with_device(&device, keep_surfaces)
             .inspect_err(|e| warn!("video: cannot decode on the GPU: {e}"))
             .ok()?;
-        Some((decoder, Accel::Vaapi))
+        Some((decoder, Accel::Device))
     }
 
     /// Opens the MediaCodec decoder of this stream, if there is one.
@@ -230,10 +230,10 @@ impl Source {
 pub(crate) enum Accel {
     /// It does not: it decodes on the CPU.
     None,
-    /// FFmpeg's usual decoder, given a VAAPI device. Its frames are GPU
-    /// surfaces, unless FFmpeg decodes this stream on the CPU after all.
+    /// FFmpeg's usual decoder, given a device of [`hw::API`]. Its frames are
+    /// GPU surfaces, unless FFmpeg decodes this stream on the CPU after all.
     #[cfg(not(target_os = "android"))]
-    Vaapi,
+    Device,
     /// A decoder of its own, run by the phone, that gives its frames in main
     /// memory: see [`mediacodec`].
     #[cfg(target_os = "android")]
@@ -249,7 +249,7 @@ impl Accel {
         match self {
             Self::None => false,
             #[cfg(not(target_os = "android"))]
-            Self::Vaapi => hw::is_surface(frame),
+            Self::Device => hw::is_surface(frame),
             #[cfg(target_os = "android")]
             Self::MediaCodec => true,
         }
@@ -263,8 +263,10 @@ impl Accel {
         }
         match self {
             Self::None => "CPU",
-            #[cfg(not(target_os = "android"))]
-            Self::Vaapi => "GPU (VAAPI)",
+            #[cfg(windows)]
+            Self::Device => "GPU (D3D11VA)",
+            #[cfg(not(any(windows, target_os = "android")))]
+            Self::Device => "GPU (VAAPI)",
             #[cfg(target_os = "android")]
             Self::MediaCodec => "GPU (MediaCodec)",
         }
@@ -308,7 +310,13 @@ impl VideoDecoder {
             None => (hardware.then(|| source.open_on_gpu(false)).flatten(), None),
         };
         #[cfg(not(target_os = "android"))]
-        let on_gpu = hardware.then(|| source.open_on_gpu(gpu_pictures)).flatten();
+        let on_gpu = {
+            // Only shared under Linux: elsewhere they are copied at once.
+            let keep_surfaces = gpu_pictures && cfg!(target_os = "linux");
+            hardware
+                .then(|| source.open_on_gpu(keep_surfaces))
+                .flatten()
+        };
         let (decoder, accel) = match on_gpu {
             Some(on_gpu) => on_gpu,
             None => (source.open_on_cpu()?, Accel::None),
