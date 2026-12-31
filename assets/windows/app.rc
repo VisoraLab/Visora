@@ -1,2 +1,8 @@
-// GPUI gives the icon numbered 1 to its windows.
+// GPUI gives the icon numbered 1 to its windows. Its color is that of the variant (build.rs).
+#if defined(VISORA_DEBUG)
+1 ICON "icon-debug.ico"
+#elif defined(VISORA_NIGHTLY)
+1 ICON "icon-nightly.ico"
+#else
 1 ICON "icon.ico"
+#endif
