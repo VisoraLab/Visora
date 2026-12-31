@@ -63,6 +63,8 @@ trash = { version = "5", default-features = false, features = ["coinit_apartment
 ashpd = { version = "0.14", default-features = false, features = ["async-io", "trash"] }
 # What plays, shown by the desktop (MPRIS, on D-Bus), with the zbus of ashpd.
 mpris-server = "0.11"
+# The same on Windows (SystemMediaTransportControls). Same version as GPUI's.
+windows = { version = "0.62", features = ["Foundation", "Media", "Storage_Streams", "Win32_System_WinRT", "Win32_UI_WindowsAndMessaging"] }
 # The icon in the tray while the library is shared: StatusNotifierItem on D-Bus under Linux
 # (ksni, without GTK).
 tray-icon = { version = "0.29", default-features = false, features = ["ksni"] }

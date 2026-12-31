@@ -1,6 +1,6 @@
 //! What plays, as the system shows it outside the app, and what the user asks from
 //! there: the notification and the lock screen on Android, the media controls of the
-//! desktop (MPRIS) on Linux.
+//! desktop on Linux (MPRIS) and Windows (SMTC).
 
 /// What the system shows of the media that plays.
 #[derive(Debug, Clone, PartialEq)]

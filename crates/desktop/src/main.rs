@@ -163,6 +163,10 @@ fn main() {
     let settings = settings::open(access);
 
     gpui_platform::application().run(move |cx: &mut App| {
+        // The name Windows shows beside what plays, in its media controls. Also given to
+        // the shortcuts by the installer.
+        #[cfg(windows)]
+        cx.set_app_identity(APP_ID, NAME);
         // Letters are shortcuts: the player hides the cursor with its bars.
         cx.set_cursor_hide_mode(gpui::CursorHideMode::Never);
         // Not once the last window closes: the background decides, as it may go
