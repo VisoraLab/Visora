@@ -460,6 +460,7 @@ impl Builder<'_, '_> {
                     self.shortcut("Queue", &[Shortcut::Key("L")]),
                     self.shortcut("Audio Tracks", &[Shortcut::Key("A")]),
                     self.shortcut("Subtitle Tracks", &[Shortcut::Key("S")]),
+                    self.shortcut("Quick Settings", &[Shortcut::Key(",")]),
                     self.shortcut("Recent", &[Shortcut::Secondary("H")]),
                     self.shortcut("Back in the Library", &[Shortcut::Alt("←")]),
                     self.shortcut("Forward in the Library", &[Shortcut::Alt("→")]),

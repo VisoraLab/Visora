@@ -40,6 +40,7 @@ that month.
 - Right-click a field on the desktop to undo, redo, cut, copy, paste or select all.
 - Move or select a word at a time in a field with Ctrl + ← and Ctrl + → (Alt on a Mac), with Shift to select, and delete a word with Ctrl + Backspace and Ctrl + Delete, also with a keyboard plugged into an Android phone.
 - Move the caret by sliding on the space bar of the keyboard on Android, and see the text of a long field scroll with it, rather than jump.
+- Open the quick settings over the video with , on the desktop, and close them with it, also from the menu of the video.
 
 ### Changed
 

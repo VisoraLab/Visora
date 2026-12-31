@@ -797,6 +797,7 @@ impl Shell {
         );
         subtitles.push(panel("Subtitle Tracks", TracksTab::Subtitles, "S"));
 
+        let quick_settings = Tab::Settings(status.settings_tab);
         let (play, play_icon) = if status.playing {
             ("Pause", icon!("pause-two-tone"))
         } else {
@@ -840,10 +841,14 @@ impl Shell {
             Item::new("Show Statistics", Command::ToggleStatistics)
                 .icon(icon!("info-two-tone"))
                 .checked(self.settings.read(cx).data().playback.statistics),
+            Item::new("Quick Settings", Command::TogglePanel(quick_settings))
+                .icon(icon!("playback-settings"))
+                .shortcut(Shortcut::Key(","))
+                .checked(status.panel_open == Some(quick_settings))
+                .separated(),
             Item::new("More Settings", Command::Settings(None))
                 .icon(icon!("settings-two-tone"))
-                .shortcut(Shortcut::Secondary(","))
-                .separated(),
+                .shortcut(Shortcut::Secondary(",")),
             Item::submenu("Open Media", open_items()).icon(icon!("file-two-tone")),
             Item::new("Quit", Command::Quit)
                 .shortcut(Shortcut::Secondary("Q"))
@@ -1699,7 +1704,7 @@ impl Shell {
         match keystroke.key.as_str() {
             _ if keystroke.modifiers.modified() => {}
             "escape" | "i" | "n" | "p" if event.is_held => {}
-            "a" | "s" => {} // the panel is not in the small window
+            "a" | "s" | "," => {} // the panel is not in the small window
             "escape" if window.is_fullscreen() => window.toggle_fullscreen(),
             "escape" | "i" => self.leave_pip(cx),
             "n" => self.next(window, cx),
