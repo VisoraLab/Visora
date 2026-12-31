@@ -448,7 +448,7 @@ mod tests {
         }
         let found = media_below(dir.path(), Sort::default());
         let names: Vec<_> = (found.iter())
-            .map(|path| path.strip_prefix(dir.path()).unwrap().to_str().unwrap())
+            .map(|path| path.strip_prefix(dir.path()).unwrap())
             .collect();
         assert_eq!(
             names,
@@ -458,6 +458,7 @@ mod tests {
                 "Season 1/E2.mkv",
                 "Season 2/E1.mkv"
             ]
+            .map(Path::new)
         );
     }
 }

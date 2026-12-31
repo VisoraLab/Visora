@@ -252,6 +252,9 @@ mod tests {
         assert_eq!(window.join().unwrap(), request());
     }
 
+    // The pipes of Windows end with their process, and the first one is this
+    // process too: its pipe would never let the next one listen.
+    #[cfg(unix)]
     #[test]
     fn replaces_one_that_is_closing() {
         let dir = tempfile::tempdir().unwrap();
