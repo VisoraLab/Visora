@@ -1040,6 +1040,7 @@ dependencies = [
  "tempfile",
  "theme",
  "updates",
+ "windows",
 ]
 
 [[package]]
