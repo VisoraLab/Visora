@@ -2088,7 +2088,7 @@ impl PlayerView {
                     .bottom_0()
                     .left(if fullscreen { Pixels::ZERO } else { FRAME })
                     .right(if fullscreen { Pixels::ZERO } else { FRAME })
-                    .bg(rgb(theme::SURFACE_100))
+                    .bg(rgb(theme::VIDEO_BACKDROP))
                     .child(video(
                         self.picture.clone().or_else(|| self.cover()),
                         self.chosen.framing,
@@ -2189,7 +2189,7 @@ impl PlayerView {
             .relative()
             .size_full()
             .overflow_hidden()
-            .bg(rgb(theme::SURFACE_100))
+            .bg(rgb(theme::VIDEO_BACKDROP))
             // A key, such as the one that enters full screen, keeps the mouse there.
             .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
             .on_hover(cx.listener(|view, over: &bool, _, _| view.over_video = *over))
@@ -2280,7 +2280,7 @@ impl PlayerView {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .bg(rgb(theme::SURFACE_100)),
+                    .bg(rgb(theme::VIDEO_BACKDROP)),
             )
             .child(about)
     }

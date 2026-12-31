@@ -12,7 +12,7 @@ pub const ACCENT: u32 = 0xFFC24B;
 pub const BRAND_DIM: u32 = 0xF26B1D40;
 /// Icons on top of `BRAND`.
 pub const ON_BRAND: u32 = 0x17120E;
-/// Behind the video, and the empty part of the sliders.
+/// The library, and the empty part of the sliders.
 pub const SURFACE_100: u32 = 0x121010;
 /// Around the video, where the picture does not reach: black, for the edges of the
 /// screen to disappear.
