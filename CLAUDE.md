@@ -1,6 +1,6 @@
 # Visora
 
-Un lecteur multimédia de bureau, alternative à VLC. Le but est de le proposer sous Linux, Windows, macOS et Android ; seul Linux est distribué aujourd'hui (Flatpak).
+Un lecteur multimédia de bureau, alternative à VLC. Le but est de le proposer sous Linux, Windows, macOS et Android. Linux, Windows et Android sont pris en charge ; sur le bureau, seul Linux est distribué aujourd'hui (Flatpak) : Windows n'a pas encore de packaging.
 
 Écrit en Rust, avec un moteur de lecture construit sur FFmpeg et une interface en [GPUI](https://github.com/zed-industries/zed), le framework de Zed.
 Workspace Cargo, edition 2024, resolver 3. La version de Rust est fixée par `rust-toolchain.toml`, avec clippy, rustfmt et les cibles d'Android, que rustup installe tout seul ; la CI l'installe par `rustup toolchain install`. Le Flatpak, sans rustup, prend celle de son SDK (`rust-stable`).
@@ -22,13 +22,14 @@ crates/
 packaging/
   flatpak/  manifeste et scripts du Flatpak
   android/  projet Gradle de l'application (module `app`)
+  windows/  script qui compile FFmpeg pour Windows
 ```
 
 Le sens des dépendances est strict, ne jamais créer d'arête inverse :
 
 ```
 desktop → ui, common, engine, gpui, gpui_platform, theme (feature `gpui`), share, mpris-server, keepawake, trash
-server → common, share, jiff (sauf Android), tray-icon, resvg et zbus (Linux), keepawake (Windows, macOS)
+server → common, share, jiff (sauf Android), tray-icon, resvg, zbus et futures-lite (Linux), keepawake (Windows, macOS)
 mobile → ui, common, engine, gpui, gpui_platform, theme (feature `gpui`), share, server, jni et android_logger
 ui     → common, engine, gpui, theme (feature `gpui`), opensubtitles, updates, share
 common → engine, theme (sans `gpui`), opensubtitles, updates, share, serde_json, atomicwrites, image, interprocess, keyring (keyring-core et android-native-keyring-store sous Android)
@@ -160,7 +161,7 @@ just fake-update                         # servir une fausse mise à jour (notes
 
 Avant de considérer une tâche finie : `cargo build`, `cargo clippy --all-targets -- -D warnings` et `cargo test` passent.
 
-La CI (`.github/workflows/ci.yml`) compile et teste sur les pull requests. `cache.yml` la relance à chaque push sur `main`, pour que les pull requests trouvent ses caches : GitHub ne leur donne que ceux de leur branche et de `main`. Ses systèmes sont fixés (`ubuntu-26.04`, `fedora:45`…), comme la version de Rust, pour qu'une nouvelle version ne la casse pas d'un coup : les monter à la main. Pour l'instant, la priorité est le Flatpak : elle ne tourne que sous Linux, et ses jobs Windows et macOS sont commentés. Son job Android ne compile que pour x86_64, le processeur de l'émulateur : clippy, l'APK, puis les tests unitaires du moteur dans l'émulateur. FFmpeg y est en cache, et n'est recompilé que si `build.sh` change (`just android-ffmpeg-cache-key`). L'installation d'Android est commune à ses workflows (`.github/actions/setup-android`). `cache.yml` remplit aussi les caches de FFmpeg pour l'ARM, que seules les releases compilent : un tag ne voit que les caches de `main`. L'ARM se vérifie sur un téléphone (`just android-test`). Ne pas chercher à corriger ce qui ne casse que sous Windows ou macOS avant de les réactiver.
+La CI (`.github/workflows/ci.yml`) compile et teste sur les pull requests. `cache.yml` la relance à chaque push sur `main`, pour que les pull requests trouvent ses caches : GitHub ne leur donne que ceux de leur branche et de `main`. Ses systèmes sont fixés (`ubuntu-26.04`, `fedora:45`…), comme la version de Rust, pour qu'une nouvelle version ne la casse pas d'un coup : les monter à la main. Elle tourne sous Linux et Windows ; son job macOS est commenté. Sous Windows, elle prend une build toute faite de FFmpeg (BtbN), et non celle de `just windows-ffmpeg` : les tests fabriquent leurs médias avec le programme `ffmpeg` et ses encodeurs, que celle-ci n'a pas. Son job Android ne compile que pour x86_64, le processeur de l'émulateur : clippy, l'APK, puis les tests unitaires du moteur dans l'émulateur. FFmpeg y est en cache, et n'est recompilé que si `build.sh` change (`just android-ffmpeg-cache-key`). L'installation d'Android est commune à ses workflows (`.github/actions/setup-android`). `cache.yml` remplit aussi les caches de FFmpeg pour l'ARM, que seules les releases compilent : un tag ne voit que les caches de `main`. L'ARM se vérifie sur un téléphone (`just android-test`). Ne pas chercher à corriger ce qui ne casse que sous macOS avant de le réactiver.
 
 ## Flatpak
 
@@ -182,6 +183,10 @@ sudo dnf install ffmpeg-free-devel clang pkg-config fontconfig-devel libxkbcommo
 
 `ffmpeg-free` ne contient pas les codecs brevetés (H.264, HEVC…). Pour tout lire, il faut installer `ffmpeg` et `ffmpeg-devel` depuis RPM Fusion. Pour décoder le H.264 et le HEVC sur un GPU Intel, il faut aussi `intel-media-driver` (RPM Fusion nonfree).
 `clang` est nécessaire à `bindgen` (via `ffmpeg-sys-next`).
+
+## Windows
+
+FFmpeg, dav1d et zlib (que Windows n'a pas) sont compilés avec MSVC par `packaging/windows/ffmpeg/build.sh` (`just windows-ffmpeg`), dans `packaging/windows/ffmpeg/x86_64/`, ignoré par git : mêmes versions et options que le Flatpak, sans devices. FFmpeg y est en DLL, dans `bin/`, dav1d et zlib liés dedans. Prérequis : les Build Tools C++ de Visual Studio, et MSYS2 dans `C:\msys64` (ou `MSYS2_ROOT`) avec les paquets que nomme le script. Sous Windows, le justfile exporte `FFMPEG_DIR` vers ce dossier (sauf s'il est déjà défini) et ajoute son `bin/` au `PATH`, où Windows cherche les DLL au lancement ; pour lancer `cargo` sans `just`, le faire à la main.
 
 ## Android
 

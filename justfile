@@ -41,6 +41,16 @@ refresh-mime := if prefix == '/app' { '' } else { 'update-desktop-database ' + s
 license-dst := share-dst / 'licenses' / desktop-app-id / 'LICENSE'
 # The launchers and the metainfo of the nightly are those of the release, renamed.
 linux-rename := if variant == 'nightly' { 'sed -f assets/linux/nightly.sed' } else { 'cat' }
+# Where MSYS2 is installed, whose shell builds FFmpeg for Windows.
+msys2 := env('MSYS2_ROOT', 'C:\msys64')
+# On Windows, where cargo finds FFmpeg: that of `just windows-ffmpeg`, unless given.
+[windows]
+export FFMPEG_DIR := env('FFMPEG_DIR', justfile_directory() / 'packaging' / 'windows' / 'ffmpeg' / 'x86_64')
+# Where Windows finds its DLLs, to run Visora.
+[windows]
+export PATH := FFMPEG_DIR + '/bin;' + env('PATH')
+# After a command that may fail, without showing its error.
+or-nothing := if os() == 'windows' { '2>$null; exit 0' } else { '2>/dev/null || true' }
 android-sdk := env('ANDROID_HOME', home_directory() / 'Android' / 'Sdk')
 # Also in `ndkVersion` of packaging/android/*/build.gradle.kts.
 android-ndk := env('ANDROID_NDK_HOME', android-sdk / 'ndk' / '30.0.16248370')
@@ -77,7 +87,7 @@ build *args:
 # Stops first the server, which would go on serving with the old program. None may run: its error is
 # left out.
 run *args: build
-    {{ server-src }} stop 2>/dev/null || true
+    {{ server-src }} stop {{ or-nothing }}
     {{ bin-src }} {{ args }}
 
 # Shares the library without the app, with the same profile if given (`--profile b`).
@@ -182,6 +192,13 @@ android-clippy: *(_android-clippy *split(android-abi))
 [env('ANDROID_NDK_HOME', android-ndk)]
 _android-clippy abi: (_android-ffmpeg abi)
     {{ android-engine-env(abi) }} cargo ndk -t {{ abi }} -P {{ android-min-api }} clippy -p engine -p common -p ui -p mobile --all-targets -- -D warnings
+
+# Build FFmpeg and its libraries for Windows, once, in the shell of MSYS2.
+[env('CHERE_INVOKING', '1')]
+[env('MSYSTEM', 'UCRT64')]
+[windows]
+windows-ffmpeg:
+    & '{{ msys2 }}\usr\bin\bash.exe' -l packaging/windows/ffmpeg/build.sh; exit $LASTEXITCODE
 
 # Serve a fake update to the app built with the feature of the same name (`just features=fake-update
 # android-app`), to try its popup and its download, until stopped. Its notes are the section of
