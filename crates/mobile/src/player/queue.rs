@@ -1,10 +1,10 @@
 //! The queue: in full screen, over the bottom of the video, pulled up by a finger
 //! sliding up the middle, pushed back down by a finger sliding down anywhere; upright,
 //! under the box of the video. In landscape, a row of cards with the picture of each media; in
-//! portrait, a list of their names.
+//! portrait, a list of their pictures and names.
 
 use std::cell::Cell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use gpui::{
@@ -34,8 +34,8 @@ const SHADE_TOP: u8 = 0xC0;
 const SHADE_MIDDLE: u8 = 0x80;
 const SHADE_BOTTOM: u8 = 0xE6;
 
-/// The height of a row of the list, in portrait.
-const ROW_HEIGHT: Pixels = size::TOUCH;
+/// The width of the picture of a row of the list, in portrait, in 16:9.
+const ROW_PICTURE: Pixels = px(112.0);
 
 /// The height of the sheet once open, in a window of `viewport`. In landscape: a
 /// picture in 16:9, two lines of name and the margins. In portrait, a list over most
@@ -145,7 +145,7 @@ pub fn list(
             let playing = current == Some(index);
             match landscape {
                 true => card(view, index, path, playing, cx),
-                false => row(index, path, playing, cx),
+                false => row(view, index, path, playing, cx),
             }
         })
         .collect();
@@ -185,15 +185,7 @@ fn card(
     cx: &mut Context<PlayerView>,
 ) -> AnyElement {
     let name = ui::library::name(&path);
-    let picture = match view.queue_thumbnails.get(&path) {
-        Some(image) => img(image.clone())
-            .size_full()
-            .object_fit(ObjectFit::Cover)
-            .into_any_element(),
-        None => glyph(icon!("video"), theme::MUTED)
-            .size(px(32.0))
-            .into_any_element(),
-    };
+    let picture = picture(view, &path, px(32.0));
     div()
         .id(("queue-card", index))
         .flex_none()
@@ -231,8 +223,15 @@ fn card(
         .into_any_element()
 }
 
-/// A media of the queue, in portrait: its name, and a mark on the one that plays.
-fn row(index: usize, path: PathBuf, playing: bool, cx: &mut Context<PlayerView>) -> AnyElement {
+/// A media of the queue, in portrait: its picture, the one that plays framed, and its
+/// name beside it.
+fn row(
+    view: &PlayerView,
+    index: usize,
+    path: PathBuf,
+    playing: bool,
+    cx: &mut Context<PlayerView>,
+) -> AnyElement {
     let name = ui::library::name(&path);
     let color = match playing {
         true => theme::BRAND,
@@ -241,31 +240,53 @@ fn row(index: usize, path: PathBuf, playing: bool, cx: &mut Context<PlayerView>)
     div()
         .id(("queue-row", index))
         .flex_none()
-        .h(ROW_HEIGHT)
         .px_4()
+        .py_2()
         .flex()
         .items_center()
         .gap_3()
         .active(|style| style.bg(rgb(theme::SURFACE_300)))
-        .on_click(play(path, cx))
+        .on_click(play(path.clone(), cx))
         .child(
             div()
-                .w(size::ROW_ICON)
+                .flex_none()
+                .w(ROW_PICTURE)
+                .h(ROW_PICTURE * 9.0 / 16.0)
+                .rounded(px(6.0))
+                .overflow_hidden()
                 .flex()
+                .items_center()
                 .justify_center()
-                .when(playing, |mark| {
-                    mark.child(glyph(icon!("play"), color).size(size::ROW_ICON))
-                }),
+                .bg(rgb(theme::SURFACE_300))
+                .when(playing, |frame| {
+                    frame.border_2().border_color(rgb(theme::BRAND))
+                })
+                .child(picture(view, &path, size::ROW_ICON)),
         )
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .truncate()
+                .text_sm()
+                .line_clamp(2)
                 .text_color(rgb(color))
                 .child(name),
         )
         .into_any_element()
+}
+
+/// The picture of the media at `path`, over its whole frame, or the glyph of a video,
+/// `glyph_size` big, while it has none.
+fn picture(view: &PlayerView, path: &Path, glyph_size: Pixels) -> AnyElement {
+    match view.queue_thumbnails.get(path).and_then(Option::as_ref) {
+        Some(image) => img(image.clone())
+            .size_full()
+            .object_fit(ObjectFit::Cover)
+            .into_any_element(),
+        None => glyph(icon!("video"), theme::MUTED)
+            .size(glyph_size)
+            .into_any_element(),
+    }
 }
 
 /// The color of the scrim, `alpha` opaque.
