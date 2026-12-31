@@ -13,7 +13,7 @@
 
 #[cfg(not(target_os = "android"))]
 pub mod awake;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 pub mod screen;
 
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};

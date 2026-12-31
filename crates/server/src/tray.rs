@@ -2,13 +2,20 @@
 //! the way back to the app once it is closed. Its menu opens the app, turns the
 //! screen and turns it off while the machine stays awake, or stops sharing.
 //!
-//! A StatusNotifierItem on D-Bus (`tray-icon` with `ksni`). Removing it waits
-//! for its D-Bus service to stop, and it cannot change thread: it lives on a
-//! thread of its own.
+//! It cannot change thread: it lives on a thread of its own. Under Linux, it is
+//! a StatusNotifierItem on D-Bus (`tray-icon` with `ksni`), and removing it waits
+//! for its D-Bus service to stop. Under Windows, its thread handles the messages
+//! of its window (`message_loop`), and it is removed before the server ends, or
+//! it would stay in the tray until the mouse goes over it.
+
+#[cfg(windows)]
+mod message_loop;
 
 use std::sync::Arc;
-use std::sync::mpsc::{self, Sender};
+use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
+#[cfg(windows)]
+use std::time::Duration;
 
 use common::launch::{self, Program};
 use common::paths;
@@ -24,6 +31,15 @@ const SIZE: u32 = 64;
 const OPEN: &str = "open";
 const STOP: &str = "stop";
 const LOCK: &str = "lock";
+/// Windows turns the screen off by itself, but only a minute later.
+const LOCK_LABEL: &str = if cfg!(windows) {
+    "Lock the Screen"
+} else {
+    "Lock and Turn Off the Screen"
+};
+/// How long the server waits for its icon to be removed: an open menu holds it.
+#[cfg(windows)]
+const REMOVAL: Duration = Duration::from_secs(1);
 
 /// What the icon says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,7 +51,18 @@ struct Shown {
 /// The icon, on its thread.
 pub struct Tray {
     shown: Option<Shown>,
-    updates: Sender<Shown>,
+    /// The icon is removed once it is dropped.
+    updates: Option<Sender<Shown>>,
+    #[cfg(windows)]
+    thread: Option<IconThread>,
+}
+
+/// The thread of the icon under Windows.
+#[cfg(windows)]
+struct IconThread {
+    waker: message_loop::Waker,
+    /// Disconnected once the icon is removed.
+    ended: Receiver<()>,
 }
 
 /// The icon in the tray, and the line of its menu that changes.
@@ -51,23 +78,40 @@ impl Tray {
         let (asks, asked) = async_channel::unbounded();
         follow(asks);
         let (updates, to_apply) = mpsc::channel::<Shown>();
+        #[cfg(windows)]
+        let (ready, prepared) = mpsc::channel();
         let spawned = thread::Builder::new().name("tray".into()).spawn(move || {
-            let mut built: Option<Built> = None;
-            for shown in to_apply {
-                match &mut built {
-                    Some(built) => built.status.set_text(status(shown)),
-                    None => built = Built::new(shown),
-                }
-            }
+            #[cfg(windows)]
+            let _ended = {
+                let (ending, ended) = mpsc::channel::<()>();
+                let waker = message_loop::prepare();
+                let _ = ready.send(IconThread { waker, ended });
+                ending
+            };
+            keep(&to_apply);
         });
         if let Err(e) = spawned {
             warn!("cannot show the icon in the tray: {e}");
         }
         let tray = Self {
             shown: None,
-            updates,
+            updates: Some(updates),
+            // At once, or never if the thread did not start.
+            #[cfg(windows)]
+            thread: prepared.recv().ok(),
         };
         (tray, asked)
+    }
+}
+
+#[cfg(windows)]
+impl Drop for Tray {
+    fn drop(&mut self) {
+        self.updates = None;
+        if let Some(IconThread { waker, ended }) = &self.thread {
+            waker.wake();
+            let _ = ended.recv_timeout(REMOVAL);
+        }
     }
 }
 
@@ -81,13 +125,26 @@ impl ::server::Show for Tray {
             return;
         }
         self.shown = Some(shown);
-        if self.updates.send(shown).is_err() {
+        let sent = (self.updates.as_ref()).is_some_and(|updates| updates.send(shown).is_ok());
+        if !sent {
             warn!("the icon in the tray has stopped");
+        }
+        #[cfg(windows)]
+        if let Some(thread) = &self.thread {
+            thread.waker.wake();
         }
     }
 }
 
 impl Built {
+    /// Shows the icon the first time, then changes what it says.
+    fn apply(built: &mut Option<Self>, shown: Shown) {
+        match built {
+            Some(built) => built.status.set_text(status(shown)),
+            None => *built = Self::new(shown),
+        }
+    }
+
     fn new(shown: Shown) -> Option<Self> {
         let (rgba, width, height) = picture()?;
         let icon = Icon::from_rgba(rgba, width, height)
@@ -99,7 +156,7 @@ impl Built {
             &status,
             &PredefinedMenuItem::separator(),
             &MenuItem::with_id(OPEN, format!("Open {}", VARIANT.name()), true, None),
-            &MenuItem::with_id(LOCK, "Lock and Turn Off the Screen", true, None),
+            &MenuItem::with_id(LOCK, LOCK_LABEL, true, None),
             &MenuItem::with_id(STOP, "Stop Sharing", true, None),
         ]);
         if let Err(e) = items {
@@ -111,6 +168,8 @@ impl Built {
             .with_tooltip(format!("{} shares the library", title()))
             .with_icon(icon)
             .with_menu(Box::new(menu))
+            // It opens the app, and the right one the menu.
+            .with_menu_on_left_click(false)
             .build()
             .inspect_err(|e| warn!("cannot show the icon in the tray: {e}"))
             .ok()?;
@@ -119,6 +178,33 @@ impl Built {
             status,
         })
     }
+}
+
+/// Keeps the icon as the server says on `to_apply`, until it is disconnected.
+#[cfg(target_os = "linux")]
+fn keep(to_apply: &Receiver<Shown>) {
+    let mut built = None;
+    for shown in to_apply {
+        Built::apply(&mut built, shown);
+    }
+}
+
+/// Keeps the icon as the server says on `to_apply`, until it is disconnected.
+#[cfg(windows)]
+fn keep(to_apply: &Receiver<Shown>) {
+    use std::ops::ControlFlow;
+    use std::sync::mpsc::TryRecvError;
+
+    let mut built = None;
+    message_loop::run(|| {
+        loop {
+            match to_apply.try_recv() {
+                Ok(shown) => Built::apply(&mut built, shown),
+                Err(TryRecvError::Empty) => return ControlFlow::Continue(()),
+                Err(TryRecvError::Disconnected) => return ControlFlow::Break(()),
+            }
+        }
+    });
 }
 
 /// Opens the app, or sends to `asks` what the user asks the server in the

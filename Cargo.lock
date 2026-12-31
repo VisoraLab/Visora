@@ -6426,6 +6426,7 @@ dependencies = [
  "resvg",
  "share",
  "tray-icon",
+ "windows-sys 0.61.2",
  "zbus 6.11.1",
 ]
 
