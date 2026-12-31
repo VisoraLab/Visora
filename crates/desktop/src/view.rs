@@ -1848,6 +1848,10 @@ impl PlayerView {
             "f" => window.toggle_fullscreen(),
             "a" => self.toggle_panel(Tab::Tracks(TracksTab::Audio), window, cx),
             "s" => self.toggle_panel(Tab::Tracks(TracksTab::Subtitles), window, cx),
+            "," => {
+                let tab = Tab::Settings(self.panel_memory.settings);
+                self.toggle_panel(tab, window, cx);
+            }
             "escape" if self.panel_open.is_some() && !had_message => {
                 self.show_panel(None, window, cx);
             }
