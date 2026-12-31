@@ -19,6 +19,7 @@ use ui::online_subtitles::account;
 use ui::options::{self, Typing};
 use ui::page::Page;
 use ui::speed::{SPEEDS, speed_name};
+use ui::update::{Status, Updater};
 
 use super::graph::graph;
 use super::quantity::Quantity;
@@ -75,6 +76,8 @@ pub struct Builder<'a, 'b> {
     pub folders: Folders,
     /// Who is signed in to OpenSubtitles.
     pub account: Option<String>,
+    /// What is known of a newer build, if this one updates itself.
+    pub update: Option<Status>,
     pub confirming: Option<Erase>,
     pub typing: Option<Typing<Typed>>,
     pub cx: &'a mut Context<'b, Preferences>,
@@ -103,7 +106,8 @@ impl Builder<'_, '_> {
 
     fn general(&mut self) -> Vec<(&'static str, Vec<Line>)> {
         let file = paths::settings().join("settings.json");
-        vec![
+        let updates = (self.updates().into_iter()).map(|lines| ("Updates", lines));
+        let groups = vec![
             (
                 "Diagnostics",
                 vec![
@@ -122,7 +126,40 @@ impl Builder<'_, '_> {
                         .note("The library, the queue and the bookmarks stay as they are"),
                 ],
             ),
-        ]
+        ];
+        updates.chain(groups).collect()
+    }
+
+    /// Whether to look for a newer build each day, and a button to look now, which shows
+    /// what was found. `None` if this build does not update itself.
+    fn updates(&mut self) -> Option<Vec<Line>> {
+        let status = self.update.clone()?;
+        let found = status.update().is_some();
+        let button = push_button(if found { "See What's New" } else { "Check Now" })
+            .reachable()
+            .on_click((self.cx).listener(move |view, _, _, cx| match found {
+                true => cx.emit(PreferencesEvent::ShowUpdate),
+                false => view.updater.update(cx, Updater::check),
+            }));
+        let label = div()
+            .flex_1()
+            .min_w_0()
+            .truncate()
+            .text_right()
+            .text_color(rgb(theme::MUTED))
+            .children(status.label());
+        let control = (div().w_full().flex().items_center().gap_2())
+            .child(label)
+            .child(button);
+        let mut check = Line::beside("Check for Updates", control);
+        if let Status::CheckFailed(error) = &status {
+            check = check.note(error.clone());
+        }
+        Some(vec![
+            self.switch("Check Automatically", |s| &mut s.updates.automatic)
+                .note("Once a day, in the releases on GitHub"),
+            check,
+        ])
     }
 
     fn interface(&mut self) -> Vec<(&'static str, Vec<Line>)> {

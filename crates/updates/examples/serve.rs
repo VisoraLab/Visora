@@ -1,7 +1,8 @@
 //! Serves a fake update over HTTP, slowly, as the releases would: that of
 //! `just fake-update`, to watch its download and stop it.
 //!
-//! Usage: `serve <folder> <apk> <port> <rate> [--damaged]`. `update.json` comes
+//! Usage: `serve <folder> <apk> <port> <rate> [--damaged]`. The APK can also be an
+//! installer of Windows. `update.json` comes
 //! from `folder`, with the size and the digest of `apk` as it is when asked
 //! for, and any APK asked for is `apk`: rebuilding the app while this runs
 //! serves the new build. The rate is in bytes per second, such as `500K` or
@@ -137,7 +138,7 @@ fn answer(
     };
     let body = if path == MANIFEST {
         manifest(options, described).map(|body| (body, None))
-    } else if path.ends_with(".apk") {
+    } else if path.ends_with(".apk") || path.ends_with(".exe") {
         apk(options).map(|body| (body, Some(options.rate)))
     } else {
         Err(io::ErrorKind::NotFound.into())

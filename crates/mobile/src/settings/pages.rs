@@ -279,23 +279,9 @@ impl SettingsPage {
     /// shows what was found.
     fn updates(&mut self, settings: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let status = self.updater.read(cx).status().clone();
-        let (shown, error): (Option<SharedString>, Option<SharedString>) = match &status {
-            Status::Unknown => (None, None),
-            Status::Checking => (Some("Checking…".into()), None),
-            Status::UpToDate => (Some("Up to Date".into()), None),
-            Status::CheckFailed(error) => (Some("Failed".into()), Some(error.clone())),
-            Status::Available(_) | Status::DownloadFailed { .. } => {
-                // Without its version: that of a nightly is too long for the row.
-                (Some("Available".into()), None)
-            }
-            Status::Ready { .. } | Status::InstallFailed { .. } => {
-                (Some("Ready to Install".into()), None)
-            }
-            Status::Downloading { progress, .. } => (
-                Some(format!("Downloading {:.0} %", progress * 100.0).into()),
-                None,
-            ),
-            Status::Installing { .. } => (Some("Installing…".into()), None),
+        let error = match &status {
+            Status::CheckFailed(error) => Some(error.clone()),
+            _ => None,
         };
         let found = status.update().is_some();
         let check = row("check-updates")
@@ -308,7 +294,7 @@ impl SettingsPage {
                     named.child(div().text_sm().text_color(rgb(theme::DANGER)).child(error))
                 }),
             )
-            .when_some(shown, |row, shown| row.child(value(shown)))
+            .when_some(status.label(), |row, label| row.child(value(label)))
             .when(found, |row| {
                 row.child(glyph(icon!("chevron-right"), theme::MUTED).size(size::ROW_ICON))
             })

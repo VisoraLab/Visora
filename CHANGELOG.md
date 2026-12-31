@@ -43,6 +43,7 @@ that month.
 - Open the quick settings over the video with , on the desktop, and close them with it, also from the menu of the video.
 - Play videos on Windows with hardware decoding through D3D11VA, falling back to the CPU: about a third of the processor for a 4K HEVC video.
 - Install Visora on Windows with an installer, for the current user only and without an administrator, and open videos and music with it from Open With in the file explorer. Visora Nightly installs beside it.
+- Update Visora on Windows from the app: an Update button in the title bar tells of a new release, or of a new nightly for Visora Nightly, looked for once a day. See what changed, download it, then install it: Visora closes, and opens again once updated. Turn the daily check off, or check now, in the general settings.
 
 ### Changed
 

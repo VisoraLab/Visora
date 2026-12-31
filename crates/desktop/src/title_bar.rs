@@ -10,6 +10,7 @@ use ui::app_info::LOGO;
 use ui::command::Command;
 use ui::controls::{BUTTON, bar, button, glyph};
 use ui::icons::icon;
+use ui::popup::{Emphasis, text_button};
 use ui::tooltip::tooltip;
 
 use crate::shell::Shell;
@@ -138,10 +139,12 @@ fn window_button(
     .window_control_area(area)
 }
 
-/// Our title bar. Where the system draws one, a toolbar below it.
+/// Our title bar. Where the system draws one, a toolbar below it. With `has_update`, a
+/// button tells of the update found.
 pub fn title_bar(
     title: SharedString,
     panel: PanelButton,
+    has_update: bool,
     has_video: bool,
     window: &Window,
     cx: &mut Context<Shell>,
@@ -187,6 +190,14 @@ pub fn title_bar(
         .child(
             side().justify_end().child(
                 buttons()
+                    .when(has_update, |buttons| {
+                        buttons.child(
+                            text_button("update", "Update", Emphasis::Primary, true)
+                                .h(px(22.0))
+                                .on_click(cx.listener(|shell, _, _, cx| shell.show_update(cx)))
+                                .tooltip(tooltip("See What's New")),
+                        )
+                    })
                     .when(has_video, |buttons| {
                         buttons.child(
                             button("pip", icon!("pip"), cx, |shell, window, cx| {

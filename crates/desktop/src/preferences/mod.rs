@@ -41,6 +41,8 @@ use crate::subtitle_options::{Edit, SubtitleField, SubtitleSlider};
 
 use ui::text_field::{FieldEvent, TextField};
 
+use ui::update::Updater;
+
 use pages::{Builder, Control, Group, Line, erase_button};
 
 use quantity::Quantity;
@@ -95,6 +97,8 @@ pub enum PreferencesEvent {
         items: Vec<Item>,
         at: Point<Pixels>,
     },
+    /// The user wants to see the update found.
+    ShowUpdate,
     /// The user is done typing: keys are shortcuts again.
     Typed,
 }
@@ -112,6 +116,7 @@ pub struct Preferences {
     focus_search: bool,
     settings: Entity<Store<Settings>>,
     state: Entity<Store<State>>,
+    updater: Entity<Updater>,
     page: Page,
     scroll: ScrollHandle,
     /// With some text, shows the settings of all pages that match it.
@@ -125,7 +130,7 @@ pub struct Preferences {
     equalizer: Undo<EqualizerSettings>,
     /// What a second click erases, and the end of the time to do so.
     confirming: Option<(Erase, Task<()>)>,
-    _events: [Subscription; 4],
+    _events: [Subscription; 5],
 }
 
 impl EventEmitter<PreferencesEvent> for Preferences {}
@@ -134,6 +139,7 @@ impl Preferences {
     pub fn new(
         state: Entity<Store<State>>,
         settings: Entity<Store<Settings>>,
+        updater: Entity<Updater>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -148,6 +154,7 @@ impl Preferences {
                 cx.notify();
             }),
             cx.observe(&state, |_, _, cx| cx.notify()),
+            cx.observe(&updater, |_, _, cx| cx.notify()),
         ];
         let equalizer = Undo::new(settings.read(cx).data().audio.equalizer);
         Self {
@@ -158,6 +165,7 @@ impl Preferences {
             focus_search: false,
             settings,
             state,
+            updater,
             page: Page::General,
             scroll: ScrollHandle::new(),
             search,
@@ -363,6 +371,10 @@ impl Preferences {
             settings: self.settings.read(cx).data().clone(),
             folders: self.state.read(cx).data().folders.clone(),
             account: self.state.read(cx).data().opensubtitles_user.clone(),
+            update: {
+                let updater = self.updater.read(cx);
+                updater.is_supported().then(|| updater.status().clone())
+            },
             confirming: self.confirming.as_ref().map(|(what, _)| *what),
             typing,
             cx,

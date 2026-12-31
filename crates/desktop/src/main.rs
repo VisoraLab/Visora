@@ -23,6 +23,7 @@ mod shell;
 mod subtitle_options;
 mod title_bar;
 mod trash;
+mod update;
 mod video_options;
 mod view;
 mod visualizer;

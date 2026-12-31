@@ -3,6 +3,8 @@
 //! lets it ([`UpdaterEvent::Found`]). Installing one waits for the user, and is
 //! left to each system ([`Updater::install`]).
 
+pub mod popup;
+
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -98,6 +100,23 @@ impl Status {
             | Self::InstallFailed { update, .. } => Some(update),
             Self::Unknown | Self::Checking | Self::UpToDate | Self::CheckFailed(_) => None,
         }
+    }
+
+    /// What the settings show of it, in a word or two: without the version, as that of
+    /// a nightly is long.
+    pub fn label(&self) -> Option<SharedString> {
+        Some(match self {
+            Self::Unknown => return None,
+            Self::Checking => "Checking…".into(),
+            Self::UpToDate => "Up to Date".into(),
+            Self::CheckFailed(_) => "Failed".into(),
+            Self::Available(_) | Self::DownloadFailed { .. } => "Available".into(),
+            Self::Downloading { progress, .. } => {
+                format!("Downloading {:.0} %", progress * 100.0).into()
+            }
+            Self::Ready { .. } | Self::InstallFailed { .. } => "Ready to Install".into(),
+            Self::Installing { .. } => "Installing…".into(),
+        })
     }
 }
 
