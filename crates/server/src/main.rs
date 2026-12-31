@@ -3,7 +3,7 @@
 //! machine without a screen. The command line talks to it through its socket
 //! (`common::sharing::server`), as the app does.
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 mod tray;
 
 use std::process::ExitCode;
@@ -97,7 +97,7 @@ fn order(command: Command) -> anyhow::Result<()> {
 }
 
 /// The icon in the tray, if asked.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 fn indicator(tray: bool) -> Option<::server::Indicator> {
     tray.then(|| {
         let (tray, asks) = tray::Tray::start();
@@ -108,10 +108,10 @@ fn indicator(tray: bool) -> Option<::server::Indicator> {
     })
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", windows)))]
 fn indicator(tray: bool) -> Option<::server::Indicator> {
     if tray {
-        log::warn!("the icon in the tray is only shown under Linux");
+        log::warn!("the icon in the tray is only shown under Linux and Windows");
     }
     None
 }

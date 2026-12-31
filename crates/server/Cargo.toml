@@ -25,13 +25,23 @@ env_logger.workspace = true
 interprocess.workspace = true
 log.workspace = true
 
-# The icon in the tray, a StatusNotifierItem on D-Bus: the other systems want it on
-# the thread of an event loop, which the server does not have.
-[target.'cfg(target_os = "linux")'.dependencies]
-futures-lite.workspace = true
+# The icon in the tray. Not on macOS, which wants it on the main thread, where the server runs.
+[target.'cfg(any(target_os = "linux", windows))'.dependencies]
 resvg.workspace = true
 tray-icon.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+futures-lite.workspace = true
 zbus.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_System_Shutdown",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 # The machine kept awake while a device reads the library: logind under Linux.
 # The time shown with it.
