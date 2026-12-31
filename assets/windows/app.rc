@@ -1,8 +1,39 @@
 // GPUI gives the icon numbered 1 to its windows. Its color is that of the variant (build.rs).
+// Windows shows the name in "Open With" and in the task manager.
 #if defined(VISORA_DEBUG)
 1 ICON "icon-debug.ico"
+#define NAME "Visora Debug"
 #elif defined(VISORA_NIGHTLY)
 1 ICON "icon-nightly.ico"
+#define NAME "Visora Nightly"
 #else
 1 ICON "icon.ico"
+#define NAME "Visora"
 #endif
+
+#ifndef VISORA_NUMBERS
+#define VISORA_NUMBERS 0,0,0,0
+#define VISORA_TEXT "unknown"
+#endif
+
+1 VERSIONINFO
+FILEVERSION VISORA_NUMBERS
+PRODUCTVERSION VISORA_NUMBERS
+FILETYPE 0x1L
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "CompanyName", "VisoraLab"
+      VALUE "FileDescription", NAME
+      VALUE "FileVersion", VISORA_TEXT
+      VALUE "ProductName", NAME
+      VALUE "ProductVersion", VISORA_TEXT
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 1200
+  END
+END

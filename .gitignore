@@ -23,4 +23,6 @@
 /packaging/android/ffmpeg/*/
 # Written by packaging/windows/ffmpeg/build.sh.
 /packaging/windows/ffmpeg/*/
+# Written by packaging/windows/build.ps1.
+/packaging/windows/output/
 /.env

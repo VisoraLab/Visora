@@ -8,7 +8,7 @@ prefix := home_directory() / '.local'
 # What is built: `debug`, `release`, or `nightly`, a release build beside the stable one, with its own
 # name, icon and files.
 variant := 'debug'
-# Cargo features of the app for Android, such as `fake-update`.
+# Cargo features of the app for Android or of the installer for Windows, such as `fake-update`.
 features := ''
 name := 'visora'
 # Also the package of the Java classes of the Android app, whatever the variant.
@@ -69,6 +69,8 @@ android-release-version-code := if version =~ '^\d{2}\.\d{2}(\.\d{1,2})?$' { rep
 # grows with each commit of main. Read by the recipe: the Flatpak, without git, evaluates the variables.
 # Also given to the app (`VISORA_BUILD`), which compares it with that of update.json to update itself.
 android-version-code := if variant == 'nightly' { '"$(($(git show -s --format=%ct HEAD) / 60))"' } else { android-release-version-code }
+# The same number for the app on Windows, read by PowerShell.
+windows-build := if variant == 'nightly' { '[math]::Floor((git show -s --format=%ct HEAD) / 60)' } else { android-release-version-code }
 android-version-name := if variant == 'nightly' { version + '-nightly-' + commit } else { version }
 android-app-apk := 'packaging/android/app/build/outputs/apk' / lowercase(android-build-type) / 'app-' + lowercase(android-build-type) + '.apk'
 # The port of the server of `just fake-update`, also in `FAKE_MANIFEST` of crates/ui/src/update.rs.
@@ -199,6 +201,20 @@ _android-clippy abi: (_android-ffmpeg abi)
 [windows]
 windows-ffmpeg:
     & '{{ msys2 }}\usr\bin\bash.exe' -l packaging/windows/ffmpeg/build.sh; exit $LASTEXITCODE
+
+# Build the installer of Visora for Windows, for `variant=release` or `variant=nightly`, into
+# packaging/windows/output. The app knows its build from it, to update itself.
+[env('VISORA_COMMIT', commit)]
+[env('VISORA_VARIANT', variant)]
+[env('VISORA_VERSION', version)]
+[windows]
+windows-installer: windows-ffmpeg
+    $env:VISORA_BUILD = {{ windows-build }}; cargo build {{ profile-flag }} -p desktop -p server {{ if features == '' { '' } else { '--features desktop/' + features } }}; exit $LASTEXITCODE
+    powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File packaging/windows/build.ps1 -Variant {{ variant }} -Version {{ android-version-name }} -App {{ bin-src }} -Server {{ server-src }} -FfmpegDir '{{ FFMPEG_DIR }}'; exit $LASTEXITCODE
+
+# Print the key of the CI cache of FFmpeg for Windows: it changes with the script.
+windows-ffmpeg-cache-key:
+    @echo windows-ffmpeg-x86_64-{{ sha256_file('packaging/windows/ffmpeg/build.sh') }}
 
 # Serve a fake update to the app built with the feature of the same name (`just features=fake-update
 # android-app`), to try its popup and its download, until stopped. Its notes are the section of
