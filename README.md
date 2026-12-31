@@ -8,7 +8,7 @@
 
 ## Install
 
-Visora aims to run on Linux, Windows, macOS and Android. For now, it is only packaged as a Flatpak, for x86_64 and aarch64 Linux:
+Visora runs on Linux, Windows and Android, and aims to run on macOS. For now, it is only packaged as a Flatpak, for x86_64 and aarch64 Linux (on Windows, [build it from source](BUILD.md#windows)):
 
 ```sh
 flatpak install --user https://visoralab.github.io/Visora-Flatpak/visora.flatpakref

@@ -21,4 +21,6 @@
 /packaging/android/local.properties
 # Written by packaging/android/ffmpeg/build.sh.
 /packaging/android/ffmpeg/*/
+# Written by packaging/windows/ffmpeg/build.sh.
+/packaging/windows/ffmpeg/*/
 /.env
