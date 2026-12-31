@@ -1,7 +1,7 @@
 //! The settings, over the whole screen: a first page with the sections, whose pages
-//! slide in over it, and the choices of a setting over them. They only change the
-//! same [`Settings`] as on the desktop, which the player follows, and the folders of
-//! the library.
+//! slide in over it, pushing it nearly out, and the choices of a setting over them.
+//! They only change the same [`Settings`] as on the desktop, which the player
+//! follows, and the folders of the library.
 
 mod about;
 mod choices;
@@ -26,9 +26,9 @@ use self::choices::{Choice, Mark};
 use self::pages::Section;
 use crate::{page, size};
 
-/// How far the page below moves to the left while another slides over it, as a
-/// share of the width.
-const PARALLAX: f32 = 0.3;
+/// How far the page below moves to the left while another comes in, as a share
+/// of the width: nearly at its pace, so that it seems pushed.
+const PARALLAX: f32 = 0.85;
 
 /// Sent to the view that shows the page.
 pub enum SettingsEvent {
