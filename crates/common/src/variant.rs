@@ -32,6 +32,15 @@ impl Variant {
         }
     }
 
+    /// What tells it from the release, in a name that the others see.
+    pub const fn tag(self) -> Option<&'static str> {
+        match self {
+            Self::Debug => Some("Debug"),
+            Self::Release => None,
+            Self::Nightly => Some("Nightly"),
+        }
+    }
+
     /// Also names the launcher and the icon, in `assets/linux`. A debug build
     /// has the release's: on Linux, its launcher is the only one installed, and
     /// the desktop finds the icon of a window by this id.
