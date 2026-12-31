@@ -27,6 +27,10 @@ pub struct Shown {
 }
 
 /// What the user asks from the controls.
+#[cfg_attr(
+    not(target_os = "linux"),
+    allow(dead_code, reason = "only MPRIS sends requests yet")
+)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Request {
     Player(Command),
