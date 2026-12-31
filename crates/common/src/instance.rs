@@ -230,6 +230,10 @@ fn forward(folder: &Path, request: &Request, patience: Duration) -> anyhow::Resu
         .spawn(move || {
             let ask = || {
                 let mut stream = BufReader::new(Stream::connect(name)?);
+                #[cfg(windows)]
+                if let Err(e) = give_foreground(stream.get_ref()) {
+                    debug!("cannot let the application already running come to the front: {e:#}");
+                }
                 stream.get_mut().write_all(line.as_bytes())?;
                 let mut answer = String::new();
                 stream.read_line(&mut answer)?;
@@ -239,6 +243,20 @@ fn forward(folder: &Path, request: &Request, patience: Duration) -> anyhow::Resu
             let _ = done.send(ask());
         })?;
     answer.recv_timeout(patience).context("no answer")?
+}
+
+/// Lets the process at the other end bring its window to the front. Windows only gives
+/// that right to a process that the user has just started, or that such a one names.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn give_foreground(first: &Stream) -> anyhow::Result<()> {
+    use interprocess::local_socket::traits::StreamCommon as _;
+    use windows::Win32::UI::WindowsAndMessaging::AllowSetForegroundWindow;
+
+    let process = first.peer_creds()?.pid().context("unknown process")?;
+    // SAFETY: it only takes the number of a process, and fails if there is none.
+    unsafe { AllowSetForegroundWindow(process) }?;
+    Ok(())
 }
 
 #[cfg(test)]

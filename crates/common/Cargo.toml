@@ -33,6 +33,9 @@ keyring.workspace = true
 android-native-keyring-store.workspace = true
 keyring-core.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true
+
 [dev-dependencies]
 tempfile.workspace = true
 
