@@ -10,7 +10,7 @@
 use std::thread;
 
 use log::warn;
-use zbus::blocking::Connection;
+use zbus::Connection;
 
 /// Locks the session, from a thread of its own.
 pub fn lock() {
@@ -27,13 +27,16 @@ pub fn lock() {
 /// The session of the server, or else the graphical one of the user (`auto`):
 /// the app may start it outside of the session.
 fn activate() -> zbus::Result<()> {
-    let bus = Connection::system()?;
-    bus.call_method(
-        Some("org.freedesktop.login1"),
-        "/org/freedesktop/login1/session/auto",
-        Some("org.freedesktop.login1.Session"),
-        "Lock",
-        &(),
-    )?;
-    Ok(())
+    zbus::block_on(async {
+        let bus = Connection::system().await?;
+        bus.call_method(
+            Some("org.freedesktop.login1"),
+            "/org/freedesktop/login1/session/auto",
+            Some("org.freedesktop.login1.Session"),
+            "Lock",
+            &(),
+        )
+        .await?;
+        Ok(())
+    })
 }
