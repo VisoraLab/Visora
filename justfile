@@ -10,6 +10,7 @@ prefix := home_directory() / '.local'
 variant := 'debug'
 # Cargo features of the app, whatever builds it but the Flatpak, such as `fake-update`.
 features := ''
+feature-flag := if features == '' { '' } else { "--features '" + features + "'" }
 name := 'visora'
 # Also the package of the Java classes of the Android app, whatever the variant.
 appid := 'io.github.VisoraLab.Visora'
@@ -100,7 +101,7 @@ pull: fix test
 [env('VISORA_VARIANT', variant)]
 [env('VISORA_VERSION', version)]
 build *args:
-    cargo build {{ profile-flag }} --features={{ features }} {{ args }}
+    cargo build {{ profile-flag }} {{ feature-flag }} {{ args }}
 
 # Stops first the server, which would go on serving with the old program. None may run: its error is
 # left out.
@@ -197,7 +198,7 @@ _android-app-clean:
 [env('VISORA_VERSION', version)]
 [script('sh', '-eux')]
 _android-app-lib abi: (_android-ffmpeg abi)
-    VISORA_BUILD={{ android-version-code }} {{ android-engine-env(abi) }} cargo ndk -t {{ abi }} -P {{ android-min-api }} -o packaging/android/app/src/main/jniLibs rustc -p mobile --lib --crate-type cdylib {{ profile-flag }} --features '{{ features }}'
+    VISORA_BUILD={{ android-version-code }} {{ android-engine-env(abi) }} cargo ndk -t {{ abi }} -P {{ android-min-api }} -o packaging/android/app/src/main/jniLibs rustc -p mobile --lib --crate-type cdylib {{ profile-flag }} {{ feature-flag }}
 
 # Build the Android app and install it on the phone connected to adb.
 # Pushed compressed, then installed on the phone: `adb install` and Gradle stream the APK as it is,
@@ -262,7 +263,7 @@ windows-ffmpeg:
 [env('VISORA_VERSION', version)]
 [windows]
 windows-installer: windows-ffmpeg
-    $env:VISORA_BUILD = {{ windows-build }}; cargo build {{ profile-flag }} -p desktop -p server {{ if windows-target == '' { '' } else { '--target ' + windows-target } }} --features={{ features }}; exit $LASTEXITCODE
+    $env:VISORA_BUILD = {{ windows-build }}; cargo build {{ profile-flag }} -p desktop -p server {{ if windows-target == '' { '' } else { '--target ' + windows-target } }} {{ feature-flag }}; exit $LASTEXITCODE
     powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File packaging/windows/build.ps1 -Variant {{ variant }} -Arch {{ windows-arch }} -Version {{ android-version-name }} -App {{ windows-bin }} -Server {{ windows-bin }}-server -FfmpegDir '{{ FFMPEG_DIR }}'; exit $LASTEXITCODE
 
 # Print the key of the CI cache of FFmpeg for Windows: it changes with the script.
