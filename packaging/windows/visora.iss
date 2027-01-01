@@ -76,6 +76,9 @@ Source: "{#Root}LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: igno
 ; Named as the app names itself (`set_app_identity`), for Windows to know it by its name and its
 ; icon in the media controls.
 Name: "{autoprograms}\{#Name}"; Filename: "{app}\{#Exe}.exe"; AppUserModelID: "{#Id}"
+; Shares the library without opening the app, which starts the server: that one is a program of the
+; console, whose window would be seen.
+Name: "{autoprograms}\{#Name} Server"; Filename: "{app}\{#Exe}.exe"; Parameters: "--share"; Comment: "Share your library with your other devices"; AppUserModelID: "{#Id}.Server"
 Name: "{autodesktop}\{#Name}"; Filename: "{app}\{#Exe}.exe"; AppUserModelID: "{#Id}"; Tasks: desktopicon
 
 [Registry]

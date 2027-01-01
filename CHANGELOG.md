@@ -47,6 +47,7 @@ that month.
 - Install Visora on Windows with an installer, for the current user only and without an administrator, and open videos and music with it from Open With in the file explorer. Visora Nightly installs beside it.
 - Play, pause, and go to the next or previous media from the preview of Visora in the Windows taskbar.
 - Open one of the last three videos you played with a right click on the icon of Visora in the Windows taskbar or start menu. Remove one there to forget it in Visora too.
+- Start sharing your library without opening Visora on Windows, from Visora Server in the start menu.
 - Find what Visora and its sharing server logged in the `logs` folder of their cache, to tell of a problem: at most 4 MB in all, and nothing leaves your machine.
 - Update Visora on Windows from the app: an Update button in the title bar tells of a new release, or of a new nightly for Visora Nightly, looked for once a day. See what changed, download it, then install it: Visora closes, and opens again once updated. Turn the daily check off, or check now, in the general settings.
 - Play the videos of your other devices one after the other: the series of the one you play comes in your queue, where you can also add others, beside those of this device, from their menu. Those of a device that is off are skipped.
