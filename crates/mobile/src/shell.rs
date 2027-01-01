@@ -871,7 +871,12 @@ impl Render for Shell {
             })
             .when(
                 placement.is_some_and(|placement| placement != Placement::Mini),
-                |shell| shell.child(div().absolute().inset_0().child(self.player.clone())),
+                // What the player does not take of a finger, such as one held on its
+                // queue, is not for the library under it.
+                |shell| {
+                    let player = self.player.clone();
+                    shell.child(div().absolute().inset_0().occlude().child(player))
+                },
             )
             .when_some(self.settings_page.as_ref(), |shell, (page, _)| {
                 shell.child(div().absolute().inset_0().child(page.clone()))
