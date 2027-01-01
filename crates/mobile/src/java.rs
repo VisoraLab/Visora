@@ -393,6 +393,20 @@ pub fn device_name() -> Option<String> {
         .flatten()
 }
 
+/// The tags of the languages the user reads, the preferred first: the one chosen for the app
+/// in the settings of the system, if any, then those of the phone. The properties of the system,
+/// which `sys-locale` reads, do not know the former.
+pub fn languages() -> Vec<String> {
+    let tags = call_string(jni_str!("languages"))
+        .inspect_err(|e| error!("cannot read the languages of the user: {e:#}"))
+        .ok()
+        .flatten()
+        .unwrap_or_default();
+    (tags.split(',').filter(|tag| !tag.is_empty()))
+        .map(ToOwned::to_owned)
+        .collect()
+}
+
 /// Shows the interface in place of the launch screen, which waits for it to be drawn.
 pub fn show_interface() {
     log_error(call(jni_str!("showInterface"), jni_sig!(() -> void), &[]));

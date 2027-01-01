@@ -85,9 +85,7 @@ impl Section {
         Some(match self {
             Self::General | Self::Library => return None,
             Self::Interface => |settings| {
-                let first = Settings::default();
-                settings.window.language = first.window.language;
-                settings.window.animations = first.window.animations;
+                settings.window.animations = Settings::default().window.animations;
             },
             Self::Playback => |settings| {
                 let first = Settings::default();
@@ -123,8 +121,6 @@ impl SettingsPage {
         let mut rows = match section {
             Section::General => self.general(settings, cx),
             Section::Interface => vec![
-                heading(tr!("interface-language")),
-                self.link(Choice::Language, settings, None, cx),
                 heading(tr!("motion")),
                 self.toggle(
                     Toggle {

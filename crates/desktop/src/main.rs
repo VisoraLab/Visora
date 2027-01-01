@@ -27,6 +27,7 @@ mod subtitle_options;
 #[cfg(windows)]
 mod taskbar;
 mod title_bar;
+mod translation;
 mod trash;
 mod update;
 mod video_options;

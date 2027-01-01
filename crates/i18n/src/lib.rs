@@ -23,7 +23,7 @@ struct Texts;
 
 static LOADER: LazyLock<FluentLanguageLoader> = LazyLock::new(|| {
     let loader = FluentLanguageLoader::new("visora", FALLBACK);
-    load(&loader, None);
+    load(&loader, &of_system());
     loader
 });
 
@@ -45,7 +45,16 @@ pub fn loader() -> &'static FluentLanguageLoader {
 /// Shows the texts in this language, by its tag, or in that of the system. What is already on
 /// screen has to be drawn again.
 pub fn choose(language: Option<&str>) {
-    load(&LOADER, language);
+    match language {
+        Some(tag) => prefer(&[tag.to_owned()]),
+        None => prefer(&of_system()),
+    }
+}
+
+/// Like [`choose`], with the tags of several languages, the preferred first: shows the first
+/// that has texts.
+pub fn prefer(languages: &[String]) {
+    load(&LOADER, languages);
 }
 
 /// Whether there is an English text of this name: for the tests of those
@@ -86,18 +95,23 @@ fn tags() -> Vec<String> {
     tags
 }
 
-fn load(loader: &FluentLanguageLoader, language: Option<&str>) {
-    let tags = match language {
-        Some(tag) => vec![tag.to_owned()],
-        None => sys_locale::get_locales().collect(),
-    };
-    let asked: Vec<LanguageIdentifier> = (tags.iter()).filter_map(|tag| tag.parse().ok()).collect();
+fn of_system() -> Vec<String> {
+    sys_locale::get_locales().collect()
+}
+
+fn load(loader: &FluentLanguageLoader, tags: &[String]) {
+    let asked: Vec<LanguageIdentifier> = (tags.iter()).filter_map(|tag| parse_tag(tag)).collect();
     if let Err(e) = i18n_embed::select(loader, &Texts, &asked) {
         warn!("cannot read the texts in {tags:?}: {e}");
     }
     // Invisible marks around the arguments, for texts that mix directions of writing: some fonts
     // draw them as boxes, and no language here is written from right to left.
     loader.set_use_isolating(false);
+}
+
+/// Without what Android adds of the habits of the user: `fr-FR-u-mu-celsius`.
+fn parse_tag(tag: &str) -> Option<LanguageIdentifier> {
+    tag.split("-u-").next()?.parse().ok()
 }
 
 #[cfg(test)]
@@ -132,6 +146,30 @@ mod tests {
             );
         }
         texts
+    }
+
+    #[test]
+    fn the_first_language_with_texts_is_shown() {
+        let shown = |tags: &[&str]| {
+            let loader = FluentLanguageLoader::new("visora", FALLBACK);
+            let tags: Vec<_> = tags.iter().map(|&tag| tag.to_owned()).collect();
+            load(&loader, &tags);
+            loader.get("this-language")
+        };
+        assert_eq!(shown(&["fr-FR-u-mu-celsius", "en-US"]), "Français");
+        assert_eq!(shown(&["xx", "fr-CA", "en-US"]), "Français");
+        assert_eq!(shown(&["en-GB", "fr-FR"]), "English");
+        assert_eq!(shown(&["xx"]), "English");
+    }
+
+    /// The settings of Android offer the languages that the app declares.
+    #[test]
+    fn android_offers_every_language() {
+        let declared = include_str!("../../../packaging/android/app/src/main/res/xml/locales.xml");
+        let declared: Vec<_> = (declared.split("android:name=\"").skip(1))
+            .filter_map(|rest| Some(rest.split_once('"')?.0))
+            .collect();
+        assert_eq!(declared, tags());
     }
 
     /// Only the English texts are checked when `tr!` is compiled.

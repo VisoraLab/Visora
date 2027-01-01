@@ -118,7 +118,6 @@ impl Shell {
         // The server that shares the library, in another process, writes the state too.
         store::follow(&state, cx);
         store::follow(&settings, cx);
-        ui::translation::follow(&settings, cx);
         motion::apply_motion(&settings, cx);
         let sharing = cx.new(|cx| Sharing::new(state.clone(), cx));
         let server = cx.new(|cx| Server::new(state.clone(), settings.clone(), cx));

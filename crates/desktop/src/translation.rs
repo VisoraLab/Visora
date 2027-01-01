@@ -4,8 +4,7 @@ use common::language::Language;
 use common::settings::Settings;
 use gpui::{App, Entity, SharedString};
 use i18n::tr;
-
-use crate::store::Store;
+use ui::store::Store;
 
 /// Shows the texts in the language of the settings, now and each time it changes.
 pub fn follow(settings: &Entity<Store<Settings>>, cx: &mut App) {

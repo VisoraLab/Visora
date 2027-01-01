@@ -13,7 +13,6 @@ use ui::names::{self, Named as _};
 use ui::online_subtitles::languages_name;
 use ui::options::Unset;
 use ui::speed::{SPEEDS, speed_name};
-use ui::translation;
 
 /// A setting whose value is chosen on a page of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -32,8 +31,6 @@ pub enum Choice {
     /// Several at once, in order.
     SearchLanguages,
     AwakeUnread,
-    /// That of the interface.
-    Language,
 }
 
 /// What a tap on a line of a choice does.
@@ -70,7 +67,6 @@ impl Choice {
             Self::Outline => tr!("outline-thickness"),
             Self::SearchLanguages => tr!("search-languages"),
             Self::AwakeUnread => tr!("stay-awake"),
-            Self::Language => tr!("interface-language-of-app"),
         }
     }
 
@@ -99,10 +95,6 @@ impl Choice {
             Self::Outline => subtitles.outline.name(),
             Self::SearchLanguages => languages_name(&subtitles.search_languages),
             Self::AwakeUnread => settings.sharing.awake_unread.name(),
-            Self::Language => (translation::choices().into_iter())
-                .find(|(_, language)| *language == settings.window.language)
-                .map(|(name, _)| name)
-                .unwrap_or_default(),
         }
     }
 
@@ -180,11 +172,6 @@ impl Choice {
                 AwakeUnread::ALL.map(|awake| (awake.name(), awake)),
                 settings.sharing.awake_unread,
                 |settings, awake| settings.sharing.awake_unread = awake,
-            ),
-            Self::Language => checks(
-                translation::choices(),
-                settings.window.language,
-                |settings, language| settings.window.language = language,
             ),
         }
     }

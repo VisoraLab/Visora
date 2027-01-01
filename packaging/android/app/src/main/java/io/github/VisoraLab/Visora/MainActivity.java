@@ -781,6 +781,14 @@ public class MainActivity extends GameActivity {
         return ShareService.deviceName(this);
     }
 
+    /**
+     * The tags of the languages the user reads, the preferred first, between commas: the one chosen
+     * for the app in the settings of the system, then those of the phone.
+     */
+    public String languages() {
+        return getResources().getConfiguration().getLocales().toLanguageTags();
+    }
+
     /** Starts the service that shares the library, in a process of its own. */
     public void share() {
         ShareService.start(this);
