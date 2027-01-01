@@ -4,10 +4,12 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    Bounds, DispatchPhase, HitboxBehavior, IntoElement, MouseButton, MouseDownEvent,
-    MouseMoveEvent, MouseUpEvent, Pixels, ScrollHandle, Styled as _, canvas, fill, point, px, rgb,
-    size,
+    App, Bounds, DispatchPhase, HitboxBehavior, IntoElement, MouseButton, MouseDownEvent,
+    MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, ScrollHandle, Styled as _, Window,
+    canvas, div, fill, point, px, rgb, size,
 };
+
+use crate::motion::Presence;
 
 /// Where the mouse can take the bar, wider than what is drawn.
 const WIDTH: Pixels = px(12.0);
@@ -19,11 +21,15 @@ const THUMB: Pixels = px(5.0);
 const SHORTEST_THUMB: Pixels = px(28.0);
 
 /// The scroll of an element and its bar, kept by the view from one frame to the next.
-#[derive(Default)]
 pub struct Scrollbar {
     scroll: ScrollHandle,
     /// Where the mouse holds the thumb, from its top.
     held: Rc<Cell<Option<Pixels>>>,
+    /// The thumb last needed and the height of its bar, to fade away once all fits.
+    last: Rc<Cell<Option<(Thumb, Pixels)>>>,
+    /// Whether there was something to scroll in the last layout.
+    needed: Rc<Cell<bool>>,
+    presence: Presence,
 }
 
 /// The part of the bar that moves, from the top of the bar.
@@ -31,6 +37,18 @@ pub struct Scrollbar {
 struct Thumb {
     top: Pixels,
     height: Pixels,
+}
+
+impl Default for Scrollbar {
+    fn default() -> Self {
+        Self {
+            scroll: ScrollHandle::new(),
+            held: Rc::default(),
+            last: Rc::default(),
+            needed: Rc::default(),
+            presence: Presence::new(false),
+        }
+    }
 }
 
 impl Scrollbar {
@@ -45,21 +63,34 @@ impl Scrollbar {
     }
 
     /// The bar, along the right side of its `relative` parent, and drawn after what
-    /// scrolls, a child of the same parent. Nothing when it all fits.
-    pub fn bar(&self) -> impl IntoElement + use<> {
+    /// scrolls, a child of the same parent. It fades in once there is something to
+    /// scroll, and away when it all fits.
+    pub fn bar(&mut self, window: &Window, cx: &App) -> impl IntoElement + use<> {
+        let opacity = self.presence.follow(self.needed.get(), window, cx);
+        let (last, needed) = (self.last.clone(), self.needed.clone());
         let scroll = self.scroll.clone();
         let held = self.held.clone();
-        canvas(
+        let bar = canvas(
             {
                 let scroll = scroll.clone();
                 // What scrolls was just laid out: its size is that of this frame.
                 move |bounds, window, _| {
                     let hidden = scroll.max_offset().y;
-                    let thumb = thumb(bounds.size.height, hidden, -scroll.offset().y)?;
+                    let track = bounds.size.height;
+                    let thumb = thumb(track, hidden, -scroll.offset().y);
+                    if needed.replace(thumb.is_some()) != thumb.is_some() {
+                        window.request_animation_frame(); // to fade in or away
+                    }
+                    let Some(thumb) = thumb else {
+                        // On its way out, it cannot be taken anymore.
+                        let (thumb, of) = last.get().filter(|_| opacity > 0.0)?;
+                        return Some((thumb.scaled(track / of), None));
+                    };
+                    last.set(Some((thumb, track)));
                     // The wheel still scrolls what is under it.
                     let hitbox =
                         window.insert_hitbox(bounds, HitboxBehavior::BlockMouseExceptScroll);
-                    Some((thumb, hitbox))
+                    Some((thumb, Some(hitbox)))
                 }
             },
             move |bounds, shown, window, _| {
@@ -77,6 +108,10 @@ impl Scrollbar {
                 );
                 window.paint_quad(fill(place, rgb(color)).corner_radii(THUMB / 2.0));
 
+                let Some(hitbox) = hitbox else {
+                    held.set(None);
+                    return;
+                };
                 let view = window.current_view();
                 let scroll_to = move |top: Pixels| {
                     let hidden = scroll.max_offset().y;
@@ -130,11 +165,25 @@ impl Scrollbar {
                 });
             },
         )
-        .absolute()
-        .top_2()
-        .bottom_2()
-        .right(px(2.0))
-        .w(WIDTH)
+        .size_full();
+        div()
+            .absolute()
+            .opacity(opacity)
+            .child(bar)
+            .top_2()
+            .bottom_2()
+            .right(px(2.0))
+            .w(WIDTH)
+    }
+}
+
+impl Thumb {
+    /// The same in a bar `factor` times as tall.
+    fn scaled(self, factor: f32) -> Self {
+        Self {
+            top: self.top * factor,
+            height: self.height * factor,
+        }
     }
 }
 
