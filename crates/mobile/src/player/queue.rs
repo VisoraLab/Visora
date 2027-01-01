@@ -7,12 +7,14 @@ use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use engine::MediaKind;
 use gpui::{
-    AnyElement, Context, Div, Hsla, ObjectFit, Pixels, ScrollHandle, Stateful, Window, div, img,
-    linear_color_stop, linear_gradient, point, prelude::*, px, relative, rgb, rgba,
+    AnyElement, Context, Div, Hsla, Pixels, ScrollHandle, Stateful, Window, div, linear_color_stop,
+    linear_gradient, point, prelude::*, px, relative, rgb, rgba,
 };
 use ui::controls::glyph;
 use ui::icons::icon;
+use ui::library::{self, listing::Kind};
 
 use super::{PlayerEvent, PlayerView, push_area, touch_area};
 
@@ -198,7 +200,7 @@ fn card(
     width: Pixels,
     cx: &mut Context<PlayerView>,
 ) -> Stateful<Div> {
-    let name = ui::library::name(&path);
+    let name = library::name(&path);
     let picture = picture(view, &path, px(32.0));
     div()
         .id(("queue-card", index))
@@ -237,14 +239,14 @@ fn card(
         )
 }
 
-/// The picture of the media at `path`, over its whole frame, or the glyph of a video,
+/// The picture of the media at `path`, as in the library, or the glyph of a video,
 /// `glyph_size` big, while it has none.
 fn picture(view: &PlayerView, path: &Path, glyph_size: Pixels) -> AnyElement {
     match view.queue_thumbnails.get(path).and_then(Option::as_ref) {
-        Some(image) => img(image.clone())
-            .size_full()
-            .object_fit(ObjectFit::Cover)
-            .into_any_element(),
+        Some(image) => {
+            let kind = MediaKind::of(path).unwrap_or(MediaKind::Video);
+            library::card::picture(image.clone(), Kind::Media(kind)).into_any_element()
+        }
         None => glyph(icon!("video"), theme::MUTED)
             .size(glyph_size)
             .into_any_element(),

@@ -50,6 +50,7 @@ that month.
 ### Changed
 
 - See the whole library beside the queue, bookmarks and chapters on the desktop, which no longer cover its last columns while the small player is shown.
+- See the whole picture of a video taller than wide in the library and in the queue on Android, instead of its middle.
 - See popups fade away when they close, and the version or the id of the device fade into "Copied" and back when you copy it.
 - Change the speed, zoom, repeat, delays and statistics on Android from the gear over the video: a Playback tab beside Audio and Subtitles in the panel of the tracks.
 - Play a media of the queue with a single click.

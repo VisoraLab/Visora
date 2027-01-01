@@ -14,11 +14,9 @@ use std::sync::atomic::AtomicBool;
 use common::history::Progress;
 use common::settings::Settings;
 use common::state::State;
-use engine::MediaKind;
 use gpui::{
-    AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter, IntoElement, ObjectFit,
-    Pixels, Point, Render, ScrollHandle, SharedString, Stateful, Task, Window, div, img,
-    prelude::*, px, rgb,
+    AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter, IntoElement, Pixels, Point,
+    Render, ScrollHandle, SharedString, Stateful, Task, Window, div, prelude::*, px, rgb,
 };
 use log::error;
 use ui::command::Command;
@@ -662,13 +660,7 @@ impl LibraryView {
         let history = &self.state.read(cx).data().history;
         let done = entry.progress(history).map(|progress| progress.done());
         let picture = match self.thumbnails.image(&entry.address) {
-            Some(image) => img(image)
-                .size_full()
-                .object_fit(match entry.kind {
-                    Kind::Media(MediaKind::Audio) => ObjectFit::Contain,
-                    Kind::Media(MediaKind::Video) | Kind::Folder | Kind::Device => ObjectFit::Cover,
-                })
-                .into_any_element(),
+            Some(image) => card::picture(image, entry.kind).into_any_element(),
             None => {
                 let color = match entry.kind {
                     Kind::Folder | Kind::Device => theme::BRAND,
