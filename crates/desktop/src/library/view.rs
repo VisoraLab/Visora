@@ -25,7 +25,6 @@ use ui::icons::icon;
 use ui::layout::{self, Grid};
 use ui::menu::{Item, Shortcut};
 use ui::motion::{self, Presence};
-use ui::page::Page;
 use ui::store::{self, Store};
 use ui::text_field::{FieldEvent, TextField};
 use ui::tooltip::tooltip;
@@ -597,9 +596,6 @@ impl Library {
     /// Keeps how far a media was played: here, and on the device that shares
     /// it, if another one does, which shows it to all.
     pub fn remember(&mut self, at: &Position, cx: &mut Context<Self>) {
-        if !self.settings.read(cx).data().history.remember {
-            return;
-        }
         if History::accepts(&at.media) && self.sharing.read(cx).remembers(&at.media, cx) {
             let (media, position, duration) = (at.media.clone(), at.position, at.duration);
             self.change_history(
@@ -623,9 +619,6 @@ impl Library {
 
     /// Keeps what the user chose for `media`, like how far it was played.
     pub fn remember_choices(&self, media: &Address, chosen: &Chosen, cx: &mut Context<Self>) {
-        if !self.settings.read(cx).data().history.remember {
-            return;
-        }
         match media {
             Address::Local(path) if History::accepts(media) => {
                 let (media, chosen) = (path.to_owned(), chosen.clone());
@@ -642,13 +635,8 @@ impl Library {
 
     /// Forgets how far all media were played, and what was chosen for them.
     pub fn clear_history(&mut self, cx: &mut Context<Self>) {
-        self.change_history(
-            |state| {
-                state.choices.clear();
-                state.history.clear();
-            },
-            cx,
-        );
+        self.change_history(State::forget_all_played, cx);
+        self.clear_selection(cx);
     }
 
     pub fn mark_watched(&mut self, media: &[Address], cx: &mut Context<Self>) {
@@ -893,10 +881,16 @@ impl Library {
                     .icon(icon!("new-folder-two-tone")),
             ),
             Place::Root => {}
-            // Where it can be cleared, with a confirmation.
+            // Nothing brings them back: a second click confirms.
             Place::Recent => items.push(
-                Item::new("History Settings", Command::Settings(Some(Page::Privacy)))
-                    .icon(icon!("settings-two-tone")),
+                Item::submenu(
+                    "Remove All Recents",
+                    vec![Item::new("Confirm", Command::ClearHistory).about(Some(
+                        "Forgets where you stopped, what you watched and what you chose for each video",
+                    ))],
+                )
+                .icon(icon!("remove"))
+                .enabled(!self.state.read(cx).data().history.recent().is_empty()),
             ),
             Place::Devices => {
                 if self.add_button(cx).is_none() {
@@ -1520,9 +1514,6 @@ impl Render for Library {
             (None, _) if self.reading.is_some() || !self.entries.is_empty() => None,
             (None, _) if found_nothing => Some(("Nothing found".into(), theme::MUTED)),
             (None, Place::Root) => Some(("Add a folder to see it here".into(), theme::MUTED)),
-            (None, Place::Recent) if !self.settings.read(cx).data().history.remember => {
-                Some(("The history is turned off".into(), theme::MUTED))
-            }
             (None, Place::Recent) => Some(("Nothing played yet".into(), theme::MUTED)),
             (None, Place::Folder(_)) => Some(("Nothing to play here".into(), theme::MUTED)),
             (None, Place::Devices) => Some((

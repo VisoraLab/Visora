@@ -63,6 +63,12 @@ impl State {
         self.history.forget(media);
     }
 
+    /// Forgets how far all media were played, and what was chosen for them.
+    pub fn forget_all_played(&mut self) {
+        self.choices.clear();
+        self.history.clear();
+    }
+
     /// Forgets a device whose library was read, with its media that were played
     /// or are in the queue.
     pub fn forget_server(&mut self, server: EndpointId) {

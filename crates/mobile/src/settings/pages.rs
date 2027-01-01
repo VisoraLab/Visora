@@ -25,7 +25,6 @@ const OFFSET_STEP: i32 = 5;
 pub enum Section {
     General,
     Interface,
-    Privacy,
     Playback,
     Video,
     Audio,
@@ -43,10 +42,9 @@ struct Toggle {
 }
 
 impl Section {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 7] = [
         Self::General,
         Self::Interface,
-        Self::Privacy,
         Self::Playback,
         Self::Video,
         Self::Audio,
@@ -58,7 +56,6 @@ impl Section {
         match self {
             Self::General => "General",
             Self::Interface => "Interface",
-            Self::Privacy => "Privacy",
             Self::Playback => "Playback",
             Self::Video => "Video",
             Self::Audio => "Audio",
@@ -71,7 +68,6 @@ impl Section {
         match self {
             Self::General => icon!("settings"),
             Self::Interface => icon!("interface"),
-            Self::Privacy => icon!("privacy"),
             Self::Playback => icon!("playback"),
             Self::Video => icon!("video"),
             Self::Audio => icon!("audio"),
@@ -88,9 +84,6 @@ impl Section {
             Self::General | Self::Library => return None,
             Self::Interface => |settings| {
                 settings.window.animations = Settings::default().window.animations;
-            },
-            Self::Privacy => |settings| {
-                settings.history.remember = Settings::default().history.remember;
             },
             Self::Playback => |settings| {
                 let first = Settings::default();
@@ -130,19 +123,6 @@ impl SettingsPage {
                         note: Some("Menus, panels and pages move and fade"),
                         on: settings.window.animations,
                         change: |settings| settings.window.animations ^= true,
-                    },
-                    cx,
-                ),
-            ],
-            Section::Privacy => vec![
-                heading("History"),
-                self.toggle(
-                    Toggle {
-                        id: "remember",
-                        name: "Remember Playback Positions",
-                        note: Some("With the tracks and options chosen for each video"),
-                        on: settings.history.remember,
-                        change: |settings| settings.history.remember ^= true,
                     },
                     cx,
                 ),

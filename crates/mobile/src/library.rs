@@ -20,7 +20,7 @@ use gpui::{
 };
 use log::error;
 use ui::command::Command;
-use ui::controls::{self, glyph};
+use ui::controls::{self, CONFIRM_WITHIN, glyph};
 use ui::icons::icon;
 use ui::layout;
 use ui::library::card::{self, Card, Selected, kind_icon};
@@ -116,6 +116,9 @@ pub struct LibraryView {
     /// The question asked to the user: the permission, or the folder to add.
     asking: Option<Task<()>>,
     menu_open: bool,
+    /// The item of the menu that forgets all that was played was tapped once: waits for
+    /// the second tap for a while.
+    confirming_clear: Option<Task<()>>,
     thumbnails: Thumbnails,
     /// While it has cards, a tap selects instead of opening.
     selection: Selection,
@@ -163,6 +166,7 @@ impl LibraryView {
             can_read: java::can_read_media(),
             asking: None,
             menu_open: false,
+            confirming_clear: None,
             thumbnails: Thumbnails::default(),
             selection: Selection::default(),
             held: None,
@@ -628,6 +632,25 @@ impl LibraryView {
         cx.notify();
     }
 
+    /// Forgets how far all media were played, and what was chosen for them, once tapped
+    /// twice: nothing brings that back.
+    fn clear_history(&mut self, cx: &mut Context<Self>) {
+        if self.confirming_clear.take().is_some() {
+            store::update(&self.state, cx, State::forget_all_played);
+            self.selection.clear();
+            self.menu_open = false;
+        } else {
+            self.confirming_clear = Some(cx.spawn(async move |view, cx| {
+                cx.background_executor().timer(CONFIRM_WITHIN).await;
+                let _ = view.update(cx, |view, cx| {
+                    view.confirming_clear = None;
+                    cx.notify();
+                });
+            }));
+        }
+        cx.notify();
+    }
+
     // What is shown.
 
     fn card(
@@ -851,6 +874,22 @@ impl LibraryView {
                 }
                 Destination::History => menu,
             })
+            .when(
+                matches!(self.destination, Destination::Home | Destination::History)
+                    && !self.history.is_empty(),
+                |menu| {
+                    let confirming = self.confirming_clear.is_some();
+                    let name = match confirming {
+                        true => "Tap Again to Confirm",
+                        false => "Remove All Recents",
+                    };
+                    menu.child(
+                        item("clear-history", icon!("remove"), name)
+                            .when(confirming, |item| item.text_color(rgb(theme::DANGER)))
+                            .on_click(cx.listener(|view, _, _, cx| view.clear_history(cx))),
+                    )
+                },
+            )
             .child(
                 item("share-library", icon!("streaming"), "Share This Library").on_click(
                     cx.listener(|view, _, _, cx| {
@@ -920,6 +959,7 @@ impl LibraryView {
                     cx,
                     |view, cx| {
                         view.menu_open = !view.menu_open;
+                        view.confirming_clear = None;
                         cx.notify();
                     },
                 ));
