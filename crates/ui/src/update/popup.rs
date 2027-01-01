@@ -3,13 +3,24 @@
 
 use common::variant::{VARIANT, Variant};
 use gpui::{
-    Context, Entity, EventEmitter, IntoElement, Render, SharedString, Window, div, prelude::*, px,
-    rgb,
+    Context, Entity, EventEmitter, IntoElement, Pixels, Render, SharedString, Window, canvas, div,
+    prelude::*, px, rgb,
 };
 
 use super::{Status, Updater};
-use crate::controls::progress;
+use crate::controls::{Reachable as _, glyph, progress};
+use crate::icons::icon;
 use crate::popup;
+use crate::scrollbar::Scrollbar;
+
+/// Wide enough to read whole sentences, in a window that has the room.
+const WIDTH: Pixels = px(600.0);
+
+/// What is left on each side in a narrower one, such as a phone.
+const MARGIN: Pixels = px(12.0);
+
+/// The button to the end goes away this close to it, before it covers the others.
+const NEAR_END: Pixels = px(24.0);
 
 /// Sent to the shell, which shows the popup.
 pub enum UpdatePopupEvent {
@@ -21,29 +32,98 @@ pub enum UpdatePopupEvent {
 
 pub struct UpdatePopup {
     updater: Entity<Updater>,
+    scrollbar: Scrollbar,
 }
 
 impl UpdatePopup {
     pub fn new(updater: Entity<Updater>, cx: &mut Context<Self>) -> Self {
         cx.observe(&updater, |_, _, cx| cx.notify()).detach();
-        Self { updater }
+        Self {
+            updater,
+            scrollbar: Scrollbar::default(),
+        }
+    }
+
+    /// To call when it is shown: it starts at the top, wherever it was left.
+    pub fn opened(&mut self, cx: &mut Context<Self>) {
+        self.scrollbar = Scrollbar::default();
+        cx.notify();
+    }
+
+    /// Holds `card`, which scrolls, with its bar and the button that goes to its end,
+    /// for those who do not read it all.
+    fn scrolling(&self, card: impl IntoElement, cx: &mut Context<Self>) -> gpui::Div {
+        let has_more = self.scrollbar.below() > NEAR_END;
+        let scroll = self.scrollbar.handle().clone();
+        // The card is laid out after this: what it holds may be known only then.
+        let check = canvas(
+            move |_, window, _| {
+                let below = scroll.max_offset().y + scroll.offset().y;
+                if (below > NEAR_END) != has_more {
+                    window.request_animation_frame();
+                }
+            },
+            |_, _, _, _| {},
+        );
+        let to_end = div()
+            .id("to-end")
+            .size(px(36.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .border_1()
+            .border_color(rgb(theme::BORDER))
+            .bg(rgb(theme::SURFACE_300))
+            .shadow_md()
+            .cursor_pointer()
+            .hover(|style| style.bg(rgb(theme::BORDER)))
+            .reachable()
+            // A finger or the wheel still scrolls from it.
+            .block_mouse_except_scroll()
+            .child(glyph(icon!("arrow-down"), theme::INK))
+            .on_click(cx.listener(|popup, _, _, cx| {
+                popup.scrollbar.handle().scroll_to_bottom();
+                cx.notify();
+            }));
+        div()
+            .relative()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(card)
+            .child(check.absolute().size_0())
+            .child(self.scrollbar.bar())
+            .when(has_more, |popup| {
+                popup.child(
+                    div()
+                        .absolute()
+                        .bottom_3()
+                        .w_full()
+                        .flex()
+                        .justify_center()
+                        .child(to_end),
+                )
+            })
     }
 }
 
 impl EventEmitter<UpdatePopupEvent> for UpdatePopup {}
 
 impl Render for UpdatePopup {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let status = self.updater.read(cx).status().clone();
         // Within the screen, all of it scrolls.
         let card = popup::card(VARIANT.name(), cx, |_, _, cx| {
             cx.emit(UpdatePopupEvent::Close)
         })
         .id("update-popup")
+        .w(WIDTH.min(window.viewport_size().width - MARGIN * 2.0))
         .min_h_0()
-        .overflow_y_scroll();
+        .overflow_y_scroll()
+        .track_scroll(self.scrollbar.handle());
         let Some(update) = status.update().cloned() else {
-            return card.child(muted("No update for now."));
+            return self.scrolling(card.child(muted("No update for now.")), cx);
         };
         let (about, notes_title) = match VARIANT {
             // A debug build sees only the fake update, of the release.
@@ -125,21 +205,22 @@ impl Render for UpdatePopup {
                 })),
             ),
         };
-        card.child(div().child(about))
-            .when(has_notes, |card| {
-                card.child(div().pt_2().text_base().child(notes_title))
-                    .child(div().flex().flex_col().gap_3().children(notes))
-            })
-            .when_some(
-                match &status {
-                    Status::DownloadFailed { error, .. } | Status::InstallFailed { error, .. } => {
-                        Some(error.clone())
-                    }
-                    _ => None,
-                },
-                |card, error| card.child(div().text_color(rgb(theme::DANGER)).child(error)),
-            )
-            .child(div().pt_2().child(actions))
+        let card =
+            card.child(div().child(about))
+                .when(has_notes, |card| {
+                    card.child(div().pt_2().text_base().child(notes_title))
+                        .child(div().flex().flex_col().gap_3().children(notes))
+                })
+                .when_some(
+                    match &status {
+                        Status::DownloadFailed { error, .. }
+                        | Status::InstallFailed { error, .. } => Some(error.clone()),
+                        _ => None,
+                    },
+                    |card, error| card.child(div().text_color(rgb(theme::DANGER)).child(error)),
+                )
+                .child(div().pt_2().child(actions));
+        self.scrolling(card, cx)
     }
 }
 

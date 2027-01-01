@@ -23,6 +23,7 @@ pub mod page;
 pub mod phone;
 pub mod popup;
 pub mod qr_code;
+pub mod scrollbar;
 pub mod sharing;
 pub mod sleep_timer;
 pub mod speed;
