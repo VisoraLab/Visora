@@ -8,7 +8,7 @@ prefix := home_directory() / '.local'
 # What is built: `debug`, `release`, or `nightly`, a release build beside the stable one, with its own
 # name, icon and files.
 variant := 'debug'
-# Cargo features of the app for Android or of the installer for Windows, such as `fake-update`.
+# Cargo features of the app, whatever builds it but the Flatpak, such as `fake-update`.
 features := ''
 name := 'visora'
 # Also the package of the Java classes of the Android app, whatever the variant.
@@ -88,6 +88,7 @@ windows-bin := if windows-target == '' { bin-src } else { cargo-target-dir / win
 windows-build := if variant == 'nightly' { '[math]::Floor((git show -s --format=%ct HEAD) / 60)' } else { android-release-version-code }
 android-version-name := if variant == 'nightly' { version + '-nightly-' + commit } else { version }
 android-app-apk := 'packaging/android/app/build/outputs/apk' / lowercase(android-build-type) / 'app-' + lowercase(android-build-type) + '.apk'
+windows-installer-exe := 'packaging/windows/output/visora-' + (if variant == 'nightly' { 'nightly' } else { version }) + '-' + windows-arch + '-setup.exe'
 # The port of the server of `just fake-update`, also in `FAKE_MANIFEST` of crates/ui/src/update.rs.
 fake-update-port := '8899'
 
@@ -99,7 +100,7 @@ pull: fix test
 [env('VISORA_VARIANT', variant)]
 [env('VISORA_VERSION', version)]
 build *args:
-    cargo build {{ profile-flag }} {{ args }}
+    cargo build {{ profile-flag }} --features={{ features }} {{ args }}
 
 # Stops first the server, which would go on serving with the old program. None may run: its error is
 # left out.
@@ -261,67 +262,41 @@ windows-ffmpeg:
 [env('VISORA_VERSION', version)]
 [windows]
 windows-installer: windows-ffmpeg
-    $env:VISORA_BUILD = {{ windows-build }}; cargo build {{ profile-flag }} -p desktop -p server {{ if windows-target == '' { '' } else { '--target ' + windows-target } }} {{ if features == '' { '' } else { '--features desktop/' + features } }}; exit $LASTEXITCODE
+    $env:VISORA_BUILD = {{ windows-build }}; cargo build {{ profile-flag }} -p desktop -p server {{ if windows-target == '' { '' } else { '--target ' + windows-target } }} --features={{ features }}; exit $LASTEXITCODE
     powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File packaging/windows/build.ps1 -Variant {{ variant }} -Arch {{ windows-arch }} -Version {{ android-version-name }} -App {{ windows-bin }} -Server {{ windows-bin }}-server -FfmpegDir '{{ FFMPEG_DIR }}'; exit $LASTEXITCODE
 
 # Print the key of the CI cache of FFmpeg for Windows: it changes with the script.
 windows-ffmpeg-cache-key:
     @echo windows-ffmpeg-{{ windows-arch }}-{{ sha256_file('packaging/windows/ffmpeg/build.sh') }}
 
-# Serve a fake update to the app built with the feature of the same name (`just features=fake-update
-# android-app`), to try its popup and its download, until stopped. Its notes are the section of
-# `version` in CHANGELOG.md, its file the APK last built, even after the server started, which
-# installs over itself. It is sent at `--rate` bytes per second (`--rate 500K`, `--rate 2M`), with its
-# last byte changed with `--damaged`, which the app must refuse. `adb reverse` brings the server to
-# the phone.
+# Serve a fake update to the app built with the feature of the same name, to try its popup and its
+# download, until stopped: on the phone (`just features=fake-update android-app`) and on Windows (`just
+# features=fake-update run`). Its notes are the section of `version` in CHANGELOG.md. Its files are
+# the APK and the installer of Windows last built, for the same `variant`, even after the server
+# started: the APK installs over itself, as does the installer over the app it installed, if built with
+# the feature (`just variant=nightly features=fake-update windows-installer`). One that was not built
+# can be downloaded, not installed. They are sent at `--rate` bytes per second (`--rate 500K`, `--rate
+# 2M`), with their last byte changed with `--damaged`, which the app must refuse. `--short-notes`
+# keeps 5 lines of the notes at most. `adb reverse` brings the server to the phone, if there is one.
+# Needs jq.
 [arg('damaged', long, value='true')]
 [arg('rate', long)]
-fake-update version='Unreleased' rate='100M' damaged='false':
-    #!/usr/bin/env bash
-    set -euo pipefail
-    if [[ ! -f {{ quote(android-app-apk) }} ]]; then
-        echo "error: no APK, build it first: just features=fake-update android-app" >&2
-        exit 1
-    fi
+[arg('short-notes', long, value='true')]
+[script('sh', '-eu')]
+fake-update version='Unreleased' rate='100M' damaged='false' short-notes='false':
     folder=debug/fake-update
-    rm -rf "$folder"
+    rm -rf debug/fake-update
     mkdir -p "$folder"
     .github/release-notes.sh {{ quote(version) }} > "$folder/notes.md"
-    # The APK has every processor of `android-abi`, the manifest a file for each. The server gives
-    # their size and digest from the APK when asked: they are only here to write it.
-    for abi in {{ android-abi }}; do ln -s "$PWD"/{{ quote(android-app-apk) }} "$folder/visora-$abi.apk"; done
+    # Empty: only their names matter here, one for each processor. The server gives the size and the
+    # digest of what was built when asked.
+    for abi in {{ android-abi }}; do : > "$folder/visora-$abi.apk"; done
+    : > "$folder/visora-{{ windows-arch }}-setup.exe"
     GITHUB_REPOSITORY=VisoraLab/Visora .github/update-manifest.sh fake 99.99 999999 "$folder/notes.md" "$folder" > /dev/null
-    rm "$folder"/*.apk
     jq --arg server "http://127.0.0.1:{{ fake-update-port }}/" '.assets[].url |= $server + (split("/") | last)' "$folder/update.json" > "$folder/update.json.new"
     mv "$folder/update.json.new" "$folder/update.json"
-    adb reverse tcp:{{ fake-update-port }} tcp:{{ fake-update-port }}
-    cargo run -p updates --example serve -- "$folder" {{ quote(android-app-apk) }} {{ fake-update-port }} {{ quote(rate) }} {{ if damaged == 'true' { '--damaged' } else { '' } }}
-
-# The same for Windows: serve a fake update to the app installed from the installer built with the
-# feature (`just variant=nightly features=fake-update windows-installer`, with the same variant here).
-# Its file is that installer.
-[arg('damaged', long, value='true')]
-[arg('rate', long)]
-[extension('.ps1')]
-[script('powershell.exe', '-NoLogo', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File')]
-[windows]
-windows-fake-update rate='5M' damaged='false':
-    $ErrorActionPreference = 'Stop'
-    $installer = 'packaging/windows/output/visora-{{ if variant == 'nightly' { 'nightly' } else { version } }}-x86_64-setup.exe'
-    if (-not (Test-Path $installer)) { throw "no installer, build it first: just variant={{ variant }} features=fake-update windows-installer" }
-    $folder = 'debug/fake-update'
-    New-Item -ItemType Directory -Force $folder | Out-Null
-    # The server gives the size and the digest of the installer when asked.
-    $manifest = @{
-        version = '99.99'
-        build = 999999
-        notes = @(@{ section = 'Added'; items = @('Try the update of Visora on Windows.', 'Read what changed before it is downloaded.') })
-        assets = @(@{ platform = 'windows'; arch = 'x86_64'; url = 'http://127.0.0.1:{{ fake-update-port }}/visora-setup.exe'; size = 0; sha256 = '0' * 64 })
-    }
-    # Without the mark that PowerShell 5 writes first, which is not JSON.
-    [IO.File]::WriteAllText("$PWD/$folder/update.json", ($manifest | ConvertTo-Json -Depth 5))
-    cargo run -p updates --example serve -- $folder $installer {{ fake-update-port }} {{ rate }} {{ if damaged == 'true' { '--damaged' } else { '' } }}
-    exit $LASTEXITCODE
+    adb reverse tcp:{{ fake-update-port }} tcp:{{ fake-update-port }} || echo "no phone: serving only this computer"
+    cargo run -p updates --example serve -- "$folder" {{ quote(android-app-apk) }} {{ quote(windows-installer-exe) }} {{ fake-update-port }} {{ quote(rate) }} {{ if damaged == 'true' { '--damaged' } else { '' } }} {{ if short-notes == 'true' { '--short-notes' } else { '' } }}
 
 # Build the Flatpak and install it for the current user: the nightly with `variant=nightly`, else the release.
 flatpak:

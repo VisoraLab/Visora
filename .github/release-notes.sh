@@ -6,7 +6,9 @@ set -euo pipefail
 VERSION="${1:?usage: release-notes.sh <version>}"
 CHANGELOG="$(dirname "$(readlink -f "$0")")/../CHANGELOG.md"
 
+# Without the CR that git adds to the lines on Windows.
 notes="$(awk -v heading="## [$VERSION]" '
+  { sub(/\r$/, "") }
   index($0, heading) == 1 { found = 1; next }
   found && /^## \[/ { exit }
   found && /^\[[^]]+\]: / { exit }

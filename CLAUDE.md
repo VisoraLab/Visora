@@ -156,13 +156,12 @@ just install                             # installer ce qui est compilé (Linux)
 just metainfo-check                      # valider le metainfo
 just flatpak                             # compiler le Flatpak et l'installer (packaging/flatpak/build.sh)
 just variant=release windows-installer   # compiler l'installeur de Windows (packaging/windows/output)
-just windows-fake-update                 # sous Windows, servir une fausse mise à jour à l'app installée par l'installeur compilé avec `features=fake-update`, même `variant`
 just android-app                         # compiler l'application pour Android, l'installer sur le téléphone branché (adb), la lancer et suivre ses logs
 just android-logs                        # suivre les logs de l'app Android, sans la compiler ni la lancer
 just android-app-build                   # seulement compiler l'APK, pour chaque processeur de `android-abi`
 just android-test                        # lancer les tests unitaires du moteur sur le téléphone, compilés pour son processeur
 just android-clippy                      # clippy sur le code compilé pour Android, pour chaque processeur de `android-abi`
-just fake-update                         # servir une fausse mise à jour (notes de `[Unreleased]`, fichier : le dernier APK compilé, qui se réinstalle) à l'app compilée avec la feature `fake-update` (`just features=fake-update android-app`), au débit de `--rate` (`100M` par défaut, en octets par seconde), abîmée avec `--damaged` (`crates/updates/examples/serve.rs`)
+just fake-update                         # servir une fausse mise à jour (notes de `[Unreleased]`) à l'app compilée avec la feature `fake-update`, sur le téléphone (`just features=fake-update android-app`) et sous Windows (`just features=fake-update run`) ; fichiers : le dernier APK et le dernier installeur compilés, même `variant`, ou, s'ils manquent, un fichier qui se télécharge sans s'installer ; au débit de `--rate` (`100M` par défaut, en octets par seconde), abîmés avec `--damaged`, avec 5 lignes de notes au plus avec `--short-notes` (`crates/updates/examples/serve.rs`) ; demande `jq`
 ```
 
 Avant de considérer une tâche finie : `just build`, `just clippy` et `just test` passent. Toujours passer par `just`, jamais par `cargo` seul : un autre environnement ferait tout recompiler au `just run` suivant.
