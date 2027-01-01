@@ -85,6 +85,8 @@ public class ShareTileService extends TileService {
         if (tile == null) {
             return;
         }
+        // Otherwise read by the system, in its own language rather than that of the app.
+        tile.setLabel(getString(R.string.share_tile));
         tile.setState(state);
         tile.setSubtitle(detail);
         tile.updateTile();

@@ -8,10 +8,12 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.content.res.Configuration;
 import android.net.wifi.WifiManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
+import android.os.LocaleList;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
@@ -66,6 +68,12 @@ public class ShareService extends Service {
     /** What the notification of the service says: see show. */
     private boolean on;
     private int connected;
+    /** How many devices ask to come in, and the first, or nulls: see show. */
+    private int asking;
+    private String askingName;
+    private String askingId;
+    /** The languages of what is shown. */
+    private LocaleList languages;
     /** Told to stop by the user, which takes the server a few seconds. */
     private boolean stopping;
 
@@ -100,21 +108,44 @@ public class ShareService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
-        NotificationManager notifications = getSystemService(NotificationManager.class);
-        notifications.createNotificationChannel(
-                new NotificationChannel(
-                        CHANNEL, "Sharing", NotificationManager.IMPORTANCE_LOW));
-        notifications.createNotificationChannel(
-                new NotificationChannel(
-                        ASKING_CHANNEL,
-                        "Devices asking to connect",
-                        NotificationManager.IMPORTANCE_HIGH));
+        languages = getResources().getConfiguration().getLocales();
+        nameChannels();
         PowerManager power = getSystemService(PowerManager.class);
         wakeLock = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "visora:share");
         wakeLock.setReferenceCounted(false);
         WifiManager wifi = getSystemService(WifiManager.class);
         wifiLock = wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY, "visora:share");
         wifiLock.setReferenceCounted(false);
+    }
+
+    /** The user may choose another language while the library is shared. */
+    @Override
+    public void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        if (configuration.getLocales().equals(languages)) {
+            return;
+        }
+        languages = configuration.getLocales();
+        nameChannels();
+        if (server != null) {
+            showTile();
+            showNotifications();
+        }
+    }
+
+    /** Creates the channels of the notifications, or only names them again. */
+    private void nameChannels() {
+        NotificationManager notifications = getSystemService(NotificationManager.class);
+        notifications.createNotificationChannel(
+                new NotificationChannel(
+                        CHANNEL,
+                        getString(R.string.channel_sharing),
+                        NotificationManager.IMPORTANCE_LOW));
+        notifications.createNotificationChannel(
+                new NotificationChannel(
+                        ASKING_CHANNEL,
+                        getString(R.string.channel_asking),
+                        NotificationManager.IMPORTANCE_HIGH));
     }
 
     @Override
@@ -135,7 +166,7 @@ public class ShareService extends Service {
             ServiceCompat.startForeground(
                     this,
                     NOTIFICATION,
-                    sharing(on, connected),
+                    sharing(),
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
         } catch (IllegalStateException e) {
             // Started again by the system while the app is in the background, which Android
@@ -194,20 +225,26 @@ public class ShareService extends Service {
                     }
                     this.on = on;
                     this.connected = connected;
+                    this.asking = asking;
+                    this.askingName = askingName;
+                    this.askingId = askingId;
                     showTile();
-                    NotificationManagerCompat notifications = NotificationManagerCompat.from(this);
-                    try {
-                        notifications.notify(NOTIFICATION, sharing(on, connected));
-                        if (askingId == null) {
-                            notifications.cancel(ASKING_NOTIFICATION);
-                        } else {
-                            notifications.notify(
-                                    ASKING_NOTIFICATION, asking(askingName, askingId, asking));
-                        }
-                    } catch (SecurityException e) {
-                        Log.w(TAG, "cannot show the notification", e);
-                    }
+                    showNotifications();
                 });
+    }
+
+    private void showNotifications() {
+        NotificationManagerCompat notifications = NotificationManagerCompat.from(this);
+        try {
+            notifications.notify(NOTIFICATION, sharing());
+            if (askingId == null) {
+                notifications.cancel(ASKING_NOTIFICATION);
+            } else {
+                notifications.notify(ASKING_NOTIFICATION, asking());
+            }
+        } catch (SecurityException e) {
+            Log.w(TAG, "cannot show the notification", e);
+        }
     }
 
     /**
@@ -234,6 +271,9 @@ public class ShareService extends Service {
         server = null;
         on = false;
         connected = 0;
+        asking = 0;
+        askingName = null;
+        askingId = null;
         stopping = false;
         showTile();
         release();
@@ -247,9 +287,9 @@ public class ShareService extends Service {
         if (server == null) {
             ShareTileService.show(Tile.STATE_INACTIVE, null);
         } else if (stopping) {
-            ShareTileService.show(Tile.STATE_UNAVAILABLE, "Stopping…");
+            ShareTileService.show(Tile.STATE_UNAVAILABLE, getString(R.string.sharing_stopping));
         } else {
-            ShareTileService.show(Tile.STATE_ACTIVE, text(on, connected));
+            ShareTileService.show(Tile.STATE_ACTIVE, text());
         }
     }
 
@@ -277,51 +317,51 @@ public class ShareService extends Service {
     }
 
     /** What the notification and the tile say of the server. */
-    private static String text(boolean on, int connected) {
+    private String text() {
         if (!on) {
-            return "Starting…";
+            return getString(R.string.sharing_starting);
         } else if (connected == 0) {
-            return "No device connected";
-        } else if (connected == 1) {
-            return "Read by 1 device";
+            return getString(R.string.sharing_unread);
         } else {
-            return "Read by " + connected + " devices";
+            return getResources()
+                    .getQuantityString(R.plurals.sharing_read, connected, connected);
         }
     }
 
     /** The notification of the service. */
-    private Notification sharing(boolean on, int connected) {
+    private Notification sharing() {
         return new NotificationCompat.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setColor(getColor(R.color.brand))
-                .setContentTitle("Sharing the library")
-                .setContentText(text(on, connected))
+                .setContentTitle(getString(R.string.sharing_title))
+                .setContentText(text())
                 .setContentIntent(openApp())
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setSilent(true)
                 .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-                .addAction(0, "Stop Sharing", action(ACTION_STOP, null, 0))
+                .addAction(0, getString(R.string.sharing_stop), action(ACTION_STOP, null, 0))
                 .build();
     }
 
     /** The notification of a device that asks to come in, and of how many others do. */
-    private Notification asking(String name, String id, int asking) {
+    private Notification asking() {
+        int others = asking - 1;
         String text =
-                asking > 1
-                        ? "It can then read the library. " + (asking - 1) + " more ask too."
-                        : "It can then read the library.";
+                others > 0
+                        ? getResources().getQuantityString(R.plurals.asking_more, others, others)
+                        : getString(R.string.asking_about);
         return new NotificationCompat.Builder(this, ASKING_CHANNEL)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setColor(getColor(R.color.brand))
-                .setContentTitle("Let " + name + " in?")
+                .setContentTitle(getString(R.string.asking_title, askingName))
                 .setContentText(text)
                 .setContentIntent(openApp())
                 .setOnlyAlertOnce(true)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setCategory(NotificationCompat.CATEGORY_MESSAGE)
-                .addAction(0, "Refuse", action(ACTION_REFUSE, id, 1))
-                .addAction(0, "Accept", action(ACTION_ACCEPT, id, 2))
+                .addAction(0, getString(R.string.asking_refuse), action(ACTION_REFUSE, askingId, 1))
+                .addAction(0, getString(R.string.asking_accept), action(ACTION_ACCEPT, askingId, 2))
                 .build();
     }
 
