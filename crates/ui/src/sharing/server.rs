@@ -10,7 +10,7 @@ use common::settings::Settings;
 use common::sharing::server::{self, Ask, Network};
 use common::state::State;
 use gpui::{App, AppContext as _, Context, Entity, SharedString, Task};
-use log::{debug, warn};
+use log::warn;
 use share::EndpointId;
 
 use super::Device;
@@ -20,13 +20,16 @@ use crate::store::{self, Store};
 const START_PATIENCE: Duration = Duration::from_secs(10);
 /// Between two attempts to reach it.
 const RETRY: Duration = Duration::from_millis(100);
+/// Between two looks for a server that something else may start: the tile of
+/// Android, the launcher of the server on the desktop.
+const WATCH: Duration = Duration::from_secs(1);
 
 /// The server of this profile, as the app knows it.
 pub struct Server {
     state: Entity<Store<State>>,
     settings: Entity<Store<Settings>>,
     status: Status,
-    /// Follows the server while it runs.
+    /// Follows the server, or waits for one.
     _following: Option<Task<()>>,
 }
 
@@ -41,7 +44,7 @@ pub enum Status {
 }
 
 impl Server {
-    /// Follows the server, if one already runs.
+    /// Follows the server, if one already runs, or once one does.
     pub fn new(
         state: Entity<Store<State>>,
         settings: Entity<Store<Settings>>,
@@ -144,31 +147,14 @@ impl Server {
         })
     }
 
-    /// Hears the server each time it changes, until it ends. Tries to reach it
-    /// for `patience`, as it may be starting.
+    /// Hears the server each time it changes, and the next one once it ends,
+    /// whatever starts it. Gives one that is starting `patience` to be heard.
     fn follow(&mut self, patience: Duration, cx: &mut Context<Self>) {
         let (heard, statuses) = async_channel::unbounded();
         // The connection blocks while the server runs: not on an executor.
         let spawned = thread::Builder::new()
             .name("server-follow".into())
-            .spawn(move || {
-                let deadline = Instant::now() + patience;
-                let followed = loop {
-                    match server::follow() {
-                        Ok(followed) => break followed,
-                        Err(e) if Instant::now() >= deadline => {
-                            debug!("no server: {e:#}");
-                            return;
-                        }
-                        Err(_) => thread::sleep(RETRY),
-                    }
-                };
-                for status in followed {
-                    if heard.send_blocking(status).is_err() {
-                        return; // the app no longer follows
-                    }
-                }
-            });
+            .spawn(move || watch(server::follow, patience, WATCH, &heard));
         if let Err(e) = spawned {
             warn!("cannot follow the server: {e}");
             return;
@@ -176,25 +162,63 @@ impl Server {
         self._following = Some(cx.spawn(async move |server, cx| {
             while let Ok(status) = statuses.recv().await {
                 let heard = server.update(cx, |server, cx| {
-                    server.status = Status::Running(status);
-                    cx.notify();
+                    let status = match status {
+                        Some(status) => Status::Running(status),
+                        None => server.status.ended(),
+                    };
+                    if server.status != status {
+                        server.status = status;
+                        cx.notify();
+                    }
                 });
                 if heard.is_err() {
                     return;
                 }
             }
-            let _ = server.update(cx, |server, cx| {
-                server.status = match &server.status {
-                    Status::Running(server::Status {
-                        network: Network::Failed(error),
-                        ..
-                    }) => Status::Failed(error.clone().into()),
-                    Status::Starting => Status::Failed("The server did not start".into()),
-                    Status::Off | Status::Running(_) | Status::Failed(_) => Status::Off,
-                };
-                cx.notify();
-            });
         }));
+    }
+}
+
+impl Status {
+    /// What it becomes once no server is heard.
+    fn ended(&self) -> Self {
+        match self {
+            Self::Running(server::Status {
+                network: Network::Failed(error),
+                ..
+            }) => Self::Failed(error.clone().into()),
+            Self::Starting => Self::Failed("The server did not start".into()),
+            Self::Off | Self::Running(_) | Self::Failed(_) => Self::Off,
+        }
+    }
+}
+
+/// Sends what each server says, then `None` once it ends, or once `patience` is
+/// over without any. Looks for the next one every `rest`, until nobody listens.
+fn watch<S: Iterator<Item = server::Status>>(
+    mut follow: impl FnMut() -> anyhow::Result<S>,
+    patience: Duration,
+    rest: Duration,
+    heard: &async_channel::Sender<Option<server::Status>>,
+) {
+    // Until when a server is expected.
+    let mut expected = Some(Instant::now() + patience);
+    while !heard.is_closed() {
+        // One that just stopped may still take the connection, and say nothing.
+        let mut spoke = false;
+        for status in follow().into_iter().flatten() {
+            spoke = true;
+            if heard.send_blocking(Some(status)).is_err() {
+                return; // the app no longer follows
+            }
+        }
+        if spoke || expected.is_some_and(|deadline| Instant::now() >= deadline) {
+            expected = None;
+            if heard.send_blocking(None).is_err() {
+                return;
+            }
+        }
+        thread::sleep(if expected.is_some() { RETRY } else { rest });
     }
 }
 
@@ -215,4 +239,32 @@ fn launch(settings: &Settings) -> anyhow::Result<()> {
 #[cfg(target_os = "android")]
 fn launch(_: &Settings) -> anyhow::Result<()> {
     crate::phone::share()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_server_started_by_something_else_is_heard() {
+        let (heard, statuses) = async_channel::unbounded();
+        let status = server::Status::default();
+        let mut servers = vec![
+            Ok(vec![status.clone()]),
+            Ok(Vec::new()), // stopped, its socket still there
+            Err(anyhow::anyhow!("no server runs")),
+        ];
+        let watching = thread::spawn(move || {
+            let follow = || match servers.pop() {
+                Some(server) => server.map(Vec::into_iter),
+                None => anyhow::bail!("no server runs"),
+            };
+            watch(follow, Duration::ZERO, Duration::ZERO, &heard);
+        });
+        assert_eq!(statuses.recv_blocking(), Ok(None));
+        assert_eq!(statuses.recv_blocking(), Ok(Some(status)));
+        assert_eq!(statuses.recv_blocking(), Ok(None));
+        drop(statuses);
+        watching.join().unwrap();
+    }
 }
