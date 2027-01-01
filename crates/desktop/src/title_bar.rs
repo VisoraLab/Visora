@@ -1,10 +1,14 @@
 //! The top of the window, and its borders when the system draws none.
 
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui::{
-    AnyElement, Context, CursorStyle, Decorations, Div, InteractiveElement, IntoElement,
-    MouseButton, ParentElement as _, Pixels, ResizeEdge, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea, div, img, point,
-    prelude::FluentBuilder as _, px, relative, rems, rgb,
+    AnyElement, Context, CursorStyle, Decorations, DispatchPhase, Div, InteractiveElement,
+    IntoElement, MouseButton, MouseMoveEvent, ParentElement, Pixels, Point, ResizeEdge,
+    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window,
+    WindowControlArea, canvas, div, img, point, prelude::FluentBuilder as _, px, relative, rems,
+    rgb,
 };
 use ui::app_info::LOGO;
 use ui::command::Command;
@@ -27,6 +31,9 @@ pub enum LibraryButton {
 
 /// Thickness of the invisible borders that resize the window.
 const EDGE: Pixels = px(6.0);
+
+/// How far the mouse goes with its button down before it moves the window, in pixels.
+const PULLED_AFTER: f64 = 4.0;
 
 /// Between the button of the menu and the menu.
 const MENU_GAP: Pixels = px(8.0);
@@ -109,19 +116,62 @@ pub fn needs_borders(window: &Window) -> bool {
     cfg!(not(windows)) && owns_frame(window) && !window.is_maximized()
 }
 
-/// Makes `area` a place to grab the window from, or to maximize it with two
-/// clicks. On Windows, the system does it, and opens its menu with a right click.
-/// What is not to be grabbed in it, such as a button, must block the mouse.
-pub fn grabs_window<E: InteractiveElement>(area: E) -> E {
-    if cfg!(windows) {
-        return area.window_control_area(WindowControlArea::Drag);
+/// Where the button of the mouse went down to move a window, until the mouse pulls it.
+/// Kept by the view, as what it draws lasts for one frame.
+#[derive(Clone, Default)]
+pub struct Grab(Rc<Cell<Option<Point<Pixels>>>>);
+
+impl Grab {
+    /// Makes `area` move the window once the mouse pulls it. Not as soon as the button is
+    /// down: Windows then waits for the mouse to move, for up to half a second, and
+    /// nothing is drawn meanwhile.
+    pub fn moves_window<E: InteractiveElement + ParentElement>(&self, area: E) -> E {
+        let (pressed, pulled) = (self.0.clone(), self.0.clone());
+        area.on_mouse_down(MouseButton::Left, move |event, _, _| {
+            pressed.set(Some(event.position));
+        })
+        // Over the whole window: a quick move leaves `area` at once.
+        .child(
+            canvas(
+                |_, _, _| {},
+                move |_, _, window, _| {
+                    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, _| {
+                        if phase != DispatchPhase::Capture {
+                            return;
+                        }
+                        let Some(from) = pulled.get() else {
+                            return;
+                        };
+                        if event.pressed_button != Some(MouseButton::Left) {
+                            pulled.set(None);
+                        } else if (event.position - from).magnitude() >= PULLED_AFTER {
+                            pulled.set(None);
+                            window.start_window_move();
+                        }
+                    });
+                },
+            )
+            .absolute(),
+        )
     }
-    area.on_mouse_down(MouseButton::Left, |event, window, _| {
-        if event.click_count == 2 && window.window_controls().maximize {
-            window.zoom_window();
-        } else {
-            window.start_window_move();
-        }
+}
+
+/// Makes `area` a place to grab the window from, or to maximize it with two clicks. On
+/// Windows, a right click opens its menu. What is not to be grabbed in it, such as a
+/// button, must block the mouse.
+pub fn grabs_window<E: InteractiveElement + ParentElement>(area: E, grab: &Grab) -> E {
+    let area = grab
+        .moves_window(area)
+        .on_mouse_down(MouseButton::Left, |event, window, _| {
+            if event.click_count.is_multiple_of(2) && window.window_controls().maximize {
+                window.zoom_window();
+            }
+        });
+    if cfg!(not(windows)) {
+        return area;
+    }
+    area.on_mouse_up(MouseButton::Right, |event, window, _| {
+        window.show_window_menu(event.position);
     })
 }
 
@@ -161,6 +211,7 @@ pub fn title_bar(
     panel: LibraryButton,
     has_update: bool,
     has_video: bool,
+    grab: &Grab,
     window: &Window,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
@@ -173,7 +224,7 @@ pub fn title_bar(
     let buttons = || div().flex().items_center().gap_2().occlude();
     bar("title")
         .h(HEIGHT)
-        .when(owns_frame, grabs_window)
+        .when(owns_frame, |bar| grabs_window(bar, grab))
         .child(
             side()
                 .min_w(LEFT_SIDE)

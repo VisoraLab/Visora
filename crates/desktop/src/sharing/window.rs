@@ -21,7 +21,7 @@ use common::sharing::server::Network;
 use super::Device;
 use super::server::{Server, Status};
 use super::view::{device, id_code, row_id};
-use crate::title_bar;
+use crate::title_bar::{self, Grab};
 
 /// Height of [`header`].
 const HEADER: Pixels = px(40.0);
@@ -29,6 +29,8 @@ const HEADER: Pixels = px(40.0);
 /// The root of the window.
 pub struct ServerWindow {
     server: Entity<Server>,
+    /// Of the window, by its header.
+    grab: Grab,
     /// The id was copied: the window says so, for a moment.
     copied: Copied,
     /// Has the keys, for Escape to close the window.
@@ -66,6 +68,7 @@ impl ServerWindow {
                         window.focus(&this.focus, cx);
                     }),
                     server,
+                    grab: Grab::default(),
                     copied: Copied::default(),
                     focus,
                 }
@@ -219,7 +222,7 @@ impl Render for ServerWindow {
             .bg(rgb(theme::SURFACE_100))
             .text_color(rgb(theme::INK))
             .text_sm()
-            .when(title_bar::owns_frame(window), |root| root.child(header(cx)))
+            .when(title_bar::owns_frame(window), |root| root.child(header(&self.grab, cx)))
             .child(
                 div()
                     .id("sharing")
@@ -245,8 +248,8 @@ impl Render for ServerWindow {
 }
 
 /// Where the system draws no title bar: one to move and close the window.
-fn header(cx: &mut Context<ServerWindow>) -> Div {
-    title_bar::grabs_window(div())
+fn header(grab: &Grab, cx: &mut Context<ServerWindow>) -> Div {
+    title_bar::grabs_window(div(), grab)
         .flex_none()
         .h(HEADER)
         .px_3()
