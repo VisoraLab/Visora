@@ -130,6 +130,8 @@ pub struct Library {
     display: Display,
     /// How far it is from [`Display::Panel`] to [`Display::Full`].
     expanded: Presence,
+    /// What it leaves on its right over the whole window, to the panel of the lists.
+    beside: Pixels,
     /// Hidden: it appears in the display it has then, without growing to it.
     hidden: bool,
     place: Place,
@@ -201,6 +203,7 @@ impl Library {
             state,
             display: Display::Full,
             expanded: Presence::wide(true),
+            beside: Pixels::ZERO,
             hidden: false,
             place: Place::Root,
             back: Vec::new(),
@@ -247,15 +250,30 @@ impl Library {
     pub fn width(&self, window: &Window) -> Pixels {
         match self.display {
             Display::Panel => PANEL_WIDTH,
-            Display::Full => window.viewport_size().width,
+            Display::Full => self.full_width(window),
         }
+    }
+
+    fn full_width(&self, window: &Window) -> Pixels {
+        window.viewport_size().width - self.beside
+    }
+
+    /// Leaves `beside` on its right over the whole window, unless not even a column
+    /// of cards would be left: it is covered there then. To be called before
+    /// [`Library::width`], for each picture of the window.
+    pub fn leave_beside(&mut self, beside: Pixels, window: &Window) {
+        let least = SIDEBAR_WIDTH + CARD_WIDTH + GAP * 2.0;
+        self.beside = match window.viewport_size().width - beside >= least {
+            true => beside,
+            false => Pixels::ZERO,
+        };
     }
 
     /// The part of the window it covers, on its way from one display to the
     /// other: what is there is already as wide as [`Library::width`].
     pub fn covered(&mut self, window: &Window, cx: &App) -> Pixels {
         let expanded = self.expanded(window, cx);
-        Pixels::interpolate(PANEL_WIDTH, window.viewport_size().width, expanded)
+        Pixels::interpolate(PANEL_WIDTH, self.full_width(window), expanded)
     }
 
     fn expanded(&mut self, window: &Window, cx: &App) -> f32 {
@@ -1374,7 +1392,7 @@ impl Library {
             Arrangement::Grid => {
                 let width = match self.display {
                     Display::Panel => PANEL_WIDTH - RAIL_WIDTH - PANEL_MARGIN * 2.0,
-                    Display::Full => window.viewport_size().width - SIDEBAR_WIDTH - GAP * 2.0,
+                    Display::Full => self.full_width(window) - SIDEBAR_WIDTH - GAP * 2.0,
                 };
                 let grid = layout::grid(width, CARD_WIDTH, GAP);
                 self.columns.set(grid.columns.max(1));
