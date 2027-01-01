@@ -8,6 +8,10 @@ that month.
 
 ## [Unreleased]
 
+### Added
+
+- Hold the left button on the video in picture in picture to change the speed, as in the window.
+
 ### Changed
 
 - Open or close the library beside the video with its button in the title bar on the desktop; the name of the folder still shows it in the whole window.

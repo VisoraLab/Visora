@@ -1632,7 +1632,16 @@ impl PlayerView {
         });
     }
 
+    /// The button moves the window of the picture in picture: it does not change the speed.
+    fn forget_press(&mut self) {
+        if let Some(Hold::Pressed { toggles: false, .. }) = self.hold {
+            self.hold = None;
+        }
+    }
+
     fn play_held(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A hand that shakes must not move the window, which would end the hold.
+        self.grab.let_go();
         let speed = self.settings.read(cx).data().controls.hold_speed;
         let was_paused = !self.is_playing();
         let changed = speed != self.speed;
@@ -2240,7 +2249,24 @@ impl PlayerView {
             // A key, such as the one that enters full screen, keeps the mouse there.
             .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
             .on_hover(cx.listener(|view, over: &bool, _, _| view.over_video = *over))
-            .map(|video| self.grab.moves_window(video))
+            .map(|video| {
+                let view = cx.entity().downgrade();
+                self.grab.moves_window(video, move |cx| {
+                    let _ = view.update(cx, |view, _| view.forget_press());
+                })
+            })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|view, _, window, cx| view.press(false, window, cx)),
+            )
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|view, _, window, cx| view.release(window, cx)),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|view, _, window, cx| view.release(window, cx)),
+            )
             // Where the system offers to keep it above the others, on Wayland.
             .on_mouse_down(MouseButton::Right, |event, window, _| {
                 window.show_window_menu(event.position);
