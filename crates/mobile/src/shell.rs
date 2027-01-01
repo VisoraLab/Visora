@@ -268,6 +268,10 @@ impl Shell {
                         Opened::New => state.queue.set_series(&path, siblings.clone()),
                         Opened::Known => state.queue.extend_series(siblings.clone()),
                     });
+                    // Those before it in the series pushed it down the queue.
+                    if opened == Opened::New {
+                        shell.player.read(cx).scroll_page_to_current(cx);
+                    }
                 });
             }
         }));

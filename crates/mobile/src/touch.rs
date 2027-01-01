@@ -113,18 +113,18 @@ pub fn touch_area(
 }
 
 /// An area laid under a list, before it, which would scroll: `on_scroll` sees the
-/// scrolls of a finger first, with the `bounds` of the area, and says whether it took
-/// them, for the list not to scroll, nor to fling once the finger lets go.
+/// scrolls of a finger first, and whether it came down inside the area, not on what
+/// covers it, and says whether it took them, for the list not to scroll, nor to fling once the finger lets go.
 pub fn push_area(
-    on_scroll: impl Fn(&ScrollEvent, Bounds<Pixels>, &mut Window, &mut App) -> bool + 'static,
-) -> Canvas<()> {
+    on_scroll: impl Fn(&ScrollEvent, bool, &mut Window, &mut App) -> bool + 'static,
+) -> Canvas<Hitbox> {
     canvas(
-        |_, _, _| {},
-        move |bounds, (), window, _| {
+        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |_, hitbox, window, _| {
             window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
                 if phase != DispatchPhase::Capture
                     || event.source != ScrollSource::Touch
-                    || !on_scroll(event, bounds, window, cx)
+                    || !on_scroll(event, hitbox.should_handle_scroll(window), window, cx)
                 {
                     return;
                 }

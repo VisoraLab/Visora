@@ -140,6 +140,8 @@ pub fn risen<E: Styled>(element: E, shown: f32) -> E {
 /// How much of something is shown, which is still drawn while it disappears.
 pub struct Presence {
     duration: Duration,
+    /// How its time becomes a way when it disappears.
+    hiding: fn(f32) -> f32,
     /// How long the last change lasts: `duration`, or less for the rest of the way
     /// from where a finger let go.
     lasts: Duration,
@@ -191,6 +193,7 @@ impl Presence {
     fn lasting(duration: Duration, shown: bool) -> Self {
         Self {
             duration,
+            hiding: ease_out,
             lasts: duration,
             shown,
             from: 0.0,
@@ -198,9 +201,24 @@ impl Presence {
         }
     }
 
+    /// The same, which disappears at one speed, from the start to the end.
+    #[cfg_attr(
+        not(target_os = "android"),
+        allow(dead_code, reason = "only the android app uses it")
+    )]
+    pub fn hiding_evenly(self) -> Self {
+        Self {
+            hiding: |time| time,
+            ..self
+        }
+    }
+
     /// Shows it or hides it at once.
     pub fn jump(&mut self, shown: bool) {
-        *self = Self::lasting(self.duration, shown);
+        *self = Self {
+            hiding: self.hiding,
+            ..Self::lasting(self.duration, shown)
+        };
     }
 
     /// Moves it toward `shown` from `amount`, where the user's finger left it.
@@ -256,7 +274,8 @@ impl Presence {
     }
 
     fn at(&self, now: Instant) -> f32 {
-        self.moved(now, ease_out)
+        let ease = if self.shown { ease_out } else { self.hiding };
+        self.moved(now, ease)
     }
 
     /// Where it is at `now`, its time made a way by `ease`.
@@ -342,5 +361,15 @@ mod tests {
         // Exactly nothing at the end, for it not to be drawn anymore.
         assert_eq!(presence.step(false, half + DURATION), 0.0);
         assert!(presence.changed.is_none(), "asks for no more pictures");
+    }
+
+    #[test]
+    fn hides_evenly_even_after_a_jump() {
+        let start = Instant::now();
+        let mut presence = Presence::new(false).hiding_evenly();
+        presence.jump(true);
+        assert_eq!(presence.step(false, start), 1.0);
+        let quarter = presence.step(false, start + presence.lasts / 4);
+        assert!((quarter - 0.75).abs() < 1e-3);
     }
 }

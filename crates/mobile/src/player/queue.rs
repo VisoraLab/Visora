@@ -1,7 +1,7 @@
 //! The queue: in full screen, over the bottom of the video, pulled up by a finger
 //! sliding up the middle, pushed back down by a finger sliding down anywhere; upright,
-//! under the box of the video. In landscape, a row of cards with the picture of each media; in
-//! portrait, a list of their pictures and names.
+//! under the box of the video and its title, which scroll with it. Each media is a card, its
+//! picture above its name: in a row in landscape, as wide as the window in portrait.
 
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -15,7 +15,6 @@ use ui::controls::glyph;
 use ui::icons::icon;
 
 use super::{PlayerEvent, PlayerView, push_area, touch_area};
-use crate::size;
 
 /// The width of a card, and of its picture.
 const CARD_WIDTH: Pixels = px(224.0);
@@ -34,8 +33,8 @@ const SHADE_TOP: u8 = 0xC0;
 const SHADE_MIDDLE: u8 = 0x80;
 const SHADE_BOTTOM: u8 = 0xE6;
 
-/// The width of the picture of a row of the list, in portrait, in 16:9.
-const ROW_PICTURE: Pixels = px(112.0);
+/// On each side of a card, in portrait, where it is as wide as the window lets it.
+const SIDE_MARGIN: Pixels = px(16.0);
 
 /// The height of the sheet once open, in a window of `viewport`. In landscape: a
 /// picture in 16:9, two lines of name and the margins. In portrait, a list over most
@@ -96,7 +95,7 @@ pub fn sheet(
     let height = height(viewport);
     let landscape = viewport.width > viewport.height;
     let entity = cx.entity().downgrade();
-    let list = list(view, landscape, window, cx);
+    let list = list(view, landscape, None, window, cx);
     div()
         .id("queue")
         .occlude()
@@ -116,8 +115,8 @@ pub fn sheet(
         .text_color(rgb(theme::INK))
         // Before the cards, which would scroll.
         .child(
-            push_area(move |event, bounds, window, cx| {
-                (entity.update(cx, |view, cx| view.queue_pushed(event, bounds, window, cx)))
+            push_area(move |event, inside, window, cx| {
+                (entity.update(cx, |view, cx| view.queue_pushed(event, inside, window, cx)))
                     .unwrap_or(false)
             })
             .absolute()
@@ -127,10 +126,11 @@ pub fn sheet(
 }
 
 /// The media of the queue, the one that plays marked: a row of cards in `landscape`,
-/// a list of names otherwise.
+/// one under the other otherwise, after the `header`, which scrolls with them.
 pub fn list(
     view: &PlayerView,
     landscape: bool,
+    header: Option<AnyElement>,
     window: &Window,
     cx: &mut Context<PlayerView>,
 ) -> Stateful<Div> {
@@ -140,12 +140,13 @@ pub fn list(
     let entries: Vec<PathBuf> = (queue.entries().iter())
         .map(|entry| entry.path.clone())
         .collect();
-    let items: Vec<AnyElement> = (entries.into_iter().enumerate())
+    let upright_width = window.viewport_size().width - SIDE_MARGIN * 2.0;
+    let items: Vec<Stateful<Div>> = (entries.into_iter().enumerate())
         .map(|(index, path)| {
             let playing = current == Some(index);
             match landscape {
-                true => card(view, index, path, playing, cx),
-                false => row(view, index, path, playing, cx),
+                true => card(view, index, path, playing, CARD_WIDTH, cx),
+                false => card(view, index, path, playing, upright_width, cx).mx(SIDE_MARGIN),
             }
         })
         .collect();
@@ -161,13 +162,24 @@ pub fn list(
                 .gap(CARD_GAP)
                 .pl(safe.left + px(16.0))
                 .pr(safe.right + px(16.0)),
-            false => list.overflow_y_scroll().flex_col(),
+            false => list.overflow_y_scroll().flex_col().gap_4(),
         })
+        .children(header)
         .children(items)
 }
 
+/// Scrolls the queue under the title of the video, its header, for the card of the media
+/// at `index` to be at the top. The first one stays under the title, already in sight.
+pub fn scroll_under_title(scroll: &ScrollHandle, index: usize) {
+    let item = match index {
+        0 => 0,
+        _ => index + 1, // after the title
+    };
+    scroll.scroll_to_top_of_item(item);
+}
+
 /// Scrolls the queue to the media at `index`: sideways, its card first on the left;
-/// upright, its row in sight. Also before the queue was ever drawn: the cards all have
+/// upright, its card in sight. Also before the queue was ever drawn: the cards all have
 /// the same width, and GPUI keeps the offset within the list.
 pub fn scroll_to(scroll: &ScrollHandle, index: usize, sideways: bool) {
     match sideways {
@@ -176,20 +188,22 @@ pub fn scroll_to(scroll: &ScrollHandle, index: usize, sideways: bool) {
     }
 }
 
-/// A media of the queue: its picture, and its name under it.
+/// A media of the queue: its picture, `width` wide, the one that plays framed, and its
+/// name under it.
 fn card(
     view: &PlayerView,
     index: usize,
     path: PathBuf,
     playing: bool,
+    width: Pixels,
     cx: &mut Context<PlayerView>,
-) -> AnyElement {
+) -> Stateful<Div> {
     let name = ui::library::name(&path);
     let picture = picture(view, &path, px(32.0));
     div()
         .id(("queue-card", index))
         .flex_none()
-        .w(CARD_WIDTH)
+        .w(width)
         .flex()
         .flex_col()
         .gap_2()
@@ -199,60 +213,8 @@ fn card(
         .child(
             div()
                 .w_full()
-                .h(CARD_WIDTH * 9.0 / 16.0)
+                .h(width * 9.0 / 16.0)
                 .rounded(px(8.0))
-                .overflow_hidden()
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(rgb(theme::SURFACE_300))
-                // A thin line around it, to be told from the video.
-                .map(|frame| match playing {
-                    true => frame.border_2().border_color(rgb(theme::BRAND)),
-                    false => frame.border(px(0.5)).border_color(rgb(theme::INK)),
-                })
-                .child(picture),
-        )
-        .child(
-            div()
-                .text_sm()
-                .line_clamp(2)
-                .when(playing, |name| name.text_color(rgb(theme::BRAND)))
-                .child(name),
-        )
-        .into_any_element()
-}
-
-/// A media of the queue, in portrait: its picture, the one that plays framed, and its
-/// name beside it.
-fn row(
-    view: &PlayerView,
-    index: usize,
-    path: PathBuf,
-    playing: bool,
-    cx: &mut Context<PlayerView>,
-) -> AnyElement {
-    let name = ui::library::name(&path);
-    let color = match playing {
-        true => theme::BRAND,
-        false => theme::INK,
-    };
-    div()
-        .id(("queue-row", index))
-        .flex_none()
-        .px_4()
-        .py_2()
-        .flex()
-        .items_center()
-        .gap_3()
-        .active(|style| style.bg(rgb(theme::SURFACE_300)))
-        .on_click(play(path.clone(), cx))
-        .child(
-            div()
-                .flex_none()
-                .w(ROW_PICTURE)
-                .h(ROW_PICTURE * 9.0 / 16.0)
-                .rounded(px(6.0))
                 .overflow_hidden()
                 .flex()
                 .items_center()
@@ -261,18 +223,18 @@ fn row(
                 .when(playing, |frame| {
                     frame.border_2().border_color(rgb(theme::BRAND))
                 })
-                .child(picture(view, &path, size::ROW_ICON)),
+                .child(picture),
         )
         .child(
             div()
-                .flex_1()
-                .min_w_0()
                 .text_sm()
                 .line_clamp(2)
-                .text_color(rgb(color))
+                .text_color(rgb(match playing {
+                    true => theme::BRAND,
+                    false => theme::INK,
+                }))
                 .child(name),
         )
-        .into_any_element()
 }
 
 /// The picture of the media at `path`, over its whole frame, or the glyph of a video,

@@ -11,7 +11,7 @@ use ui::icons::icon;
 use ui::online_subtitles::{Known, Rows};
 use ui::tracks::{TrackRows, Tracks};
 
-use super::{PlayerView, options, push_area, touch_area};
+use super::{Page, PlayerView, options, push_area, touch_area};
 use crate::size;
 
 /// The height of the tabs, which a finger slides to take the panel away.
@@ -159,12 +159,21 @@ pub fn panel(
         .p_2()
         .children(rows);
     // Before the list, which would scroll: a finger sliding the panel away anywhere on
-    // it pushes it, as on the tabs.
+    // it pushes it, as on the tabs. Sliding up, it pushes a tall video first.
     let pushed = {
         let entity = cx.entity().downgrade();
-        push_area(move |event, bounds, window, cx| {
-            (entity.update(cx, |view, cx| view.tracks_pushed(event, bounds, window, cx)))
-                .unwrap_or(false)
+        push_area(move |event, inside, window, cx| {
+            let taken = entity.update(cx, |view, cx| {
+                if view.tracks_pushed(event, inside, window, cx) {
+                    return true;
+                }
+                if view.page_pushed(Page::Panel, event, inside, window, cx) {
+                    // Not as what pushes the panel: it flings on, to the list.
+                    cx.stop_propagation();
+                }
+                false
+            });
+            taken.unwrap_or(false)
         })
         .absolute()
         .inset_0()
