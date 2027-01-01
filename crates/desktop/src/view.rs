@@ -32,7 +32,7 @@ use ui::online_subtitles::{Known, Rows};
 use ui::options::{self, Form};
 use ui::page::Page;
 use ui::sleep_timer::Sleep;
-use ui::speed::speed_name;
+use ui::speed::{parse_speed, speed_at, speed_name, stepped_speed};
 use ui::store::{self, Store};
 use ui::subtitles::Subtitles;
 use ui::tab::{SettingsTab, Tab, TracksTab};
@@ -46,7 +46,7 @@ use crate::awake::Awake;
 use crate::library::{Address, RemotePath};
 use crate::on_screen;
 use crate::panel::{self, Content};
-use crate::playback::{Playback, parse_speed, speed_at, stepped_speed};
+use crate::playback::Playback;
 use crate::player_controls::{self, Slider, Status};
 use crate::player_options::{self, Typed, Typing};
 use crate::subtitle_options::{Edit, SubtitleOptions};
@@ -60,7 +60,7 @@ const REPORT_EVERY: f64 = 5.0;
 const SETTLED_AFTER: Duration = Duration::from_millis(300);
 /// How many pixels of a touchpad are worth one notch.
 const WHEEL_PIXELS: f32 = 40.0;
-/// How long Space or the button is held before the media plays faster.
+/// How long Space or the button is held before the speed changes.
 const HOLD_AFTER: Duration = Duration::from_millis(300);
 /// Marks of subtitles closer than that, for a timeline of 1, are not told apart.
 const MARKS_GAP: f32 = 0.0005;
@@ -170,11 +170,11 @@ enum Hold {
     Pressed {
         /// Released now, it plays or pauses.
         toggles: bool,
-        /// Plays faster once it fires.
+        /// Changes the speed once it fires.
         _timer: Task<()>,
     },
-    /// Plays faster until released, then as before.
-    Faster {
+    /// Plays at the speed of a hold until released, then as before.
+    Held {
         was_paused: bool,
         /// The speed was not already the one of a hold.
         changed: bool,
@@ -248,7 +248,7 @@ pub struct PlayerView {
 
     /// Wakes up for the next picture.
     timer: Option<Task<()>>,
-    /// Space or the button, held to play faster.
+    /// Space or the button, held to change the speed.
     hold: Option<Hold>,
     /// The end or an error was already handled.
     stopped: bool,
@@ -310,7 +310,7 @@ impl PlayerView {
         let field = cx.new(|cx| TextField::new("", cx));
         let events = Self::events(&field, &settings, &sources, window, cx);
         Self {
-            speed: settings.read(cx).data().playback.speed,
+            speed: 1.0,
             settings,
             field,
             _events: events,
@@ -1606,10 +1606,10 @@ impl PlayerView {
     }
 
     /// Space or the button went down: `toggles` plays or pauses once released,
-    /// unless it was held long enough to play faster.
+    /// unless it was held long enough to change the speed.
     fn press(&mut self, toggles: bool, window: &mut Window, cx: &mut Context<Self>) {
         // A release may have been missed, the window being left meanwhile.
-        if let Some(Hold::Faster { .. }) = self.hold {
+        if let Some(Hold::Held { .. }) = self.hold {
             self.release(window, cx);
         }
         if self.player.is_none() {
@@ -1620,7 +1620,7 @@ impl PlayerView {
         }
         let timer = cx.spawn_in(window, async move |view, cx| {
             cx.background_executor().timer(HOLD_AFTER).await;
-            let _ = view.update_in(cx, |view, window, cx| view.play_faster(window, cx));
+            let _ = view.update_in(cx, |view, window, cx| view.play_held(window, cx));
         });
         self.hold = Some(Hold::Pressed {
             toggles,
@@ -1628,7 +1628,7 @@ impl PlayerView {
         });
     }
 
-    fn play_faster(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn play_held(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let speed = self.settings.read(cx).data().controls.hold_speed;
         let was_paused = !self.is_playing();
         let changed = speed != self.speed;
@@ -1638,7 +1638,7 @@ impl PlayerView {
         if was_paused {
             self.toggle_play(window, cx);
         }
-        self.hold = Some(Hold::Faster {
+        self.hold = Some(Hold::Held {
             was_paused,
             changed,
         });
@@ -1648,7 +1648,7 @@ impl PlayerView {
         match self.hold.take() {
             None | Some(Hold::Pressed { toggles: false, .. }) => {}
             Some(Hold::Pressed { toggles: true, .. }) => self.toggle_play(window, cx),
-            Some(Hold::Faster {
+            Some(Hold::Held {
                 was_paused,
                 changed,
             }) => {

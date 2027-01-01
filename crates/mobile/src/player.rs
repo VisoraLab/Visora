@@ -268,8 +268,8 @@ pub struct PlayerView {
     pending_tap: Option<(bool, Task<()>)>,
     /// Makes the finger on the video held, if it stays still.
     pending_hold: Option<Task<()>>,
-    /// Plays faster while the finger is held.
-    faster: Option<Faster>,
+    /// Plays at the speed of a hold while the finger is held.
+    held: Option<Held>,
     /// The brightness or the volume being changed, or the seeking of a double tap.
     level: Option<Level>,
     hide_level: Option<Task<()>>,
@@ -373,7 +373,7 @@ pub enum PlayerEvent {
 
 /// The media being played.
 /// How the media played before a finger was held on it.
-struct Faster {
+struct Held {
     speed: f64,
     was_paused: bool,
 }
@@ -617,7 +617,7 @@ impl PlayerView {
             raising: None,
             pending_tap: None,
             pending_hold: None,
-            faster: None,
+            held: None,
             level: None,
             hide_level: None,
             scrub: None,
@@ -1284,7 +1284,6 @@ impl PlayerView {
         }
         player.set_audio_delay(chosen.audio_delay);
         player.set_subtitle_timing(chosen.subtitle_timing);
-        player.set_speed(settings.playback.speed);
         player.set_stereo_mode(settings.audio.stereo.mode());
         player.set_night_mode(settings.audio.night_mode);
         player.set_equalizer(settings.audio.equalizer.applied());
@@ -2027,8 +2026,8 @@ impl PlayerView {
     fn gesture(&mut self, gesture: Gesture, window: &mut Window, cx: &mut Context<Self>) {
         match gesture {
             Gesture::Hold(Hold::Started) if self.locked || self.queue_shown => {}
-            Gesture::Hold(Hold::Started) => self.play_faster(window, cx),
-            Gesture::Hold(Hold::Ended) => self.stop_faster(window, cx),
+            Gesture::Hold(Hold::Started) => self.play_held(window, cx),
+            Gesture::Hold(Hold::Ended) => self.stop_held(window, cx),
             Gesture::Tap { .. } if self.locked => self.toggle_controls(window, cx),
             // A tap beside the queue closes it. The panel of the tracks stays: the
             // video beside it is still to be watched and touched.
@@ -2066,13 +2065,13 @@ impl PlayerView {
     }
 
     /// Plays at the speed of a hold, also if the media was paused.
-    fn play_faster(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn play_held(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let controls = self.settings.read(cx).data().controls;
         let was_paused = !self.is_playing();
         let Some(media) = &mut self.media else {
             return;
         };
-        self.faster = Some(Faster {
+        self.held = Some(Held {
             speed: media.player.speed(),
             was_paused,
         });
@@ -2084,8 +2083,8 @@ impl PlayerView {
     }
 
     /// Plays as before the hold.
-    fn stop_faster(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Faster { speed, was_paused }) = self.faster.take() else {
+    fn stop_held(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(Held { speed, was_paused }) = self.held.take() else {
             return;
         };
         if let Some(media) = &mut self.media {

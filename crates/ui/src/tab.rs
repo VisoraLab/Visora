@@ -58,7 +58,6 @@ impl SettingsTab {
             Self::Playback => {
                 let current = settings.playback;
                 settings.playback = PlaybackSettings {
-                    speed: current.speed, // that of the next start
                     play_next: current.play_next,
                     ..PlaybackSettings::default()
                 };
@@ -147,7 +146,6 @@ mod tests {
     fn reset_leaves_what_the_tab_does_not_show() {
         let mut settings = Settings::default();
         settings.playback.play_next = false;
-        settings.playback.speed = 1.5;
         settings.audio.equalizer = Preset::Rock.settings();
         settings.subtitles.enabled = false;
         settings.subtitles.load_files = false;

@@ -1,6 +1,6 @@
 //! The pages of the settings.
 
-use common::settings::{PlaybackSettings, Settings};
+use common::settings::{PlaybackSettings, Settings, WindowSettings};
 
 use crate::icons::icon;
 
@@ -9,6 +9,7 @@ pub enum Page {
     General,
     Interface,
     Playback,
+    Player,
     Video,
     Audio,
     Subtitles,
@@ -23,7 +24,13 @@ impl Page {
         ("App", &[Self::General, Self::Interface]),
         (
             "Media",
-            &[Self::Playback, Self::Video, Self::Audio, Self::Subtitles],
+            &[
+                Self::Playback,
+                Self::Player,
+                Self::Video,
+                Self::Audio,
+                Self::Subtitles,
+            ],
         ),
         ("System", &[Self::Controls, Self::Library, Self::Sharing]),
     ];
@@ -37,6 +44,7 @@ impl Page {
             Self::General => "General",
             Self::Interface => "Interface",
             Self::Playback => "Playback",
+            Self::Player => "Player",
             Self::Video => "Video",
             Self::Audio => "Audio",
             Self::Subtitles => "Subtitles",
@@ -47,11 +55,17 @@ impl Page {
     }
 
     /// Gives their first value to the settings of the page. `None` for the page
-    /// that already resets all of them, and for that of the folders.
+    /// that already resets all of them, for that of the folders, and for that of the
+    /// shortcuts, which cannot be changed.
     pub fn reset(self) -> Option<fn(&mut Settings)> {
         Some(match self {
-            Self::General | Self::Library => return None,
-            Self::Interface => |settings| settings.window = Default::default(),
+            Self::General | Self::Controls | Self::Library => return None,
+            Self::Interface => |settings| {
+                settings.window = WindowSettings {
+                    hide_after: settings.window.hide_after, // with the player
+                    ..Default::default()
+                };
+            },
             Self::Playback => |settings| {
                 settings.history = Default::default();
                 settings.repeat = Default::default();
@@ -63,6 +77,10 @@ impl Page {
                     ..Default::default()
                 };
             },
+            Self::Player => |settings| {
+                settings.controls = Default::default();
+                settings.window.hide_after = WindowSettings::default().hide_after;
+            },
             Self::Video => |settings| {
                 settings.video = Default::default();
                 settings.picture = Default::default();
@@ -72,7 +90,6 @@ impl Page {
                 settings.playback.visualizer = Default::default();
             },
             Self::Subtitles => |settings| settings.subtitles = Default::default(),
-            Self::Controls => |settings| settings.controls = Default::default(),
             Self::Sharing => |settings| settings.sharing = Default::default(),
         })
     }
@@ -82,6 +99,7 @@ impl Page {
             Self::General => icon!("settings"),
             Self::Interface => icon!("interface"),
             Self::Playback => icon!("playback"),
+            Self::Player => icon!("play"),
             Self::Video => icon!("video"),
             Self::Audio => icon!("audio"),
             Self::Subtitles => icon!("subtitles"),

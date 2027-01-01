@@ -733,6 +733,8 @@ mod tests {
             ..Settings::default()
         };
         settings.history.resume = false;
+        settings.window.fullscreen = true;
+        settings.window.hide_after = 9;
         settings.playback.play_next = false;
         settings.playback.statistics = true;
         settings.playback.subtitle_timeline = true;
@@ -749,6 +751,11 @@ mod tests {
         assert_eq!(playback.repeat, Repeat::Off);
         assert!(playback.playback.statistics && playback.playback.subtitle_timeline);
         assert_eq!(playback.playback.visualizer, Visualizer::Spectrum);
+
+        let interface = after(Page::Interface).window;
+        assert!(!interface.fullscreen && interface.hide_after == 9);
+        let player = after(Page::Player).window;
+        assert!(player.fullscreen && player.hide_after != 9);
 
         let audio = after(Page::Audio);
         assert_eq!(audio.audio, Default::default());

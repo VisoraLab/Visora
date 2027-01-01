@@ -10,11 +10,14 @@ use gpui::SharedString;
 use ui::fonts::DEFAULT_FONT;
 use ui::online_subtitles::languages_name;
 use ui::options::Unset;
+use ui::speed::{SPEEDS, speed_name};
 
 /// A setting whose value is chosen on a page of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Choice {
     SleepTimer,
+    /// That of playback while a finger is held on the video.
+    HoldSpeed,
     Speakers,
     AudioLanguage,
     SubtitleLanguage,
@@ -51,6 +54,7 @@ impl Choice {
     pub fn title(self) -> &'static str {
         match self {
             Self::SleepTimer => "Sleep Timer",
+            Self::HoldSpeed => "Hold to Change the Speed",
             Self::Speakers => "Speakers",
             Self::AudioLanguage => "Preferred Audio Language",
             Self::SubtitleLanguage => "Preferred Subtitle Language",
@@ -66,9 +70,13 @@ impl Choice {
 
     /// Under its name, on the page of the section.
     pub fn note(self) -> Option<&'static str> {
-        (self == Self::AwakeUnread).then_some(
-            "After the last one leaves, or since sharing started. The screen may turn off",
-        )
+        match self {
+            Self::HoldSpeed => Some("The speed while a finger is held on the video"),
+            Self::AwakeUnread => {
+                Some("After the last one leaves, or since sharing started. The screen may turn off")
+            }
+            _ => None,
+        }
     }
 
     /// The current value, as its line on the page of the section shows it.
@@ -76,6 +84,7 @@ impl Choice {
         let subtitles = &settings.subtitles;
         match self {
             Self::SleepTimer => SleepTimer::name(settings.sleep_timer).into(),
+            Self::HoldSpeed => speed_name(settings.controls.hold_speed),
             Self::Speakers => settings.audio.stereo.name().into(),
             Self::AudioLanguage => language_name(settings.audio.language, Unset::Original),
             Self::SubtitleLanguage => language_name(subtitles.language, Unset::System),
@@ -97,6 +106,11 @@ impl Choice {
                 SleepTimer::CHOICES.map(|timer| (SleepTimer::name(timer).into(), timer)),
                 settings.sleep_timer,
                 |settings, timer| settings.sleep_timer = timer,
+            ),
+            Self::HoldSpeed => checks(
+                SPEEDS.map(|speed| (speed_name(speed), speed)),
+                settings.controls.hold_speed,
+                |settings, speed| settings.controls.hold_speed = speed,
             ),
             Self::Speakers => checks(
                 Speakers::ALL.map(|mode| (mode.name().into(), mode)),
