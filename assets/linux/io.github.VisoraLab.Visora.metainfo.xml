@@ -40,6 +40,9 @@
   <content_rating type="oars-1.1"/>
 
   <releases>
+    <release version="27.01" date="2027-01-01">
+      <url type="details">https://github.com/VisoraLab/Visora/releases/tag/v27.01</url>
+    </release>
     <release version="26.12.1" date="2026-12-25">
       <url type="details">https://github.com/VisoraLab/Visora/releases/tag/v26.12.1</url>
     </release>
