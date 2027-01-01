@@ -15,7 +15,7 @@ use ui::tooltip::tooltip_below;
 
 use crate::shell::Shell;
 
-/// What shows the library in place of the video.
+/// What shows the library, beside the video or in place of it.
 pub enum LibraryButton {
     /// The library already takes the whole window.
     Hidden,
@@ -41,10 +41,11 @@ const WINDOW_BUTTON: Pixels = px(46.0);
 /// of the folder, whose name is cut.
 const LEFT_SIDE: Pixels = px(150.0);
 
-/// An icon and the name of the folder: both show the library in the whole window.
+/// An icon that opens the library beside the video, or closes it, and the name of the
+/// folder, which shows it in the whole window.
 fn library_buttons(folder: Option<SharedString>, cx: &mut Context<Shell>) -> [AnyElement; 3] {
-    let library = button("library", icon!("sidebar-left"), cx, Shell::show_library)
-        .tooltip(tooltip_below(HEIGHT, "Library (Q)"));
+    let library = button("library", icon!("sidebar-left"), cx, Shell::toggle_panel)
+        .tooltip(tooltip_below(HEIGHT, "Library Beside the Video (B)"));
     let divider = div()
         .flex_none()
         .w(px(1.0))
