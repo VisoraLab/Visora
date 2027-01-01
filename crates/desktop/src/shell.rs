@@ -14,6 +14,7 @@ use gpui::{
     Subscription, Task, WeakEntity, Window, WindowHandle, div, prelude::FluentBuilder as _, px,
     rgb,
 };
+use i18n::tr;
 use log::{error, warn};
 use ui::command::Command;
 use ui::controls::Copied;
@@ -853,19 +854,19 @@ impl Shell {
     pub fn show_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut items = open_items();
         items.push(
-            Item::new("Share the Library…", Command::Sharing)
+            Item::new(tr!("share-the-library-menu"), Command::Sharing)
                 .icon(icon!("streaming-two-tone"))
                 .shortcut(Shortcut::SecondaryShift("S"))
                 .separated(),
         );
         items.push(
-            Item::new("Settings", Command::Settings(None))
+            Item::new(tr!("settings"), Command::Settings(None))
                 .icon(icon!("settings-two-tone"))
                 .shortcut(Shortcut::Secondary(","))
                 .separated(),
         );
         items.push(
-            Item::new(format!("About {}", ui::app_info::NAME), Command::About)
+            Item::new(tr!("about-app", name = ui::app_info::NAME), Command::About)
                 .icon(icon!("info-two-tone"))
                 .shortcut(Shortcut::Shift("F1")),
         );
@@ -887,30 +888,34 @@ impl Shell {
 
         let controls = self.settings.read(cx).data().controls;
         let (short, long) = (controls.short_skip, controls.long_skip);
-        let seek = |name: &str, skip: u32, way: f64, shortcut| {
-            let name = format!("{name} {}", layout::whole_time(skip));
+        let seek = |skip: u32, way: f64, shortcut| {
+            let time = layout::whole_time(skip);
+            let name = match way > 0.0 {
+                true => tr!("forward", time = time),
+                false => tr!("backward", time = time),
+            };
             Item::new(name, Command::SeekBy(way * f64::from(skip)))
                 .shortcut(shortcut)
                 .enabled(has_media)
         };
         let repeat = |name, mode| Item::new(name, Command::Repeat(mode)).checked(repeat == mode);
         let playback = vec![
-            Item::new("From the Beginning", Command::Restart)
+            Item::new(tr!("from-the-beginning"), Command::Restart)
                 .shortcut(Shortcut::Key("Home"))
                 .enabled(has_media),
-            seek("Forward", short, 1.0, Shortcut::Key("→")),
-            seek("Back", short, -1.0, Shortcut::Key("←")),
-            seek("Forward", long, 1.0, Shortcut::Secondary("→")),
-            seek("Back", long, -1.0, Shortcut::Secondary("←")),
-            repeat("Repeat Off", Repeat::Off).separated(),
-            repeat("Repeat All", Repeat::All),
-            repeat("Repeat One", Repeat::One),
+            seek(short, 1.0, Shortcut::Key("→")),
+            seek(short, -1.0, Shortcut::Key("←")),
+            seek(long, 1.0, Shortcut::Secondary("→")),
+            seek(long, -1.0, Shortcut::Secondary("←")),
+            repeat(tr!("repeat-off"), Repeat::Off).separated(),
+            repeat(tr!("repeat-all"), Repeat::All),
+            repeat(tr!("repeat-one"), Repeat::One),
         ];
         let video = vec![
-            Item::new("Fullscreen", Command::ToggleFullscreen)
+            Item::new(tr!("fullscreen"), Command::ToggleFullscreen)
                 .shortcut(Shortcut::Key("F"))
                 .checked(window.is_fullscreen()),
-            Item::new("Picture in Picture", Command::PictureInPicture)
+            Item::new(tr!("pip"), Command::PictureInPicture)
                 .shortcut(Shortcut::Key("I"))
                 .enabled(player.aspect().is_some()),
         ];
@@ -922,73 +927,77 @@ impl Shell {
         };
         let mut audio = player.audio().items();
         audio.push(
-            Item::new("Mute", Command::ToggleMute)
+            Item::new(tr!("mute"), Command::ToggleMute)
                 .shortcut(Shortcut::Key("M"))
                 .checked(status.muted)
                 .separated(),
         );
-        audio.push(panel("Audio Tracks", TracksTab::Audio, "A"));
+        audio.push(panel(tr!("audio-tracks"), TracksTab::Audio, "A"));
         let mut subtitles = player.subtitles(cx).items();
         subtitles.push(
-            Item::new("Add Subtitles…", Command::AddSubtitles)
+            Item::new(tr!("add-subtitles"), Command::AddSubtitles)
                 .enabled(has_media)
                 .separated(),
         );
-        subtitles.push(panel("Subtitle Tracks", TracksTab::Subtitles, "S"));
+        subtitles.push(panel(tr!("subtitle-tracks"), TracksTab::Subtitles, "S"));
 
         let quick_settings = Tab::Settings(status.settings_tab);
         let (play, play_icon) = if status.playing {
-            ("Pause", icon!("pause-two-tone"))
+            (tr!("pause"), icon!("pause-two-tone"))
         } else {
-            ("Play", icon!("playback-two-tone"))
+            (tr!("play"), icon!("playback-two-tone"))
         };
         let items = vec![
             Item::new(play, Command::TogglePlay)
                 .icon(play_icon)
                 .shortcut(Shortcut::Key("Space")),
-            Item::new("Close Media", Command::Stop)
+            Item::new(tr!("close-media"), Command::Stop)
                 .icon(icon!("stop-two-tone"))
                 .shortcut(Shortcut::Key("W"))
                 .enabled(has_media),
-            Item::new("Previous Item", Command::Previous)
+            Item::new(tr!("previous-item"), Command::Previous)
                 .icon(icon!("previous-two-tone"))
                 .shortcut(Shortcut::Key("P"))
                 .enabled(around.has_previous),
-            Item::new("Next Item", Command::Next)
+            Item::new(tr!("next-item"), Command::Next)
                 .icon(icon!("next-two-tone"))
                 .shortcut(Shortcut::Key("N"))
                 .enabled(around.has_next),
             Item::new(
-                if hides_ui { "Show UI" } else { "Hide UI" },
+                if hides_ui {
+                    tr!("show-ui")
+                } else {
+                    tr!("hide-ui")
+                },
                 Command::ToggleUi,
             )
             .shortcut(Shortcut::Key("H"))
             .separated(),
-            Item::new("Library", Command::ToggleLibrary)
+            Item::new(tr!("library"), Command::ToggleLibrary)
                 .shortcut(Shortcut::Key("B"))
                 .checked(self.screen == Screen::Player { panel: true }),
-            Item::new("Lists", Command::ToggleLists)
+            Item::new(tr!("lists"), Command::ToggleLists)
                 .shortcut(Shortcut::Key("L"))
                 .checked(self.lists.read(cx).is_visible()),
-            Item::submenu("Playback", playback)
+            Item::submenu(tr!("playback"), playback)
                 .icon(icon!("playback-selected-two-tone"))
                 .separated(),
-            Item::submenu("Video", video).icon(icon!("video-two-tone")),
-            Item::submenu("Audio", audio).icon(icon!("audio-two-tone")),
-            Item::submenu("Subtitle", subtitles).icon(icon!("subtitles-two-tone")),
-            Item::new("Show Statistics", Command::ToggleStatistics)
+            Item::submenu(tr!("video"), video).icon(icon!("video-two-tone")),
+            Item::submenu(tr!("audio"), audio).icon(icon!("audio-two-tone")),
+            Item::submenu(tr!("subtitle"), subtitles).icon(icon!("subtitles-two-tone")),
+            Item::new(tr!("show-statistics"), Command::ToggleStatistics)
                 .icon(icon!("info-two-tone"))
                 .checked(self.settings.read(cx).data().playback.statistics),
-            Item::new("Quick Settings", Command::TogglePanel(quick_settings))
+            Item::new(tr!("quick-settings"), Command::TogglePanel(quick_settings))
                 .icon(icon!("playback-settings"))
                 .shortcut(Shortcut::Key(","))
                 .checked(status.panel_open == Some(quick_settings))
                 .separated(),
-            Item::new("More Settings", Command::Settings(None))
+            Item::new(tr!("more-settings"), Command::Settings(None))
                 .icon(icon!("settings-two-tone"))
                 .shortcut(Shortcut::Secondary(",")),
-            Item::submenu("Open Media", open_items()).icon(icon!("file-two-tone")),
-            Item::new("Quit", Command::Quit)
+            Item::submenu(tr!("open-media"), open_items()).icon(icon!("file-two-tone")),
+            Item::new(tr!("quit"), Command::Quit)
                 .shortcut(Shortcut::Secondary("Q"))
                 .icon(icon!("quit-two-tone"))
                 .separated(),
@@ -1128,7 +1137,7 @@ impl Shell {
                 Ok(()) => shell.quit(cx),
                 Err(e) => {
                     warn!("{e:#}");
-                    let error = format!("cannot install the update: {e:#}").into();
+                    let error = tr!("cannot-install-update", error = format!("{e:#}")).into();
                     (shell.updater).update(cx, |updater, cx| {
                         updater.not_installed(Some(error), cx);
                     });
@@ -1945,13 +1954,14 @@ impl Shell {
 /// Items to open something, or to add it to the library.
 fn open_items() -> Vec<Item> {
     vec![
-        Item::new("Open File(s)…", Command::OpenFiles)
+        Item::new(tr!("open-files-menu"), Command::OpenFiles)
             .icon(icon!("file-two-tone"))
             .shortcut(Shortcut::Secondary("O")),
-        Item::new("Open Folder…", Command::OpenFolder)
+        Item::new(tr!("open-folder-menu"), Command::OpenFolder)
             .icon(icon!("folder-two-tone"))
             .shortcut(Shortcut::SecondaryShift("O")),
-        Item::new("Add Folder to Library…", Command::AddFolder).icon(icon!("new-folder-two-tone")),
+        Item::new(tr!("add-folder-to-library-menu"), Command::AddFolder)
+            .icon(icon!("new-folder-two-tone")),
     ]
 }
 

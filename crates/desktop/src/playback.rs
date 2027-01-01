@@ -2,8 +2,10 @@
 
 use common::settings::{PlaybackSettings, SleepTimer, Visualizer};
 use gpui::{AnyElement, Context, IntoElement, ParentElement as _};
+use i18n::tr;
 use ui::command::Command;
 use ui::menu::Item;
+use ui::names::Named as _;
 use ui::options::{dropdown, row, switch_row, typed_field};
 use ui::sleep_timer::Sleep;
 use ui::speed::{speed_name, speed_slider};
@@ -33,8 +35,7 @@ impl Playback {
         } = self.settings;
         let timer = sleep.timer(self.sleep_timer);
         let timers = SleepTimer::CHOICES.map(|choice| {
-            Item::new(SleepTimer::name(choice), Command::SleepTimer(choice))
-                .checked(choice == timer)
+            Item::new(choice.name(), Command::SleepTimer(choice)).checked(choice == timer)
         });
         let visualizers = Visualizer::ALL.map(|choice| {
             let command = Command::change(move |settings| settings.playback.visualizer = choice);
@@ -42,7 +43,7 @@ impl Playback {
         });
         vec![
             switch_row(
-                "Show Subtitle Timeline on Seekbar",
+                tr!("subtitle-timeline"),
                 subtitle_timeline,
                 true,
                 cx,
@@ -53,21 +54,27 @@ impl Playback {
                 },
             )
             .into_any_element(),
-            switch_row("Show Statistics", statistics, true, cx, |view, _, cx| {
-                view.change_settings(cx, |settings| {
-                    settings.statistics = !settings.statistics;
-                });
-            })
+            switch_row(
+                tr!("show-statistics"),
+                statistics,
+                true,
+                cx,
+                |view, _, cx| {
+                    view.change_settings(cx, |settings| {
+                        settings.statistics = !settings.statistics;
+                    });
+                },
+            )
             .into_any_element(),
             switch_row(
-                "Reverse",
+                tr!("reverse"),
                 self.reversed,
                 self.can_reverse,
                 cx,
                 PlayerView::toggle_reversed,
             )
             .into_any_element(),
-            row("Sleep Timer")
+            row(tr!("sleep-timer"))
                 .child(dropdown(
                     "sleep-timer",
                     sleep.label(self.sleep_timer),
@@ -75,15 +82,15 @@ impl Playback {
                     cx,
                 ))
                 .into_any_element(),
-            row("Audio Visualizer")
+            row(tr!("audio-visualizer"))
                 .child(dropdown(
                     "visualizer",
-                    visualizer.name().into(),
+                    visualizer.name(),
                     move |_| visualizers.clone().into(),
                     cx,
                 ))
                 .into_any_element(),
-            row("Speed")
+            row(tr!("speed"))
                 .child(typed_field(
                     "speed",
                     Typed::Speed,

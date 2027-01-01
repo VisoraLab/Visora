@@ -18,6 +18,7 @@ use gpui::{
     AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter, IntoElement, Pixels, Point,
     Render, ScrollHandle, SharedString, Stateful, Task, Window, div, prelude::*, px, rgb,
 };
+use i18n::tr;
 use log::error;
 use ui::command::Command;
 use ui::controls::{self, CONFIRM_WITHIN, glyph};
@@ -197,20 +198,21 @@ impl LibraryView {
         let updater = self.updater.as_ref()?.read(cx);
         let update = updater.announced(cx)?;
         let name = ui::app_info::NAME;
+        let version = update.version.to_string();
         let failed = matches!(updater.status(), Status::InstallFailed { .. });
         let (text, action): (SharedString, _) = match updater.status() {
             Status::Downloading { .. } => return None,
             Status::Installing { .. } => (
-                format!("Installing {name} {}…", update.version).into(),
+                tr!("update-banner-installing", name = name, version = version).into(),
                 None,
             ),
             Status::Ready { .. } => (
-                format!("{name} {} is ready to install.", update.version).into(),
-                Some("See What's New"),
+                tr!("update-banner-ready", name = name, version = version).into(),
+                Some(tr!("update-whats-new")),
             ),
             Status::InstallFailed { .. } => (
-                format!("{name} {} could not be installed.", update.version).into(),
-                Some("Try Again"),
+                tr!("update-banner-failed", name = name, version = version).into(),
+                Some(tr!("update-try-again")),
             ),
             Status::Available(_)
             | Status::DownloadFailed { .. }
@@ -218,8 +220,8 @@ impl LibraryView {
             | Status::Checking
             | Status::UpToDate
             | Status::CheckFailed(_) => (
-                format!("{name} {} is available.", update.version).into(),
-                Some("See What's New"),
+                tr!("update-banner-available", name = name, version = version).into(),
+                Some(tr!("update-whats-new")),
             ),
         };
         let banner = div()
@@ -472,8 +474,7 @@ impl LibraryView {
                     }
                     Picked::Nothing => cx.notify(),
                     Picked::Elsewhere => {
-                        view.error =
-                            Some("Only a folder of the phone's storage can be added.".into());
+                        view.error = Some(tr!("folder-not-in-storage").into());
                         cx.notify();
                     }
                 }
@@ -512,7 +513,7 @@ impl LibraryView {
                 return;
             }
             Address::Device(server) if self.selection.is_empty() => {
-                let remove = Item::new("Remove Device", Command::RemoveDevice(*server));
+                let remove = Item::new(tr!("remove-device"), Command::RemoveDevice(*server));
                 let items = vec![remove.icon(icon!("remove"))];
                 cx.emit(LibraryEvent::Menu { items, at });
                 return;
@@ -557,24 +558,27 @@ impl LibraryView {
         if let Some(folder) = folder {
             let library = match self.state.read(cx).data().folders.contains(folder) {
                 true => Item::new(
-                    "Remove from Library",
+                    tr!("remove-from-library"),
                     Command::RemoveFolder(folder.to_owned()),
                 ),
-                false => Item::new("Add to Library", Command::AddThisFolder(folder.to_owned())),
+                false => Item::new(
+                    tr!("add-to-library"),
+                    Command::AddThisFolder(folder.to_owned()),
+                ),
             };
             items.push(library.icon(icon!("folder")));
         }
         items.push(
-            Item::new("Add to Queue", Command::Enqueue(chosen.to_vec())).icon(icon!("queue")),
+            Item::new(tr!("add-to-queue"), Command::Enqueue(chosen.to_vec())).icon(icon!("queue")),
         );
         if all_recent {
-            let forget = Item::new("Remove from Recent", Command::Forget(chosen.to_vec()));
+            let forget = Item::new(tr!("remove-from-recent"), Command::Forget(chosen.to_vec()));
             items.push(forget.icon(icon!("remove")));
         }
         if let [Address::Local(path)] = chosen
             && self.selection.is_empty()
         {
-            let select = Item::new("Select More", Command::SelectMore(path.clone()));
+            let select = Item::new(tr!("select-more"), Command::SelectMore(path.clone()));
             items.push(select.icon(icon!("check-selected")).separated());
         }
         items
@@ -822,7 +826,7 @@ impl LibraryView {
     fn row(
         &self,
         section: Section,
-        title: &'static str,
+        title: String,
         entries: &[Entry],
         scroll: &ScrollHandle,
         width: Pixels,
@@ -846,7 +850,7 @@ impl LibraryView {
     /// The menu in the top right corner, `shown` from 0 to 1. Once closed, it takes no
     /// tap while it fades away.
     fn menu(&self, shown: f32, cx: &mut Context<Self>) -> impl IntoElement {
-        let item = |id: &'static str, icon: &'static [u8], name: &'static str| {
+        let item = |id: &'static str, icon: &'static [u8], name: String| {
             div()
                 .id(id)
                 .flex()
@@ -869,18 +873,22 @@ impl LibraryView {
             .border_color(rgb(theme::BORDER))
             .map(|menu| match self.destination {
                 Destination::Home | Destination::Library => menu.child(
-                    item("add-folder", icon!("new-folder"), "Add Folder to Library")
-                        .on_click(cx.listener(|view, _, _, cx| view.add_folder(cx))),
+                    item(
+                        "add-folder",
+                        icon!("new-folder"),
+                        tr!("add-folder-to-library"),
+                    )
+                    .on_click(cx.listener(|view, _, _, cx| view.add_folder(cx))),
                 ),
-                Destination::Stream => {
-                    menu.child(item("add-device", icon!("add"), "Add a Device").on_click(
-                        cx.listener(|view, _, _, cx| {
+                Destination::Stream => menu.child(
+                    item("add-device", icon!("add"), tr!("add-device")).on_click(cx.listener(
+                        |view, _, _, cx| {
                             view.menu_open = false;
                             cx.emit(LibraryEvent::AddDevice);
                             cx.notify();
-                        }),
-                    ))
-                }
+                        },
+                    )),
+                ),
                 Destination::History => menu,
             })
             .when(
@@ -888,8 +896,8 @@ impl LibraryView {
                 |menu| {
                     let confirming = self.confirming_clear.is_some();
                     let name = match confirming {
-                        true => "Tap Again to Confirm",
-                        false => "Remove All Recents",
+                        true => tr!("tap-to-confirm"),
+                        false => tr!("remove-all-recents"),
                     };
                     menu.child(
                         item("clear-history", icon!("remove"), name)
@@ -899,16 +907,19 @@ impl LibraryView {
                 },
             )
             .child(
-                item("share-library", icon!("streaming"), "Share This Library").on_click(
-                    cx.listener(|view, _, _, cx| {
-                        view.menu_open = false;
-                        cx.emit(LibraryEvent::OpenSharing);
-                        cx.notify();
-                    }),
-                ),
+                item(
+                    "share-library",
+                    icon!("streaming"),
+                    tr!("share-this-library"),
+                )
+                .on_click(cx.listener(|view, _, _, cx| {
+                    view.menu_open = false;
+                    cx.emit(LibraryEvent::OpenSharing);
+                    cx.notify();
+                })),
             )
             .child(
-                item("open-settings", icon!("settings"), "Settings").on_click(cx.listener(
+                item("open-settings", icon!("settings"), tr!("settings")).on_click(cx.listener(
                     |view, _, _, cx| {
                         view.menu_open = false;
                         cx.emit(LibraryEvent::OpenSettings);
@@ -962,7 +973,7 @@ impl LibraryView {
         }
         let Some(folder) = &self.folder else {
             let title = match self.destination {
-                Destination::Home => ui::app_info::NAME,
+                Destination::Home => ui::app_info::NAME.to_owned(),
                 destination => destination.name(),
             };
             return bar
@@ -1116,13 +1127,13 @@ impl Render for LibraryView {
             .and_then(|server| self.sharing.read(cx).link_note(server, cx));
         let empty = entries.is_empty() && self.reading.is_none();
         let nothing = match (&self.folder, self.destination) {
-            (Some(_), _) => "Nothing to play here.",
+            (Some(_), _) => tr!("folder-empty"),
             (None, Destination::Home | Destination::Library) => {
-                "Add a folder to the library with the menu in the top right corner."
+                tr!("library-empty-phone")
             }
-            (None, Destination::History) => "Nothing played yet.",
+            (None, Destination::History) => tr!("recent-empty"),
             (None, Destination::Stream) => {
-                "Add a device with the menu in the top right corner to read the library it shares."
+                tr!("devices-empty-phone")
             }
         };
         let note = |text: SharedString, color: u32| {
@@ -1155,7 +1166,7 @@ impl Render for LibraryView {
                         .gap_3()
                         .rounded(px(12.0))
                         .bg(rgb(theme::SURFACE_200))
-                        .child("Visora needs to read your videos and music to show the folders.")
+                        .child(tr!("media-permission"))
                         .child(
                             div()
                                 .id("allow")
@@ -1167,7 +1178,7 @@ impl Render for LibraryView {
                                 .text_color(rgb(theme::ON_BRAND))
                                 .active(|style| style.bg(rgb(theme::BRAND_STRONG)))
                                 .on_click(cx.listener(|view, _, _, cx| view.ask_permission(cx)))
-                                .child("Allow access"),
+                                .child(tr!("allow-access")),
                         ),
                 )
             })
@@ -1180,7 +1191,7 @@ impl Render for LibraryView {
             .when(at_home && !self.history.is_empty(), |content| {
                 let row = self.row(
                     Section::Recent,
-                    "Recent",
+                    tr!("recent"),
                     self.recent(),
                     &self.recent_scroll,
                     grid.card,
@@ -1189,13 +1200,15 @@ impl Render for LibraryView {
                 content.child(row)
             })
             .when(!devices.is_empty(), |content| {
-                (content.child(section_title("Stream"))).child(self.list(
+                (content.child(section_title(tr!("stream")))).child(self.list(
                     Section::Devices,
                     &devices,
                     cx,
                 ))
             })
-            .when(at_home, |content| content.child(section_title("Library")))
+            .when(at_home, |content| {
+                content.child(section_title(tr!("library")))
+            })
             .when(empty && self.error.is_none(), |content| {
                 content.child(note(nothing.into(), theme::MUTED))
             })
@@ -1257,7 +1270,7 @@ fn local_crumbs(folder: &Path) -> Vec<(SharedString, PathBuf)> {
     crumbs
 }
 
-fn section_title(title: &'static str) -> Div {
+fn section_title(title: String) -> Div {
     div()
         .px(MARGIN)
         .pt_4()

@@ -11,6 +11,7 @@ use std::sync::LazyLock;
 
 use anyhow::{Context as _, anyhow, ensure};
 use gpui::{App, Window};
+use i18n::tr;
 use log::debug;
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use ui::icons::icon;
@@ -158,7 +159,7 @@ impl Bar {
 
     fn buttons(&self) -> [THUMBBUTTON; 3] {
         let look = self.look.get();
-        let button = |id, icon: &Icon, name: &str, enabled: bool| {
+        let button = |id, icon: &Icon, name: String, enabled: bool| {
             let mut button = THUMBBUTTON {
                 dwMask: THB_ICON | THB_TOOLTIP | THB_FLAGS,
                 iId: id,
@@ -177,13 +178,18 @@ impl Bar {
         };
         let icons = &self.icons;
         let (toggle, name) = match look.playing {
-            Some(true) => (&icons.pause, "Pause"),
-            _ => (&icons.play, "Play"),
+            Some(true) => (&icons.pause, tr!("pause")),
+            _ => (&icons.play, tr!("play")),
         };
         [
-            button(PREVIOUS, &icons.previous, "Previous", look.can_previous),
+            button(
+                PREVIOUS,
+                &icons.previous,
+                tr!("previous"),
+                look.can_previous,
+            ),
             button(TOGGLE, toggle, name, true),
-            button(NEXT, &icons.next, "Next", look.can_next),
+            button(NEXT, &icons.next, tr!("next"), look.can_next),
         ]
     }
 }

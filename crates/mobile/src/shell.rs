@@ -12,6 +12,7 @@ use gpui::{
     Pixels, Point, Render, ScrollEvent, ScrollSource, Subscription, Task, TouchPhase, Window,
     actions, canvas, div, prelude::*, rgb,
 };
+use i18n::tr;
 use log::warn;
 use ui::command::Command;
 use ui::library::Address;
@@ -117,6 +118,7 @@ impl Shell {
         // The server that shares the library, in another process, writes the state too.
         store::follow(&state, cx);
         store::follow(&settings, cx);
+        ui::translation::follow(&settings, cx);
         motion::apply_motion(&settings, cx);
         let sharing = cx.new(|cx| Sharing::new(state.clone(), cx));
         let server = cx.new(|cx| Server::new(state.clone(), settings.clone(), cx));
@@ -610,7 +612,7 @@ impl Shell {
         let answer = match java::request_install_permission() {
             Ok(answer) => answer,
             Err(e) => {
-                let error = format!("cannot ask to install the update: {e:#}");
+                let error = tr!("cannot-ask-install", error = format!("{e:#}"));
                 self.updater.update(cx, |updater, cx| {
                     updater.not_installed(Some(error.into()), cx)
                 });
@@ -622,10 +624,7 @@ impl Shell {
             let _ = shell.update(cx, |shell, cx| match granted {
                 true => shell.install_downloaded(cx),
                 false => shell.updater.update(cx, |updater, cx| {
-                    updater.not_installed(
-                        Some("Allow Visora to install apps in the settings of the system.".into()),
-                        cx,
-                    )
+                    updater.not_installed(Some(tr!("update-not-allowed").into()), cx)
                 }),
             });
         }));
@@ -642,7 +641,7 @@ impl Shell {
         let answer = match java::install_apk(&path) {
             Ok(answer) => answer,
             Err(e) => {
-                let error = format!("cannot install the update: {e:#}");
+                let error = tr!("cannot-install-update", error = format!("{e:#}"));
                 self.updater.update(cx, |updater, cx| {
                     updater.not_installed(Some(error.into()), cx)
                 });
@@ -657,10 +656,8 @@ impl Shell {
                 shell.updater.update(cx, |updater, cx| match installation {
                     java::Installation::Installed => {}
                     java::Installation::Refused => updater.not_installed(None, cx),
-                    java::Installation::Failed(why) => updater.not_installed(
-                        Some(format!("cannot install the update: {why}").into()),
-                        cx,
-                    ),
+                    java::Installation::Failed(why) => updater
+                        .not_installed(Some(tr!("cannot-install-update", error = why).into()), cx),
                 });
             });
         }));

@@ -10,6 +10,7 @@ use gpui::{
     TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, div,
     prelude::FluentBuilder as _, px, rgb, size,
 };
+use i18n::tr;
 use share::EndpointId;
 use ui::controls::{Copied, button, glyph};
 use ui::icons::icon;
@@ -47,7 +48,7 @@ impl ServerWindow {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(360.0), px(360.0))),
             titlebar: Some(TitlebarOptions {
-                title: Some(format!("Sharing - {}", crate::window_title()).into()),
+                title: Some(tr!("sharing-window", name = crate::window_title()).into()),
                 appears_transparent: cfg!(windows), // its header is ours
                 ..Default::default()
             }),
@@ -85,7 +86,7 @@ impl ServerWindow {
     fn server(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let status = self.server.read(cx).status().clone();
         let start = || {
-            wide_button("Start Sharing", true).on_click(cx.listener(|window, _, _, cx| {
+            wide_button(tr!("sharing-start"), true).on_click(cx.listener(|window, _, _, cx| {
                 window.server.update(cx, Server::serve);
             }))
         };
@@ -102,8 +103,8 @@ impl ServerWindow {
                 network: Network::Starting,
                 ..
             }) => section
-                .child(muted("Starting…"))
-                .child(wide_button("Start Sharing", false)),
+                .child(muted(tr!("sharing-starting")))
+                .child(wide_button(tr!("sharing-start"), false)),
             Status::Failed(error) => failed(section, error),
             Status::Running(server::Status {
                 network: Network::Failed(error),
@@ -114,11 +115,8 @@ impl ServerWindow {
                 ..
             }) => {
                 section
-                    .child(title("This device"))
-                    .child(muted(
-                        "On another device, open Stream in the library and add this id, \
-                         or scan this code with the phone.",
-                    ))
+                    .child(title(tr!("this-device")))
+                    .child(muted(tr!("this-device-about")))
                     .children(id_code(id))
                     // Copied by a click, as the version in About.
                     .child(
@@ -132,7 +130,7 @@ impl ServerWindow {
                             .on_click(cx.listener(move |window, _, _, cx| window.copy(id, cx)))
                             .child(self.copied.over(id.to_string(), window, cx)),
                     )
-                    .child(wide_button("Stop Sharing", true).on_click(cx.listener(
+                    .child(wide_button(tr!("sharing-stop"), true).on_click(cx.listener(
                         |window, _, _, cx| {
                             window
                                 .server
@@ -150,14 +148,24 @@ impl ServerWindow {
             return None;
         }
         let rows = asking.into_iter().map(|Device { id, name }| {
-            let refuse = text_button(row_id("refuse", id), "Refuse", Emphasis::Secondary, true)
-                .on_click(cx.listener(move |window, _, _, cx| {
-                    window.server.update(cx, |server, cx| server.refuse(id, cx));
-                }));
-            let accept = text_button(row_id("accept", id), "Accept", Emphasis::Primary, true)
-                .on_click(cx.listener(move |window, _, _, cx| {
-                    window.server.update(cx, |server, cx| server.accept(id, cx));
-                }));
+            let refuse = text_button(
+                row_id("refuse", id),
+                tr!("device-refuse"),
+                Emphasis::Secondary,
+                true,
+            )
+            .on_click(cx.listener(move |window, _, _, cx| {
+                window.server.update(cx, |server, cx| server.refuse(id, cx));
+            }));
+            let accept = text_button(
+                row_id("accept", id),
+                tr!("device-accept"),
+                Emphasis::Primary,
+                true,
+            )
+            .on_click(cx.listener(move |window, _, _, cx| {
+                window.server.update(cx, |server, cx| server.accept(id, cx));
+            }));
             device(name, id, None)
                 .child(div().flex().gap_2().child(refuse).child(accept))
                 .into_any_element()
@@ -167,7 +175,7 @@ impl ServerWindow {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(title("Asking to Connect"))
+                .child(title(tr!("devices-asking")))
                 .children(rows),
         )
     }
@@ -188,7 +196,7 @@ impl ServerWindow {
                         window.server.update(cx, |server, cx| server.forget(id, cx));
                     },
                 )
-                .tooltip(tooltip("Forget: it will have to ask again"));
+                .tooltip(tooltip(tr!("device-forget-about")));
                 device(name, id, Some(connected))
                     .child(forget)
                     .into_any_element()
@@ -198,9 +206,9 @@ impl ServerWindow {
             .flex()
             .flex_col()
             .gap_2()
-            .child(title("Devices Let In"))
+            .child(title(tr!("devices-let-in")))
             .when(rows.is_empty(), |section| {
-                section.child(muted("None yet. A device asks the first time it connects."))
+                section.child(muted(tr!("devices-let-in-none")))
             })
             .children(rows)
     }
@@ -222,7 +230,9 @@ impl Render for ServerWindow {
             .bg(rgb(theme::SURFACE_100))
             .text_color(rgb(theme::INK))
             .text_sm()
-            .when(title_bar::owns_frame(window), |root| root.child(header(&self.grab, cx)))
+            .when(title_bar::owns_frame(window), |root| {
+                root.child(header(&self.grab, cx))
+            })
             .child(
                 div()
                     .id("sharing")
@@ -233,10 +243,7 @@ impl Render for ServerWindow {
                     .flex()
                     .flex_col()
                     .gap_5()
-                    .child(muted(
-                        "Share the folders of your library with your other devices. \
-                         The connection is encrypted, and only the devices you let in can read them.",
-                    ))
+                    .child(muted(tr!("sharing-about")))
                     .child(self.server(window, cx))
                     .children(self.asking(cx))
                     .child(self.clients(cx)),
@@ -257,18 +264,18 @@ fn header(grab: &Grab, cx: &mut Context<ServerWindow>) -> Div {
         .items_center()
         .gap_2()
         .child(glyph(icon!("streaming"), theme::INK))
-        .child(div().flex_1().child("Sharing"))
+        .child(div().flex_1().child(tr!("sharing")))
         .child(
             title_bar::window_buttons().child(
                 title_bar::fill_bar(button("close", icon!("close"), cx, |_, window, _| {
                     window.remove_window()
                 }))
-                .tooltip(tooltip_below(HEADER, "Close")),
+                .tooltip(tooltip_below(HEADER, tr!("close"))),
             ),
         )
 }
 
-fn title(text: &'static str) -> Div {
+fn title(text: String) -> Div {
     div().text_base().child(text)
 }
 

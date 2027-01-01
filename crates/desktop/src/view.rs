@@ -20,6 +20,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, Window, canvas, deferred,
     div, prelude::FluentBuilder as _, px, rgb, rgba, size,
 };
+use i18n::tr;
 use log::{error, info, warn};
 use ui::command::Command;
 use ui::controls::{self, Drags, glyph};
@@ -317,7 +318,7 @@ impl PlayerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let field = cx.new(|cx| TextField::new("", cx));
+        let field = cx.new(|cx| TextField::new(String::new, cx));
         let events = Self::events(&field, &settings, &sources, window, cx);
         Self {
             speed: 1.0,
@@ -721,7 +722,7 @@ impl PlayerView {
                 }
                 Err(e) => {
                     error!("cannot open {}: {e}", path.path);
-                    view.message = Some(format!("Cannot open the media: {e}").into());
+                    view.message = Some(tr!("cannot-open-media", error = e.to_string()).into());
                     view.opening = None;
                     cx.notify();
                 }
@@ -1047,7 +1048,10 @@ impl PlayerView {
                 self.show_error(message.clone(), cx);
             }
             SourcesEvent::TrackMenu { track, at } => {
-                let items = vec![Item::new("Move to Trash", Command::TrashSubtitles(*track))];
+                let items = vec![Item::new(
+                    tr!("move-to-trash"),
+                    Command::TrashSubtitles(*track),
+                )];
                 cx.emit(PlayerEvent::Choose { items, at: *at });
             }
             SourcesEvent::SignIn => cx.emit(PlayerEvent::SignIn),
@@ -2180,7 +2184,7 @@ impl PlayerView {
             (None, _) if self.opening.is_some() => None,
             // About to open: its file is being looked for.
             (None, None) if self.can_resume => None,
-            (None, None) => Some(("Drop a file here, or press Ctrl+O".into(), theme::INK)),
+            (None, None) => Some((tr!("drop-file").into(), theme::INK)),
             // A video has no picture either until its first one is decoded.
             (None, Some(player)) if player.info().video.is_none() => {
                 Some((self.title.clone(), theme::INK))

@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use gpui::{
     Anchor, AnyElement, App, Context, DispatchPhase, Div, IntoElement, KeyDownEvent,
-    LongPressEvent, MouseDownEvent, ParentElement as _, Pixels, Point, ScrollEvent, Stateful,
-    Styled as _, Task, TouchDragEvent, WeakEntity, anchored, canvas, deferred, point,
+    LongPressEvent, MouseDownEvent, ParentElement as _, Pixels, Point, ScrollEvent, SharedString,
+    Stateful, Styled as _, Task, TouchDragEvent, WeakEntity, anchored, canvas, deferred, point,
     prelude::FluentBuilder as _, px,
 };
 use ui::tooltip::bubble;
@@ -24,7 +24,7 @@ const ABOVE_FINGER: Pixels = px(48.0);
 #[derive(Default)]
 pub struct Hint {
     /// What it says, and where the finger is.
-    shown: Option<(&'static str, Point<Pixels>)>,
+    shown: Option<(SharedString, Point<Pixels>)>,
     /// Hides it, once the finger let go.
     hiding: Option<Task<()>>,
 }
@@ -35,15 +35,17 @@ impl Hint {
     pub fn over<V: 'static>(
         &self,
         line: Stateful<Div>,
-        text: &'static str,
+        text: SharedString,
         field: fn(&mut V) -> &mut Hint,
         cx: &mut Context<V>,
     ) -> Stateful<Div> {
         let view = cx.entity().downgrade();
+        let held_text = text.clone();
         let area = held_area(move |held, _, cx| {
+            let text = held_text.clone();
             let _ = view.update(cx, |view, cx| field(view).hold(held, text, field, cx));
         });
-        let at = (self.shown).and_then(|(shown, at)| (shown == text).then_some(at));
+        let at = (self.shown.as_ref()).and_then(|(shown, at)| (*shown == text).then_some(*at));
         let released = self.hiding.is_some();
         let view = cx.entity().downgrade();
         line.relative()
@@ -57,7 +59,7 @@ impl Hint {
     fn hold<V: 'static>(
         &mut self,
         held: Held,
-        text: &'static str,
+        text: SharedString,
         field: fn(&mut V) -> &mut Hint,
         cx: &mut Context<V>,
     ) {
@@ -116,7 +118,7 @@ fn dismissed_by_anything<V: 'static>(
 }
 
 /// Above the finger, over everything, kept in the window.
-fn tooltip(text: &'static str, finger: Point<Pixels>) -> AnyElement {
+fn tooltip(text: SharedString, finger: Point<Pixels>) -> AnyElement {
     let at = point(finger.x, finger.y - ABOVE_FINGER);
     deferred(
         anchored()

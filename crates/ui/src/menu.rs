@@ -13,6 +13,7 @@ use gpui::{
     Styled as _, Subscription, Task, WeakEntity, Window, anchored, div, img, point,
     prelude::FluentBuilder as _, px, rgb, rgba, size,
 };
+use i18n::tr;
 use log::warn;
 
 use crate::command::Command;
@@ -61,17 +62,37 @@ pub enum Shortcut {
 
 impl Shortcut {
     pub fn label(self, is_mac: bool) -> SharedString {
+        let (Self::Key(key)
+        | Self::Secondary(key)
+        | Self::SecondaryShift(key)
+        | Self::Shift(key)
+        | Self::Alt(key)) = self;
+        let key = key_name(key);
+        let shift = tr!("key-shift");
         match self {
-            Self::Key(key) => key.into(),
-            Self::Secondary(key) if is_mac => format!("⌘{key}").into(),
-            Self::Secondary(key) => format!("Ctrl + {key}").into(),
-            Self::SecondaryShift(key) if is_mac => format!("⇧⌘{key}").into(),
-            Self::SecondaryShift(key) => format!("Ctrl + Shift + {key}").into(),
-            Self::Shift(key) if is_mac => format!("⇧{key}").into(),
-            Self::Shift(key) => format!("Shift + {key}").into(),
-            Self::Alt(key) if is_mac => format!("⌥{key}").into(),
-            Self::Alt(key) => format!("Alt + {key}").into(),
+            Self::Key(_) => key,
+            Self::Secondary(_) if is_mac => format!("⌘{key}").into(),
+            Self::Secondary(_) => format!("Ctrl + {key}").into(),
+            Self::SecondaryShift(_) if is_mac => format!("⇧⌘{key}").into(),
+            Self::SecondaryShift(_) => format!("Ctrl + {shift} + {key}").into(),
+            Self::Shift(_) if is_mac => format!("⇧{key}").into(),
+            Self::Shift(_) => format!("{shift} + {key}").into(),
+            Self::Alt(_) if is_mac => format!("⌥{key}").into(),
+            Self::Alt(_) => format!("Alt + {key}").into(),
         }
+    }
+}
+
+/// What is written on a key, whose names here are those of the code.
+fn key_name(key: &'static str) -> SharedString {
+    match key {
+        "Space" => tr!("key-space").into(),
+        "Hold Space" => tr!("key-hold-space").into(),
+        "Home" => tr!("key-home").into(),
+        "Enter" => tr!("key-enter").into(),
+        "Tab" => tr!("key-tab").into(),
+        "Esc" => tr!("key-escape").into(),
+        _ => key.into(),
     }
 }
 
@@ -150,8 +171,8 @@ impl Item {
     }
 
     /// Says what it does when the mouse stays over it, if its name is not enough.
-    pub fn about(mut self, about: Option<&'static str>) -> Self {
-        self.about = about.map(SharedString::from);
+    pub fn about(mut self, about: Option<SharedString>) -> Self {
+        self.about = about;
         self
     }
 

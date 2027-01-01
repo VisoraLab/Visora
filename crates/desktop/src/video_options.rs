@@ -6,10 +6,12 @@ use gpui::{
     AnyElement, App, Context, Div, IntoElement, ParentElement as _, SharedString, Stateful,
     Styled as _, div, prelude::FluentBuilder as _,
 };
+use i18n::tr;
 use ui::command::Command;
 use ui::controls;
 use ui::framing::{Crop, Framing, FramingChange, Ratio, Zoom};
 use ui::menu::Item;
+use ui::names::{Explained as _, Named as _};
 use ui::options::{self, number, place, row, section, separator, value_at};
 
 use crate::player_controls::Slider;
@@ -36,12 +38,12 @@ impl ColorField {
         Self::Hue,
     ];
 
-    pub fn name(self) -> &'static str {
+    pub fn name(self) -> String {
         match self {
-            Self::Brightness => "Brightness",
-            Self::Contrast => "Contrast",
-            Self::Saturation => "Saturation",
-            Self::Hue => "Hue",
+            Self::Brightness => tr!("brightness"),
+            Self::Contrast => tr!("contrast"),
+            Self::Saturation => tr!("saturation"),
+            Self::Hue => tr!("hue"),
         }
     }
 
@@ -106,10 +108,10 @@ pub struct VideoOptions {
 impl VideoOptions {
     pub fn rows(&self, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
         vec![
-            section("Framing").into_any_element(),
+            section(tr!("framing")).into_any_element(),
             self.framing(cx).into_any_element(),
             separator().into_any_element(),
-            section("Colors").into_any_element(),
+            section(tr!("colors")).into_any_element(),
             self.colors(cx).into_any_element(),
         ]
     }
@@ -122,9 +124,9 @@ impl VideoOptions {
             crop,
         } = self.framing.unwrap_or_default();
         let flips = [
-            ("None", Flip::None),
-            ("Horizontal", Flip::Horizontal),
-            ("Vertical", Flip::Vertical),
+            (tr!("flip-none"), Flip::None),
+            (tr!("horizontal"), Flip::Horizontal),
+            (tr!("vertical"), Flip::Vertical),
         ];
         let flips = flips.map(|(name, flip)| {
             let turned = Orientation {
@@ -136,20 +138,20 @@ impl VideoOptions {
         });
         div()
             .when(self.framing.is_none(), |group| group.opacity(0.5))
-            .child(row("Flip"))
+            .child(row(tr!("flip")))
             .child(options::segments(flips, cx, |view, change, window, cx| {
                 view.change_framing(change, window, cx);
             }))
-            .child(row("Rotate").child(options::dropdown(
+            .child(row(tr!("rotate")).child(options::dropdown(
                 "rotate",
                 rotation_name(orientation.rotation).into(),
                 move |_: &App| rotations(orientation),
                 cx,
             )))
             .child(
-                options::explained_row("Zoom", Zoom::ABOUT).child(options::dropdown(
+                options::explained_row(tr!("zoom"), tr!("zoom-about")).child(options::dropdown(
                     "zoom",
-                    zoom.name().into(),
+                    zoom.name(),
                     move |_: &App| {
                         let choice = |choice: Zoom| {
                             Item::new(choice.name(), Command::Framing(FramingChange::Zoom(choice)))
@@ -162,13 +164,13 @@ impl VideoOptions {
                 )),
             )
             .child(
-                options::explained_row("Aspect Ratio", Framing::ASPECT_ABOUT)
+                options::explained_row(tr!("aspect-ratio"), tr!("aspect-ratio-about"))
                     .child(aspects(aspect, cx)),
             )
             .child(
-                options::explained_row("Crop", Crop::ABOUT).child(options::dropdown(
+                options::explained_row(tr!("crop"), tr!("crop-about")).child(options::dropdown(
                     "crop",
-                    crop.name().into(),
+                    crop.name(),
                     move |_: &App| {
                         let choice = |choice: Crop| {
                             Item::new(choice.name(), Command::Framing(FramingChange::Crop(choice)))
@@ -234,17 +236,16 @@ fn rotations(current: Orientation) -> Vec<Item> {
 
 /// The menu of the shapes the picture can be forced to.
 fn aspects(current: Option<Ratio>, cx: &mut Context<PlayerView>) -> Stateful<Div> {
-    const DEFAULT: &str = "Default";
     let items = move |_: &App| {
         let choice = |ratio: Option<Ratio>| {
-            let name = ratio.map_or(DEFAULT, |ratio| ratio.name);
+            let name = ratio.map_or_else(|| tr!("default"), |ratio| ratio.name.to_owned());
             let change = FramingChange::Aspect(ratio);
             Item::new(name, Command::Framing(change)).checked(ratio == current)
         };
         let known = Ratio::ALL.into_iter().map(Some);
         std::iter::once(None).chain(known).map(choice).collect()
     };
-    let name = current.map_or(DEFAULT, |ratio| ratio.name);
+    let name = current.map_or_else(|| tr!("default"), |ratio| ratio.name.to_owned());
     options::dropdown("aspect", name.into(), items, cx)
 }
 

@@ -5,8 +5,10 @@ use std::time::{Duration, Instant};
 
 use common::settings::SleepTimer;
 use gpui::SharedString;
+use i18n::tr;
 
 use crate::layout;
+use crate::names::Named as _;
 
 /// The timer of a player, which pauses when [`Self::left`] is over.
 #[derive(Default)]
@@ -76,8 +78,11 @@ impl Sleep {
     /// The time left, or the name of the timer.
     pub fn label(&self, setting: Option<SleepTimer>) -> SharedString {
         match self.left() {
-            Some(left) => format!("{} left", layout::rounded_time(left.as_secs_f64())).into(),
-            None => SleepTimer::name(self.timer(setting)).into(),
+            Some(left) => {
+                let time = layout::rounded_time(left.as_secs_f64());
+                tr!("sleep-timer-left", time = time).into()
+            }
+            None => self.timer(setting).name(),
         }
     }
 }

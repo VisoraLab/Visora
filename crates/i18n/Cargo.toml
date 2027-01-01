@@ -1,0 +1,21 @@
+[package]
+name = "i18n"
+description = "The texts of the interface, in the language of the user"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+i18n-embed.workspace = true
+i18n-embed-fl.workspace = true
+log.workspace = true
+rust-embed.workspace = true
+sys-locale.workspace = true
+unic-langid.workspace = true
+
+[dev-dependencies]
+fluent-syntax.workspace = true
+
+[lints]
+workspace = true

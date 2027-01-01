@@ -15,6 +15,7 @@ use gpui::{
     AnyElement, Context, Entity, EventEmitter, IntoElement, Pixels, Render, ScrollHandle,
     SharedString, Task, Window, div, prelude::*, px, rgb,
 };
+use i18n::tr;
 use ui::controls::glyph;
 use ui::controls::{CONFIRM_WITHIN, Copied};
 use ui::icons::icon;
@@ -177,7 +178,11 @@ impl SettingsPage {
     ) -> gpui::Div {
         let safe = window.insets().safe_area;
         let (id, title, rows): (SharedString, SharedString, _) = match page {
-            None => ("settings-home".into(), "Settings".into(), self.home(cx)),
+            None => (
+                "settings-home".into(),
+                tr!("settings").into(),
+                self.home(cx),
+            ),
             Some(Page::Section(section)) => (
                 format!("section-{}", section.name()).into(),
                 section.name().into(),
@@ -188,7 +193,7 @@ impl SettingsPage {
                 choice.title().into(),
                 self.choice(choice, settings, cx),
             ),
-            Some(Page::About) => ("about".into(), "About".into(), self.about(window, cx)),
+            Some(Page::About) => ("about".into(), tr!("about").into(), self.about(window, cx)),
         };
         let first = page.is_none();
         div()
@@ -227,7 +232,7 @@ impl SettingsPage {
             let opens = Page::Section(section);
             self.opener(section.name(), section.icon(), opens, cx)
         });
-        let about = self.opener("About", icon!("info"), Page::About, cx);
+        let about = self.opener(tr!("about"), icon!("info"), Page::About, cx);
         let separator = div()
             .my_2()
             .h(px(1.0))
@@ -239,12 +244,13 @@ impl SettingsPage {
     /// A line of the first page, which opens `page`.
     fn opener(
         &self,
-        name: &'static str,
+        name: String,
         icon: &'static [u8],
         page: Page,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        row(name)
+        let name = SharedString::from(name);
+        row(name.clone())
             .on_click(cx.listener(move |settings, _, _, cx| settings.open(page, cx)))
             .child(glyph(icon, theme::MUTED).size(size::ROW_ICON))
             .child(div().flex_1().child(name))
@@ -366,14 +372,14 @@ fn offset(width: Pixels, amount: f32, above: f32) -> Pixels {
     width * (1.0 - amount) - width * (PARALLAX * above)
 }
 
-fn heading(name: &'static str) -> AnyElement {
+fn heading(name: impl Into<SharedString>) -> AnyElement {
     div()
         .px_4()
         .pt_6()
         .pb_2()
         .text_sm()
         .text_color(rgb(theme::BRAND))
-        .child(name)
+        .child(name.into())
         .into_any_element()
 }
 

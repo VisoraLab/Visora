@@ -1,9 +1,12 @@
 //! The fonts that the subtitles can be written in.
 
 use gpui::{App, SharedString};
+use i18n::tr;
 
-/// The font of the application.
-pub const DEFAULT_FONT: &str = "Default";
+/// What the font of the application is called among the others.
+pub fn default_font() -> SharedString {
+    tr!("default").into()
+}
 
 /// The fonts of the system that the user can choose, sorted.
 pub fn font_names(cx: &App) -> Vec<SharedString> {

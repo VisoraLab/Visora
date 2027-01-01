@@ -21,12 +21,6 @@ pub struct Framing {
     pub crop: Crop,
 }
 
-impl Framing {
-    /// What [`Framing::aspect`] is for.
-    pub const ASPECT_ABOUT: &str =
-        "Forces the shape of the whole picture, for a video that looks squeezed or stretched";
-}
-
 /// Another value for a part of [`Framing`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum FramingChange {
@@ -63,9 +57,6 @@ pub enum Zoom {
 }
 
 impl Zoom {
-    /// What the choice is about.
-    pub const ABOUT: &str = "How large the picture is drawn in the space there is";
-
     pub const ALL: [Self; 6] = [
         Self::Fit,
         Self::Fill,
@@ -74,26 +65,6 @@ impl Zoom {
         Self::Original,
         Self::Double,
     ];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Fit => "Fit",
-            Self::Fill => "Fill",
-            Self::Quarter => "1:4 Quarter",
-            Self::Half => "1:2 Half",
-            Self::Original => "1:1 Original",
-            Self::Double => "2:1 Double",
-        }
-    }
-
-    /// What it does, when its name does not say it.
-    pub fn about(self) -> Option<&'static str> {
-        match self {
-            Self::Fit => Some("The whole picture, as large as it fits: bars may be left around it"),
-            Self::Fill => Some("No bars around the picture: some of its edges are hidden instead"),
-            Self::Quarter | Self::Half | Self::Original | Self::Double => None,
-        }
-    }
 }
 
 /// What is kept of the picture.
@@ -109,27 +80,6 @@ pub enum Crop {
 }
 
 impl Crop {
-    /// What the choice is about.
-    pub const ABOUT: &str = "Leaves out a part of the picture, which then fills more of the screen";
-
-    /// What the user sees in a menu.
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Bars => "Black Bars",
-            Self::Nothing => "None",
-            Self::Ratio(ratio) => ratio.name,
-        }
-    }
-
-    /// What it does, when its name does not say it.
-    pub fn about(self) -> Option<&'static str> {
-        match self {
-            Self::Bars => Some("Leaves out the black bars written in the picture of the video"),
-            Self::Nothing => Some("Shows the whole picture, black bars included"),
-            Self::Ratio(_) => None,
-        }
-    }
-
     /// Every choice, in the order of a menu.
     pub fn all() -> impl Iterator<Item = Self> {
         [Self::Bars, Self::Nothing]

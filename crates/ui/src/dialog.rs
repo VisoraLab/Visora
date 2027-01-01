@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use gpui::{App, PathPromptOptions, SharedString};
+use i18n::tr;
 use log::error;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -35,14 +36,14 @@ fn prompt(
         files: wanted == Wanted::File,
         directories: wanted == Wanted::Folder,
         multiple,
-        prompt: Some("Open".into()),
+        prompt: Some(tr!("open").into()),
     });
     async move {
         match choice.await {
             Ok(Ok(paths)) => Ok(paths.unwrap_or_default()),
             Ok(Err(e)) => {
                 error!("no file dialog: {e:#}");
-                Err("Cannot show the file dialog".into())
+                Err(tr!("open-dialog-failed").into())
             }
             Err(_) => Ok(Vec::new()),
         }

@@ -9,12 +9,14 @@ use gpui::{
     MouseButton, MouseDownEvent, ParentElement as _, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, div, prelude::FluentBuilder as _, px, rems, rgb,
 };
+use i18n::tr;
 
 use crate::command::Command;
 use crate::controls::Reachable as _;
 use crate::controls::{button, glyph, turning_button, unavailable};
 use crate::icons::icon;
 use crate::menu::Item;
+use crate::names::Named;
 use crate::online_subtitles::Rows;
 use crate::tooltip::tooltip;
 use crate::track_sources::{Input, SourcesEvent, TrackSources};
@@ -86,7 +88,7 @@ impl Tracks {
                 can_play,
                 can_disable,
             } => {
-                let none = choose("None".into(), Selection::Audio(None))
+                let none = choose(tr!("track-none").into(), Selection::Audio(None))
                     .checked(selected.is_none())
                     .enabled(*can_disable);
                 let tracks = list.iter().map(|track| {
@@ -97,8 +99,8 @@ impl Tracks {
                 std::iter::once(none).chain(tracks).collect()
             }
             Self::Subtitles { list, selected, .. } => {
-                let none =
-                    choose("None".into(), Selection::Subtitles(None)).checked(selected.is_none());
+                let none = choose(tr!("track-none").into(), Selection::Subtitles(None))
+                    .checked(selected.is_none());
                 let tracks = list.iter().map(|track| {
                     choose(subtitle_name(track), Selection::Subtitles(Some(track.id)))
                         .checked(*selected == Some(track.id))
@@ -156,10 +158,10 @@ pub enum Selection {
 pub fn video(info: Option<&VideoInfo>, input: Input) -> Vec<AnyElement> {
     let name = match info {
         Some(info) => format!("{}, {} × {}", info.codec, info.width, info.height).into(),
-        None => "None".into(),
+        None => tr!("track-none").into(),
     };
     vec![
-        heading("Embedded Tracks").into_any_element(),
+        heading(tr!("embedded-tracks")).into_any_element(),
         track("video-track", name, true, input).into_any_element(),
     ]
 }
@@ -174,7 +176,7 @@ fn audio(
 ) -> Vec<AnyElement> {
     let none = choice(
         ("no-audio", 0),
-        "None".into(),
+        tr!("track-none").into(),
         selected.is_none(),
         can_disable.then_some(Selection::Audio(None)),
         input,
@@ -191,12 +193,12 @@ fn audio(
         )
     });
     let mut content = vec![
-        heading("Embedded Tracks").into_any_element(),
+        heading(tr!("embedded-tracks")).into_any_element(),
         none.into_any_element(),
     ];
     content.extend(rows.map(IntoElement::into_any_element));
     if !can_play && !list.is_empty() {
-        content.push(heading("No sound output is available").into_any_element());
+        content.push(heading(tr!("no-sound-output")).into_any_element());
     }
     content
 }
@@ -212,7 +214,7 @@ fn subtitles(
 ) -> TrackRows {
     let none = choice(
         ("no-track", 0),
-        "None".into(),
+        tr!("track-none").into(),
         selected.is_none(),
         Some(Selection::Subtitles(None)),
         input,
@@ -263,8 +265,10 @@ fn subtitles(
         let add = button("add-track", icon!("add"), cx, TrackSources::ask_file);
         let (refresh, add) = (refresh.size(input.button()), add.size(input.button()));
         (
-            refresh.tooltip(tooltip("Refresh Files")).into_any_element(),
-            add.tooltip(tooltip("Add File")).into_any_element(),
+            refresh
+                .tooltip(tooltip(tr!("refresh-files")))
+                .into_any_element(),
+            add.tooltip(tooltip(tr!("add-file"))).into_any_element(),
         )
     } else {
         (
@@ -276,14 +280,14 @@ fn subtitles(
                 .into_any_element(),
         )
     };
-    let external = heading("External Tracks")
+    let external = heading(tr!("external-tracks"))
         .mt_3()
         .child(div().flex_1())
         .child(refresh)
         .child(add);
 
     let mut content = vec![
-        heading("Embedded Tracks").into_any_element(),
+        heading(tr!("embedded-tracks")).into_any_element(),
         none.into_any_element(),
     ];
     content.append(&mut embedded);
@@ -300,7 +304,7 @@ fn subtitles(
     }
 }
 
-pub fn heading(text: &'static str) -> Div {
+pub fn heading(text: impl Into<SharedString>) -> Div {
     div()
         // In rems: it grows with the text, larger on a phone.
         .h(rems(2.0))
@@ -308,7 +312,7 @@ pub fn heading(text: &'static str) -> Div {
         .items_center()
         .gap_2()
         .text_color(rgb(theme::MUTED))
-        .child(text)
+        .child(text.into())
 }
 
 fn track(
@@ -371,21 +375,21 @@ fn track_name(label: &Label, index: usize, supported: bool) -> SharedString {
         language, title, ..
     } = label;
     let name = match (language.as_deref().map(language_name), title) {
-        (Some(language), Some(title)) if !title.contains(language) => {
+        (Some(language), Some(title)) if !title.contains(&*language) => {
             format!("{language} - {title}")
         }
         (_, Some(title)) => title.clone(),
-        (Some(language), None) => language.to_owned(),
-        (None, None) => format!("Track {}", index + 1),
+        (Some(language), None) => language.to_string(),
+        (None, None) => tr!("track-number", number = (index + 1)),
     };
     if supported {
         name.into()
     } else {
-        format!("{name} (not supported yet)").into()
+        tr!("track-unsupported", name = name).into()
     }
 }
 
 /// The name of a language from its ISO 639 code, or the code if it is rare.
-fn language_name(code: &str) -> &str {
-    Language::from_code(code).map_or(code, |language| language.name())
+fn language_name(code: &str) -> SharedString {
+    Language::from_code(code).map_or_else(|| code.to_owned().into(), Named::name)
 }

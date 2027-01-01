@@ -4,9 +4,9 @@ use std::path::{Path, PathBuf};
 
 use common::settings::{AudioSettings, Settings, SharingSettings};
 use gpui::{AnyElement, Context, SharedString, div, prelude::*, px, rgb};
+use i18n::tr;
 use ui::controls::glyph;
 use ui::icons::icon;
-use ui::online_subtitles::account;
 use ui::update::{Status, Updater};
 
 use super::choices::Choice;
@@ -34,8 +34,8 @@ pub enum Section {
 /// A setting that is on or off.
 struct Toggle {
     id: &'static str,
-    name: &'static str,
-    note: Option<&'static str>,
+    name: String,
+    note: Option<String>,
     on: bool,
     change: fn(&mut Settings),
 }
@@ -52,16 +52,16 @@ impl Section {
         Self::Sharing,
     ];
 
-    pub fn name(self) -> &'static str {
+    pub fn name(self) -> String {
         match self {
-            Self::General => "General",
-            Self::Interface => "Interface",
-            Self::Playback => "Playback",
-            Self::Video => "Video",
-            Self::Audio => "Audio",
-            Self::Subtitles => "Subtitles",
-            Self::Library => "Library",
-            Self::Sharing => "Sharing",
+            Self::General => tr!("page-general"),
+            Self::Interface => tr!("page-interface"),
+            Self::Playback => tr!("playback"),
+            Self::Video => tr!("video"),
+            Self::Audio => tr!("audio"),
+            Self::Subtitles => tr!("subtitles"),
+            Self::Library => tr!("library"),
+            Self::Sharing => tr!("sharing"),
         }
     }
 
@@ -85,7 +85,9 @@ impl Section {
         Some(match self {
             Self::General | Self::Library => return None,
             Self::Interface => |settings| {
-                settings.window.animations = Settings::default().window.animations;
+                let first = Settings::default();
+                settings.window.language = first.window.language;
+                settings.window.animations = first.window.animations;
             },
             Self::Playback => |settings| {
                 let first = Settings::default();
@@ -121,12 +123,14 @@ impl SettingsPage {
         let mut rows = match section {
             Section::General => self.general(settings, cx),
             Section::Interface => vec![
-                heading("Motion"),
+                heading(tr!("interface-language")),
+                self.link(Choice::Language, settings, None, cx),
+                heading(tr!("motion")),
                 self.toggle(
                     Toggle {
                         id: "animations",
-                        name: "Animations",
-                        note: Some("Menus, panels and pages move and fade"),
+                        name: tr!("animations"),
+                        note: Some(tr!("animations-about")),
                         on: settings.window.animations,
                         change: |settings| settings.window.animations ^= true,
                     },
@@ -134,38 +138,38 @@ impl SettingsPage {
                 ),
             ],
             Section::Playback => vec![
-                heading("Start"),
+                heading(tr!("start")),
                 self.toggle(
                     Toggle {
                         id: "resume",
-                        name: "Continue Where You Left Off",
+                        name: tr!("resume"),
                         note: None,
                         on: settings.history.resume,
                         change: |settings| settings.history.resume ^= true,
                     },
                     cx,
                 ),
-                heading("Order"),
+                heading(tr!("order")),
                 self.toggle(
                     Toggle {
                         id: "play-next",
-                        name: "Play the Next Media Automatically",
+                        name: tr!("play-next-automatically"),
                         note: None,
                         on: settings.playback.play_next,
                         change: |settings| settings.playback.play_next ^= true,
                     },
                     cx,
                 ),
-                heading("Speed"),
+                heading(tr!("speed")),
                 self.link(Choice::HoldSpeed, settings, None, cx),
             ],
             Section::Video => vec![
-                heading("Output"),
+                heading(tr!("output")),
                 self.toggle(
                     Toggle {
                         id: "hardware",
-                        name: "Hardware Decoding",
-                        note: Some("Uses the graphics chip when it can, from the next media"),
+                        name: tr!("hardware-decoding"),
+                        note: Some(tr!("hardware-decoding-about-phone")),
                         on: settings.video.hardware,
                         change: |settings| settings.video.hardware ^= true,
                     },
@@ -173,43 +177,48 @@ impl SettingsPage {
                 ),
             ],
             Section::Audio => vec![
-                heading("Volume"),
+                heading(tr!("volume")),
                 self.toggle(
                     Toggle {
                         id: "night-mode",
-                        name: "Night Mode",
-                        note: Some("Loud sounds are quieter, and voices louder"),
+                        name: tr!("night-mode"),
+                        note: Some(tr!("night-mode-about")),
                         on: settings.audio.night_mode,
                         change: |settings| settings.audio.night_mode ^= true,
                     },
                     cx,
                 ),
-                heading("Output"),
+                heading(tr!("output")),
                 self.link(Choice::Speakers, settings, None, cx),
-                heading("Tracks"),
+                heading(tr!("tracks")),
                 self.link(Choice::AudioLanguage, settings, None, cx),
             ],
             Section::Subtitles => self.subtitles(settings, cx),
             Section::Library => self.library(cx),
             Section::Sharing => vec![
-                heading("Start"),
+                heading(tr!("start")),
                 self.toggle(
                     Toggle {
                         id: "share-on-start",
-                        name: "Share When the App Starts",
-                        note: Some("With the devices you let in"),
+                        name: tr!("share-at-start"),
+                        note: Some(tr!("share-at-start-about")),
                         on: settings.sharing.automatic,
                         change: |settings| settings.sharing.automatic ^= true,
                     },
                     cx,
                 ),
-                heading("Sleep"),
+                heading(tr!("sleep")),
                 self.link(Choice::AwakeUnread, settings, None, cx),
             ],
         };
         if section.reset().is_some() {
             rows.push(div().h_4().into_any_element());
-            rows.push(self.erase_button(Reset::Section(section), None, "Reset to Default", cx));
+            rows.push(self.erase_button(
+                Reset::Section(section),
+                None,
+                tr!("reset-to-default"),
+                cx,
+            ));
         }
         rows
     }
@@ -220,16 +229,13 @@ impl SettingsPage {
             false => Vec::new(),
         };
         let rows = vec![
-            heading("Playback"),
+            heading(tr!("playback")),
             self.link(Choice::SleepTimer, settings, None, cx),
-            heading("Settings"),
+            heading(tr!("settings")),
             self.erase_button(
                 Reset::All,
-                Some((
-                    "Reset All Settings",
-                    "The library, the queue and the bookmarks stay as they are",
-                )),
-                "Reset",
+                Some((tr!("reset-all-settings"), tr!("reset-all-settings-about"))),
+                tr!("reset"),
                 cx,
             ),
         ];
@@ -251,7 +257,7 @@ impl SettingsPage {
                 false => page.updater.update(cx, Updater::check),
             }))
             .child(
-                named("Check for Updates", None).when_some(error, |named, error| {
+                named(tr!("check-for-updates"), None).when_some(error, |named, error| {
                     named.child(div().text_sm().text_color(rgb(theme::DANGER)).child(error))
                 }),
             )
@@ -261,12 +267,12 @@ impl SettingsPage {
             })
             .into_any_element();
         vec![
-            heading("Updates"),
+            heading(tr!("updates")),
             self.toggle(
                 Toggle {
                     id: "updates-automatic",
-                    name: "Check Automatically",
-                    note: Some("Once a day, in the releases on GitHub"),
+                    name: tr!("check-automatically"),
+                    note: Some(tr!("check-automatically-about")),
                     on: settings.updates.automatic,
                     change: |settings| settings.updates.automatic ^= true,
                 },
@@ -281,19 +287,19 @@ impl SettingsPage {
         let user = self.state.read(cx).data().opensubtitles_user.clone();
         let account = row("account")
             .on_click(cx.listener(|_, _, _, cx| cx.emit(super::SettingsEvent::SignIn)))
-            .child(named("Account", Some(account::LIMITS)))
+            .child(named(tr!("account"), Some(tr!("online-limits"))))
             .child(match user {
                 Some(user) => value(user.into()),
-                None => value("Not signed in".into()).text_color(rgb(theme::MUTED)),
+                None => value(tr!("not-signed-in").into()).text_color(rgb(theme::MUTED)),
             })
             .into_any_element();
         vec![
-            heading("Tracks"),
+            heading(tr!("tracks")),
             self.toggle(
                 Toggle {
                     id: "subtitles-enabled",
-                    name: "Show Subtitles",
-                    note: Some("As soon as a media that has some is opened"),
+                    name: tr!("show-subtitles"),
+                    note: Some(tr!("show-subtitles-about")),
                     on: subtitles.enabled,
                     change: |settings| settings.subtitles.enabled ^= true,
                 },
@@ -302,15 +308,15 @@ impl SettingsPage {
             self.toggle(
                 Toggle {
                     id: "subtitle-files",
-                    name: "Load Subtitle Files",
-                    note: Some("Those beside the video, with the same name"),
+                    name: tr!("load-subtitle-files"),
+                    note: Some(tr!("load-subtitle-files-about")),
                     on: subtitles.load_files,
                     change: |settings| settings.subtitles.load_files ^= true,
                 },
                 cx,
             ),
             self.link(Choice::SubtitleLanguage, settings, None, cx),
-            heading("Appearance"),
+            heading(tr!("appearance")),
             self.link(Choice::Font, settings, None, cx),
             self.link(Choice::Size, settings, None, cx),
             self.link(Choice::TextColor, settings, Some(subtitles.color.0), cx),
@@ -323,7 +329,7 @@ impl SettingsPage {
             self.link(Choice::Outline, settings, None, cx),
             self.step(
                 "subtitle-background",
-                "Background Opacity",
+                tr!("background-opacity"),
                 None,
                 format!("{} %", subtitles.background).into(),
                 |settings, sign| {
@@ -334,8 +340,8 @@ impl SettingsPage {
             ),
             self.step(
                 "subtitle-offset",
-                "Vertical Offset",
-                Some("Above their usual place, or below if negative"),
+                tr!("vertical-offset"),
+                Some(tr!("vertical-offset-about")),
                 format!("{} px", subtitles.offset).into(),
                 |settings, sign| settings.subtitles.offset += sign * OFFSET_STEP,
                 cx,
@@ -350,14 +356,14 @@ impl SettingsPage {
         let folders: Vec<PathBuf> = (self.state.read(cx).data().folders.iter())
             .map(Path::to_owned)
             .collect();
-        let mut rows = vec![heading("Folders")];
+        let mut rows = vec![heading(tr!("folders"))];
         if folders.is_empty() {
             rows.push(
                 div()
                     .px_4()
                     .py_3()
                     .text_color(rgb(theme::MUTED))
-                    .child("No folder yet.")
+                    .child(tr!("no-folder"))
                     .into_any_element(),
             );
         }
@@ -369,10 +375,10 @@ impl SettingsPage {
         );
         let removed = self.state.read(cx).data().folders.removed_defaults();
         if !removed.is_empty() {
-            rows.push(heading("Removed"));
+            rows.push(heading(tr!("removed")));
         }
         rows.extend(removed.into_iter().enumerate().map(|(index, folder)| {
-            let add = push_button(("add-default", index), "Add").on_click(cx.listener({
+            let add = push_button(("add-default", index), tr!("add")).on_click(cx.listener({
                 let folder = folder.clone();
                 move |page, _, _, cx| {
                     let folder = folder.clone();
@@ -385,7 +391,7 @@ impl SettingsPage {
                 .child(add)
                 .into_any_element()
         }));
-        let add = push_button("add-folder", "Add a Folder…")
+        let add = push_button("add-folder", tr!("add-a-folder-button"))
             .on_click(cx.listener(|_, _, _, cx| cx.emit(super::SettingsEvent::AddFolder)));
         rows.push(div().h_4().into_any_element());
         rows.push(
@@ -395,10 +401,7 @@ impl SettingsPage {
                 .gap_3()
                 .px_4()
                 .min_h(size::ROW)
-                .child(named(
-                    "Add a Folder",
-                    Some("The files themselves are never touched"),
-                ))
+                .child(named(tr!("add-a-folder"), Some(tr!("add-a-folder-about"))))
                 .child(add)
                 .into_any_element(),
         );
@@ -430,7 +433,7 @@ impl SettingsPage {
         swatch: Option<u32>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        row(choice.title())
+        row(SharedString::from(choice.title()))
             .on_click(cx.listener(move |page, _, _, cx| page.open(Page::Choice(choice), cx)))
             .child(named(choice.title(), choice.note()))
             .child(value(choice.value(settings)))
@@ -443,8 +446,8 @@ impl SettingsPage {
     fn step(
         &self,
         id: &'static str,
-        name: &'static str,
-        note: Option<&'static str>,
+        name: String,
+        note: Option<String>,
         shown: SharedString,
         change: fn(&mut Settings, i32),
         cx: &mut Context<Self>,
@@ -462,8 +465,8 @@ impl SettingsPage {
     fn erase_button(
         &self,
         what: Reset,
-        label: Option<(&'static str, &'static str)>,
-        button: &'static str,
+        label: Option<(String, String)>,
+        button: String,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let confirming = self
@@ -471,7 +474,7 @@ impl SettingsPage {
             .as_ref()
             .is_some_and(|(asked, _)| *asked == what);
         let button = match confirming {
-            true => "Tap Again to Confirm",
+            true => tr!("tap-to-confirm"),
             false => button,
         };
         let id: SharedString = match what {
@@ -541,7 +544,7 @@ fn folder_row(id: impl Into<gpui::ElementId>, folder: &Path) -> gpui::Stateful<g
 }
 
 /// A button drawn as on the desktop, with a border, and larger for a finger.
-fn push_button(id: impl Into<gpui::ElementId>, name: &'static str) -> gpui::Stateful<gpui::Div> {
+fn push_button(id: impl Into<gpui::ElementId>, name: String) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .flex_none()
@@ -558,7 +561,7 @@ fn push_button(id: impl Into<gpui::ElementId>, name: &'static str) -> gpui::Stat
 }
 
 /// The name of a setting, with what it does not say below.
-fn named(name: &'static str, note: Option<&'static str>) -> gpui::Div {
+fn named(name: String, note: Option<String>) -> gpui::Div {
     div()
         .flex_1()
         .min_w_0()

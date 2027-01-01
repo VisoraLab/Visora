@@ -7,9 +7,11 @@ use gpui::{
     AnyElement, Context, Div, ElementId, IntoElement, SharedString, Stateful, Window, div,
     prelude::*, rgb,
 };
+use i18n::tr;
 use ui::controls::{glyph, switch};
 use ui::framing::{Crop, Zoom};
 use ui::icons::icon;
+use ui::names::{Explained as _, Named as _};
 use ui::speed::{SPEEDS, speed_name};
 use ui::store;
 
@@ -64,7 +66,7 @@ fn main(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
         row(
             "speed",
             icon!("speed"),
-            "Speed",
+            tr!("speed"),
             Some(speed_name(player.speed())),
             cx,
             |view, _, cx| {
@@ -76,7 +78,7 @@ fn main(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
         row(
             "sleep-timer",
             icon!("recent"),
-            "Sleep Timer",
+            tr!("sleep-timer"),
             Some(view.sleep.label(sleep_timer)),
             cx,
             |view, _, cx| {
@@ -90,15 +92,15 @@ fn main(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
             row(
                 "zoom",
                 icon!("zoom"),
-                "Zoom",
-                Some(media.chosen.framing.zoom.name().into()),
+                tr!("zoom"),
+                Some(media.chosen.framing.zoom.name()),
                 cx,
                 |view, _, cx| {
                     view.options_page = Page::Zoom;
                     cx.notify();
                 },
             ),
-            Some(Zoom::ABOUT),
+            Some(tr!("zoom-about").into()),
             cx,
         ),
         explained(
@@ -106,21 +108,21 @@ fn main(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
             row(
                 "crop",
                 icon!("crop"),
-                "Crop",
-                Some(media.chosen.framing.crop.name().into()),
+                tr!("crop"),
+                Some(media.chosen.framing.crop.name()),
                 cx,
                 |view, _, cx| {
                     view.options_page = Page::Crop;
                     cx.notify();
                 },
             ),
-            Some(Crop::ABOUT),
+            Some(tr!("crop-about").into()),
             cx,
         ),
         row(
             "repeat",
             icon!("repeat-right"),
-            "Repeat",
+            tr!("repeat"),
             Some(repeat_name(repeat).into()),
             cx,
             |view, _, cx| {
@@ -133,7 +135,7 @@ fn main(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
         stepper(
             "audio-delay",
             icon!("audio"),
-            "Audio delay",
+            tr!("audio-delay"),
             audio_delay,
             player.can_delay_audio(),
             cx,
@@ -150,7 +152,7 @@ fn main(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
         stepper(
             "subtitle-delay",
             icon!("subtitles"),
-            "Subtitle delay",
+            tr!("subtitle-delay"),
             subtitle_delay,
             player.subtitle_track().is_some(),
             cx,
@@ -168,7 +170,7 @@ fn main(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
         toggle(
             "statistics",
             icon!("info"),
-            "Statistics",
+            tr!("statistics"),
             statistics,
             cx,
             |view, cx| {
@@ -180,7 +182,7 @@ fn main(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
         row(
             "settings",
             icon!("settings"),
-            "More Settings",
+            tr!("more-settings"),
             None,
             cx,
             |_, _, cx| {
@@ -227,7 +229,7 @@ fn sleep_timers(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyEleme
             choice(
                 view,
                 ("sleep-timer", index),
-                SleepTimer::name(timer).into(),
+                timer.name(),
                 None,
                 current == timer,
                 cx,
@@ -250,7 +252,7 @@ fn zooms(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
             choice(
                 view,
                 ("zoom", index),
-                zoom.name().into(),
+                zoom.name(),
                 zoom.about(),
                 current == Some(zoom),
                 cx,
@@ -271,7 +273,7 @@ fn crops(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
             choice(
                 view,
                 ("crop", index),
-                crop.name().into(),
+                crop.name(),
                 crop.about(),
                 current == Some(crop),
                 cx,
@@ -284,11 +286,11 @@ fn crops(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
         .collect()
 }
 
-fn repeat_name(repeat: Repeat) -> &'static str {
+fn repeat_name(repeat: Repeat) -> String {
     match repeat {
-        Repeat::Off => "Off",
-        Repeat::All => "All",
-        Repeat::One => "One",
+        Repeat::Off => tr!("off"),
+        Repeat::All => tr!("all"),
+        Repeat::One => tr!("one"),
     }
 }
 
@@ -296,7 +298,7 @@ fn repeat_name(repeat: Repeat) -> &'static str {
 fn row(
     id: &'static str,
     icon: &'static [u8],
-    name: &'static str,
+    name: String,
     value: Option<SharedString>,
     cx: &mut Context<PlayerView>,
     action: impl Fn(&mut PlayerView, &mut Window, &mut Context<PlayerView>) + 'static,
@@ -315,7 +317,7 @@ fn row(
 fn explained(
     view: &PlayerView,
     line: Stateful<Div>,
-    about: Option<&'static str>,
+    about: Option<SharedString>,
     cx: &mut Context<PlayerView>,
 ) -> AnyElement {
     match about {
@@ -330,7 +332,7 @@ fn explained(
 fn toggle(
     id: &'static str,
     icon: &'static [u8],
-    name: &'static str,
+    name: String,
     on: bool,
     cx: &mut Context<PlayerView>,
     action: impl Fn(&mut PlayerView, &mut Context<PlayerView>) + 'static,
@@ -348,7 +350,7 @@ fn toggle(
 fn stepper(
     id: &'static str,
     icon: &'static [u8],
-    name: &'static str,
+    name: String,
     value: f64,
     enabled: bool,
     cx: &mut Context<PlayerView>,
@@ -375,7 +377,7 @@ fn choice(
     view: &PlayerView,
     id: impl Into<ElementId>,
     name: SharedString,
-    about: Option<&'static str>,
+    about: Option<SharedString>,
     checked: bool,
     cx: &mut Context<PlayerView>,
     action: impl Fn(&mut PlayerView, &mut Window, &mut Context<PlayerView>) + 'static,
@@ -406,7 +408,7 @@ fn back(cx: &mut Context<PlayerView>) -> AnyElement {
         .border_b_1()
         .border_color(rgb(theme::BORDER))
         .child(glyph(icon!("chevron-left"), theme::MUTED).size(size::ROW_ICON))
-        .child("Back")
+        .child(tr!("back"))
         .into_any_element()
 }
 
