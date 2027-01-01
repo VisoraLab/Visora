@@ -51,7 +51,7 @@ pub fn overlay(
         cx,
         |view, window, cx| view.toggle_lock(window, cx),
     )
-    .bg(rgba(theme::SCRIM));
+    .bg(rgba(theme::BUTTON_SCRIM));
     let area = area(safe);
     if view.locked {
         return area.child(top_bar(safe).justify_end().child(lock));
@@ -89,7 +89,7 @@ pub fn overlay(
                     cx,
                     |view, _, cx| view.put_away(cx),
                 )
-                .bg(rgba(theme::SCRIM)),
+                .bg(rgba(theme::BUTTON_SCRIM)),
             )
             .child(middle(view, room, title, cx))
             .child(lock),
@@ -102,7 +102,7 @@ pub fn overlay(
                     false => view.toggle_play(window, cx),
                 }
             })
-            .bg(rgba(theme::SCRIM)),
+            .bg(rgba(theme::BUTTON_SCRIM)),
         ),
     )
     .child(
@@ -131,7 +131,7 @@ pub fn overlay(
                             .px_2()
                             .py_1()
                             .rounded(px(8.0))
-                            .bg(rgba(theme::SCRIM))
+                            .bg(rgba(theme::BUTTON_SCRIM))
                             .active(|style| style.bg(rgb(theme::SURFACE_300)))
                             .child(time),
                     )
@@ -150,7 +150,7 @@ pub fn overlay(
                                     cx,
                                     |view, window, cx| view.toggle_full_screen(window, cx),
                                 )
-                                .bg(rgba(theme::SCRIM)),
+                                .bg(rgba(theme::BUTTON_SCRIM)),
                             )
                             .child(
                                 round_button(
@@ -165,7 +165,7 @@ pub fn overlay(
                                         view.toggle_panel(Tab::Subtitles, window, cx)
                                     },
                                 )
-                                .bg(rgba(theme::SCRIM)),
+                                .bg(rgba(theme::BUTTON_SCRIM)),
                             )
                             .child(
                                 round_button(
@@ -180,7 +180,7 @@ pub fn overlay(
                                     cx,
                                     |view, window, cx| view.toggle_panel(Tab::Playback, window, cx),
                                 )
-                                .bg(rgba(theme::SCRIM)),
+                                .bg(rgba(theme::BUTTON_SCRIM)),
                             ),
                     ),
             )

@@ -24,6 +24,8 @@ pub const PANEL: u32 = 0x1E1A17D9;
 /// Over the video, behind the controls of the phone: `SURFACE_100`, half
 /// transparent.
 pub const SCRIM: u32 = 0x12101099;
+/// The same behind the buttons alone, whose icons need less of it to be seen than text.
+pub const BUTTON_SCRIM: u32 = 0x12101059;
 /// Beside a drawer on the phone, over what it leaves seen: barely darker.
 pub const SHADE: u32 = 0x00000026;
 /// What is under the mouse.
