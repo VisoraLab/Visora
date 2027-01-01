@@ -24,10 +24,10 @@ use engine::subtitles::TrackId;
 use engine::{AudioTrackId, Bars, HwMode, Location, Look, Options, Player, State, VideoFrame};
 use gpui::{
     App, AppContext as _, AppLifecyclePhase, Bounds, ContentMask, Context, Corners, DispatchPhase,
-    Entity, EventEmitter, HardwareBufferFrame, ImageFrame, IntoElement, Pixels, Point, Render,
-    RenderImage, ScrollAnchor, ScrollEvent, ScrollHandle, ScrollSource, SharedString, Size,
-    Subscription, Task, TouchDragEvent, TouchPhase, Window, canvas, div, point, prelude::*, px,
-    rgb, size,
+    Entity, EventEmitter, HardwareBufferFrame, HitboxBehavior, ImageFrame, IntoElement, Pixels,
+    Point, Render, RenderImage, ScrollAnchor, ScrollEvent, ScrollHandle, ScrollSource,
+    SharedString, Size, Subscription, Task, TouchDragEvent, TouchPhase, Window, canvas, div, point,
+    prelude::*, px, rgb, size,
 };
 use log::{error, info, warn};
 use ui::framing::{self, Framing, Placed};
@@ -86,9 +86,9 @@ const SHRINK: f32 = 0.1;
 /// How far the video must be moved from its box toward the whole upright window to go
 /// over the whole screen, or back, in fraction of the way.
 const GROW_AT: f32 = 0.15;
-/// How far a finger moves the video for it to grow from its box over the whole upright
-/// window, at most: under a tall box, the video grows faster than the finger.
-const GROW_WAY: Pixels = px(200.0);
+/// How far up a finger moves the video over the whole upright window for the panel of the
+/// tracks under it to be gone.
+const PANEL_WAY: Pixels = px(200.0);
 /// When, in the time of the way to or from minimized, what the player leaves is gone
 /// under black: the queue on the way down, the library on the way up.
 const LEFT_GONE: f32 = 0.12;
@@ -225,8 +225,14 @@ pub struct PlayerView {
     /// While a finger moves the video between its box and the whole upright window,
     /// how far it is, from 0 to 1.
     expanding: Option<f32>,
-    /// While a finger pulls the queue down, how far it went.
+    /// While a finger pulls the queue down, how far the bottom of the video is from that
+    /// of its box: above it, negative, if the video was pushed up before.
     pulling: Option<Pixels>,
+    /// How far up the page scrolled the bottom of the video, whose box is then smaller:
+    /// see [`Self::video_pushed`].
+    pushed: Pixels,
+    /// What the scroll under way, or its fling, started on.
+    page_scrolled: Option<Page>,
     /// Whether the finger that drags the video out of full screen went down first:
     /// it then only counts down, not to come back past where it started.
     drag_down: Option<bool>,
@@ -429,6 +435,24 @@ struct Scrub {
     sought: Option<Instant>,
 }
 
+/// What scrolls under the box of the video, and pushes it up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Page {
+    /// The title and the queue.
+    Queue,
+    /// The panel of the tracks and the options, over the queue.
+    Panel,
+}
+
+/// Where the video goes as it grows from its box over the whole upright window.
+#[derive(Debug, Clone, Copy)]
+struct Way {
+    from: Bounds<Pixels>,
+    to: Bounds<Pixels>,
+    /// How far it is on it, from 0 to 1.
+    amount: f32,
+}
+
 /// How the player moves, in one picture of it.
 #[derive(Debug, Clone, Copy)]
 struct Motion {
@@ -562,9 +586,11 @@ impl PlayerView {
             swell: Presence::quick(false),
             swelling: None,
             held_swell: None,
-            expanded: Presence::wide(false),
+            expanded: Presence::wide(false).hiding_evenly(),
             expanding: None,
             pulling: None,
+            pushed: Pixels::ZERO,
+            page_scrolled: None,
             drag_down: None,
             leaving: false,
             heading: Heading::Up,
@@ -648,6 +674,7 @@ impl PlayerView {
         };
         self.opening = Some(self.open_at(Location::File(path), wanted, window, cx));
         self.place(placement, window, cx);
+        self.scroll_page_to_current(cx);
         cx.notify();
     }
 
@@ -807,8 +834,9 @@ impl PlayerView {
                 self.leave_screen();
                 self.over = Over::Nothing;
                 self.load_queue_thumbnails(cx);
-                if changed && let Some(current) = self.state.read(cx).data().queue.current_index() {
-                    self.queue_scroll.scroll_to_item(current);
+                // Out of full screen upright, the finger already sees it come up.
+                if changed && before != Placement::Full(Turn::Upright) {
+                    self.scroll_page_to_current(cx);
                 }
                 if !self.is_playing() {
                     self.show_controls(window, cx);
@@ -822,6 +850,7 @@ impl PlayerView {
                 self.held_swell = None;
                 self.expanding = None;
                 self.pulling = None;
+                self.pushed = Pixels::ZERO;
                 self.leave_screen();
             }
         }
@@ -1224,6 +1253,10 @@ impl PlayerView {
             folder,
             chosen,
         });
+        // Its title may be taller than what was there while it opened.
+        if !is_sideways(window) {
+            self.scroll_page_to_current(cx);
+        }
         (self.sources).update(cx, |sources, cx| {
             sources.media_changed(Some(source.clone()), cx)
         });
@@ -2033,7 +2066,7 @@ impl PlayerView {
                     // The panel of the tracks goes away first, the video taking the
                     // whole screen back: in its box, it would look the same.
                     self.hide_controls_at_once();
-                    let shown = (1.0 - moved / GROW_WAY).clamp(0.0, 1.0);
+                    let shown = (1.0 - moved / PANEL_WAY).clamp(0.0, 1.0);
                     match phase {
                         gesture::Phase::Moved => self.panel_drag = Some(shown),
                         gesture::Phase::Ended => {
@@ -2050,8 +2083,9 @@ impl PlayerView {
                         }
                     }
                 } else {
-                    // Back into its box, the queue coming up under it.
-                    let expansion = 1.0 - moved / self.growth_way(window).min(GROW_WAY);
+                    // Back into its box, the queue coming up under it as fast as the
+                    // finger.
+                    let expansion = 1.0 - moved / self.growth_way(window);
                     self.shrink_with(expansion, speed, phase, window, cx);
                 }
             }
@@ -2216,13 +2250,13 @@ impl PlayerView {
         cx.notify();
     }
 
-    /// A finger scrolling the queue, whose `bounds` they are: once it slides down, at
+    /// A finger scrolling the queue, `inside` if it came down there: once it slides down, at
     /// the top of the list upright, it pushes the queue down instead. Says whether it
     /// took the scroll.
     pub(super) fn queue_pushed(
         &mut self,
         event: &ScrollEvent,
-        bounds: Bounds<Pixels>,
+        inside: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -2230,7 +2264,7 @@ impl PlayerView {
         let height = queue::height(window.viewport_size());
         let shown = |pushed: Pixels| (1.0 - pushed.max(px(0.0)) / height).clamp(0.0, 1.0);
         let at_top = is_sideways(window) || self.queue_scroll.offset().y >= px(-1.0);
-        let may_start = self.queue_shown && at_top && bounds.contains(&event.position);
+        let may_start = self.queue_shown && at_top && inside;
         let pushed = self
             .queue_push
             .follow(event.touch_phase, delta.y, delta.x, may_start);
@@ -2256,15 +2290,15 @@ impl PlayerView {
         true
     }
 
-    /// A finger sliding over what is under the box of the video, whose `bounds` they
-    /// are: pulled down from the top of the queue, the queue goes down with it, the
+    /// A finger sliding over what is under the box of the video, `inside` if it came down
+    /// there: pulled down from the top of the queue, the queue goes down with it, the
     /// video grows over the whole window, and stays there, upright, if the finger let
-    /// go far enough. Returns whether it took it, for the
-    /// queue not to scroll.
+    /// go far enough. A video that the page pushed up gets its box back on the way.
+    /// Returns whether it took it, for the queue not to scroll.
     fn pulled(
         &mut self,
         event: &ScrollEvent,
-        bounds: Bounds<Pixels>,
+        inside: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -2272,8 +2306,6 @@ impl PlayerView {
             return false;
         }
         let delta = event.delta.pixel_delta(window.line_height());
-        let way = self.growth_way(window);
-        let expansion = |pulled: Pixels| (pulled / way).clamp(0.0, 1.0);
         match (self.pulling, event.touch_phase) {
             (_, TouchPhase::Started) => {
                 self.pulling = None;
@@ -2283,34 +2315,89 @@ impl PlayerView {
                     && self.panel.is_none()
                     && !is_sideways(window);
                 let down = delta.x == Pixels::ZERO && delta.y > Pixels::ZERO;
-                if !(free && at_top && down && bounds.contains(&event.position)) {
+                if !(free && at_top && down && inside) {
                     return false;
                 }
                 self.hide_controls_at_once();
-                self.pulling = Some(delta.y);
+                let pulled = delta.y - self.video_pushed(window);
+                self.pulling = Some(pulled);
                 self.pull_speed.clear();
-                (self.pull_speed).record(Instant::now(), point(px(0.0), delta.y));
-                self.expanding = Some(expansion(delta.y));
+                (self.pull_speed).record(Instant::now(), point(px(0.0), pulled));
+                self.expanding = Some(self.pull_to(pulled, window));
             }
             (Some(pulled), TouchPhase::Moved) => {
                 let pulled = pulled + delta.y;
                 self.pulling = Some(pulled);
                 (self.pull_speed).record(Instant::now(), point(px(0.0), pulled));
-                self.expanding = Some(expansion(pulled));
+                self.expanding = Some(self.pull_to(pulled, window));
             }
             (Some(pulled), TouchPhase::Ended) => {
                 self.pulling = None;
-                let expansion = expansion(pulled + delta.y);
+                let expansion = self.pull_to(pulled + delta.y, window);
                 let speed = self.pull_speed.per_second(Instant::now()).y;
                 let far = swipe::goes_on(expansion, GROW_AT, speed);
                 self.let_expansion_go(expansion, far, window, cx);
             }
             (Some(pulled), TouchPhase::Cancelled) => {
                 self.pulling = None;
-                self.let_expansion_go(expansion(pulled), false, window, cx);
+                let expansion = self.pull_to(pulled, window);
+                self.let_expansion_go(expansion, false, window, cx);
             }
             (None, _) => return false,
         }
+        cx.notify();
+        true
+    }
+
+    /// Puts the bottom of the video `pulled` under that of its box, or above it if
+    /// negative. Returns how far the video then is toward the whole upright window.
+    fn pull_to(&mut self, pulled: Pixels, window: &Window) -> f32 {
+        self.pushed = (-pulled).clamp(Pixels::ZERO, self.pushable(window));
+        (pulled / self.growth_way(window)).clamp(0.0, 1.0)
+    }
+
+    /// A finger scrolling the `page` under the video, `inside` if it came down there, or
+    /// the fling after it: up, it first pushes the video up, as far as its box may be
+    /// smaller; down, it gives its box back once the list is at its top. Returns whether
+    /// it moved the video: the list is then already scrolled by the rest.
+    pub(super) fn page_pushed(
+        &mut self,
+        page: Page,
+        event: &ScrollEvent,
+        inside: bool,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if event.source != ScrollSource::Touch {
+            return false;
+        }
+        if event.touch_phase == TouchPhase::Started {
+            // The other page sees this finger too.
+            if inside {
+                self.page_scrolled = Some(page);
+            } else if self.page_scrolled == Some(page) {
+                self.page_scrolled = None;
+            }
+        }
+        let (on_top, scroll) = match page {
+            Page::Queue => (self.panel.is_none(), &self.queue_scroll),
+            Page::Panel => (self.panel.is_some(), &self.tracks_scroll),
+        };
+        let free =
+            self.placement == Placement::Watch && !self.leaving && on_top && !is_sideways(window);
+        if !(self.page_scrolled == Some(page) && free) {
+            return false;
+        }
+        let delta = event.delta.pixel_delta(window.line_height());
+        let before = self.video_pushed(window);
+        let offset = scroll.offset();
+        let (pushed, scrolled) =
+            swipe::share_scroll(delta.y, before, self.pushable(window), -offset.y);
+        if pushed == before {
+            return false;
+        }
+        scroll.set_offset(point(offset.x, -scrolled));
+        self.pushed = pushed;
         cx.notify();
         true
     }
@@ -2433,14 +2520,14 @@ impl PlayerView {
         cx.notify();
     }
 
-    /// A finger scrolling the list of the panel of the tracks, whose `bounds` they
-    /// are: once it slides toward the right in landscape, or down at the top of the
+    /// A finger scrolling the list of the panel of the tracks, `inside` if it came down
+    /// there: once it slides toward the right in landscape, or down at the top of the
     /// list in portrait, it pushes the panel away instead, as on its tabs. Says whether
     /// it took the scroll.
     pub(super) fn tracks_pushed(
         &mut self,
         event: &ScrollEvent,
-        bounds: Bounds<Pixels>,
+        inside: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -2454,7 +2541,7 @@ impl PlayerView {
         };
         let extent = place.extent().max(px(1.0));
         let shown = |pushed: Pixels| (1.0 - pushed.max(px(0.0)) / extent).clamp(0.0, 1.0);
-        let may_start = self.panel.is_some() && at_top && bounds.contains(&event.position);
+        let may_start = self.panel.is_some() && at_top && inside;
         let pushed = self
             .panel_push
             .follow(event.touch_phase, along, across, may_start);
@@ -2501,6 +2588,21 @@ impl PlayerView {
         self.load_queue_thumbnails(cx);
         self.scroll_queue_to_current(window, cx);
         cx.notify();
+    }
+
+    /// Scrolls the page under the video to the card of the media that plays. To be called
+    /// when its place in the queue changes. One of another device is not in the queue: its
+    /// title stays in sight.
+    pub fn scroll_page_to_current(&self, cx: &App) {
+        let streamed = (self.media.as_ref())
+            .is_some_and(|media| matches!(media.source, MediaFile::Remote { .. }));
+        let current = match streamed {
+            true => Some(0),
+            false => self.state.read(cx).data().queue.current_index(),
+        };
+        if let Some(current) = current {
+            queue::scroll_under_title(&self.queue_scroll, current);
+        }
     }
 
     /// Scrolls the queue to the media that plays.
@@ -2570,9 +2672,7 @@ impl PlayerView {
     /// how far the panel of the tracks is open, which leaves the video less room out of
     /// its box.
     fn raised_bounds(&self, motion: Motion, panel: f32, window: &Window) -> Bounds<Pixels> {
-        let viewport = window.viewport_size();
-        let area = video_area(viewport, self.panel_place(window), panel);
-        let full_screen = Bounds::new(Point::default(), area);
+        let full_screen = self.full_bounds(panel, window);
         match self.placement {
             Placement::Full(_) | Placement::Watch if self.in_page(motion, window) => {
                 between(self.video_box(window), full_screen, motion.expansion)
@@ -2584,6 +2684,12 @@ impl PlayerView {
                 Placement::Watch => self.video_box(window),
             },
         }
+    }
+
+    /// Where the video is in full screen, the panel of the tracks open by `panel`.
+    fn full_bounds(&self, panel: f32, window: &Window) -> Bounds<Pixels> {
+        let area = video_area(window.viewport_size(), self.panel_place(window), panel);
+        Bounds::new(Point::default(), area)
     }
 
     /// How the player is when nothing moves it: over the whole upright window in full
@@ -2618,18 +2724,32 @@ impl PlayerView {
     }
 
     /// The box of the video, upright: under the status bar, as wide as the window, and
-    /// as high as the video wants, between 16:9 and most of the window.
+    /// as high as the video wants, between 16:9 and most of the window, less what the page
+    /// pushed it up.
     fn video_box(&self, window: &Window) -> Bounds<Pixels> {
         let viewport = window.viewport_size();
         let top = window.insets().safe_area.top;
+        let height = viewport.width * BOX_SHAPE + self.pushable(window) - self.video_pushed(window);
+        Bounds::new(gpui::point(px(0.0), top), size(viewport.width, height))
+    }
+
+    /// How far up the page may push the bottom of the video: until its box is in 16:9.
+    /// Nothing for a video that is not taller than that.
+    fn pushable(&self, window: &Window) -> Pixels {
+        let viewport = window.viewport_size();
         let width = viewport.width;
         let shortest = width * BOX_SHAPE;
-        let tallest = ((viewport.height - top) * BOX_TALLEST).max(shortest);
+        let tallest =
+            ((viewport.height - window.insets().safe_area.top) * BOX_TALLEST).max(shortest);
         let shape = self.shape();
-        let height = (width * (shape.height / shape.width.max(1.0)))
-            .max(shortest)
-            .min(tallest);
-        Bounds::new(gpui::point(px(0.0), top), size(width, height))
+        let wanted = width * (shape.height / shape.width.max(1.0));
+        wanted.clamp(shortest, tallest) - shortest
+    }
+
+    /// How far up the page pushed the bottom of the video, as far as this one goes: the
+    /// one before may have been taller.
+    fn video_pushed(&self, window: &Window) -> Pixels {
+        self.pushed.min(self.pushable(window))
     }
 
     /// How far the player is from minimized, 1 raised and 0 minimized, for the point of
@@ -2729,6 +2849,10 @@ impl PlayerView {
                 self.expanded.follow(upright, window, cx)
             }
         };
+        // Over the whole window: it comes back in its whole box.
+        if expansion >= 1.0 {
+            self.pushed = Pixels::ZERO;
+        }
         // How far raised it is, in time: as the finger goes, or at the pace of the
         // animation rather than that of its ease.
         let raised = match self.minimizing.or(self.raising) {
@@ -2998,10 +3122,13 @@ impl PlayerView {
         };
         let panel_tab = self.panel_tab;
         // Out of its box, the video leaves the panel of the tracks its room.
-        let video_bounds = swelled_up(
-            self.raised_bounds(motion, panel_shown, window),
-            1.0 + SWELL * motion.zoomed(),
-        );
+        let swell = 1.0 + SWELL * motion.zoomed();
+        let video_bounds = swelled_up(self.raised_bounds(motion, panel_shown, window), swell);
+        let way = Way {
+            from: swelled_up(video_box, swell),
+            to: swelled_up(self.full_bounds(panel_shown, window), swell),
+            amount: expansion,
+        };
         let under_height = viewport.height - video_box.bottom();
         // On its way to or from minimized, the queue stays under the video.
         let under_top = match gliding {
@@ -3051,10 +3178,11 @@ impl PlayerView {
             .h(area.height)
             .overflow_hidden()
             .when(!gliding, |area| {
-                area.bg(rgb(theme::VIDEO_BACKDROP)).child(video(
+                area.bg(rgb(theme::VIDEO_BACKDROP)).child(video_on_way(
                     self.picture.clone(),
                     framing,
                     self.black_bars(),
+                    way,
                 ))
             })
             .when(!moving, |this| {
@@ -3151,26 +3279,36 @@ impl PlayerView {
                     // Before the queue, which would scroll.
                     .child(
                         canvas(
-                            |_, _, _| {},
-                            move |bounds, (), window, _| {
+                            |bounds, window, _| {
+                                window.insert_hitbox(bounds, HitboxBehavior::Normal)
+                            },
+                            move |_, hitbox, window, _| {
                                 let view = pulled_by.clone();
                                 window.on_mouse_event(
                                     move |event: &ScrollEvent, phase, window, cx| {
                                         if phase != DispatchPhase::Capture {
                                             return;
                                         }
-                                        let taken = view
-                                            .update(cx, |view, cx| {
-                                                view.pulled(event, bounds, window, cx)
-                                            })
-                                            .unwrap_or(false);
-                                        if taken {
-                                            cx.stop_propagation();
-                                            // What the finger pulled does not fling.
-                                            if event.touch_phase == TouchPhase::Ended {
-                                                window.prevent_default();
+                                        // Not under what covers the player.
+                                        let inside = hitbox.should_handle_scroll(window);
+                                        let _ = view.update(cx, |view, cx| {
+                                            if view.pulled(event, inside, window, cx) {
+                                                cx.stop_propagation();
+                                                // What the finger pulled does not fling.
+                                                if event.touch_phase == TouchPhase::Ended {
+                                                    window.prevent_default();
+                                                }
+                                            } else if view.page_pushed(
+                                                Page::Queue,
+                                                event,
+                                                inside,
+                                                window,
+                                                cx,
+                                            ) {
+                                                // It flings on, to the list.
+                                                cx.stop_propagation();
                                             }
-                                        }
+                                        });
                                     },
                                 );
                             },
@@ -3178,9 +3316,15 @@ impl PlayerView {
                         .absolute()
                         .inset_0(),
                     )
-                    .child(self.watch_title(cx))
                     .child(
-                        queue::list(self, false, window, cx).pb(window.insets().safe_area.bottom),
+                        queue::list(
+                            self,
+                            false,
+                            Some(self.watch_title(cx).into_any_element()),
+                            window,
+                            cx,
+                        )
+                        .pb(window.insets().safe_area.bottom + px(16.0)),
                     ),
             )
             // Kept while a finger slides it, for the finger to let go of it.
@@ -3213,8 +3357,8 @@ impl PlayerView {
             .child(video_area)
     }
 
-    /// The title of the media and its folder, under its box. A finger held on it
-    /// copies the title, to search for it.
+    /// The title of the media and its folder, under its box, at the top of the queue. A
+    /// finger held on it copies the title, to search for it.
     fn watch_title(&self, cx: &mut Context<Self>) -> gpui::Div {
         let (title, folder) = match (&self.media, &self.message) {
             (Some(media), _) => (media.title.clone(), media.folder.clone()),
@@ -3526,6 +3670,36 @@ fn video_area(mut viewport: Size<Pixels>, place: tracks::Place, panel: f32) -> S
 /// Draws the picture in the space there is, as `framing` says, which can leave out
 /// the black `bars` written in it.
 fn video(picture: Option<Picture>, framing: Framing, bars: Option<Bars>) -> impl IntoElement {
+    placed_video(picture, move |size, bounds, scale| {
+        framing::place(&framing, size, bars, bounds, scale)
+    })
+}
+
+/// The same, on its `way`, in the window: the picture itself moves and grows evenly from
+/// one end to the other. Placed in the space there is at each step, it would first move
+/// without changing size, until its sides and no longer its height are what fits.
+fn video_on_way(
+    picture: Option<Picture>,
+    framing: Framing,
+    bars: Option<Bars>,
+    way: Way,
+) -> impl IntoElement {
+    placed_video(picture, move |size, _, scale| {
+        let place = |bounds| framing::place(&framing, size, bars, bounds, scale);
+        let (from, to) = (place(way.from), place(way.to));
+        Placed {
+            picture: between(from.picture, to.picture, way.amount),
+            visible: between(from.visible, to.visible, way.amount),
+        }
+    })
+}
+
+/// Draws the picture where `place` says, from its size, the space there is and the scale
+/// of the window.
+fn placed_video(
+    picture: Option<Picture>,
+    place: impl FnOnce(Size<f32>, Bounds<Pixels>, f32) -> Placed + 'static,
+) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds, (), window, _| {
@@ -3535,7 +3709,7 @@ fn video(picture: Option<Picture>, framing: Framing, bars: Option<Bars>) -> impl
             let Placed {
                 picture: area,
                 visible,
-            } = framing::place(&framing, size, bars, bounds, window.scale_factor());
+            } = place(size, bounds, window.scale_factor());
             let mask = ContentMask { bounds: visible };
             window.with_content_mask(Some(mask), |window| match source {
                 Source::Image(image) => {

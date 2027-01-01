@@ -183,6 +183,26 @@ pub fn goes_on(progress: f32, at: f32, speed: f32) -> bool {
     }
 }
 
+/// How a finger that scrolls by `delta` the page under the video shares it between the
+/// video, already `pushed` up of `most` at most, and the list, `scrolled` that far down:
+/// up, it pushes the video first; down, the list goes back to its top first. Returns how
+/// far both then are.
+pub fn share_scroll(
+    delta: Pixels,
+    pushed: Pixels,
+    most: Pixels,
+    scrolled: Pixels,
+) -> (Pixels, Pixels) {
+    if delta < Pixels::ZERO {
+        let taken = (-delta).min(most - pushed).max(Pixels::ZERO);
+        (pushed + taken, scrolled - delta - taken)
+    } else {
+        let back = delta.min(scrolled);
+        let released = (delta - back).min(pushed);
+        (pushed - released, scrolled - back)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -290,6 +310,18 @@ mod tests {
         assert!(!goes_on(0.6, 0.15, -150.0), "back past the threshold");
         assert!(goes_on(0.05, 0.15, 500.0), "a fling, not far yet");
         assert!(!goes_on(0.1, 0.15, 0.0), "stopped before the threshold");
+    }
+
+    #[test]
+    fn the_video_is_pushed_before_the_list_and_back_after_it() {
+        let share = |delta: f32, pushed: f32, scrolled: f32| {
+            share_scroll(px(delta), px(pushed), px(100.0), px(scrolled))
+        };
+        assert_eq!(share(-30.0, 0.0, 0.0), (px(30.0), px(0.0)));
+        assert_eq!(share(-30.0, 90.0, 0.0), (px(100.0), px(20.0)), "the limit");
+        assert_eq!(share(30.0, 100.0, 50.0), (px(100.0), px(20.0)));
+        assert_eq!(share(30.0, 100.0, 20.0), (px(90.0), px(0.0)));
+        assert_eq!(share(30.0, 10.0, 0.0), (px(0.0), px(0.0)), "no further");
     }
 
     #[test]
