@@ -67,7 +67,7 @@ that month.
 
 - Read what an update changes in a wider popup, with a scroll bar, and a button that goes straight to its end.
 - Play up to 4x, rather than 2x.
-- Find fewer settings: the screen always stays on while a video plays, a double click always goes to full screen, and the grid or list of the library is only chosen in the library itself.
+- Find fewer settings: the screen always stays on while a video plays, a double click always goes to full screen, the grid or list of the library is only chosen in the library itself, and the subtitles on the timeline in the quick settings of the player.
 - Remove all recents from the menu of Recent on the desktop, or of the history on Android, in place of the Privacy settings: Visora now always remembers where you stopped.
 - See the whole library beside the queue, bookmarks and chapters on the desktop, which no longer cover its last columns while the small player is shown.
 - See the whole picture of a video taller than wide in the library and in the queue on Android, instead of its middle.

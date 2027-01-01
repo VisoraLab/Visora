@@ -523,6 +523,9 @@ impl Preferences {
     }
 
     fn group(&self, group: Group, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
+        // A list comes before the other lines of its group.
+        let (listed, lines): (Vec<_>, Vec<_>) =
+            (group.lines.into_iter()).partition(|line| matches!(line.control, Control::Listed(_)));
         div()
             .id(group.name.clone())
             .flex_none()
@@ -537,7 +540,11 @@ impl Preferences {
                     .text_base()
                     .child(group.name),
             )
-            .children(group.lines.into_iter().map(|line| self.line(line, cx)))
+            .when(!listed.is_empty(), |group| {
+                let listed = listed.into_iter().map(|line| self.line(line, cx));
+                group.child(div().px_3().py_2().children(listed.collect::<Vec<_>>()))
+            })
+            .children(lines.into_iter().map(|line| self.line(line, cx)))
     }
 
     fn line(&self, line: Line, cx: &mut Context<Self>) -> Stateful<gpui::Div> {
@@ -565,6 +572,7 @@ impl Preferences {
         match control {
             Control::Below(element) => row.child(element),
             Control::Listed(element) => {
+                let title = title.text_xs().text_color(rgb(theme::MUTED));
                 (row.min_h(px(34.0)).py_0().child(title)).child(div().flex_none().child(element))
             }
             Control::Beside(element) => row.child(title).child(
@@ -727,6 +735,7 @@ mod tests {
         settings.history.resume = false;
         settings.playback.play_next = false;
         settings.playback.statistics = true;
+        settings.playback.subtitle_timeline = true;
         settings.playback.visualizer = Visualizer::Spectrum;
         settings.audio.equalizer = Preset::Rock.settings();
         let after = |page: Page| {
@@ -738,7 +747,7 @@ mod tests {
         let playback = after(Page::Playback);
         assert!(playback.history.resume && playback.playback.play_next);
         assert_eq!(playback.repeat, Repeat::Off);
-        assert!(playback.playback.statistics);
+        assert!(playback.playback.statistics && playback.playback.subtitle_timeline);
         assert_eq!(playback.playback.visualizer, Visualizer::Spectrum);
 
         let audio = after(Page::Audio);
