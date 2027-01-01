@@ -6,8 +6,8 @@ use std::rc::Rc;
 use common::language::Language;
 use gpui::{
     App, Bounds, Context, Div, ElementId, Entity, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Point, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Window, canvas, div, prelude::FluentBuilder as _, px, rgb,
+    ParentElement as _, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
+    Window, canvas, div, prelude::FluentBuilder as _, px, rgb,
 };
 use i18n::tr;
 
@@ -15,7 +15,7 @@ use crate::command::Command;
 use crate::controls::Reachable as _;
 use crate::controls::{self, Drags, glyph};
 use crate::icons::icon;
-use crate::menu::Item;
+use crate::menu::{Item, Origin};
 use crate::names::Named;
 use crate::text_field::TextField;
 use crate::tooltip::tooltip;
@@ -28,8 +28,8 @@ pub trait Form: Sized + 'static {
     /// Lets the user type a value.
     fn type_value(&mut self, typed: Self::Typed, window: &mut Window, cx: &mut Context<Self>);
 
-    /// Opens a menu with its corner there.
-    fn choose(&mut self, items: Vec<Item>, at: Point<Pixels>, cx: &mut Context<Self>);
+    /// Opens a menu there.
+    fn choose(&mut self, items: Vec<Item>, at: Origin, cx: &mut Context<Self>);
 }
 
 /// The value being typed.
@@ -281,7 +281,7 @@ fn opens_menu<V: Form>(
         .cursor_pointer()
         .reachable()
         .on_click(cx.listener(move |view, _, _, cx| {
-            view.choose(items(cx), bounds.get().bottom_left(), cx);
+            view.choose(items(cx), Origin::Under(bounds.get()), cx);
         }))
         .child(measure.absolute().inset_0())
 }

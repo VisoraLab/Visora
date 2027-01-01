@@ -237,9 +237,23 @@ impl OpenList {
     }
 }
 
+/// Where a menu goes, in the window.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Origin {
+    /// Its corner is there: where the mouse clicked.
+    At(Point<Pixels>),
+    /// Below a field, or above it if there is no room.
+    Under(Bounds<Pixels>),
+}
+
+impl From<Point<Pixels>> for Origin {
+    fn from(point: Point<Pixels>) -> Self {
+        Self::At(point)
+    }
+}
+
 pub struct Menu {
-    /// Where its corner is, in the window.
-    position: Point<Pixels>,
+    origin: Origin,
     items: Vec<Item>,
     list: OpenList,
     /// The item whose submenu is open.
@@ -259,7 +273,7 @@ pub struct Menu {
 }
 
 impl Menu {
-    pub fn new(position: Point<Pixels>, items: Vec<Item>, input: Input) -> Self {
+    pub fn new(origin: impl Into<Origin>, items: Vec<Item>, input: Input) -> Self {
         let outside = match input {
             Input::KeyboardAndMouse => popup_window::may_open(),
             Input::Touch => false,
@@ -269,7 +283,7 @@ impl Menu {
             false => Shown::Inside,
         };
         Self {
-            position,
+            origin: origin.into(),
             items,
             list: OpenList::new(shown),
             open: None,
@@ -773,11 +787,21 @@ fn open<V: MenuHost>(
                     host.dismiss_popup(window, cx);
                 }),
             ];
-            Place {
-                anchor_rect: Bounds::new(menu.position, gpui::size(px(1.0), px(1.0))),
-                anchor: PopupAnchor::TopLeft,
-                offset: Point::default(),
-                adjustment: PopupConstraintAdjustment::all(),
+            match menu.origin {
+                Origin::At(point) => Place {
+                    anchor_rect: Bounds::new(point, gpui::size(px(1.0), px(1.0))),
+                    anchor: PopupAnchor::TopLeft,
+                    offset: Point::default(),
+                    adjustment: PopupConstraintAdjustment::all(),
+                },
+                Origin::Under(field) => Place {
+                    anchor_rect: field,
+                    anchor: PopupAnchor::BottomLeft,
+                    offset: Point::default(),
+                    // Not flipped sideways: it would leave the field.
+                    adjustment: PopupConstraintAdjustment::all()
+                        .difference(PopupConstraintAdjustment::FLIP_X),
+                },
             }
         }
         Level::Submenu => {
@@ -897,10 +921,11 @@ fn items<V: MenuHost>(menu: &Menu, window: &Window, cx: &mut Context<V>) -> Stat
 
 /// Puts the items of `menu` where it was opened, within the window.
 fn placed(menu: &Menu, items: impl IntoElement) -> Anchored {
-    anchored()
-        .position(menu.position)
-        .snap_to_window_with_margin(MARGIN)
-        .child(items)
+    let anchored = match menu.origin {
+        Origin::At(point) => anchored().position(point),
+        Origin::Under(field) => anchored().attach(field, Anchor::BottomLeft),
+    };
+    anchored.snap_to_window_with_margin(MARGIN).child(items)
 }
 
 /// The submenu that is open, beside its item.

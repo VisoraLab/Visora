@@ -22,7 +22,7 @@ use ui::dialog::{self, Wanted};
 use ui::icons::icon;
 use ui::layout;
 use ui::media_session;
-use ui::menu::{self, Item, Menu, Shortcut};
+use ui::menu::{self, Item, Menu, Origin, Shortcut};
 use ui::motion::apply_motion;
 use ui::motion::{self, Closing, Presence};
 use ui::online_subtitles::request_form::{RequestForm, RequestFormEvent};
@@ -1005,12 +1005,12 @@ impl Shell {
         self.show_items(items, window.mouse_position(), window, cx);
     }
 
-    /// Opens a menu with its corner at `position`. It has the keys, which go back to what
+    /// Opens a menu at `origin`. It has the keys, which go back to what
     /// had them once it closes.
     fn show_items(
         &mut self,
         items: Vec<Item>,
-        position: Point<Pixels>,
+        origin: impl Into<Origin>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1018,7 +1018,7 @@ impl Shell {
         if self.menu.is_none() {
             self.menu_opener = window.focused(cx);
         }
-        self.menu = Some(Menu::new(position, items, Input::KeyboardAndMouse));
+        self.menu = Some(Menu::new(origin, items, Input::KeyboardAndMouse));
         window.focus(&self.menu_area, cx);
         cx.notify();
     }

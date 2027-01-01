@@ -5,12 +5,12 @@ use common::language::Language;
 use common::settings::Settings;
 use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Pixels,
-    Point, Render, Styled as _, Subscription, WeakEntity, Window, px,
+    Render, Styled as _, Subscription, WeakEntity, Window, px,
 };
 use i18n::tr;
 
 use super::{Request, RequestField, language_items, languages_name};
-use crate::menu::Item;
+use crate::menu::{Item, Origin};
 use crate::options::{self, Form, row};
 use crate::store::Store;
 use crate::text_field::{FieldEvent, TextField};
@@ -27,7 +27,7 @@ pub enum RequestFormEvent {
     /// only hides the keyboard.
     Typed,
     /// Opens a menu with its corner there, above the popup.
-    Choose { items: Vec<Item>, at: Point<Pixels> },
+    Choose { items: Vec<Item>, at: Origin },
 }
 
 /// Kept by the shell, and given the sources of the player each time it is
@@ -189,7 +189,7 @@ impl Form for RequestForm {
         }
     }
 
-    fn choose(&mut self, items: Vec<Item>, at: Point<Pixels>, cx: &mut Context<Self>) {
+    fn choose(&mut self, items: Vec<Item>, at: Origin, cx: &mut Context<Self>) {
         cx.emit(RequestFormEvent::Choose { items, at });
     }
 }
