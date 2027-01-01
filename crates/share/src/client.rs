@@ -216,6 +216,11 @@ impl Peer {
         })
     }
 
+    /// The media that go with one, itself included, in the order to play them.
+    pub fn siblings(&self, root: RootId, path: RelPath) -> Pending<Vec<RelPath>> {
+        self.ask(Request::Siblings { root, path })
+    }
+
     /// Sends `request` and waits for its answer.
     fn ask<T: serde::de::DeserializeOwned + Send + 'static>(&self, request: Request) -> Pending<T> {
         let connection = self.connection.clone();
@@ -228,7 +233,7 @@ impl Peer {
         let (connection, runtime) = (self.connection.clone(), self.runtime.clone());
         self.spawn(async move {
             let (len, stream) = read_from(&connection, root, &path, 0).await?;
-            let id = format!("{}/{}{path}", connection.remote_id(), root.0);
+            let id = format!("{}/{root:?}{path}", connection.remote_id());
             // Shown in messages, and its extension helps FFmpeg.
             let name = path.name().unwrap_or_default().to_owned();
             let file = File {

@@ -43,18 +43,33 @@ pub struct Entry {
     pub modified: Option<SystemTime>,
     /// In bytes. 0 for a folder.
     pub size: u64,
-    /// How far a media of another device was played, as it says. Always
-    /// `None` here: see [`Entry::progress`].
-    pub shared_progress: Option<Progress>,
+    /// Who knows how far it was played: see [`Entry::progress`].
+    pub played: Played,
+}
+
+/// Who knows how far a media was played.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Played {
+    /// The history of this machine.
+    InHistory,
+    /// The device that shares it, which said this when it listed it.
+    Told(Option<Progress>),
 }
 
 impl Entry {
-    /// How far it was played: as `history` says here, as the device that
-    /// shares it says otherwise.
+    /// How far it was played.
     pub fn progress(&self, history: &History) -> Option<Progress> {
-        match self.address.local() {
-            Some(path) => history.get(path).copied(),
-            None => self.shared_progress,
+        match self.played {
+            Played::InHistory => history.get(&self.address).copied(),
+            Played::Told(progress) => progress,
+        }
+    }
+
+    /// Keeps what the device that shares it would now say. Nothing to keep for
+    /// one that the history of this machine knows.
+    pub fn tell(&mut self, now: Option<Progress>) {
+        if let Played::Told(progress) = &mut self.played {
+            *progress = now;
         }
     }
 
@@ -66,7 +81,7 @@ impl Entry {
             kind: Kind::Folder,
             modified: None,
             size: 0,
-            shared_progress: None,
+            played: Played::InHistory,
         }
     }
 
@@ -78,7 +93,7 @@ impl Entry {
             kind: Kind::Device,
             modified: None,
             size: 0,
-            shared_progress: None,
+            played: Played::InHistory,
         }
     }
 
@@ -90,7 +105,7 @@ impl Entry {
             kind: Kind::Folder,
             modified: None,
             size: 0,
-            shared_progress: None,
+            played: Played::InHistory,
         }
     }
 
@@ -119,7 +134,7 @@ impl Entry {
             kind,
             modified: (entry.modified).map(|seconds| UNIX_EPOCH + Duration::from_secs(seconds)),
             size: entry.size,
-            shared_progress: entry.progress.map(Into::into),
+            played: Played::Told(entry.progress.map(Into::into)),
         })
     }
 }
@@ -177,14 +192,26 @@ pub fn search(roots: &[PathBuf], query: &str, cancelled: &AtomicBool) -> Vec<Ent
 }
 
 /// Those of `videos` that are still there and whose name has every word of
-/// `query`, in the same order. Stops early once `cancelled`. Blocks.
-pub fn existing(videos: Vec<PathBuf>, query: &str, cancelled: &AtomicBool) -> Vec<Entry> {
+/// `query`, in the same order. One of another device is taken as there, without
+/// asking it. Stops early once `cancelled`. Blocks.
+pub fn existing(videos: Vec<Address>, query: &str, cancelled: &AtomicBool) -> Vec<Entry> {
     let query = query.to_lowercase();
     (videos.into_iter())
         .take_while(|_| !cancelled.load(Relaxed))
-        .filter(|path| has_words(&super::name(path), &query))
+        .filter(|video| has_words(&video.name(), &query))
         // Its extension may not say that it is one: it was played anyway.
-        .filter_map(|path| describe(path, Some(MediaKind::Video)))
+        .filter_map(|video| match video {
+            Address::Local(path) => describe(path, Some(MediaKind::Video)),
+            Address::Remote(_) => Some(Entry {
+                name: video.name(),
+                address: video,
+                kind: Kind::Media(MediaKind::Video),
+                modified: None,
+                size: 0,
+                played: Played::InHistory,
+            }),
+            Address::Device(_) => None,
+        })
         .filter(|entry| entry.kind != Kind::Folder)
         .collect()
 }
@@ -275,7 +302,7 @@ fn describe(path: PathBuf, media: Option<MediaKind>) -> Option<Entry> {
         // That of a folder says nothing of what it holds.
         size: if kind == Kind::Folder { 0 } else { data.len() },
         kind,
-        shared_progress: None,
+        played: Played::InHistory,
     })
 }
 
@@ -422,7 +449,7 @@ mod tests {
             "a film",
             "other.mkv",
         ]
-        .map(|file| dir.path().join(file));
+        .map(|file| Address::from(dir.path().join(file)));
         let existing = |query| {
             let found = existing(played.to_vec(), query, &AtomicBool::new(false));
             let names = found.iter().map(|e| e.name.to_string());

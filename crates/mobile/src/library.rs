@@ -1,6 +1,6 @@
 //! The library, shown at launch, with a page for each destination of the drawer. The
-//! home page has the media played lately as cards, then the folders the user added as
-//! lines; the library has only the folders, and the history every
+//! home page has the media played lately as cards, then the devices added, if any, and
+//! the folders the user added, as lines; the library has only the folders, and the history every
 //! media played, as lines. A folder shows what it holds, as lines too, under the path
 //! that leads to it. A finger held on an entry shows what can be done to it, such as
 //! adding it to the library or the queue, or selecting others with it. A menu in the
@@ -49,10 +49,8 @@ const MARGIN: Pixels = px(16.0);
 
 /// What the user asks of the library.
 pub enum LibraryEvent {
-    /// Plays this media.
-    Play(PathBuf),
-    /// Plays this media of another device.
-    Stream(RemotePath),
+    /// Plays this media, of the phone or of another device.
+    Play(Address),
     /// Asks for the id of a device, to read its library.
     AddDevice,
     /// The page that shares the library of the phone.
@@ -72,6 +70,8 @@ pub enum LibraryEvent {
 #[derive(Debug, Clone, Copy)]
 enum Section {
     Recent,
+    /// The devices whose library is read, on the home page.
+    Devices,
     /// The folders of the user, what a folder holds, or the history.
     Entries,
 }
@@ -80,6 +80,7 @@ impl Section {
     fn id(self) -> &'static str {
         match self {
             Self::Recent => "recent",
+            Self::Devices => "devices",
             Self::Entries => "entries",
         }
     }
@@ -108,7 +109,7 @@ pub struct LibraryView {
     /// the first ones.
     history: Vec<Entry>,
     /// What it was read from: it is read again only when it changes.
-    history_sources: Vec<PathBuf>,
+    history_sources: Vec<Address>,
     reading_home: Option<Task<()>>,
     /// The app may read the media of the shared storage.
     can_read: bool,
@@ -119,7 +120,7 @@ pub struct LibraryView {
     /// While it has cards, a tap selects instead of opening.
     selection: Selection,
     /// The entry whose menu is open, alone.
-    held: Option<PathBuf>,
+    held: Option<Address>,
     /// Reads the folders added to the queue.
     enqueuing: Option<Task<()>>,
     /// The bottom of the screen is left to the minimized player.
@@ -325,7 +326,7 @@ impl LibraryView {
         cx: &mut Context<Self>,
     ) {
         for entry in (self.entries.iter_mut()).filter(|entry| entry.address == *media) {
-            entry.shared_progress = progress;
+            entry.tell(progress);
             cx.notify();
         }
     }
@@ -383,8 +384,8 @@ impl LibraryView {
 
     /// Reads again the media played, if they changed: the files may be gone.
     fn read_home(&mut self, cx: &mut Context<Self>) {
-        let sources: Vec<PathBuf> = (self.state.read(cx).data().history.recent().into_iter())
-            .map(Path::to_owned)
+        let sources: Vec<Address> = (self.state.read(cx).data().history.recent().into_iter())
+            .cloned()
             .collect();
         if sources == self.history_sources {
             return;
@@ -479,36 +480,38 @@ impl LibraryView {
         }
         match (&entry.address, entry.kind.is_folder()) {
             (address, true) => self.open(address.clone(), cx),
-            (Address::Local(path), false) => cx.emit(LibraryEvent::Play(path.clone())),
-            (Address::Remote(media), false) => cx.emit(LibraryEvent::Stream(media.clone())),
-            (Address::Device(_), false) => {}
+            (media, false) => cx.emit(LibraryEvent::Play(media.clone())),
         }
     }
 
     /// Shows what can be done to the entry, or selects it too while there is a
-    /// selection. What is done to a file of another device is done on that device.
+    /// selection, which only has files of the phone. Nothing is done to a folder of
+    /// another device.
     fn held(&mut self, entry: &Entry, window: &Window, cx: &mut Context<Self>) {
         let at = window.mouse_position();
-        let path = match &entry.address {
-            Address::Local(path) => path,
+        match &entry.address {
+            Address::Local(path) if !self.selection.is_empty() => {
+                if self.selection.number(path).is_none() {
+                    self.selection.toggle(path);
+                    cx.notify();
+                }
+                return;
+            }
             Address::Device(server) if self.selection.is_empty() => {
                 let remove = Item::new("Remove Device", Command::RemoveDevice(*server));
                 let items = vec![remove.icon(icon!("remove"))];
                 cx.emit(LibraryEvent::Menu { items, at });
                 return;
             }
+            Address::Remote(_) if self.selection.is_empty() && !entry.kind.is_folder() => {}
             Address::Device(_) | Address::Remote(_) => return,
-        };
-        if self.selection.is_empty() {
-            self.held = Some(path.to_owned());
-            cx.notify();
-            let folder = entry.kind.is_folder().then_some(path.as_path());
-            let items = self.items(std::slice::from_ref(path), folder, cx);
-            cx.emit(LibraryEvent::Menu { items, at });
-        } else if self.selection.number(path).is_none() {
-            self.selection.toggle(path);
-            cx.notify();
+            Address::Local(_) => {}
         }
+        self.held = Some(entry.address.clone());
+        cx.notify();
+        let folder = entry.address.local().filter(|_| entry.kind.is_folder());
+        let items = self.items(std::slice::from_ref(&entry.address), folder, cx);
+        cx.emit(LibraryEvent::Menu { items, at });
     }
 
     /// To be called when the menu closes: the entry it was about is no longer
@@ -519,26 +522,23 @@ impl LibraryView {
         }
     }
 
-    /// How `path` shows that it was chosen. Only a file of the phone can be.
-    fn selected(&self, path: Option<&Path>) -> Selected {
-        let Some(path) = path else {
-            return Selected::No;
-        };
-        match self.selection.number(path) {
+    /// How `entry` shows that it was chosen.
+    fn selected(&self, entry: &Address) -> Selected {
+        let number = (entry.local()).and_then(|path| self.selection.number(path));
+        match number {
             Some(number) => Selected::At(number),
-            None if self.held.as_deref() == Some(path) => Selected::Alone,
+            None if self.held.as_ref() == Some(entry) => Selected::Alone,
             None => Selected::No,
         }
     }
 
     // What is done to the entries.
 
-    /// What can be done to `paths`: one entry can also start a selection, and `folder`,
+    /// What can be done to `chosen`: one entry of the phone can also start a selection, and `folder`,
     /// held alone, be added to the library or removed from it.
-    fn items(&self, paths: &[PathBuf], folder: Option<&Path>, cx: &Context<Self>) -> Vec<Item> {
-        let all_recent = (paths.iter()).all(|path| {
-            (self.history.iter()).any(|entry| entry.address.local() == Some(path.as_path()))
-        });
+    fn items(&self, chosen: &[Address], folder: Option<&Path>, cx: &Context<Self>) -> Vec<Item> {
+        let all_recent =
+            (chosen.iter()).all(|media| self.history.iter().any(|entry| entry.address == *media));
         let mut items = Vec::new();
         if let Some(folder) = folder {
             let library = match self.state.read(cx).data().folders.contains(folder) {
@@ -550,13 +550,14 @@ impl LibraryView {
             };
             items.push(library.icon(icon!("folder")));
         }
-        items
-            .push(Item::new("Add to Queue", Command::Enqueue(paths.to_vec())).icon(icon!("queue")));
+        items.push(
+            Item::new("Add to Queue", Command::Enqueue(chosen.to_vec())).icon(icon!("queue")),
+        );
         if all_recent {
-            let forget = Item::new("Remove from Recent", Command::Forget(paths.to_vec()));
+            let forget = Item::new("Remove from Recent", Command::Forget(chosen.to_vec()));
             items.push(forget.icon(icon!("remove")));
         }
-        if let [path] = paths
+        if let [Address::Local(path)] = chosen
             && self.selection.is_empty()
         {
             let select = Item::new("Select More", Command::SelectMore(path.clone()));
@@ -588,14 +589,17 @@ impl LibraryView {
 
     /// Adds the media at the end of the queue, with those of the folders, in that
     /// order.
-    pub fn enqueue(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+    pub fn enqueue(&mut self, chosen: Vec<Address>, cx: &mut Context<Self>) {
         self.selection.clear();
         let sort = self.settings.read(cx).data().library.sort;
         let reading = cx.background_spawn(async move {
-            (paths.into_iter())
-                .flat_map(|path| match path.is_dir() {
-                    true => listing::media_below(&path, sort),
-                    false => vec![path],
+            (chosen.into_iter())
+                .flat_map(|entry| match entry {
+                    Address::Local(path) if path.is_dir() => (listing::media_below(&path, sort)
+                        .into_iter())
+                    .map(Address::Local)
+                    .collect(),
+                    media => vec![media],
                 })
                 .collect::<Vec<_>>()
         });
@@ -604,7 +608,9 @@ impl LibraryView {
             let _ = view.update(cx, |view, cx| {
                 view.enqueuing = None;
                 store::update(&view.state, cx, move |state| {
-                    media.iter().for_each(|path| state.queue.add(path.clone()));
+                    media
+                        .iter()
+                        .for_each(|media| state.queue.add(media.clone()));
                 });
             });
         }));
@@ -613,10 +619,10 @@ impl LibraryView {
 
     /// Forgets that the media were played, where the user stopped and what was
     /// chosen for them. The files stay.
-    pub fn forget(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
-        let paths = paths.to_vec();
+    pub fn forget(&mut self, media: &[Address], cx: &mut Context<Self>) {
+        let media = media.to_vec();
         store::update(&self.state, cx, move |state| {
-            paths.iter().for_each(|path| state.forget_played(path));
+            media.iter().for_each(|media| state.forget_played(media));
         });
         self.selection.clear();
         cx.notify();
@@ -632,7 +638,6 @@ impl LibraryView {
         width: Pixels,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let path = entry.address.local();
         let history = &self.state.read(cx).data().history;
         let done = entry.progress(history).map(|progress| progress.done());
         self.pressable(section, index, entry, cx)
@@ -642,7 +647,7 @@ impl LibraryView {
                 Card::new(entry.kind, entry.name.clone().into(), width)
                     .image(self.thumbnails.image(&entry.address))
                     .done(done)
-                    .selected(self.selected(path)),
+                    .selected(self.selected(&entry.address)),
             )
             .child(self.hold_area(entry, cx))
     }
@@ -650,13 +655,13 @@ impl LibraryView {
     /// An entry as a line, with what it is under its name, if anything.
     fn line(
         &self,
+        section: Section,
         index: usize,
         entry: &Entry,
         detail: Option<SharedString>,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let path = entry.address.local();
-        let selected = self.selected(path);
+        let selected = self.selected(&entry.address);
         let history = &self.state.read(cx).data().history;
         let done = entry.progress(history).map(|progress| progress.done());
         let picture = match self.thumbnails.image(&entry.address) {
@@ -669,7 +674,7 @@ impl LibraryView {
                 (glyph(kind_icon(entry.kind), color).size(size::ICON)).into_any_element()
             }
         };
-        self.pressable(Section::Entries, index, entry, cx)
+        self.pressable(section, index, entry, cx)
             .flex()
             .items_center()
             .gap_3()
@@ -752,9 +757,9 @@ impl LibraryView {
     }
 
     /// Lines one above the other. Out of a folder, they say where each entry is: the
-    /// folder itself, or the one that holds the media.
+    /// folder itself, or the one that holds the media, or the device that shares it.
     /// A device says how the connection to it goes.
-    fn list(&self, entries: &[Entry], cx: &mut Context<Self>) -> Div {
+    fn list(&self, section: Section, entries: &[Entry], cx: &mut Context<Self>) -> Div {
         let in_folder = self.folder.is_some();
         let lines = (entries.iter().enumerate()).map(|(index, entry)| {
             let path = entry.address.local();
@@ -764,11 +769,14 @@ impl LibraryView {
             };
             let detail = match &entry.address {
                 Address::Device(server) => self.sharing.read(cx).link_note(*server, cx),
-                Address::Local(_) | Address::Remote(_) => place
+                Address::Local(_) => place
                     .filter(|_| !in_folder)
                     .map(|place| shown_path(place).into()),
+                Address::Remote(media) => {
+                    (!in_folder).then(|| self.sharing.read(cx).device_name(media.server, cx))
+                }
             };
-            self.line(index, entry, detail, cx)
+            self.line(section, index, entry, detail, cx)
         });
         div()
             .px(MARGIN - px(12.0))
@@ -884,7 +892,10 @@ impl LibraryView {
                         .justify_center()
                         .active(|style| style.bg(rgb(theme::SURFACE_300)))
                         .on_click(cx.listener(|view, event: &ClickEvent, _, cx| {
-                            let items = view.items(view.selection.paths(), None, cx);
+                            let chosen: Vec<_> = (view.selection.paths().iter())
+                                .map(|path| Address::from(path.as_path()))
+                                .collect();
+                            let items = view.items(&chosen, None, cx);
                             cx.emit(LibraryEvent::Menu {
                                 items,
                                 at: event.position(),
@@ -1016,6 +1027,11 @@ impl Render for LibraryView {
         let width = window.viewport_size().width - safe.left - safe.right - MARGIN * 2.0;
         let grid = layout::grid(width, CARD_WIDTH, GAP);
         let at_home = self.folder.is_none() && self.destination == Destination::Home;
+        // Once the user added one.
+        let devices = match at_home {
+            true => self.sharing.read(cx).device_entries(cx),
+            false => Vec::new(),
+        };
         let folders: Vec<Entry> = match (&self.folder, self.destination) {
             (None, Destination::Home | Destination::Library) => {
                 (self.state.read(cx).data().folders.iter())
@@ -1114,11 +1130,18 @@ impl Render for LibraryView {
                 );
                 content.child(row)
             })
+            .when(!devices.is_empty(), |content| {
+                (content.child(section_title("Stream"))).child(self.list(
+                    Section::Devices,
+                    &devices,
+                    cx,
+                ))
+            })
             .when(at_home, |content| content.child(section_title("Library")))
             .when(empty && self.error.is_none(), |content| {
                 content.child(note(nothing.into(), theme::MUTED))
             })
-            .child(self.list(entries, cx));
+            .child(self.list(Section::Entries, entries, cx));
         div()
             .id("library")
             .relative()

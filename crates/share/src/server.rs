@@ -68,6 +68,10 @@ pub trait Catalog: Send + Sync + 'static {
     /// Writes a subtitle file where it is found again with a video. Returns
     /// where it was written.
     fn keep_subtitles(&self, video: &Path, kept: Kept, bytes: &[u8]) -> io::Result<PathBuf>;
+
+    /// The media of the same folder that go with `media`, itself included, in the
+    /// order to play them.
+    fn siblings(&self, media: &Path) -> Vec<PathBuf>;
 }
 
 /// A folder or a media, as a [`Catalog`] finds it.
@@ -241,13 +245,7 @@ impl Server {
                 protocol::send(&mut send, &Response::<()>::Err(Refusal::Forbidden)).await?;
             }
             Request::Roots => {
-                let roots = self.roots().into_iter().enumerate();
-                let roots: Vec<Root> = roots
-                    .map(|(index, path)| Root {
-                        id: RootId(index as u32),
-                        name: name(&path),
-                    })
-                    .collect();
+                let roots: Vec<Root> = self.roots().iter().map(|folder| root_of(folder)).collect();
                 protocol::send(&mut send, &Response::Ok(roots)).await?;
             }
             Request::List { root, path } => {
@@ -322,6 +320,16 @@ impl Server {
                     file_name(&written).ok_or(Refusal::Unwritable)
                 });
                 protocol::send(&mut send, &kept.await).await?;
+            }
+            Request::Siblings { root, path } => {
+                let folder = path.parent().unwrap_or_default();
+                let siblings = self.ask(root, &path, move |catalog, media| {
+                    let siblings = catalog.siblings(&media);
+                    Ok((siblings.iter())
+                        .filter_map(|sibling| folder.join(&file_name(sibling)?).ok())
+                        .collect::<Vec<_>>())
+                });
+                protocol::send(&mut send, &siblings.await).await?;
             }
             Request::Search { root, path, query } => {
                 let found = self.search(root, &path, query, &send).await;
@@ -399,14 +407,8 @@ impl Server {
     ) -> Response<Vec<Found>> {
         let catalog = self.catalog().ok_or(Refusal::Forbidden)?;
         // Each with its id, as it is known to the client.
-        let roots: Vec<(Root, PathBuf)> = (self.roots().into_iter().enumerate())
-            .map(|(index, folder)| {
-                let root = Root {
-                    id: RootId(index as u32),
-                    name: name(&folder),
-                };
-                (root, folder)
-            })
+        let roots: Vec<(Root, PathBuf)> = (self.roots().into_iter())
+            .map(|folder| (root_of(&folder), folder))
             .collect();
         let below = match root {
             Some(root) => vec![self.resolve(root, path)?],
@@ -478,7 +480,9 @@ impl Server {
     /// stays in its root on the disk, even through links.
     fn resolve(&self, root: RootId, path: &RelPath) -> Result<PathBuf, Refusal> {
         let roots = self.roots();
-        let root = roots.get(root.0 as usize).ok_or(Refusal::NotFound)?;
+        let root = (roots.iter())
+            .find(|folder| RootId::of(folder) == root)
+            .ok_or(Refusal::NotFound)?;
         let mut target = root.clone();
         target.extend(path.names());
         let real_root = root.canonicalize().map_err(|_| Refusal::NotFound)?;
@@ -494,6 +498,14 @@ impl Server {
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// A folder of the library, as clients know it.
+fn root_of(folder: &Path) -> Root {
+    Root {
+        id: RootId::of(folder),
+        name: name(folder),
     }
 }
 

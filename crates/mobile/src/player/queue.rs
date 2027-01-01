@@ -4,17 +4,17 @@
 //! picture above its name: in a row in landscape, as wide as the window in portrait.
 
 use std::cell::Cell;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 
 use engine::MediaKind;
 use gpui::{
-    AnyElement, Context, Div, Hsla, Pixels, ScrollHandle, Stateful, Window, div, linear_color_stop,
-    linear_gradient, point, prelude::*, px, relative, rgb, rgba,
+    AnyElement, Context, Div, Hsla, Pixels, ScrollHandle, SharedString, Stateful, Window, div,
+    linear_color_stop, linear_gradient, point, prelude::*, px, relative, rgb, rgba,
 };
 use ui::controls::glyph;
 use ui::icons::icon;
-use ui::library::{self, listing::Kind};
+use ui::library::{self, Address, listing::Kind};
 
 use super::{PlayerEvent, PlayerView, push_area, touch_area};
 
@@ -139,16 +139,16 @@ pub fn list(
     let safe = window.insets().safe_area;
     let queue = &view.state.read(cx).data().queue;
     let current = queue.current_index();
-    let entries: Vec<PathBuf> = (queue.entries().iter())
-        .map(|entry| entry.path.clone())
+    let entries: Vec<Address> = (queue.entries().iter())
+        .map(|entry| entry.media.clone())
         .collect();
     let upright_width = window.viewport_size().width - SIDE_MARGIN * 2.0;
     let items: Vec<Stateful<Div>> = (entries.into_iter().enumerate())
-        .map(|(index, path)| {
+        .map(|(index, media)| {
             let playing = current == Some(index);
             match landscape {
-                true => card(view, index, path, playing, CARD_WIDTH, cx),
-                false => card(view, index, path, playing, upright_width, cx).mx(SIDE_MARGIN),
+                true => card(view, index, media, playing, CARD_WIDTH, cx),
+                false => card(view, index, media, playing, upright_width, cx).mx(SIDE_MARGIN),
             }
         })
         .collect();
@@ -195,13 +195,13 @@ pub fn scroll_to(scroll: &ScrollHandle, index: usize, sideways: bool) {
 fn card(
     view: &PlayerView,
     index: usize,
-    path: PathBuf,
+    media: Address,
     playing: bool,
     width: Pixels,
     cx: &mut Context<PlayerView>,
 ) -> Stateful<Div> {
-    let name = library::name(&path);
-    let picture = picture(view, &path, px(32.0));
+    let name = SharedString::from(media.name());
+    let picture = picture(view, &media, px(32.0));
     div()
         .id(("queue-card", index))
         .flex_none()
@@ -211,7 +211,7 @@ fn card(
         .gap_2()
         // Its picture covers any background.
         .active(|style| style.opacity(0.7))
-        .on_click(play(path, cx))
+        .on_click(play(media, cx))
         .child(
             div()
                 .w_full()
@@ -239,12 +239,12 @@ fn card(
         )
 }
 
-/// The picture of the media at `path`, as in the library, or the glyph of a video,
+/// The picture of `media`, as in the library, or the glyph of a video,
 /// `glyph_size` big, while it has none.
-fn picture(view: &PlayerView, path: &Path, glyph_size: Pixels) -> AnyElement {
-    match view.queue_thumbnails.get(path).and_then(Option::as_ref) {
+fn picture(view: &PlayerView, media: &Address, glyph_size: Pixels) -> AnyElement {
+    match view.queue_thumbnails.get(media).and_then(Option::as_ref) {
         Some(image) => {
-            let kind = MediaKind::of(path).unwrap_or(MediaKind::Video);
+            let kind = MediaKind::of(Path::new(&*media.name())).unwrap_or(MediaKind::Video);
             library::card::picture(image.clone(), Kind::Media(kind)).into_any_element()
         }
         None => glyph(icon!("video"), theme::MUTED)
@@ -258,13 +258,13 @@ fn dark(alpha: u8) -> Hsla {
     rgba(theme::SCRIM & !0xff | u32::from(alpha)).into()
 }
 
-/// Plays the media at `path`, and closes the queue.
+/// Plays `media`, and closes the queue.
 fn play(
-    path: PathBuf,
+    media: Address,
     cx: &mut Context<PlayerView>,
 ) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
     cx.listener(move |view, _, _, cx| {
         view.hide_queue(cx);
-        cx.emit(PlayerEvent::Play(path.clone()));
+        cx.emit(PlayerEvent::Play(media.clone()));
     })
 }

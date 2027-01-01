@@ -10,7 +10,7 @@ mod add_device;
 pub mod server;
 pub mod view;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -23,13 +23,14 @@ pub use add_device::{AddDevice, AddDeviceEvent};
 pub use server::Server;
 
 use common::choices::Chosen;
+use common::lists;
 use common::sharing::host;
 use common::sharing::key::Key;
 pub use common::sharing::{Device, Remembered};
 use common::state::State;
 
-use crate::library::RemotePath;
 use crate::library::listing::Entry;
+use crate::library::{Address, RemotePath};
 use crate::store::{self, Store};
 
 /// A request that changes what another device remembers, sent after those
@@ -129,6 +130,86 @@ impl Sharing {
         }
     }
 
+    /// The media that go with `media`, itself included, in the order to play them,
+    /// for the queue: found here, or by the device that shares it. `media` alone if
+    /// that device cannot tell.
+    pub fn siblings(&mut self, media: &Address, cx: &mut Context<Self>) -> Task<Vec<Address>> {
+        let media = media.clone();
+        let remote = match &media {
+            Address::Local(path) => {
+                let path = path.clone();
+                return cx.background_spawn(async move {
+                    (lists::siblings(&path).into_iter())
+                        .map(Address::Local)
+                        .collect()
+                });
+            }
+            Address::Device(_) => return Task::ready(vec![media]),
+            Address::Remote(remote) => remote.clone(),
+        };
+        let peer = self.peer(remote.server, cx);
+        cx.background_spawn(async move {
+            let Ok(Ok(peer)) = peer.recv().await else {
+                return vec![media];
+            };
+            match peer.siblings(remote.root.id, remote.path.clone()).await {
+                Ok(siblings) if siblings.contains(&remote.path) => (siblings.into_iter())
+                    .map(|path| {
+                        Address::Remote(RemotePath {
+                            path,
+                            ..remote.clone()
+                        })
+                    })
+                    .collect(),
+                Ok(_) => vec![media],
+                Err(e) => {
+                    warn!("cannot know what goes with {}: {e}", remote.path);
+                    vec![media]
+                }
+            }
+        })
+    }
+
+    /// The first of `media` that can still be played: a file that is gone, or that
+    /// its device no longer shares, is skipped, like all those of a device that
+    /// cannot be reached.
+    pub fn first_there(
+        &mut self,
+        media: Vec<Address>,
+        cx: &mut Context<Self>,
+    ) -> Task<Option<Address>> {
+        cx.spawn(async move |sharing, cx| {
+            let mut unreachable = HashSet::new();
+            for media in media {
+                match &media {
+                    Address::Local(path) => {
+                        let path = path.clone();
+                        let exists = cx.background_spawn(async move { path.exists() });
+                        if exists.await {
+                            return Some(media);
+                        }
+                    }
+                    Address::Remote(remote) if !unreachable.contains(&remote.server) => {
+                        let peer = (sharing)
+                            .update(cx, |sharing, cx| sharing.peer(remote.server, cx))
+                            .ok()?;
+                        let Ok(Ok(peer)) = peer.recv().await else {
+                            unreachable.insert(remote.server);
+                            continue;
+                        };
+                        // Only answered for a file that is there.
+                        let asked = peer.remembered(remote.root.id, remote.path.clone());
+                        if asked.await.is_ok() {
+                            return Some(media);
+                        }
+                    }
+                    Address::Remote(_) | Address::Device(_) => {}
+                }
+            }
+            None
+        })
+    }
+
     /// Tells the device that shares `media` how far it was played.
     pub fn record(
         &mut self,
@@ -210,6 +291,13 @@ impl Sharing {
         &self.state.read(cx).data().sharing.servers
     }
 
+    /// Whether what is played of `media` is to be remembered: not once its device
+    /// was removed, though it may still play.
+    pub fn remembers(&self, media: &Address, cx: &gpui::App) -> bool {
+        (media.server())
+            .is_none_or(|server| self.devices(cx).iter().any(|known| known.id == server))
+    }
+
     /// What a device calls itself, or the start of its id before it said it.
     pub fn device_name(&self, server: EndpointId, cx: &gpui::App) -> SharedString {
         match self.devices(cx).iter().find(|known| known.id == server) {
@@ -227,11 +315,10 @@ impl Sharing {
         cx.notify();
     }
 
-    /// Forgets a device, and closes the connection to it.
+    /// Forgets a device, with its media that were played or are in the queue, and
+    /// closes the connection to it.
     pub fn remove_device(&mut self, server: EndpointId, cx: &mut Context<Self>) {
-        store::update(&self.state, cx, move |state| {
-            state.sharing.remove_server(server)
-        });
+        store::update(&self.state, cx, move |state| state.forget_server(server));
         self.links.remove(&server);
         cx.notify();
     }

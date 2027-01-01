@@ -137,7 +137,7 @@ pub struct Shell {
     /// a small card before `f` made it take the whole screen.
     before_fullscreen: Option<Screen>,
     /// The media whose folder the panel already went to.
-    followed: Option<PathBuf>,
+    followed: Option<Address>,
     popup: Option<Popup>,
     /// The popup as it is drawn, also while it closes.
     popup_shown: Closing<Popup>,
@@ -531,7 +531,7 @@ impl Shell {
                         player.open_subtitles(path, cx);
                     });
                 } else {
-                    self.play(path, window, cx);
+                    self.play(path.into(), window, cx);
                 }
             }
             Target::Folder(path) => {
@@ -554,24 +554,21 @@ impl Shell {
         }
     }
 
-    /// Plays a file in the main part of the window, with its series in the
+    /// Plays a media in the main part of the window, with its series in the
     /// queue. The panel stays as it is.
-    fn play(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    fn play(&mut self, media: Address, window: &mut Window, cx: &mut Context<Self>) {
         let opened = store::update(&self.state, cx, {
-            let path = path.clone();
-            move |state| state.queue.open(&path)
+            let media = media.clone();
+            move |state| state.queue.open(&media)
         });
-        let siblings = cx.background_spawn({
-            let path = path.clone();
-            async move { lists::siblings(&path) }
-        });
+        let siblings = (self.sharing).update(cx, |sharing, cx| sharing.siblings(&media, cx));
         self.finding = Some(cx.spawn({
-            let path = path.clone();
+            let media = media.clone();
             async move |shell, cx| {
                 let siblings = siblings.await;
                 let _ = shell.update(cx, |shell, cx| {
                     store::update(&shell.state, cx, move |state| match opened {
-                        Opened::New => state.queue.set_series(&path, siblings.clone()),
+                        Opened::New => state.queue.set_series(&media, siblings.clone()),
                         Opened::Known => state.queue.extend_series(siblings.clone()),
                     });
                 });
@@ -580,17 +577,27 @@ impl Shell {
         if self.screen == Screen::Library {
             self.show(Screen::Player { panel: false }, window, cx);
         }
-        self.start(path, window, cx);
+        self.start(media, window, cx);
     }
 
-    /// Plays a file from where it was left, wherever the video is.
-    fn start(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    /// Plays a media from where it was left, wherever the video is.
+    fn start(&mut self, media: Address, window: &mut Window, cx: &mut Context<Self>) {
         self.stepping = None;
-        let position = self.library.read(cx).resume_at(&path, cx);
-        let chosen = self.state.read(cx).data().choices.of(&path);
-        self.player.update(cx, |player, cx| {
-            player.open(path, position, chosen, window, cx);
-        });
+        self.streaming = None;
+        match media {
+            Address::Local(path) => {
+                let progress = (self.state.read(cx).data().history)
+                    .get(&path.as_path().into())
+                    .copied();
+                let position = self.library.read(cx).resume_from(progress, cx);
+                let chosen = self.state.read(cx).data().choices.of(&path);
+                self.player.update(cx, |player, cx| {
+                    player.open(path, position, chosen, window, cx);
+                });
+            }
+            Address::Remote(media) => self.stream(media, window, cx),
+            Address::Device(_) => {} // opened as a folder
+        }
     }
 
     /// Takes the small card to `screen`, and plays what it only offered.
@@ -604,25 +611,25 @@ impl Shell {
     /// Plays the media of the queue, where it was left.
     fn resume(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let queue = &self.state.read(cx).data().queue;
-        let paths = queue.resume().map(Path::to_owned).collect();
-        self.step(paths, window, cx);
+        let media = queue.resume().cloned().collect();
+        self.step(media, window, cx);
     }
 
     /// Plays the first of these entries of the queue that is still there.
-    fn step(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
-        if paths.is_empty() {
+    fn step(&mut self, media: Vec<Address>, window: &mut Window, cx: &mut Context<Self>) {
+        if media.is_empty() {
             return;
         }
-        let found = cx.background_spawn(async move { paths.into_iter().find(|p| p.exists()) });
+        let found = (self.sharing).update(cx, |sharing, cx| sharing.first_there(media, cx));
         self.stepping = Some(cx.spawn_in(window, async move |shell, cx| {
             let found = found.await;
             let _ = shell.update_in(cx, |shell, window, cx| {
-                if let Some(path) = found {
+                if let Some(media) = found {
                     store::update(&shell.state, cx, {
-                        let path = path.clone();
-                        move |state| state.queue.select(&path)
+                        let media = media.clone();
+                        move |state| state.queue.select(&media)
                     });
-                    shell.start(path, window, cx);
+                    shell.start(media, window, cx);
                 }
             });
         }));
@@ -630,20 +637,21 @@ impl Shell {
 
     fn next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let queue = &self.state.read(cx).data().queue;
-        let paths = queue.after(self.repeat(cx)).map(Path::to_owned).collect();
-        self.step(paths, window, cx);
+        let media = queue.after(self.repeat(cx)).cloned().collect();
+        self.step(media, window, cx);
     }
 
     fn previous(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let queue = &self.state.read(cx).data().queue;
-        let paths = queue.before(self.repeat(cx)).map(Path::to_owned).collect();
-        self.step(paths, window, cx);
+        let media = queue.before(self.repeat(cx)).cloned().collect();
+        self.step(media, window, cx);
     }
 
     /// Closes the media, or gives up on opening one, or on the one offered,
     /// and goes back to the library.
     fn stop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.stepping = None;
+        self.streaming = None;
         self.player
             .update(cx, |player, cx| player.close(window, cx));
         if self.screen != Screen::Library {
@@ -683,15 +691,16 @@ impl Shell {
             return;
         }
         let queue = &self.state.read(cx).data().queue;
-        let next = queue.resume().next().map(Path::to_owned);
-        if let Some(path) = next {
+        let next = queue.resume().next().cloned();
+        if let Some(media) = next {
             let history = &self.state.read(cx).data().history;
-            let done = history.get(&path).map(|progress| progress.done());
+            let done = history.get(&media).map(|progress| progress.done());
+            let device =
+                (media.server()).map(|server| self.sharing.read(cx).device_name(server, cx));
             self.player
-                .update(cx, |player, cx| player.offer(&path, done, cx));
-            self.library.update(cx, |library, cx| {
-                library.set_playing(Some(Address::Local(path)), cx)
-            });
+                .update(cx, |player, cx| player.offer(&media, device, done, cx));
+            self.library
+                .update(cx, |library, cx| library.set_playing(Some(media), cx));
             cx.notify();
         }
     }
@@ -719,12 +728,12 @@ impl Shell {
 
     /// Goes to the folder of the media, once: the user may then go elsewhere.
     fn follow_media(&mut self, cx: &mut Context<Self>) {
-        let media = self.player.read(cx).media().map(Path::to_owned);
+        let media = self.player.read(cx).address().cloned();
         if media == self.followed {
             return;
         }
-        if let Some(folder) = media.as_deref().and_then(Path::parent) {
-            let place = Place::local(folder.to_owned());
+        if let Some(folder) = media.as_ref().and_then(Address::parent) {
+            let place = Place::Folder(folder);
             self.library.update(cx, |library, cx| library.go(place, cx));
         }
         self.followed = media;
@@ -1101,25 +1110,25 @@ impl Shell {
                 self.library
                     .update(cx, |library, cx| library.forget(&paths, cx));
             }
-            Command::Play(paths) => {
+            Command::Play(media) => {
                 self.library.update(cx, Library::clear_selection);
-                match <[PathBuf; 1]>::try_from(paths) {
-                    Ok([path]) => self.play_from_library(path, window, cx),
-                    Err(paths) => self.play_only(paths, window, cx),
+                match <[Address; 1]>::try_from(media) {
+                    Ok([media]) => self.play_from_library(media, window, cx),
+                    Err(media) => self.play_only(media, window, cx),
                 }
             }
-            Command::PlayNext(paths) => {
+            Command::PlayNext(media) => {
                 self.library.update(cx, Library::clear_selection);
                 store::update(&self.state, cx, move |state| {
-                    state.queue.add_all_next(paths.clone())
+                    state.queue.add_all_next(media.clone())
                 });
                 self.offer_queue(cx);
             }
-            Command::Enqueue(paths) => {
+            Command::Enqueue(added) => {
                 self.library.update(cx, Library::clear_selection);
                 store::update(&self.state, cx, move |state| {
-                    for path in &paths {
-                        state.queue.add(path.clone());
+                    for media in &added {
+                        state.queue.add(media.clone());
                     }
                 });
                 self.offer_queue(cx);
@@ -1179,7 +1188,6 @@ impl Shell {
             Command::ToggleFullscreen => window.toggle_fullscreen(),
             Command::PictureInPicture => self.enter_pip(window, cx),
             Command::Sharing => self.show_sharing(cx),
-            Command::Stream(media) => self.stream(media, window, cx),
             Command::AddDevice => self.show_add_device(window, cx),
             Command::RemoveDevice(server) => {
                 (self.sharing).update(cx, |sharing, cx| sharing.remove_device(server, cx));
@@ -1300,8 +1308,8 @@ impl Shell {
             PlayerEvent::Ended => {
                 let repeat = self.repeat(cx);
                 if repeat == Repeat::One || self.settings.read(cx).data().playback.play_next {
-                    let paths = self.state.read(cx).data().queue.at_end(repeat);
-                    self.step(paths, window, cx);
+                    let media = self.state.read(cx).data().queue.at_end(repeat);
+                    self.step(media, window, cx);
                 }
             }
             PlayerEvent::Resume => self.resume(window, cx),
@@ -1346,14 +1354,14 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         match event {
-            ListsEvent::Play(path) => {
+            ListsEvent::Play(media) => {
                 // One click also selects it, to remove it.
-                if self.player.read(cx).media() == Some(path.as_path()) {
+                if self.player.read(cx).address() == Some(media) {
                     return;
                 }
-                let selected = path.clone();
+                let selected = media.clone();
                 store::update(&self.state, cx, move |state| state.queue.select(&selected));
-                self.start(path.clone(), window, cx);
+                self.start(media.clone(), window, cx);
             }
             ListsEvent::Seek(position) => {
                 self.player
@@ -1379,11 +1387,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         match event {
-            LibraryEvent::Play(Address::Local(path)) => {
-                self.play_from_library(path.clone(), window, cx);
-            }
-            LibraryEvent::Play(Address::Remote(media)) => self.stream(media.clone(), window, cx),
-            LibraryEvent::Play(Address::Device(_)) => {} // opened as a folder
+            LibraryEvent::Play(media) => self.play_from_library(media.clone(), window, cx),
             LibraryEvent::AddDevice => self.show_add_device(window, cx),
             LibraryEvent::Typed => window.focus(&self.focus, cx),
             LibraryEvent::Expand => self.show(Screen::Library, window, cx),
@@ -1411,16 +1415,12 @@ impl Shell {
             self.look_at(first, window, cx);
             return;
         }
+        let media = media.into_iter().map(Address::Local).collect();
         self.play_only(media, window, cx);
     }
 
-    /// Plays a media of another device, alone: the queue is about this machine.
+    /// Plays a media of another device, once connected to it.
     fn stream(&mut self, media: RemotePath, window: &mut Window, cx: &mut Context<Self>) {
-        self.finding = None;
-        self.stepping = None;
-        if self.screen == Screen::Library {
-            self.show(Screen::Player { panel: false }, window, cx);
-        }
         let (peer, remembered) = (self.sharing).update(cx, |sharing, cx| {
             (
                 sharing.peer(media.server, cx),
@@ -1480,13 +1480,13 @@ impl Shell {
         }
     }
 
-    fn play_from_library(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        self.followed = Some(path.clone()); // the library is already there
-        self.play(path, window, cx);
+    fn play_from_library(&mut self, media: Address, window: &mut Window, cx: &mut Context<Self>) {
+        self.followed = Some(media.clone()); // the library is already there
+        self.play(media, window, cx);
     }
 
     /// Plays exactly those, in that order, without their series.
-    fn play_only(&mut self, media: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+    fn play_only(&mut self, media: Vec<Address>, window: &mut Window, cx: &mut Context<Self>) {
         store::update(&self.state, cx, move |state| {
             state.queue.replace(media.clone())
         });

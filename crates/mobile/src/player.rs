@@ -10,7 +10,7 @@ mod tracks;
 
 use std::cell::Cell;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -188,7 +188,7 @@ pub struct PlayerView {
     queue_push: Push,
     /// The pictures of the media of the queue, `None` for those that have none: they
     /// are not made again.
-    queue_thumbnails: HashMap<PathBuf, Option<Arc<RenderImage>>>,
+    queue_thumbnails: HashMap<Address, Option<Arc<RenderImage>>>,
     queue_thumbnailing: Option<Task<()>>,
     queue_scroll: ScrollHandle,
     gestures: Recognizer,
@@ -342,7 +342,7 @@ pub enum PlayerEvent {
     /// The media played to its end: the next one may follow.
     Ended,
     /// The user picked this media in the queue.
-    Play(PathBuf),
+    Play(Address),
     /// The user asked for the next or the previous media.
     Next,
     Previous,
@@ -633,14 +633,6 @@ impl PlayerView {
         self.save_position(cx);
     }
 
-    /// The file of the phone that plays. `None` for that of another device.
-    pub fn media(&self) -> Option<&Path> {
-        match &self.media.as_ref()?.source {
-            MediaFile::Local(path) => Some(path),
-            MediaFile::Remote { .. } => None,
-        }
-    }
-
     /// There is something to show: a media, one being opened, or why it failed.
     pub fn is_active(&self) -> bool {
         self.media.is_some() || self.opening.is_some() || self.message.is_some()
@@ -650,9 +642,25 @@ impl PlayerView {
         self.placement
     }
 
-    /// Plays `path`, from where it was left. `paused` opens it without playing, as
+    /// Plays `media`, from where it was left. `paused` opens it without playing, as
     /// when the app comes back.
-    pub fn open(
+    pub fn play(
+        &mut self,
+        media: Address,
+        paused: bool,
+        placement: Placement,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match media {
+            Address::Local(path) => self.open(path, paused, placement, window, cx),
+            Address::Remote(path) => self.stream(path, paused, placement, window, cx),
+            Address::Device(_) => {} // opened as a folder
+        }
+    }
+
+    /// Plays a file of the phone: see [`Self::play`].
+    fn open(
         &mut self,
         path: PathBuf,
         paused: bool,
@@ -663,7 +671,13 @@ impl PlayerView {
         self.stop(cx);
         self.message = None;
         let position = (self.settings.read(cx).data().history.resume)
-            .then(|| self.state.read(cx).data().history.resume_at(&path))
+            .then(|| {
+                self.state
+                    .read(cx)
+                    .data()
+                    .history
+                    .resume_at(&path.as_path().into())
+            })
             .flatten();
         let chosen = self.state.read(cx).data().choices.of(&path);
         info!("opening {}", path.display());
@@ -680,10 +694,11 @@ impl PlayerView {
     }
 
     /// Plays a media of another device, from where it was left there, with what was
-    /// chosen for it there. Asks the device for it first.
-    pub fn stream(
+    /// chosen for it there. Asks the device for it first. See [`Self::play`].
+    fn stream(
         &mut self,
         path: RemotePath,
+        paused: bool,
         placement: Placement,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -723,7 +738,7 @@ impl PlayerView {
                         .and_then(|progress| progress.resume_at()),
                     source: MediaFile::Remote { peer, path },
                     chosen: remembered.chosen,
-                    paused: false,
+                    paused,
                 };
                 // Replaces this task, which ends here.
                 view.opening = Some(view.open_at(Location::Remote(file), wanted, window, cx));
@@ -1541,8 +1556,8 @@ impl PlayerView {
         }
     }
 
-    /// Writes the position of the media in the history, or tells it to the device that
-    /// shares it.
+    /// Writes the position of the media in the history, and tells it to the device that
+    /// shares it, if another one does.
     fn save_position(&mut self, cx: &mut Context<Self>) {
         let Some(media) = &self.media else {
             return;
@@ -1555,24 +1570,24 @@ impl PlayerView {
         ) else {
             return;
         };
-        match &media.source {
-            MediaFile::Local(path) if History::accepts(path) => {
-                let path = path.clone();
-                store::update(&self.state, cx, move |state| {
-                    state.history.record(&path, position, duration)
-                });
-            }
-            MediaFile::Local(_) => {}
-            MediaFile::Remote { path, .. } => {
-                let path = path.clone();
-                (self.sharing).update(cx, |sharing, cx| {
-                    sharing.record(&path, position, duration, cx)
-                });
-                cx.emit(PlayerEvent::Recorded {
-                    media: Address::Remote(path),
-                    progress: Progress::played(position, duration),
-                });
-            }
+        let address = match &media.source {
+            MediaFile::Local(path) => Address::Local(path.clone()),
+            MediaFile::Remote { path, .. } => Address::Remote(path.clone()),
+        };
+        if History::accepts(&address) && self.sharing.read(cx).remembers(&address, cx) {
+            let address = address.clone();
+            store::update(&self.state, cx, move |state| {
+                state.history.record(&address, position, duration)
+            });
+        }
+        if let Address::Remote(path) = &address {
+            (self.sharing).update(cx, |sharing, cx| {
+                sharing.record(path, position, duration, cx)
+            });
+            cx.emit(PlayerEvent::Recorded {
+                media: address,
+                progress: Progress::played(position, duration),
+            });
         }
     }
 
@@ -2584,23 +2599,26 @@ impl PlayerView {
         if self.queue_thumbnailing.is_some() {
             return;
         }
-        let missing: Vec<PathBuf> = (self.state.read(cx).data().queue.entries().iter())
-            .map(|entry| entry.path.clone())
-            .filter(|path| !self.queue_thumbnails.contains_key(path))
+        let mut missing: Vec<Address> = (self.state.read(cx).data().queue.entries().iter())
+            .map(|entry| entry.media.clone())
+            .filter(|media| !self.queue_thumbnails.contains_key(media))
             .collect();
+        // Those of a device that does not answer do not hold back the others.
+        missing.sort_by_key(|media| media.local().is_none());
         if missing.is_empty() {
             return;
         }
         self.queue_thumbnailing = Some(cx.spawn(async move |view, cx| {
-            for path in missing {
-                let image = cx
-                    .background_spawn({
-                        let path = path.clone();
-                        async move { ui::library::thumbnail(&path) }
-                    })
-                    .await;
+            for media in missing {
+                let making = view.update(cx, |view, cx| {
+                    ui::library::picture(media.clone(), Some(&view.sharing), cx)
+                });
+                let Ok(making) = making else {
+                    return;
+                };
+                let image = making.await;
                 let kept = view.update(cx, |view, cx| {
-                    view.queue_thumbnails.insert(path, image);
+                    view.queue_thumbnails.insert(media, image);
                     cx.notify();
                 });
                 if kept.is_err() {

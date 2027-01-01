@@ -125,7 +125,9 @@ impl Change {
                 media,
                 position,
                 duration,
-            } => state.history.record(media, *position, *duration),
+            } => state
+                .history
+                .record(&media.as_path().into(), *position, *duration),
             Self::Choose { media, chosen } => state.choices.set(media, chosen.clone()),
         }
     }
