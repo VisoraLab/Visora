@@ -3,7 +3,9 @@
 # the engine. Same versions and options as the Flatpak (packaging/flatpak), only to decode, plus
 # MediaCodec, the decoders of the phone, and without devices (the camera of the phone, which
 # would need libcamera2ndk). Does nothing if they are already built.
-# Needs ANDROID_NDK_HOME, meson, ninja, pkg-config, curl and make, and nasm for x86_64. Usage: build.sh <abi> <api>
+# Needs ANDROID_NDK_HOME, meson, ninja, pkg-config, curl, make and gcc (FFmpeg runs a program of its
+# own while it builds), and nasm for x86_64. On Windows, run by `just` in the UCRT64 shell of MSYS2,
+# with the packages in `PACKAGES`. Usage: build.sh <abi> <api>
 set -euo pipefail
 
 ABI="$1"
@@ -12,6 +14,7 @@ HERE="$(dirname "$(readlink -f "$0")")"
 PREFIX="$HERE/$ABI"
 WORK="$HERE/build/$ABI"
 SOURCES="$HERE/sources"
+PACKAGES="make diffutils mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-meson mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-nasm mingw-w64-ucrt-x86_64-pkgconf"
 
 # Keep in step with packaging/flatpak/io.github.VisoraLab.Visora.yaml.
 DAV1D_VERSION=1.5.5
@@ -43,6 +46,30 @@ fi
 TOOLCHAIN="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
 CC="$TOOLCHAIN/$TRIPLE$API-clang"
 CXX="$TOOLCHAIN/$TRIPLE$API-clang++"
+# The compilers as meson wants them: on Windows, the `.cmd` of the NDK, since its other scripts are
+# for a Unix shell.
+MESON_PREFIX="$PREFIX"
+MESON_DESTDIR=
+MESON_CC="$CC"
+MESON_CXX="$CXX"
+if [[ -n "${MSYSTEM:-}" ]]; then
+  for tool in make cmp gcc meson ninja nasm pkg-config; do
+    if ! command -v "$tool" >/dev/null; then
+      echo "cannot build without $tool, in the UCRT64 shell of MSYS2: pacman -S --needed $PACKAGES" >&2
+      exit 1
+    fi
+  done
+  TOOLCHAIN="$(cygpath -m "$ANDROID_NDK_HOME")/toolchains/llvm/prebuilt/windows-x86_64/bin"
+  CC="$TOOLCHAIN/$TRIPLE$API-clang"
+  CXX="$TOOLCHAIN/$TRIPLE$API-clang++"
+  # For Android, meson refuses a prefix with a drive: it installs to `/`, moved by DESTDIR, which
+  # MSYS2 must not take for its own root. pkg-config finds the real prefix from the `.pc`.
+  MESON_PREFIX=/
+  export MSYS2_ARG_CONV_EXCL=--prefix=
+  MESON_DESTDIR="$(cygpath -m "$PREFIX")"
+  MESON_CC="$CC.cmd"
+  MESON_CXX="$CXX.cmd"
+fi
 # Only the libraries built here: none of the computer's.
 export PKG_CONFIG_LIBDIR="$PREFIX/lib/pkgconfig"
 unset PKG_CONFIG_PATH
@@ -75,8 +102,8 @@ echo "==> dav1d $DAV1D_VERSION"
 unpack dav1d "$DAV1D_VERSION"
 cat > "$WORK/cross.ini" <<EOF
 [binaries]
-c = '$CC'
-cpp = '$CXX'
+c = '$MESON_CC'
+cpp = '$MESON_CXX'
 ar = '$TOOLCHAIN/llvm-ar'
 strip = '$TOOLCHAIN/llvm-strip'
 
@@ -87,15 +114,16 @@ cpu = '$CPU'
 endian = 'little'
 EOF
 meson setup "$WORK/dav1d" "$WORK/dav1d-$DAV1D_VERSION" --cross-file "$WORK/cross.ini" \
-  --prefix "$PREFIX" --libdir lib --buildtype release --default-library static \
+  --prefix="$MESON_PREFIX" --libdir lib --buildtype release --default-library static \
   -Denable_tools=false -Denable_tests=false
-ninja -C "$WORK/dav1d" install
+DESTDIR="$MESON_DESTDIR" ninja -C "$WORK/dav1d" install
 
 echo "==> FFmpeg $FFMPEG_VERSION"
 unpack ffmpeg "$FFMPEG_VERSION"
-mkdir -p "$WORK/ffmpeg"
-cd "$WORK/ffmpeg"
-"$WORK/ffmpeg-$FFMPEG_VERSION/configure" \
+# In its own folder: `configure` then only gives relative paths to the compiler, which `make` needs
+# on Windows.
+cd "$WORK/ffmpeg-$FFMPEG_VERSION"
+./configure \
   --prefix="$PREFIX" \
   --target-os=android \
   --arch="$ARCH" \
@@ -124,5 +152,7 @@ cd "$WORK/ffmpeg"
   --enable-mediacodec
 make -j"$(nproc)"
 make install
+# Windows does not remove the folder a shell is in.
+cd "$HERE"
 rm -rf "$WORK"
 echo "==> FFmpeg is built in $PREFIX"
