@@ -17,7 +17,11 @@ use crate::scrollbar::Scrollbar;
 const WIDTH: Pixels = px(600.0);
 
 /// What is left on each side in a narrower one, such as a phone.
-const MARGIN: Pixels = px(12.0);
+const MARGIN: Pixels = if cfg!(target_os = "android") {
+    px(20.0)
+} else {
+    px(12.0)
+};
 
 /// The button to the end goes away this close to it, before it covers the others.
 const NEAR_END: Pixels = px(24.0);
@@ -113,12 +117,22 @@ impl EventEmitter<UpdatePopupEvent> for UpdatePopup {}
 impl Render for UpdatePopup {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let status = self.updater.read(cx).status().clone();
+        let screen = window.viewport_size();
         // Within the screen, all of it scrolls.
         let card = popup::card(VARIANT.name(), cx, |_, _, cx| {
             cx.emit(UpdatePopupEvent::Close)
         })
         .id("update-popup")
-        .w(WIDTH.min(window.viewport_size().width - MARGIN * 2.0))
+        .w(WIDTH.min(screen.width - MARGIN * 2.0))
+        // On a phone, long notes would take the whole screen.
+        .when(cfg!(target_os = "android"), |card| {
+            let most = if screen.height > screen.width {
+                0.75
+            } else {
+                0.9
+            };
+            card.max_h(screen.height * most)
+        })
         .min_h_0()
         .overflow_y_scroll()
         .track_scroll(self.scrollbar.handle());
