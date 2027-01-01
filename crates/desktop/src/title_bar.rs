@@ -37,6 +37,10 @@ const HEIGHT: Pixels = px(32.0);
 /// Width of a button of the window, as those that Windows draws.
 const WINDOW_BUTTON: Pixels = px(46.0);
 
+/// The left side of the title bar is never narrower: the logo, its buttons and the icon
+/// of the folder, whose name is cut.
+const LEFT_SIDE: Pixels = px(150.0);
+
 /// An icon and the name of the folder: both show the library in the whole window.
 fn library_buttons(folder: Option<SharedString>, cx: &mut Context<Shell>) -> [AnyElement; 3] {
     let library = button("library", icon!("sidebar-left"), cx, Shell::show_library)
@@ -149,14 +153,6 @@ fn window_button(
     .window_control_area(area)
 }
 
-fn fullscreen_button(window: &Window, cx: &mut Context<Shell>) -> Stateful<Div> {
-    let (icon, name) = crate::player_controls::fullscreen_icon(window);
-    button("fullscreen", icon, cx, |_, window, _| {
-        window.toggle_fullscreen()
-    })
-    .tooltip(tooltip_below(HEIGHT, name))
-}
-
 /// Our title bar. Where the system draws one, a toolbar below it. With `has_update`, a
 /// button tells of the update found.
 pub fn title_bar(
@@ -169,26 +165,34 @@ pub fn title_bar(
 ) -> AnyElement {
     let owns_frame = owns_frame(window);
     let supported = window.window_controls();
-    // Both sides are as wide, to centre the title.
-    let side = || div().flex_1().min_w_0().flex().items_center().gap_2();
+    // Both sides are as wide, to centre the title, as long as their buttons have room:
+    // in a small window, the title gives them its own.
+    let side = || div().flex_1().flex().items_center().gap_2();
     // Not places to grab the window from.
-    let buttons = || div().min_w_0().flex().items_center().gap_2().occlude();
+    let buttons = || div().flex().items_center().gap_2().occlude();
     bar("title")
         .h(HEIGHT)
         .when(owns_frame, grabs_window)
         .child(
             side()
+                .min_w(LEFT_SIDE)
                 .child(img(LOGO.clone()).flex_none().size(px(18.0)).mx_1())
-                .child(buttons().child(menu_button(cx)).map(|buttons| match panel {
-                    LibraryButton::Hidden => buttons,
-                    LibraryButton::Shown { folder } => {
-                        buttons.children(library_buttons(folder, cx))
-                    }
-                })),
+                .child(
+                    buttons()
+                        .min_w_0()
+                        .child(menu_button(cx))
+                        .map(|buttons| match panel {
+                            LibraryButton::Hidden => buttons,
+                            LibraryButton::Shown { folder } => {
+                                buttons.children(library_buttons(folder, cx))
+                            }
+                        }),
+                ),
         )
         .when(owns_frame, |bar| {
             bar.child(
                 div()
+                    .min_w_0()
                     .max_w(relative(0.5))
                     .px_2()
                     .flex()
@@ -211,6 +215,7 @@ pub fn title_bar(
                 .justify_end()
                 .child(
                     buttons()
+                        .flex_none()
                         .when(has_update, |buttons| {
                             buttons.child(
                                 text_button("update", "Update", Emphasis::Primary, true)
@@ -226,9 +231,6 @@ pub fn title_bar(
                                 })
                                 .tooltip(tooltip_below(HEIGHT, "Picture in Picture (I)")),
                             )
-                        })
-                        .when(!owns_frame, |buttons| {
-                            buttons.child(fullscreen_button(window, cx))
                         }),
                 )
                 .when(owns_frame, |side| {
@@ -252,7 +254,6 @@ pub fn title_bar(
                                     .tooltip(tooltip_below(HEIGHT, "Maximize")),
                                 )
                             })
-                            .child(fill_bar(fullscreen_button(window, cx)))
                             .child(
                                 window_button(
                                     "close",
