@@ -123,7 +123,6 @@ impl ServerWindow {
                             .cursor_pointer()
                             .hover(|style| style.bg(rgb(theme::SURFACE_300)))
                             .on_click(cx.listener(move |window, _, _, cx| window.copy(id, cx)))
-                            .tooltip(tooltip("Click to Copy"))
                             .child(self.copied.over(id.to_string(), window, cx)),
                     )
                     .child(wide_button("Stop Sharing", true).on_click(cx.listener(
