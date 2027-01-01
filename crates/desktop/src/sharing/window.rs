@@ -252,10 +252,10 @@ fn header(cx: &mut Context<ServerWindow>) -> Div {
         .child(glyph(icon!("streaming"), theme::INK))
         .child(div().flex_1().child("Sharing"))
         .child(
-            div().occlude().child(
-                button("close", icon!("close"), cx, |_, window, _| {
+            title_bar::window_buttons().child(
+                title_bar::fill_bar(button("close", icon!("close"), cx, |_, window, _| {
                     window.remove_window()
-                })
+                }))
                 .tooltip(tooltip("Close")),
             ),
         )

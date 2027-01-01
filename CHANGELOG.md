@@ -80,6 +80,7 @@ that month.
 - See buttons, rows and the cards of the library fade into their color when hovered, clicked or touched, and back out of it, even after a quick tap; turned off with the animations.
 - Tell Visora Nightly from Visora in the Windows taskbar by its yellow icon.
 - See a single title bar on Windows, that of Visora, with the title and the buttons of the window, rather than that of Windows above it.
+- Reach the buttons of the window on the desktop from its very corner: they are larger, as high as the title bar, and go up to the edge.
 
 ### Fixed
 
