@@ -946,7 +946,7 @@ impl Shell {
             Item::new(play, Command::TogglePlay)
                 .icon(play_icon)
                 .shortcut(Shortcut::Key("Space")),
-            Item::new("Stop", Command::Stop)
+            Item::new("Close Media", Command::Stop)
                 .icon(icon!("stop-two-tone"))
                 .shortcut(Shortcut::Key("W"))
                 .enabled(has_media),

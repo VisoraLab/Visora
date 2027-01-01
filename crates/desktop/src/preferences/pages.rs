@@ -480,7 +480,7 @@ impl Builder<'_, '_> {
             vec![
                 self.shortcut("Play or Pause", &[Shortcut::Key("Space")]),
                 self.shortcut("Change the Speed", &[Shortcut::Key("Hold Space")]),
-                self.shortcut("Stop", &[Shortcut::Key("W")]),
+                self.shortcut("Close Media", &[Shortcut::Key("W")]),
                 self.shortcut("Previous Item", &[Shortcut::Key("P")]),
                 self.shortcut("Next Item", &[Shortcut::Key("N")]),
                 self.shortcut(
