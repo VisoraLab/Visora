@@ -43,9 +43,11 @@ impl Variant {
 
     /// Also names the launcher and the icon, in `assets/linux`. A debug build
     /// has the release's: on Linux, its launcher is the only one installed, and
-    /// the desktop finds the icon of a window by this id.
+    /// the desktop finds the icon of a window by this id. Not on Windows, where
+    /// the taskbar would show the icon of the installed release instead of its own.
     pub const fn app_id(self) -> &'static str {
         match self {
+            Self::Debug if cfg!(windows) => "io.github.VisoraLab.Visora.Debug",
             Self::Debug | Self::Release => "io.github.VisoraLab.Visora",
             Self::Nightly => "io.github.VisoraLab.Visora.Nightly",
         }
