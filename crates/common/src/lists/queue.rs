@@ -246,6 +246,11 @@ impl Queue {
         }
     }
 
+    /// Forgets everything, what the user added too.
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+
     /// Moves to an entry. Does nothing if it was removed.
     pub fn select(&mut self, media: &Address) {
         if let Some(at) = self.index_of(media) {

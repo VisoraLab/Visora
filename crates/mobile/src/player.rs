@@ -38,7 +38,7 @@ use ui::motion::Presence;
 use ui::sharing::Sharing;
 use ui::store::{self, Store};
 use ui::subtitles::Subtitles;
-use ui::track_sources::{self, Input, Media as MediaFile, SourcesEvent, TrackSources};
+use ui::track_sources::{self, Document, Input, Media as MediaFile, SourcesEvent, TrackSources};
 use ui::tracks::Selection;
 
 use crate::gesture::{self, DragKind, Gesture, Hold, Recognizer, Room, Side};
@@ -669,6 +669,30 @@ impl PlayerView {
         }
     }
 
+    /// Plays a document of another app from its start, in its box: nothing is remembered
+    /// of it, as its URI may not open it another time.
+    pub fn play_document(
+        &mut self,
+        document: Document,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.stop(cx);
+        self.message = None;
+        info!("opening a document of another app");
+        let location = Location::Url(document.uri.clone());
+        let wanted = Wanted {
+            source: MediaFile::Document(document),
+            position: None,
+            chosen: Chosen::default(),
+            paused: false,
+        };
+        self.opening = Some(self.open_at(location, wanted, window, cx));
+        self.place(Placement::Watch, window, cx);
+        self.scroll_page_to_current(cx);
+        cx.notify();
+    }
+
     /// Plays a file of the phone: see [`Self::play`].
     fn open(
         &mut self,
@@ -1271,6 +1295,9 @@ impl PlayerView {
                 (path.parent()).map(ui::library::name).unwrap_or_default(),
             ),
             MediaFile::Remote { peer, path } => (path.name().into(), peer.name().to_owned().into()),
+            MediaFile::Document(document) => {
+                (document.name.clone().into(), SharedString::default())
+            }
         };
         self.media = Some(Media {
             player,
@@ -1500,6 +1527,7 @@ impl PlayerView {
                 let (path, chosen) = (path.clone(), media.chosen.clone());
                 (self.sharing).update(cx, |sharing, cx| sharing.choose(&path, &chosen, cx));
             }
+            MediaFile::Document(_) => {}
         }
     }
 
@@ -1579,6 +1607,7 @@ impl PlayerView {
         let address = match &media.source {
             MediaFile::Local(path) => Address::Local(path.clone()),
             MediaFile::Remote { path, .. } => Address::Remote(path.clone()),
+            MediaFile::Document(_) => return,
         };
         if History::accepts(&address) && self.sharing.read(cx).remembers(&address, cx) {
             let address = address.clone();
@@ -2589,12 +2618,14 @@ impl PlayerView {
     }
 
     /// Scrolls the page under the video to the card of the media that plays. To be called
-    /// when its place in the queue changes. One of another device is not in the queue: its
-    /// title stays in sight.
+    /// when its place in the queue changes. One of another device or of another app is
+    /// not in the queue: its title stays in sight.
     pub fn scroll_page_to_current(&self, cx: &App) {
-        let streamed = (self.media.as_ref())
-            .is_some_and(|media| matches!(media.source, MediaFile::Remote { .. }));
-        let current = match streamed {
+        let title_only = self.media.as_ref().is_some_and(|media| match media.source {
+            MediaFile::Remote { .. } | MediaFile::Document(_) => true,
+            MediaFile::Local(_) => false,
+        });
+        let current = match title_only {
             true => Some(0),
             false => self.state.read(cx).data().queue.current_index(),
         };

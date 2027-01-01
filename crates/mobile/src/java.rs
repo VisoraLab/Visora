@@ -20,6 +20,7 @@ use jni::{Env, JavaVM, jni_sig, jni_str, native_method};
 use log::error;
 
 use ui::media_session::{Command, Session};
+use ui::track_sources::Document;
 
 /// The activity, kept for as long as the process: Android runs a single one.
 static ACTIVITY: Mutex<Option<Global<JObject<'static>>>> = Mutex::new(None);
@@ -42,6 +43,8 @@ static INSTALL_ANSWER: Mutex<Option<async_channel::Sender<Installation>>> = Mute
 static PICTURE_IN_PICTURE: Mutex<Option<async_channel::Sender<bool>>> = Mutex::new(None);
 /// The taps on the notification of sharing, for [`sharing_shown`].
 static SHOW_SHARING: Mutex<Option<async_channel::Sender<()>>> = Mutex::new(None);
+/// The media that other apps ask to open, for [`opened_media`].
+static OPENED: Mutex<Option<async_channel::Sender<Opened>>> = Mutex::new(None);
 /// The buttons of the media session, for [`session_commands`].
 static COMMANDS: Mutex<Option<async_channel::Sender<Command>>> = Mutex::new(None);
 
@@ -83,6 +86,10 @@ const _: jni::NativeMethod = native_method! {
 };
 const _: jni::NativeMethod = native_method! {
     java_type = "io.github.VisoraLab.Visora.MainActivity",
+    extern fn on_open_media(uri: JString, name: JString, path: JString) -> void,
+};
+const _: jni::NativeMethod = native_method! {
+    java_type = "io.github.VisoraLab.Visora.MainActivity",
     extern fn on_install_status(status: jint, message: JString) -> void,
 };
 
@@ -95,6 +102,15 @@ pub enum Picked {
     /// A place that is not a folder of the phone's storage, which the app cannot read
     /// by its path.
     Elsewhere,
+}
+
+/// A media that another app asks to open, with Open With.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Opened {
+    /// A file that the app can read by its path, like those of the library.
+    File(PathBuf),
+    /// Only its URI opens it.
+    Document(Document),
 }
 
 /// What the package installer did with an update, when the app is still there to
@@ -237,9 +253,26 @@ pub fn share() -> Result<()> {
 }
 
 /// Each tap on the notification of sharing, which asks for the page of sharing, from
-/// now on: the stream given before ends.
+/// now on: the stream given before ends. The one that launched the app comes once
+/// [`open_launched`] asks for it.
 pub fn sharing_shown() -> async_channel::Receiver<()> {
     renewed(&SHOW_SHARING)
+}
+
+/// The media that other apps ask to open, from now on: the stream given before ends.
+/// The one the app was launched for comes once [`open_launched`] asks for it.
+pub fn opened_media() -> async_channel::Receiver<Opened> {
+    renewed(&OPENED)
+}
+
+/// Asks for what the app was launched for: a media to open, which comes through
+/// [`opened_media`], or the page of sharing, through [`sharing_shown`]. To be called
+/// once both are followed. Returns whether it is a media.
+pub fn open_launched() -> bool {
+    call(jni_str!("openLaunched"), jni_sig!(() -> boolean), &[])
+        .and_then(|value| Ok(value.z()?))
+        .inspect_err(|e| error!("cannot know which media to open: {e:#}"))
+        .unwrap_or(false)
 }
 
 /// Hides the system bars, until the user swipes them in, or shows them again.
@@ -624,6 +657,26 @@ fn on_show_sharing<'local>(
     _activity: JObject<'local>,
 ) -> jni::errors::Result<()> {
     send(&SHOW_SHARING, ());
+    Ok(())
+}
+
+/// Another app asks to open a media: its path is null if only its URI opens it.
+fn on_open_media<'local>(
+    env: &mut Env<'local>,
+    _activity: JObject<'local>,
+    uri: JString<'local>,
+    name: JString<'local>,
+    path: JString<'local>,
+) -> jni::errors::Result<()> {
+    let opened = if path.is_null() {
+        Opened::Document(Document {
+            uri: uri.try_to_string(env)?,
+            name: name.try_to_string(env)?,
+        })
+    } else {
+        Opened::File(PathBuf::from(path.try_to_string(env)?))
+    };
+    send(&OPENED, opened);
     Ok(())
 }
 

@@ -95,6 +95,8 @@ pub struct Shell {
     _commands: Task<()>,
     /// The taps on the notification of sharing.
     _sharing_shown: Task<()>,
+    /// The media that other apps ask to open.
+    _opened_media: Task<()>,
     /// Follows the window into picture in picture and back.
     _picture_in_picture: Task<()>,
 }
@@ -197,6 +199,17 @@ impl Shell {
                 }
             }
         });
+        let opened_media = java::opened_media();
+        let launched_to_open = java::open_launched();
+        let opened_media = cx.spawn_in(window, async move |shell, cx| {
+            while let Ok(opened) = opened_media.recv().await {
+                let shown =
+                    shell.update_in(cx, |shell, window, cx| shell.open_media(opened, window, cx));
+                if shown.is_err() {
+                    break;
+                }
+            }
+        });
         let picture_in_picture = java::picture_in_picture_changes();
         let picture_in_picture = cx.spawn_in(window, async move |shell, cx| {
             while let Ok(shown) = picture_in_picture.recv().await {
@@ -210,7 +223,10 @@ impl Shell {
                 }
             }
         });
-        let resumed = state.read(cx).data().queue.resume().next().cloned();
+        // Another media is about to play.
+        let resumed = (!launched_to_open)
+            .then(|| state.read(cx).data().queue.resume().next().cloned())
+            .flatten();
         // Android creates the activity again while the window is small over the other
         // apps: it shows the video alone, as it did.
         let small = java::is_in_picture_in_picture();
@@ -267,6 +283,7 @@ impl Shell {
             _subscriptions: subscriptions,
             _commands: commands,
             _sharing_shown: sharing_shown,
+            _opened_media: opened_media,
             _picture_in_picture: picture_in_picture,
         }
     }
@@ -295,6 +312,28 @@ impl Shell {
             }
         }));
         self.start(media, Some(Placement::Watch), window, cx);
+    }
+
+    /// Plays what another app asks to open, over whatever is shown. It takes the place of
+    /// the whole queue: the user wants that file, not what they queued before.
+    fn open_media(&mut self, opened: java::Opened, window: &mut Window, cx: &mut Context<Self>) {
+        self.uncover_player(window, cx);
+        self.drawer.set_open(false);
+        self.clear_queue(cx);
+        match opened {
+            java::Opened::File(path) => self.play(Address::Local(path), window, cx),
+            java::Opened::Document(document) => {
+                (self.player).update(cx, |player, cx| player.play_document(document, window, cx));
+                (self.library).update(cx, |library, cx| library.set_mini_below(false, cx));
+            }
+        }
+    }
+
+    /// Empties the queue, and stops looking for what would go in it.
+    fn clear_queue(&mut self, cx: &mut Context<Self>) {
+        self.stepping = None;
+        self.finding = None;
+        store::update(&self.state, cx, |state| state.queue.clear());
     }
 
     /// Plays a media of the queue, which becomes the current one, at `placement` or
@@ -441,7 +480,9 @@ impl Shell {
     ) {
         match event {
             PlayerEvent::Closed => {
-                self.stepping = None;
+                // Only the player shows the queue: what stayed in it would come back,
+                // unexpected, with the next media.
+                self.clear_queue(cx);
                 self.library
                     .update(cx, |library, cx| library.set_mini_below(false, cx));
             }

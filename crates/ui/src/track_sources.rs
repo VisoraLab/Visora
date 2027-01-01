@@ -15,7 +15,7 @@ use gpui::{
     Task, Window, px,
 };
 use log::warn;
-use opensubtitles::{FileId, MovieHash};
+use opensubtitles::{Downloaded, FileId, MovieHash};
 use share::{Kept, Peer};
 
 use crate::library::RemotePath;
@@ -67,6 +67,18 @@ pub enum Media {
     /// A file of another device, which keeps its subtitles: those read are
     /// only kept in memory here.
     Remote { peer: Peer, path: RemotePath },
+    /// A document of another app: nothing can be found or kept beside it, and
+    /// the subtitles the user adds only last as long as it is played.
+    Document(Document),
+}
+
+/// A media that another app of Android gives to open, known by its URI alone.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Document {
+    /// What opens it, for as long as the activity it was given to lives.
+    pub uri: String,
+    /// What the user calls it, its extension included if the other app told it.
+    pub name: String,
 }
 
 /// Sent to the player that keeps the entity.
@@ -132,6 +144,7 @@ impl Media {
         match self {
             Self::Local(path) => path.clone(),
             Self::Remote { path, .. } => PathBuf::from(path.name()),
+            Self::Document(document) => PathBuf::from(&document.name),
         }
     }
 
@@ -180,6 +193,7 @@ impl Media {
                 }
                 files
             }
+            Self::Document(_) => Vec::new(),
         }
     }
 }
@@ -244,7 +258,9 @@ impl TrackSources {
         let media = self.media.clone();
         let file = cx.background_spawn(async move {
             match media {
-                None => SubtitleFile::open(&path).map_err(|e| e.to_string().into()),
+                None | Some(Media::Document(_)) => {
+                    SubtitleFile::open(&path).map_err(|e| e.to_string().into())
+                }
                 Some(Media::Local(media)) => {
                     keep_beside(&path, &media).map_err(|e| e.to_string().into())
                 }
@@ -294,6 +310,10 @@ impl TrackSources {
         let Some(media) = self.media.clone() else {
             return;
         };
+        // Nothing to look for, and those the user added must stay.
+        if let Media::Document(_) = media {
+            return;
+        }
         let files = cx.background_spawn(async move {
             match media {
                 Media::Local(media) => {
@@ -307,7 +327,9 @@ impl TrackSources {
                         .collect::<Vec<_>>()
                 }
                 // All of them are kept with it.
-                media @ Media::Remote { .. } => media.files(true, None).await,
+                media @ (Media::Remote { .. } | Media::Document(_)) => {
+                    media.files(true, None).await
+                }
             }
         });
         self.reading.push(cx.spawn(async move |sources, cx| {
@@ -345,6 +367,7 @@ impl TrackSources {
                     };
                     online_subtitles::search(hash, &request, &languages)
                 }
+                Media::Document(_) => online_subtitles::search(|| Ok(None), &request, &languages),
             };
             // Free, unlike a download: shown below the results.
             let left = online_subtitles::account::remaining()
@@ -416,6 +439,13 @@ impl TrackSources {
                     ))
                     .await
                     .map_err(|e| format!("cannot keep the subtitles on {}: {e}", peer.name()))?;
+                    let read =
+                        SubtitleFile::read(name, &downloaded.bytes).map_err(|e| e.to_string())?;
+                    Ok((read, downloaded.remaining))
+                }
+                Media::Document(document) => {
+                    let downloaded = online_subtitles::fetch(file)?;
+                    let name = given_name(&document, file, language.as_deref(), &downloaded);
                     let read =
                         SubtitleFile::read(name, &downloaded.bytes).map_err(|e| e.to_string())?;
                     Ok((read, downloaded.remaining))
@@ -587,6 +617,26 @@ async fn send(path: &Path, peer: &Peer, media: &RemotePath) -> Result<SubtitleFi
     }
 }
 
+/// The name of subtitles downloaded for a document, as if they were beside it. With
+/// their number, as a track is known by its name alone, which others may share.
+fn given_name(
+    document: &Document,
+    file: FileId,
+    language: Option<&str>,
+    downloaded: &Downloaded,
+) -> String {
+    let stem = Path::new(&document.name).file_stem().unwrap_or_default();
+    let extension = (downloaded.name.as_deref())
+        .and_then(|name| Path::new(name).extension())
+        .unwrap_or("srt".as_ref());
+    let language = language.map(|code| format!(".{code}")).unwrap_or_default();
+    format!(
+        "{}.{file}{language}.{}",
+        stem.display(),
+        extension.display()
+    )
+}
+
 /// Reads one of the subtitle files that the device of `media` keeps with it.
 async fn read_given(peer: &Peer, media: &RemotePath, name: String) -> Option<SubtitleFile> {
     let bytes = (peer
@@ -615,8 +665,6 @@ fn to_read_again(media: &Path, cache: &Path, tracks: Vec<PathBuf>) -> Vec<PathBu
 #[cfg(test)]
 mod tests {
     use std::fs;
-
-    use opensubtitles::Downloaded;
 
     use super::*;
     use common::online_subtitles;
