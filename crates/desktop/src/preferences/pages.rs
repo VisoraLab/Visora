@@ -107,26 +107,17 @@ impl Builder<'_, '_> {
     fn general(&mut self) -> Vec<(&'static str, Vec<Line>)> {
         let file = paths::settings().join("settings.json");
         let updates = (self.updates().into_iter()).map(|lines| ("Updates", lines));
-        let groups = vec![
-            (
-                "Diagnostics",
-                vec![
-                    self.switch("Show Statistics", |s| &mut s.playback.statistics)
-                        .note("Writes what the player is doing over the video"),
-                ],
-            ),
-            (
-                "Files",
-                vec![
-                    Line::beside(
-                        "Configuration File",
-                        self.runs("Show in Folder", Command::Reveal(file)),
-                    ),
-                    Line::beside("Reset All Settings", self.erases("Reset", Erase::Settings))
-                        .note("The library, the queue and the bookmarks stay as they are"),
-                ],
-            ),
-        ];
+        let groups = vec![(
+            "Files",
+            vec![
+                Line::beside(
+                    "Configuration File",
+                    self.runs("Show in Folder", Command::Reveal(file)),
+                ),
+                Line::beside("Reset All Settings", self.erases("Reset", Erase::Settings))
+                    .note("The library, the queue and the bookmarks stay as they are"),
+            ],
+        )];
         (updates.chain(self.default_player()))
             .chain(groups)
             .collect()

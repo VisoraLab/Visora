@@ -230,17 +230,6 @@ impl SettingsPage {
             false => Vec::new(),
         };
         let rows = vec![
-            heading("Diagnostics"),
-            self.toggle(
-                Toggle {
-                    id: "statistics",
-                    name: "Show Statistics",
-                    note: Some("Writes what the player is doing over the video"),
-                    on: settings.playback.statistics,
-                    change: |settings| settings.playback.statistics ^= true,
-                },
-                cx,
-            ),
             heading("Settings"),
             self.erase_button(
                 Reset::All,
