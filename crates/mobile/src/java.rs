@@ -360,6 +360,11 @@ pub fn device_name() -> Option<String> {
         .flatten()
 }
 
+/// Shows the interface in place of the launch screen, which waits for it to be drawn.
+pub fn show_interface() {
+    log_error(call(jni_str!("showInterface"), jni_sig!(() -> void), &[]));
+}
+
 /// Goes back to what was on screen before the app, which keeps running: GameActivity takes
 /// the back key from the system, whatever GPUI does with it.
 pub fn go_back() {

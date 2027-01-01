@@ -3,4 +3,6 @@
     <!-- The colors of the logo: BRAND and ON_BRAND of crates/theme/src/lib.rs. -->
     <color name="brand">#F26B1D</color>
     <color name="on_brand">#17120E</color>
+    <!-- The background of the app: SURFACE_100 of crates/theme/src/lib.rs. -->
+    <color name="background">#121010</color>
 </resources>

@@ -86,6 +86,7 @@ that month.
 
 ### Fixed
 
+- Open Visora on Android without a flash of gray, then black: the launch screen has the color of the app, and stays until the library is drawn.
 - Refresh the external tracks to see those whose file was deleted go away, rather than stay in the list, and no longer marked as downloaded among the subtitles found online.
 - Watch a video in full screen on the desktop without the bottom bar after pressing F: it now hides with the cursor.
 - Tap a list on Android as soon as it is scrolled to its end, such as a subtitle found online: the tap is no longer lost while the list seems to be still.

@@ -41,7 +41,8 @@
             android:exported="true"
             android:launchMode="singleTask"
             android:resizeableActivity="true"
-            android:supportsPictureInPicture="true">
+            android:supportsPictureInPicture="true"
+            android:theme="@style/Main">
             <!-- GameActivity loads libvisora.so, whose android_main runs the application. -->
             <meta-data
                 android:name="android.app.lib_name"
