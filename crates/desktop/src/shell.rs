@@ -1,6 +1,7 @@
 //! The window: places the player and the library, and gives them the keys.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use common::instance::Request;
 use common::settings::{Repeat, Settings};
@@ -52,6 +53,8 @@ use crate::window_bounds::{self, SavedBounds};
 
 /// Between the lists and what is beside them.
 const LISTS_MARGIN: Pixels = px(6.0);
+/// How long after a change of the volume it is written, with those that follow.
+const VOLUME_WRITTEN_AFTER: Duration = Duration::from_secs(1);
 
 /// What the user asks to open.
 #[derive(Debug, Clone)]
@@ -173,6 +176,8 @@ pub struct Shell {
     streaming: Option<Task<()>>,
     /// Looks for the next media that is still there.
     stepping: Option<Task<()>>,
+    /// Writes the volume soon, as it changed.
+    writing_volume: Option<Task<()>>,
     /// Of the window, by its title bar.
     grab: Grab,
     /// Shows the video alone, while the window of the shell is closed.
@@ -246,7 +251,10 @@ impl Shell {
                 shell.show_media_controls(cx);
                 cx.notify();
             }),
-            cx.observe(&player, |shell, _, cx| shell.show_media_controls(cx)),
+            cx.observe(&player, |shell, _, cx| {
+                shell.show_media_controls(cx);
+                shell.write_volume_soon(cx);
+            }),
             // For the button of the title bar.
             cx.observe(&updater, |_, _, cx| cx.notify()),
         ];
@@ -288,6 +296,7 @@ impl Shell {
             finding: None,
             streaming: None,
             stepping: None,
+            writing_volume: None,
             grab: Grab::default(),
             pip: None,
             sharing,
@@ -548,6 +557,23 @@ impl Shell {
         if self.state.read(cx).data().pip != Some(bounds) {
             store::update(&self.state, cx, move |state| state.pip = Some(bounds));
         }
+    }
+
+    /// Writes the volume if it changed, without waiting for the app to quit: it may be
+    /// killed, as with Ctrl+C in a terminal.
+    fn write_volume_soon(&mut self, cx: &mut Context<Self>) {
+        let written = self.state.read(cx).data().volume;
+        if self.writing_volume.is_some() || written == Some(self.player.read(cx).volume()) {
+            return;
+        }
+        self.writing_volume = Some(cx.spawn(async move |shell, cx| {
+            cx.background_executor().timer(VOLUME_WRITTEN_AFTER).await;
+            let _ = shell.update(cx, |shell, cx| {
+                shell.writing_volume = None;
+                let volume = shell.player.read(cx).volume();
+                store::update(&shell.state, cx, move |state| state.volume = Some(volume));
+            });
+        }));
     }
 
     /// Writes what is not yet, before the window closes or the app quits.
