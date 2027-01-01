@@ -4,17 +4,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{
-    Anchor, Bounds, Context, Div, FontWeight, Image, InteractiveElement as _, IntoElement,
-    MouseButton, ParentElement as _, Pixels, Point, ScrollHandle, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Task, Window, anchored, div, img, point,
-    prelude::FluentBuilder as _, px, rgb, rgba, size,
+    Anchor, Anchored, Bounds, Context, Div, FontWeight, Image, InteractiveElement as _,
+    IntoElement, MouseButton, ParentElement as _, Pixels, Point, ScrollHandle, SharedString,
+    Stateful, StatefulInteractiveElement as _, Styled as _, Task, Window, anchored, div, img,
+    point, prelude::FluentBuilder as _, px, rgb, rgba, size,
 };
 
 use crate::command::Command;
 use crate::controls::Reachable as _;
 use crate::controls::glyph;
 use crate::icons::{icon, two_tone};
-use crate::motion;
+use crate::motion::{self, Presence};
 use crate::tooltip::tooltip;
 use crate::track_sources::Input;
 
@@ -458,39 +458,113 @@ pub fn backdrop<V: MenuHost>(cx: &mut Context<V>) -> Div {
 
 /// The menu above its backdrop, which covers the window.
 pub fn overlay<V: MenuHost>(menu: &Menu, window: &Window, cx: &mut Context<V>) -> Div {
-    let submenu = menu.open.and_then(|index| {
-        let items = menu.submenu(index)?;
-        let beside = menu.item_bounds(index)?;
-        let list = list(Level::Submenu, items, None, None, menu.row, window, cx);
-        Some(
-            anchored()
-                .attach(beside, Anchor::TopRight)
-                // The first item is at the height of the one that opens it.
-                .offset(point(Pixels::ZERO, -PADDING - px(1.0)))
-                .snap_to_window_with_margin(MARGIN)
-                // Each submenu appears, even right after another one.
-                .child(motion::appear(("submenu-appears", index), list)),
-        )
-    });
+    let items = motion::appear("menu-appears", items(menu, window, cx));
     backdrop(cx)
-        .child(
-            anchored()
-                .position(menu.position)
-                .snap_to_window_with_margin(MARGIN)
-                .child(motion::appear(
-                    "menu-appears",
-                    list(
-                        Level::Menu,
-                        &menu.items,
-                        menu.open,
-                        Some(&menu.scroll),
-                        menu.row,
-                        window,
-                        cx,
-                    ),
-                )),
-        )
-        .children(submenu)
+        .child(placed(menu, items))
+        .children(submenu(menu, window, cx))
+}
+
+/// The list of the items of the menu itself.
+fn items<V: MenuHost>(menu: &Menu, window: &Window, cx: &mut Context<V>) -> Stateful<Div> {
+    list(
+        Level::Menu,
+        &menu.items,
+        menu.open,
+        Some(&menu.scroll),
+        menu.row,
+        window,
+        cx,
+    )
+}
+
+/// Puts the items of `menu` where it was opened, within the window.
+fn placed(menu: &Menu, items: impl IntoElement) -> Anchored {
+    anchored()
+        .position(menu.position)
+        .snap_to_window_with_margin(MARGIN)
+        .child(items)
+}
+
+/// The submenu that is open, beside its item.
+fn submenu<V: MenuHost>(menu: &Menu, window: &Window, cx: &mut Context<V>) -> Option<Anchored> {
+    let index = menu.open?;
+    let items = menu.submenu(index)?;
+    let beside = menu.item_bounds(index)?;
+    let list = list(Level::Submenu, items, None, None, menu.row, window, cx);
+    Some(
+        anchored()
+            .attach(beside, Anchor::TopRight)
+            // The first item is at the height of the one that opens it.
+            .offset(point(Pixels::ZERO, -PADDING - px(1.0)))
+            .snap_to_window_with_margin(MARGIN)
+            // Each submenu appears, even right after another one.
+            .child(motion::appear(("submenu-appears", index), list)),
+    )
+}
+
+/// The menu of a view, which closes at once for the rest of the application, but is
+/// still drawn while it fades away.
+pub struct MenuSlot {
+    /// What is drawn, open or on its way out.
+    drawn: Option<Menu>,
+    is_open: bool,
+    presence: Presence,
+}
+
+impl Default for MenuSlot {
+    fn default() -> Self {
+        Self {
+            drawn: None,
+            is_open: false,
+            presence: Presence::new(false),
+        }
+    }
+}
+
+impl MenuSlot {
+    /// Opens `menu`, which appears from the start, in the place of any other.
+    pub fn open(&mut self, menu: Menu) {
+        self.drawn = Some(menu);
+        self.is_open = true;
+        self.presence.jump(false);
+    }
+
+    /// Returns whether a menu was open.
+    pub fn close(&mut self) -> bool {
+        std::mem::take(&mut self.is_open)
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.is_open
+    }
+
+    /// The menu that is open.
+    pub fn get_mut(&mut self) -> Option<&mut Menu> {
+        self.drawn.as_mut().filter(|_| self.is_open)
+    }
+
+    /// To be called for each picture of the window. Returns the menu above its
+    /// backdrop, which covers the window. Once closed, it takes no click, and lets
+    /// those around it through.
+    pub fn layer<V: MenuHost>(&mut self, window: &Window, cx: &mut Context<V>) -> Option<Div> {
+        let open = self.is_open;
+        let shown = self.presence.follow(open, window, cx);
+        if !open && shown <= 0.0 {
+            self.drawn = None;
+        }
+        let menu = self.drawn.as_ref()?;
+        let area = match open {
+            true => backdrop(cx),
+            false => div().absolute().inset_0(),
+        };
+        let items = motion::risen(div(), shown)
+            .child(items(menu, window, cx))
+            .when(!open, |items| {
+                items.child(div().absolute().inset_0().occlude())
+            });
+        let submenu = submenu(menu, window, cx).filter(|_| open);
+        Some(area.child(placed(menu, items)).children(submenu))
+    }
 }
 
 #[cfg(test)]

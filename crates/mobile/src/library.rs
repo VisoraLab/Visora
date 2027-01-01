@@ -28,6 +28,7 @@ use ui::library::listing::{self, Entry, Kind};
 use ui::library::source::{self, Source};
 use ui::library::{self, Address, RemotePath, Thumbnails, selection::Selection};
 use ui::menu::Item;
+use ui::motion::{self, Presence};
 use ui::sharing::Sharing;
 use ui::store::{self, Store};
 use ui::update::{Status, Updater};
@@ -116,6 +117,8 @@ pub struct LibraryView {
     /// The question asked to the user: the permission, or the folder to add.
     asking: Option<Task<()>>,
     menu_open: bool,
+    /// How much of the menu is drawn, also while it closes.
+    menu_shown: Presence,
     /// The item of the menu that forgets all that was played was tapped once: waits for
     /// the second tap for a while.
     confirming_clear: Option<Task<()>>,
@@ -166,6 +169,7 @@ impl LibraryView {
             can_read: java::can_read_media(),
             asking: None,
             menu_open: false,
+            menu_shown: Presence::new(false),
             confirming_clear: None,
             thumbnails: Thumbnails::default(),
             selection: Selection::default(),
@@ -833,7 +837,9 @@ impl LibraryView {
         )
     }
 
-    fn menu(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    /// The menu in the top right corner, `shown` from 0 to 1. Once closed, it takes no
+    /// tap while it fades away.
+    fn menu(&self, shown: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let item = |id: &'static str, icon: &'static [u8], name: &'static str| {
             div()
                 .id(id)
@@ -846,13 +852,10 @@ impl LibraryView {
                 .child(glyph(icon, theme::MUTED).size(size::ROW_ICON))
                 .child(name)
         };
-        div()
+        let menu = div()
             .id("library-menu")
             .occlude()
-            .absolute()
-            .top(size::BAR)
-            .right(px(8.0))
-            .w(px(288.0))
+            .w_full()
             .py_1()
             .rounded(px(12.0))
             .bg(rgb(theme::SURFACE_200))
@@ -907,6 +910,15 @@ impl LibraryView {
                     },
                 )),
             )
+            .when(!self.menu_open, |menu| {
+                menu.child(div().absolute().inset_0().occlude())
+            });
+        div()
+            .absolute()
+            .top(size::BAR)
+            .right(px(8.0))
+            .w(px(288.0))
+            .child(motion::risen(menu, shown))
     }
 
     /// The title and the menu, or what can be done to the selection.
@@ -1062,6 +1074,7 @@ impl EventEmitter<LibraryEvent> for LibraryView {}
 impl Render for LibraryView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.want_thumbnails(cx);
+        let menu_shown = self.menu_shown.follow(self.menu_open, window, cx);
         let safe = window.insets().safe_area;
         let width = window.viewport_size().width - safe.left - safe.right - MARGIN * 2.0;
         let grid = layout::grid(width, CARD_WIDTH, GAP);
@@ -1196,20 +1209,21 @@ impl Render for LibraryView {
             .child(self.header(cx))
             .child(content)
             .when(self.menu_open, |library| {
-                library
-                    .child(
-                        // A tap beside the menu closes it.
-                        div()
-                            .id("menu-shade")
-                            .occlude()
-                            .absolute()
-                            .inset_0()
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.menu_open = false;
-                                cx.notify();
-                            })),
-                    )
-                    .child(self.menu(cx))
+                library.child(
+                    // A tap beside the menu closes it.
+                    div()
+                        .id("menu-shade")
+                        .occlude()
+                        .absolute()
+                        .inset_0()
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.menu_open = false;
+                            cx.notify();
+                        })),
+                )
+            })
+            .when(self.menu_open || menu_shown > 0.0, |library| {
+                library.child(self.menu(menu_shown, cx))
             })
     }
 }
