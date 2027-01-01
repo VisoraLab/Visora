@@ -48,6 +48,7 @@ that month.
 - Update Visora on Windows from the app: an Update button in the title bar tells of a new release, or of a new nightly for Visora Nightly, looked for once a day. See what changed, download it, then install it: Visora closes, and opens again once updated. Turn the daily check off, or check now, in the general settings.
 - Play the videos of your other devices one after the other: the series of the one you play comes in your queue, where you can also add others, beside those of this device, from their menu. Those of a device that is off are skipped.
 - Find the videos played from your other devices in Recent, and in the history on Android, with their pictures and how far you played them.
+- Remove a media from the queue on the desktop with a right click on it.
 - Open the devices you added from the home page of Visora on Android, under Stream.
 
 ### Changed

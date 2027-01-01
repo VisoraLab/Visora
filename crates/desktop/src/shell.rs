@@ -1124,6 +1124,9 @@ impl Shell {
                 });
                 self.offer_queue(cx);
             }
+            Command::Dequeue(media) => {
+                store::update(&self.state, cx, move |state| state.queue.remove(&media));
+            }
             Command::Enqueue(added) => {
                 self.library.update(cx, Library::clear_selection);
                 store::update(&self.state, cx, move |state| {
@@ -1371,6 +1374,9 @@ impl Shell {
                 if let Some(time) = self.player.read(cx).time() {
                     lists.update(cx, |lists, cx| lists.add_bookmark(time, cx));
                 }
+            }
+            ListsEvent::Menu(items) => {
+                self.show_items(items.clone(), window.mouse_position(), cx);
             }
             ListsEvent::Error(message) => {
                 self.player
