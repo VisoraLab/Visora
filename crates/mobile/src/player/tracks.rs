@@ -11,10 +11,10 @@ use ui::icons::icon;
 use ui::online_subtitles::{Known, Rows};
 use ui::tracks::{TrackRows, Tracks};
 
-use super::{Page, PlayerView, options, push_area, touch_area};
+use super::{Page, PlayerView, options, push_area};
 use crate::size;
 
-/// The height of the tabs, which a finger slides to take the panel away.
+/// The height of the tabs.
 pub const TABS_HEIGHT: Pixels = size::TOUCH;
 
 /// The width of the column, at least.
@@ -159,7 +159,7 @@ pub fn panel(
         .p_2()
         .children(rows);
     // Before the list, which would scroll: a finger sliding the panel away anywhere on
-    // it pushes it, as on the tabs. Sliding up, it pushes a tall video first.
+    // it pushes it, its tabs too. Sliding up, it pushes a tall video first.
     let pushed = {
         let entity = cx.entity().downgrade();
         push_area(move |event, inside, window, cx| {
@@ -203,26 +203,7 @@ pub fn panel(
                 .border_color(rgb(theme::BORDER)),
         })
         .child(pushed)
-        .child(
-            // Over the tabs, which it taps: a finger can also slide the panel away.
-            div()
-                .relative()
-                .flex_none()
-                .h(TABS_HEIGHT)
-                .child(tabs)
-                .child(
-                    touch_area(view.touches.tabs.clone(), {
-                        let view = cx.entity();
-                        move |event, bounds, window, cx| {
-                            view.update(cx, |view, cx| {
-                                view.tabs_touched(event, bounds, window, cx)
-                            });
-                        }
-                    })
-                    .absolute()
-                    .inset_0(),
-                ),
-        )
+        .child(div().relative().flex_none().h(TABS_HEIGHT).child(tabs))
         .when_some(header, |panel, header| {
             panel.child(div().flex_none().p_2().pb_0().child(header))
         })

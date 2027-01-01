@@ -112,8 +112,6 @@ pub const MINI_HEIGHT: Pixels = px(84.0);
 /// The picture of the minimized player, and its margin on the left.
 const THUMBNAIL: Size<Pixels> = size(px(112.0), px(63.0));
 const THUMBNAIL_LEFT: Pixels = px(12.0);
-/// How far a finger may move and still tap.
-const TAP_SLOP: f64 = 12.0;
 /// How far away a finger must slide the panel of the tracks for it to close when it
 /// lets go, in fraction of its width or height, unless it went back, or flung it.
 const PANEL_CLOSE_AT: f32 = 0.3;
@@ -233,6 +231,9 @@ pub struct PlayerView {
     pushed: Pixels,
     /// What the scroll under way, or its fling, started on.
     page_scrolled: Option<Page>,
+    /// Whether the finger on the panel of the tracks came down above its list, on the tabs:
+    /// GPUI does not scroll the list with it.
+    above_list: bool,
     /// Whether the finger that drags the video out of full screen went down first:
     /// it then only counts down, not to come back past where it started.
     drag_down: Option<bool>,
@@ -247,8 +248,8 @@ pub struct PlayerView {
     minimizing: Option<f32>,
     /// Where the finger on the video came down, and where it is, in the window.
     finger: (Pixels, Pixels),
-    /// How fast that finger goes, or the one on the minimized player, on the shade of
-    /// the queue or on the tabs of the panel of the tracks.
+    /// How fast that finger goes, or the one on the minimized player or on the shade of
+    /// the queue.
     finger_speed: Speed,
     /// How fast a finger pulls the queue down, growing the video.
     pull_speed: Speed,
@@ -419,7 +420,6 @@ pub(super) struct Touches {
     queue: Rc<Cell<bool>>,
     mini: Rc<Cell<bool>>,
     gauge: Rc<Cell<bool>>,
-    pub(super) tabs: Rc<Cell<bool>>,
 }
 
 /// The finger on the timeline, which moves the position from where it was.
@@ -591,6 +591,7 @@ impl PlayerView {
             pulling: None,
             pushed: Pixels::ZERO,
             page_scrolled: None,
+            above_list: false,
             drag_down: None,
             leaving: false,
             heading: Heading::Up,
@@ -2359,7 +2360,7 @@ impl PlayerView {
     /// A finger scrolling the `page` under the video, `inside` if it came down there, or
     /// the fling after it: up, it first pushes the video up, as far as its box may be
     /// smaller; down, it gives its box back once the list is at its top. Returns whether
-    /// it moved the video: the list is then already scrolled by the rest.
+    /// it took the scroll: the list is then already scrolled by the rest.
     pub(super) fn page_pushed(
         &mut self,
         page: Page,
@@ -2379,12 +2380,15 @@ impl PlayerView {
                 self.page_scrolled = None;
             }
         }
-        let (on_top, scroll) = match page {
-            Page::Queue => (self.panel.is_none(), &self.queue_scroll),
-            Page::Panel => (self.panel.is_some(), &self.tracks_scroll),
+        // The panel makes the video as small in full screen upright as in its box.
+        let (on_top, scroll) = match (page, self.placement) {
+            (Page::Queue, Placement::Watch) => (self.panel.is_none(), &self.queue_scroll),
+            (Page::Panel, Placement::Watch | Placement::Full(Turn::Upright)) => {
+                (self.panel.is_some(), &self.tracks_scroll)
+            }
+            (Page::Queue | Page::Panel, Placement::Full(_) | Placement::Mini) => return false,
         };
-        let free =
-            self.placement == Placement::Watch && !self.leaving && on_top && !is_sideways(window);
+        let free = !self.leaving && on_top && !is_sideways(window);
         if !(self.page_scrolled == Some(page) && free) {
             return false;
         }
@@ -2393,7 +2397,8 @@ impl PlayerView {
         let offset = scroll.offset();
         let (pushed, scrolled) =
             swipe::share_scroll(delta.y, before, self.pushable(window), -offset.y);
-        if pushed == before {
+        let by_hand = page == Page::Panel && self.above_list;
+        if pushed == before && !by_hand {
             return false;
         }
         scroll.set_offset(point(offset.x, -scrolled));
@@ -2469,61 +2474,10 @@ impl PlayerView {
         system
     }
 
-    /// A finger on the tabs of the panel of the tracks, whose `bounds` they are: a tap
-    /// opens a tab, a slide toward the right in landscape or down in portrait takes the
-    /// panel away under the finger.
-    pub(super) fn tabs_touched(
-        &mut self,
-        event: &TouchDragEvent,
-        bounds: Bounds<Pixels>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.follow_speed(event);
-        let place = self.panel_place(window);
-        let moved = event.position - event.start_position;
-        let speed = self.finger_speed.per_second(Instant::now());
-        let (along, speed) = match place {
-            tracks::Place::Beside(_) => (moved.x, speed.x),
-            tracks::Place::Under(_) => (moved.y, speed.y),
-        };
-        let shown = (1.0 - along.max(px(0.0)) / place.extent().max(px(1.0))).clamp(0.0, 1.0);
-        match event.phase {
-            TouchPhase::Started => {}
-            TouchPhase::Moved => {
-                if self.panel_drag.is_some() || moved.magnitude() >= TAP_SLOP {
-                    self.panel_drag = Some(shown);
-                }
-            }
-            TouchPhase::Ended => match self.panel_drag.take() {
-                Some(_) => {
-                    let close = swipe::goes_on(1.0 - shown, PANEL_CLOSE_AT, speed);
-                    if close {
-                        self.panel = None;
-                    }
-                    self.panel_shown.release(!close, shown);
-                }
-                None => {
-                    let across =
-                        (event.position.x - bounds.origin.x) / bounds.size.width.max(px(1.0));
-                    let count = Tab::ALL.len();
-                    let index = ((across * count as f32) as usize).min(count - 1);
-                    self.open_tab(Tab::ALL[index]);
-                }
-            },
-            TouchPhase::Cancelled => {
-                if let Some(shown) = self.panel_drag.take() {
-                    self.panel_shown.release(true, shown);
-                }
-            }
-        }
-        cx.notify();
-    }
-
-    /// A finger scrolling the list of the panel of the tracks, `inside` if it came down
-    /// there: once it slides toward the right in landscape, or down at the top of the
-    /// list in portrait, it pushes the panel away instead, as on its tabs. Says whether
-    /// it took the scroll.
+    /// A finger sliding over the panel of the tracks, `inside` if it came down there: once
+    /// it slides toward the right in landscape, or in portrait down from the top of the
+    /// list or from what is above it, as the tabs, it pushes the panel away instead of
+    /// scrolling the list. Says whether it took the scroll.
     pub(super) fn tracks_pushed(
         &mut self,
         event: &ScrollEvent,
@@ -2531,12 +2485,16 @@ impl PlayerView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        if event.touch_phase == TouchPhase::Started {
+            self.above_list = inside && !self.tracks_scroll.bounds().contains(&event.position);
+        }
         let delta = event.delta.pixel_delta(window.line_height());
         let place = self.panel_place(window);
         let (along, across, at_top) = match place {
             tracks::Place::Beside(_) => (delta.x, delta.y, true),
             tracks::Place::Under(_) => {
-                (delta.y, delta.x, self.tracks_scroll.offset().y >= px(-1.0))
+                let at_top = self.tracks_scroll.offset().y >= px(-1.0);
+                (delta.y, delta.x, at_top || self.above_list)
             }
         };
         let extent = place.extent().max(px(1.0));
@@ -2849,8 +2807,9 @@ impl PlayerView {
                 self.expanded.follow(upright, window, cx)
             }
         };
-        // Over the whole window: it comes back in its whole box.
-        if expansion >= 1.0 {
+        // Over the whole window, without the panel of the tracks, which keeps it pushed up:
+        // it comes back in its whole box.
+        if expansion >= 1.0 && self.panel.is_none() && self.panel_shown.paced() <= 0.0 {
             self.pushed = Pixels::ZERO;
         }
         // How far raised it is, in time: as the finger goes, or at the pace of the
