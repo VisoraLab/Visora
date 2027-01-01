@@ -1924,6 +1924,14 @@ impl Render for Shell {
 
         let library = (library_shown > 0.0).then(|| {
             let (covered, width) = (self.library).update(cx, |library, cx| {
+                // At once at its final width, while the lists slide beside it.
+                library.leave_beside(
+                    match shows_lists {
+                        true => lists::PANEL_WIDTH,
+                        false => Pixels::ZERO,
+                    },
+                    window,
+                );
                 let width = library.width(window);
                 match self.screen {
                     // Beside the player at once, for the edge between them to stay
@@ -2013,7 +2021,9 @@ impl Render for Shell {
                                 .top_0()
                                 .right(-lists::PANEL_WIDTH * (1.0 - lists_shown))
                                 .bottom_0()
-                                .py(LISTS_MARGIN),
+                                .py(LISTS_MARGIN)
+                                // Around them, apart from the library.
+                                .bg(rgb(theme::SURFACE_200)),
                         )
                     }),
             ),
