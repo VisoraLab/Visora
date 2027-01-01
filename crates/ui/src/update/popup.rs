@@ -142,7 +142,7 @@ impl Render for UpdatePopup {
         // On a phone, long notes would take the whole screen.
         .when(cfg!(target_os = "android"), |card| {
             let most = if screen.height > screen.width {
-                0.75
+                0.85
             } else {
                 0.9
             };
