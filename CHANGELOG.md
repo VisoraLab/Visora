@@ -10,7 +10,7 @@ that month.
 
 ### Added
 
-- Use the app in French: it follows the language of the system, or the one chosen in the settings of the app on the desktop, and in those of Android for the app, since version 13. The notifications and the tile of the Quick Settings follow it too.
+- Use the app in French: it follows the language of the system, or the one chosen in the settings of the app on the desktop, and in those of Android for the app, since version 13. The notifications and the tile of the Quick Settings follow it too, as does the icon in the tray while the library is shared.
 - Hold the left button on the video in picture in picture to change the speed, as in the window.
 - Hold Shift while resizing the picture in picture to keep the proportions of the video, on Windows, even if Shift is released before the button.
 - See in the corner of the video which key was pressed and what it did, when it mutes the sound, changes the speed or hides the UI on the desktop.

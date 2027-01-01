@@ -443,6 +443,16 @@ devices-let-in = Appareils acceptés
 devices-let-in-none = Aucun pour l'instant. Un appareil demande à sa première connexion.
 devices-let-in-about = Un appareil oublié doit redemander.
 
+## Icon of the server in the tray
+
+tray-open = Ouvrir { $name }
+tray-lock = Verrouiller et éteindre l'écran
+tray-unread = Partagée, aucun appareil connecté
+tray-read = { $count ->
+    [one] Partagée avec { $count } appareil
+   *[other] Partagée avec { $count } appareils
+}
+
 ## Updates of the app
 
 update = Mettre à jour
