@@ -4,6 +4,7 @@
 use gpui::{
     Div, ElementId, ParentElement as _, SharedString, Styled as _, div, prelude::*, px, rgb,
 };
+use i18n::tr;
 use share::EndpointId;
 
 use crate::qr_code::QrCode;
@@ -12,7 +13,7 @@ use crate::qr_code::QrCode;
 /// is there now, when that means something.
 pub fn device(name: String, id: EndpointId, connected: Option<bool>) -> Div {
     let details = match connected {
-        Some(true) => format!("Connected · {}", short(id)),
+        Some(true) => tr!("device-connected", id = short(id).to_string()),
         Some(false) | None => short(id).to_string(),
     };
     div()

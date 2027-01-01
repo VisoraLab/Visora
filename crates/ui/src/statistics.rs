@@ -6,6 +6,7 @@ use engine::{AudioInfo, Player, VideoInfo};
 use gpui::{
     Div, FontFeatureTag, FontFeatures, ParentElement as _, Pixels, Styled as _, div, px, rgb, rgba,
 };
+use i18n::tr;
 
 use crate::layout;
 use crate::speed::speed_name;
@@ -27,13 +28,16 @@ pub fn overlay(player: &Player) -> Div {
             frame_rate,
         } = video;
         let decoder = if stats.hardware { "GPU" } else { "CPU" };
-        lines.push(("Video", format!("{codec}, {width} × {height}, {decoder}")));
+        lines.push((
+            tr!("video"),
+            format!("{codec}, {width} × {height}, {decoder}"),
+        ));
         if let Some(rate) = frame_rate {
-            lines.push(("Frame Rate", format!("{rate:.3} fps")));
+            lines.push((tr!("stats-frame-rate"), format!("{rate:.3} fps")));
         }
         // Apart: nothing after a number that grows, which would move.
-        lines.push(("Shown", stats.shown.to_string()));
-        lines.push(("Dropped", stats.dropped.to_string()));
+        lines.push((tr!("stats-shown"), stats.shown.to_string()));
+        lines.push((tr!("stats-dropped"), stats.dropped.to_string()));
     }
     if let Some(audio) = &info.audio {
         let AudioInfo {
@@ -42,23 +46,26 @@ pub fn overlay(player: &Player) -> Div {
             channels,
         } = audio;
         let sound = format!("{codec}, {rate} Hz, {channels} ch");
-        lines.push(("Audio", sound));
+        lines.push((tr!("audio"), sound));
     }
     if let Some(rate) = info.bit_rate {
-        lines.push(("Bitrate", format!("{:.2} Mb/s", rate as f64 / 1e6)));
+        lines.push((
+            tr!("stats-bitrate"),
+            format!("{:.2} Mb/s", rate as f64 / 1e6),
+        ));
     }
-    lines.push(("Buffered", format!("{:.2} MB", stats.buffered as f64 / 1e6)));
-    let direction = if player.is_reversed() {
-        ", backward"
-    } else {
-        ""
-    };
     lines.push((
-        "Speed",
-        format!("{}{direction}", speed_name(player.speed())),
+        tr!("stats-buffered"),
+        format!("{:.2} MB", stats.buffered as f64 / 1e6),
     ));
+    let speed = speed_name(player.speed()).to_string();
+    let speed = match player.is_reversed() {
+        true => tr!("stats-speed-backward", speed = speed),
+        false => speed,
+    };
+    lines.push((tr!("speed"), speed));
     let position = player.position(Instant::now());
-    lines.push(("Position", layout::precise_time(position)));
+    lines.push((tr!("position"), layout::precise_time(position)));
 
     div()
         .absolute()

@@ -7,6 +7,7 @@ use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Pixels,
     Point, Render, Styled as _, Subscription, WeakEntity, Window, px,
 };
+use i18n::tr;
 
 use super::{Request, RequestField, language_items, languages_name};
 use crate::menu::Item;
@@ -49,9 +50,11 @@ impl EventEmitter<RequestFormEvent> for RequestForm {}
 impl RequestForm {
     pub fn new(settings: Entity<Store<Settings>>, cx: &mut Context<Self>) -> Self {
         // Enter and Tab go from one to the next.
-        let episode = cx.new(|cx| TextField::new("Episode", cx));
-        let season = cx.new(|cx| TextField::new("Season", cx).followed_by(episode.clone()));
-        let title = cx.new(|cx| TextField::new("Title", cx).followed_by(season.clone()));
+        let episode = cx.new(|cx| TextField::new(|| tr!("request-episode"), cx));
+        let season =
+            cx.new(|cx| TextField::new(|| tr!("request-season"), cx).followed_by(episode.clone()));
+        let title =
+            cx.new(|cx| TextField::new(|| tr!("request-name"), cx).followed_by(season.clone()));
         let typed = |field: RequestField| {
             move |view: &mut Self,
                   entity: Entity<TextField>,
@@ -196,7 +199,7 @@ impl Render for RequestForm {
         let by_hash = (self.sources())
             .and_then(|sources| Some(sources.read(cx).online()?.request.by_hash))
             .unwrap_or_default();
-        let field = |name, id, field: &Entity<TextField>| {
+        let field = |name: String, id: &'static str, field: &Entity<TextField>| {
             row(name).child(options::field(id).w(WIDTH).child(field.clone()))
         };
         let chosen = self.languages(cx).to_vec();
@@ -204,16 +207,20 @@ impl Render for RequestForm {
         let items = move |_: &App| language_items(&chosen);
         let languages = options::dropdown("request-languages", name, items, cx).w(WIDTH);
         let by_hash =
-            options::switch_row("Search by File Hash", by_hash, true, cx, |view, _, cx| {
+            options::switch_row(tr!("request-by-hash"), by_hash, true, cx, |view, _, cx| {
                 view.toggle_search_by_hash(cx);
             });
-        crate::popup::card("OpenSubtitles Search", cx, |_, _, cx| {
+        crate::popup::card(tr!("request-title"), cx, |_, _, cx| {
             cx.emit(RequestFormEvent::Close);
         })
-        .child(field("Title", "request-title", &self.title))
-        .child(field("Season", "request-season", &self.season))
-        .child(field("Episode", "request-episode", &self.episode))
-        .child(row("Languages").child(languages))
+        .child(field(tr!("request-name"), "request-title", &self.title))
+        .child(field(tr!("request-season"), "request-season", &self.season))
+        .child(field(
+            tr!("request-episode"),
+            "request-episode",
+            &self.episode,
+        ))
+        .child(row(tr!("request-languages")).child(languages))
         .child(by_hash)
     }
 }

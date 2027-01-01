@@ -8,6 +8,7 @@
 use std::env;
 use std::path::{Path, PathBuf};
 
+use i18n::tr;
 use log::{debug, warn};
 use ui::app_info::APP_ID;
 use windows::Win32::Storage::EnhancedStorage::PKEY_Title;
@@ -20,7 +21,7 @@ use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{
     DestinationList, EnumerableObjectCollection, ICustomDestinationList, IShellLinkW, ShellLink,
 };
-use windows::core::{HSTRING, Interface as _, Result, w};
+use windows::core::{HSTRING, Interface as _, Result};
 
 use super::Request;
 
@@ -90,7 +91,7 @@ fn show(videos: &[PathBuf]) -> Result<Vec<PathBuf>> {
         }
         if links.GetCount()? > 0
             // Refused if the user turned off recent files in the settings of Windows.
-            && let Err(e) = list.AppendCategory(w!("Recent"), &links)
+            && let Err(e) = list.AppendCategory(&HSTRING::from(tr!("recent")), &links)
         {
             debug!("windows does not take the recent videos: {e}");
         }

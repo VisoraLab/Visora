@@ -3,6 +3,7 @@
 use std::ops::Range;
 
 use gpui::{Bounds, Pixels, Point, Size, point, size};
+use i18n::tr;
 
 /// The largest area of the given proportions centred in `bounds`.
 pub fn fit(content: Size<f32>, bounds: Bounds<Pixels>) -> Bounds<Pixels> {
@@ -87,21 +88,24 @@ pub fn short_time(seconds: f64) -> String {
 
 /// `1h 2m`
 pub fn rounded_time(seconds: f64) -> String {
-    let minutes = (seconds.max(0.0) / 60.0).ceil() as u64;
-    match (minutes / 60, minutes % 60) {
-        (0, m) => format!("{m}m"),
-        (h, m) => format!("{h}h {m}m"),
+    match hours_and_minutes(seconds) {
+        (0, minutes) => tr!("time-minutes", minutes = minutes),
+        (hours, minutes) => tr!("time-hours", hours = hours, minutes = minutes),
     }
+}
+
+/// Rounded up to the minute.
+fn hours_and_minutes(seconds: f64) -> (u64, u64) {
+    let minutes = (seconds.max(0.0) / 60.0).ceil() as u64;
+    (minutes / 60, minutes % 60)
 }
 
 /// `10 Seconds`, or `2 Minutes` if that is exact.
 pub fn whole_time(seconds: u32) -> String {
-    let (count, unit) = match seconds {
-        s if s > 0 && s % 60 == 0 => (s / 60, "Minute"),
-        s => (s, "Second"),
-    };
-    let plural = if count == 1 { "" } else { "s" };
-    format!("{count} {unit}{plural}")
+    match seconds {
+        s if s > 0 && s % 60 == 0 => tr!("minutes", count = (s / 60)),
+        s => tr!("seconds", count = s),
+    }
 }
 
 #[cfg(test)]
@@ -160,7 +164,7 @@ mod tests {
         assert_eq!(precise_time(59.9996), "00:01:00:000");
         assert_eq!(short_time(1386.2), "23:06");
         assert_eq!(short_time(3723.0), "1:02:03");
-        assert_eq!(rounded_time(7380.0), "2h 3m");
-        assert_eq!(rounded_time(10.0), "1m");
+        assert_eq!(hours_and_minutes(7380.0), (2, 3));
+        assert_eq!(hours_and_minutes(10.0), (0, 1));
     }
 }

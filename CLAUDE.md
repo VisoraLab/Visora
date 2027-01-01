@@ -16,9 +16,11 @@ crates/
   server/   le serveur de la library, sans interface : sa boucle (bibliothèque), et le programme `visora-server`, lancé par l'app ou seul sur une machine sans écran ; sous Android, le `ShareService` fait tourner la boucle
   common/   bibliothèque : ce que l'application sait et retient, sans interface (fichiers, réglages, library, sous-titres, partage)
   theme/    couleurs et tailles du système de design
+  i18n/     bibliothèque : les textes de l'interface, dans la langue de l'utilisateur (macro `tr!`)
   opensubtitles/  bibliothèque : recherche et téléchargement de sous-titres sur OpenSubtitles.com
   updates/  bibliothèque : nouvelles versions de l'application, lues et téléchargées depuis ses releases GitHub
   share/    bibliothèque : la library partagée avec d'autres appareils, et celle des autres lue, sur iroh
+i18n/       les textes, un `visora.ftl` par langue (`en`, `fr`), communs à tous les crates
 packaging/
   flatpak/  manifeste et scripts du Flatpak
   android/  projet Gradle de l'application (module `app`)
@@ -28,12 +30,13 @@ packaging/
 Le sens des dépendances est strict, ne jamais créer d'arête inverse :
 
 ```
-desktop → ui, common, engine, gpui, gpui_platform, theme (feature `gpui`), share, mpris-server (Linux), windows et raw-window-handle (Windows), keepawake, trash
+desktop → ui, common, engine, i18n, gpui, gpui_platform, theme (feature `gpui`), share, mpris-server (Linux), windows et raw-window-handle (Windows), keepawake, trash
 server → common, share, jiff (sauf Android), tray-icon et resvg (Linux, Windows), zbus et futures-lite (Linux), windows-sys (Windows), keepawake (Windows, macOS)
-mobile → ui, common, engine, gpui, gpui_platform, theme (feature `gpui`), share, server, jni et android_logger
-ui     → common, engine, gpui, theme (feature `gpui`), opensubtitles, updates, share
-common → engine, theme (sans `gpui`), opensubtitles, updates, share, serde_json, atomicwrites, image, interprocess, keyring (keyring-core et android-native-keyring-store sous Android), env_logger (sauf Android), windows (Windows)
+mobile → ui, common, engine, i18n, gpui, gpui_platform, theme (feature `gpui`), share, server, jni et android_logger
+ui     → common, engine, i18n, gpui, theme (feature `gpui`), opensubtitles, updates, share
+common → engine, theme (sans `gpui`), opensubtitles, updates, share, thiserror, serde_json, atomicwrites, image, interprocess, keyring (keyring-core et android-native-keyring-store sous Android), env_logger (sauf Android), windows (Windows)
 theme → gpui (feature `gpui`, pour ses tailles : sans elle, seulement les couleurs)
+i18n  → i18n-embed, i18n-embed-fl, rust-embed, sys-locale
 opensubtitles → ureq
 updates → ureq, sha2
 share → engine, iroh, tokio, postcard
@@ -64,7 +67,8 @@ engine → ffmpeg, cpal, jni et ndk (Android), windows (Windows)
 - **Vignettes en cache** : `image` (JPEG seulement).
 - **Fichiers de l'application** : JSON par `serde_json`, remplacés d'un coup par `atomicwrites` (jamais vus à moitié écrits), et `dirs` (dossiers de chaque système).
 - **Ligne de commande** : `clap` (`derive`).
-- **Langue de l'utilisateur** (sous-titres par défaut) : `sys-locale`.
+- **Langue de l'utilisateur** (interface et sous-titres par défaut) : `sys-locale`.
+- **Traductions** : Fluent, par `i18n-embed-fl`, qui vérifie à la compilation la clé et les arguments de chaque `tr!` contre l'anglais. Les textes sont embarqués dans le programme.
 - **Instance unique** : `interprocess` (socket Unix, ou tube nommé sous Windows).
 - **Icône du tray** (celle du serveur, lancé avec `--tray`) : `tray-icon`, avec son backend `ksni` sous Linux (StatusNotifierItem sur D-Bus, sans GTK), et l'icône de l'app dessinée par `resvg`. Sous Windows, les clics arrivent à une fenêtre cachée : le thread de l'icône fait tourner sa boucle de messages (`server/src/tray/message_loop.rs`, sur `windows-sys`), et le serveur attend que l'icône soit retirée avant de finir, sinon elle resterait affichée. Pas sous macOS, où `tray-icon` veut le thread principal.
 - **Contrôles multimédias du système** (`desktop/src/media_controls`) : MPRIS sous Linux (`mpris-server`), SMTC sous Windows (le crate `windows`, même version que GPUI). SMTC est rattaché à une fenêtre : une fenêtre invisible lui est réservée, comme dans Firefox, car le PiP ferme la fenêtre principale ; Windows l'active quand on clique sur ce qui joue, et elle demande alors de montrer le lecteur. Windows tire le nom de l'app de son `AppUserModelID`, donné au lancement (`set_app_identity`) et aux raccourcis de l'installeur. Il n'a ni volume ni commande pour quitter.
@@ -126,6 +130,7 @@ Les modules sont dans `crates/desktop/src` (`about`, `background`, `shell`, `vie
 - **Réutiliser avant de construire.** Regarder d'abord `controls.rs` et `layout.rs` dans `crates/ui/src`, et `assets/icons`, et étendre l'existant plutôt que d'écrire un jumeau.
 - **Rester portable.** Cibles : Linux, Windows, macOS et Android. Tout choix (dépendance, API système, rendu) doit rester compatible avec elles. Le code propre à une plateforme est isolé derrière `#[cfg(...)]`, avec un repli portable (par exemple le décodage sur CPU).
 - **Aucune couleur en dur.** Passer par le crate `theme` (`crates/theme/src/lib.rs`). Couleurs et logo viennent du système de design de l'application (artifact claude.ai), thème sombre.
+- **Aucun texte en dur dans l'interface.** Il passe par `tr!("clé")` (`use i18n::tr;`), ou `tr!("clé", count = n)`, et s'écrit dans chaque `i18n/<langue>/visora.ftl`. La clé est un littéral : pour un enum, un `match`. L'anglais est la langue de repli, et un test vérifie que les autres ont les mêmes clés et arguments. Chaque crate qui appelle `tr!` a son `i18n.toml`, que lit la macro. `common` ne traduit rien : il donne des types (`online_subtitles::Error`, `Zoom`…), que `ui` nomme (`names.rs`, `online_subtitles::failure`). Le serveur, les journaux et les erreurs du moteur restent en anglais ; les textes de Java iraient dans `strings.xml`. Un texte n'est jamais gardé dans une vue, pour changer avec la langue (`translation.rs`, réglage `window.language`). Ajouter une langue : un dossier dans `i18n/`, rien d'autre.
 - **Les icônes passent par la macro `icon!`.** `icon!("volume-high")` embarque `assets/icons/volume-high.svg` à la compilation : un nom faux ne compile pas. Jamais de chemin d'icône lu à l'exécution.
 - **Pas d'async dans le moteur.** Threads OS et canaux (`crossbeam-channel` ou `std::sync::mpsc`).
 - **Ne jamais bloquer le thread de l'interface.** L'ouverture d'un fichier et tout appel système lent passent par `cx.background_spawn` ou un thread, et le résultat est appliqué dans `update`, terminé par `cx.notify()`. Garder la `Task` dans un champ si une nouvelle demande doit annuler l'ancienne.

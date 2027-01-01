@@ -7,10 +7,13 @@ use common::language::Language;
 use common::settings::{AwakeUnread, Color, FontSize, Outline, Settings, SleepTimer, Speakers};
 use gpui::SharedString;
 
-use ui::fonts::DEFAULT_FONT;
+use i18n::tr;
+use ui::fonts::default_font;
+use ui::names::{self, Named as _};
 use ui::online_subtitles::languages_name;
 use ui::options::Unset;
 use ui::speed::{SPEEDS, speed_name};
+use ui::translation;
 
 /// A setting whose value is chosen on a page of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +32,8 @@ pub enum Choice {
     /// Several at once, in order.
     SearchLanguages,
     AwakeUnread,
+    /// That of the interface.
+    Language,
 }
 
 /// What a tap on a line of a choice does.
@@ -51,30 +56,29 @@ pub struct Choosable {
 }
 
 impl Choice {
-    pub fn title(self) -> &'static str {
+    pub fn title(self) -> String {
         match self {
-            Self::SleepTimer => "Sleep Timer",
-            Self::HoldSpeed => "Hold to Change the Speed",
-            Self::Speakers => "Speakers",
-            Self::AudioLanguage => "Preferred Audio Language",
-            Self::SubtitleLanguage => "Preferred Subtitle Language",
-            Self::Font => "Font",
-            Self::Size => "Font Size",
-            Self::TextColor => "Text Color",
-            Self::OutlineColor => "Outline Color",
-            Self::Outline => "Outline Thickness",
-            Self::SearchLanguages => "Search Languages",
-            Self::AwakeUnread => "Stay Awake With No Device",
+            Self::SleepTimer => tr!("sleep-timer"),
+            Self::HoldSpeed => tr!("hold-speed"),
+            Self::Speakers => tr!("speakers"),
+            Self::AudioLanguage => tr!("preferred-audio-language"),
+            Self::SubtitleLanguage => tr!("preferred-subtitle-language"),
+            Self::Font => tr!("font"),
+            Self::Size => tr!("font-size"),
+            Self::TextColor => tr!("text-color"),
+            Self::OutlineColor => tr!("outline-color"),
+            Self::Outline => tr!("outline-thickness"),
+            Self::SearchLanguages => tr!("search-languages"),
+            Self::AwakeUnread => tr!("stay-awake"),
+            Self::Language => tr!("interface-language-of-app"),
         }
     }
 
     /// Under its name, on the page of the section.
-    pub fn note(self) -> Option<&'static str> {
+    pub fn note(self) -> Option<String> {
         match self {
-            Self::HoldSpeed => Some("The speed while a finger is held on the video"),
-            Self::AwakeUnread => {
-                Some("After the last one leaves, or since sharing started. The screen may turn off")
-            }
+            Self::HoldSpeed => Some(tr!("hold-speed-about-phone")),
+            Self::AwakeUnread => Some(tr!("stay-awake-about")),
             _ => None,
         }
     }
@@ -83,18 +87,22 @@ impl Choice {
     pub fn value(self, settings: &Settings) -> SharedString {
         let subtitles = &settings.subtitles;
         match self {
-            Self::SleepTimer => SleepTimer::name(settings.sleep_timer).into(),
+            Self::SleepTimer => settings.sleep_timer.name(),
             Self::HoldSpeed => speed_name(settings.controls.hold_speed),
-            Self::Speakers => settings.audio.stereo.name().into(),
+            Self::Speakers => settings.audio.stereo.name(),
             Self::AudioLanguage => language_name(settings.audio.language, Unset::Original),
             Self::SubtitleLanguage => language_name(subtitles.language, Unset::System),
-            Self::Font => (subtitles.font.clone()).map_or(DEFAULT_FONT.into(), SharedString::from),
-            Self::Size => subtitles.size.name().into(),
+            Self::Font => (subtitles.font.clone()).map_or_else(default_font, SharedString::from),
+            Self::Size => subtitles.size.name(),
             Self::TextColor => color_name(subtitles.color),
             Self::OutlineColor => color_name(subtitles.outline_color),
-            Self::Outline => subtitles.outline.name().into(),
+            Self::Outline => subtitles.outline.name(),
             Self::SearchLanguages => languages_name(&subtitles.search_languages),
-            Self::AwakeUnread => settings.sharing.awake_unread.name().into(),
+            Self::AwakeUnread => settings.sharing.awake_unread.name(),
+            Self::Language => (translation::choices().into_iter())
+                .find(|(_, language)| *language == settings.window.language)
+                .map(|(name, _)| name)
+                .unwrap_or_default(),
         }
     }
 
@@ -103,7 +111,7 @@ impl Choice {
         let subtitles = &settings.subtitles;
         match self {
             Self::SleepTimer => checks(
-                SleepTimer::CHOICES.map(|timer| (SleepTimer::name(timer).into(), timer)),
+                SleepTimer::CHOICES.map(|timer| (timer.name(), timer)),
                 settings.sleep_timer,
                 |settings, timer| settings.sleep_timer = timer,
             ),
@@ -113,7 +121,7 @@ impl Choice {
                 |settings, speed| settings.controls.hold_speed = speed,
             ),
             Self::Speakers => checks(
-                Speakers::ALL.map(|mode| (mode.name().into(), mode)),
+                Speakers::ALL.map(|mode| (mode.name(), mode)),
                 settings.audio.stereo,
                 |settings, mode| settings.audio.stereo = mode,
             ),
@@ -131,13 +139,13 @@ impl Choice {
                 let names =
                     (fonts.iter()).map(|name| (name.clone(), Some(Arc::from(name.as_ref()))));
                 checks(
-                    std::iter::once((DEFAULT_FONT.into(), None)).chain(names),
+                    std::iter::once((default_font(), None)).chain(names),
                     subtitles.font.clone(),
                     |settings, font| settings.subtitles.font = font,
                 )
             }
             Self::Size => checks(
-                FontSize::ALL.map(|size| (size.name().into(), size)),
+                FontSize::ALL.map(|size| (size.name(), size)),
                 subtitles.size,
                 |settings, size| settings.subtitles.size = size,
             ),
@@ -148,14 +156,14 @@ impl Choice {
                 settings.subtitles.outline_color = color
             }),
             Self::Outline => checks(
-                Outline::ALL.map(|outline| (outline.name().into(), outline)),
+                Outline::ALL.map(|outline| (outline.name(), outline)),
                 subtitles.outline,
                 |settings, outline| settings.subtitles.outline = outline,
             ),
             Self::SearchLanguages => {
                 let chosen = &subtitles.search_languages;
                 let ranked = Language::all().map(|language| Choosable {
-                    name: language.name().into(),
+                    name: language.name(),
                     mark: Mark::Rank(
                         (chosen.iter())
                             .position(|known| *known == language)
@@ -169,9 +177,14 @@ impl Choice {
                 ranked.collect()
             }
             Self::AwakeUnread => checks(
-                AwakeUnread::ALL.map(|awake| (awake.name().into(), awake)),
+                AwakeUnread::ALL.map(|awake| (awake.name(), awake)),
                 settings.sharing.awake_unread,
                 |settings, awake| settings.sharing.awake_unread = awake,
+            ),
+            Self::Language => checks(
+                translation::choices(),
+                settings.window.language,
+                |settings, language| settings.window.language = language,
             ),
         }
     }
@@ -198,7 +211,7 @@ fn languages(
     unset: Unset,
     set: fn(&mut Settings, Option<Language>),
 ) -> Vec<Choosable> {
-    let known = Language::all().map(|language| (language.name().into(), Some(language)));
+    let known = Language::all().map(|language| (language.name(), Some(language)));
     checks(
         std::iter::once((unset.name(), None)).chain(known),
         current,
@@ -211,7 +224,7 @@ fn colors(current: Color, set: fn(&mut Settings, Color)) -> Vec<Choosable> {
     let lines = theme::SUBTITLE_CHOICES.iter().map(|&(name, color)| {
         let color = Color(color);
         Choosable {
-            name: name.into(),
+            name: names::color_name(name),
             mark: Mark::Check(color == current),
             swatch: Some(color),
             change: Arc::new(move |settings: &mut Settings| set(settings, color)),
@@ -221,7 +234,7 @@ fn colors(current: Color, set: fn(&mut Settings, Color)) -> Vec<Choosable> {
 }
 
 fn language_name(language: Option<Language>, unset: Unset) -> SharedString {
-    language.map_or_else(|| unset.name(), |language| language.name().into())
+    language.map_or_else(|| unset.name(), |language| language.name())
 }
 
 /// Its name if it is one of those offered, else `#RRGGBB`.
@@ -230,7 +243,7 @@ fn color_name(color: Color) -> SharedString {
         .iter()
         .find(|&&(_, known)| Color(known) == color);
     match offered {
-        Some((name, _)) => (*name).into(),
+        Some((name, _)) => names::color_name(*name),
         None => color.to_string().into(),
     }
 }

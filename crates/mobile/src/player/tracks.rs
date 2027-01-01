@@ -6,6 +6,7 @@
 use std::cell::Cell;
 
 use gpui::{Context, Div, Pixels, ScrollHandle, Size, Stateful, Window, div, prelude::*, px, rgb};
+use i18n::tr;
 use ui::controls;
 use ui::icons::icon;
 use ui::online_subtitles::{Known, Rows};
@@ -60,11 +61,11 @@ impl Tab {
         }
     }
 
-    fn name(self) -> &'static str {
+    fn name(self) -> String {
         match self {
-            Self::Audio => "Audio",
-            Self::Subtitles => "Subtitles",
-            Self::Playback => "Playback",
+            Self::Audio => tr!("audio"),
+            Self::Subtitles => tr!("subtitles"),
+            Self::Playback => tr!("playback"),
         }
     }
 

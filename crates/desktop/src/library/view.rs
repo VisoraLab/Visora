@@ -18,6 +18,7 @@ use gpui::{
     StatefulInteractiveElement as _, Styled as _, Subscription, Task, UniformListScrollHandle,
     Window, div, prelude::FluentBuilder as _, px, rgb, rgba, uniform_list,
 };
+use i18n::tr;
 use ui::command::Command;
 use ui::controls::{button, colored_button, glyph, unavailable};
 use ui::dialog::{self, Wanted};
@@ -180,7 +181,7 @@ impl Library {
         sharing: Entity<Sharing>,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| TextField::new("Search", cx));
+        let search = cx.new(|cx| TextField::new(|| tr!("search"), cx));
         let search_events = cx.subscribe(&search, Self::search_event);
         // The devices, their names, and how the connection to them goes.
         let sharing_events = cx.observe(&sharing, |library, sharing, cx| {
@@ -737,7 +738,7 @@ impl Library {
     pub fn add(&mut self, folder: PathBuf, cx: &mut Context<Self>) {
         if folder.to_str().is_none() {
             // JSON only holds valid text: it would prevent any later save.
-            self.show_error("Cannot add a folder with such a name".into(), cx);
+            self.show_error(tr!("folder-name-refused").into(), cx);
             return;
         }
         self.change_folders(move |folders| folders.add(folder.clone()), cx);
@@ -799,10 +800,10 @@ impl Library {
     fn toggle_command(&self, folder: &Path, cx: &App) -> Item {
         let path = folder.to_owned();
         if self.state.read(cx).data().folders.contains(folder) {
-            Item::new("Remove from Library", Command::RemoveFolder(path))
+            Item::new(tr!("remove-from-library"), Command::RemoveFolder(path))
                 .icon(icon!("folder-two-tone"))
         } else {
-            Item::new("Add to Library", Command::AddThisFolder(path))
+            Item::new(tr!("add-to-library"), Command::AddThisFolder(path))
                 .icon(icon!("new-folder-two-tone"))
         }
     }
@@ -834,7 +835,8 @@ impl Library {
                 items
             }
             (Kind::Device, Address::Device(server)) => vec![
-                Item::new("Remove Device", Command::RemoveDevice(server)).icon(icon!("remove")),
+                Item::new(tr!("remove-device"), Command::RemoveDevice(server))
+                    .icon(icon!("remove")),
             ],
             // What is done to a folder is done on this machine.
             (Kind::Folder | Kind::Media(_) | Kind::Device, _) => return,
@@ -854,9 +856,9 @@ impl Library {
         let is_watched = |media: &Address| history.get(media).is_some_and(Progress::is_finished);
         let can_mark = !watchable.is_empty();
         let mark = if can_mark && watchable.iter().all(is_watched) {
-            Item::new("Mark as Unwatched", Command::Forget(watchable))
+            Item::new(tr!("mark-as-unwatched"), Command::Forget(watchable))
         } else {
-            Item::new("Mark as Watched", Command::MarkWatched(watchable))
+            Item::new(tr!("mark-as-watched"), Command::MarkWatched(watchable))
         };
         let mut items = play_items(&media);
         items.push(
@@ -873,31 +875,34 @@ impl Library {
 
     fn show_place_menu(&mut self, cx: &mut Context<Self>) {
         let mut items =
-            vec![Item::new("Refresh", Command::Refresh).icon(icon!("refresh-two-tone"))];
+            vec![Item::new(tr!("refresh"), Command::Refresh).icon(icon!("refresh-two-tone"))];
         match &self.place {
             // Where the button is not.
             Place::Root if self.add_button(cx).is_none() => items.push(
-                Item::new("Add Folder to Library…", Command::AddFolder)
+                Item::new(tr!("add-folder-to-library-menu"), Command::AddFolder)
                     .icon(icon!("new-folder-two-tone")),
             ),
             Place::Root => {}
             // Nothing brings them back: a second click confirms.
             Place::Recent => items.push(
                 Item::submenu(
-                    "Remove All Recents",
-                    vec![Item::new("Confirm", Command::ClearHistory).about(Some(
-                        "Forgets where you stopped, what you watched and what you chose for each video",
-                    ))],
+                    tr!("remove-all-recents"),
+                    vec![
+                        Item::new(tr!("confirm"), Command::ClearHistory)
+                            .about(Some(tr!("remove-all-recents-about").into())),
+                    ],
                 )
                 .icon(icon!("remove"))
                 .enabled(!self.state.read(cx).data().history.recent().is_empty()),
             ),
             Place::Devices => {
                 if self.add_button(cx).is_none() {
-                    items.push(Item::new("Add a Device…", Command::AddDevice).icon(icon!("add")));
+                    items.push(
+                        Item::new(tr!("add-device-menu"), Command::AddDevice).icon(icon!("add")),
+                    );
                 }
                 items.push(
-                    Item::new("Share This Library…", Command::Sharing)
+                    Item::new(tr!("share-this-library-menu"), Command::Sharing)
                         .icon(icon!("streaming-two-tone"))
                         .shortcut(Shortcut::SecondaryShift("S")),
                 );
@@ -905,7 +910,7 @@ impl Library {
             Place::Folder(address) => {
                 if let Some(parent) = self.place.parent() {
                     items.push(
-                        Item::new("Parent Folder", Command::Browse(parent))
+                        Item::new(tr!("parent-folder"), Command::Browse(parent))
                             .icon(icon!("arrow-up-two-tone")),
                     );
                 }
@@ -922,10 +927,10 @@ impl Library {
         let sort = self.settings.read(cx).data().library.sort;
         let by = |name, by| Item::new(name, Command::SortBy(by)).checked(sort.by == by);
         cx.emit(LibraryEvent::Menu(vec![
-            by("Name", SortBy::Name),
-            by("Latest", SortBy::Modified),
-            by("Largest", SortBy::Size),
-            Item::new("Reverse Order", Command::ReverseSort).checked(sort.reversed),
+            by(tr!("sort-name"), SortBy::Name),
+            by(tr!("sort-latest"), SortBy::Modified),
+            by(tr!("sort-largest"), SortBy::Size),
+            Item::new(tr!("sort-reverse"), Command::ReverseSort).checked(sort.reversed),
         ]));
     }
 
@@ -981,8 +986,8 @@ impl Library {
     /// in the whole window, where there is room.
     fn add_button(&self, cx: &mut Context<Self>) -> Option<Stateful<Div>> {
         let name = match self.place {
-            Place::Root => "Add Folder to Library…",
-            Place::Devices => "Add a Device…",
+            Place::Root => tr!("add-folder-to-library-menu"),
+            Place::Devices => tr!("add-device-menu"),
             Place::Recent | Place::Folder(_) => return None,
         };
         if self.display != Display::Full {
@@ -1103,9 +1108,8 @@ impl Library {
 
     fn count(&self) -> Div {
         let text = match (self.selection.paths().len(), self.entries.len()) {
-            (0, 1) => "1 item".into(),
-            (0, n) => format!("{n} items"),
-            (selected, n) => format!("{selected} of {n} selected"),
+            (0, n) => tr!("item-count", count = n),
+            (selected, n) => tr!("selected-count", selected = selected, count = n),
         };
         div().flex_none().text_xs().child(text)
     }
@@ -1200,7 +1204,7 @@ impl Library {
                             button("expand", icon!("open"), cx, |_, _, cx| {
                                 cx.emit(LibraryEvent::Expand);
                             })
-                            .tooltip(tooltip("Expand (Q)")),
+                            .tooltip(tooltip(tr!("expand-key"))),
                         ),
                 )
                 .child(
@@ -1242,9 +1246,9 @@ impl Library {
 
     fn name_of(&self, place: &Place, cx: &App) -> SharedString {
         match place {
-            Place::Root => "Library".into(),
-            Place::Recent => "Recent".into(),
-            Place::Devices => "Stream".into(),
+            Place::Root => tr!("library").into(),
+            Place::Recent => tr!("recent").into(),
+            Place::Devices => tr!("stream").into(),
             Place::Folder(Address::Device(server)) => {
                 self.sharing.read(cx).device_name(*server, cx)
             }
@@ -1469,18 +1473,18 @@ fn media(entries: &[Entry]) -> impl DoubleEndedIterator<Item = &Address> {
 fn play_items(media: &[Address]) -> Vec<Item> {
     let media = media.to_vec();
     vec![
-        Item::new("Play", Command::Play(media.clone())).icon(icon!("playback-two-tone")),
-        Item::new("Play Next", Command::PlayNext(media.clone())).icon(icon!("next-two-tone")),
-        Item::new("Add to Queue", Command::Enqueue(media)).icon(icon!("queue-two-tone")),
+        Item::new(tr!("play"), Command::Play(media.clone())).icon(icon!("playback-two-tone")),
+        Item::new(tr!("play-next"), Command::PlayNext(media.clone())).icon(icon!("next-two-tone")),
+        Item::new(tr!("add-to-queue"), Command::Enqueue(media)).icon(icon!("queue-two-tone")),
     ]
 }
 
 fn forget_item(media: Vec<Address>) -> Item {
-    Item::new("Remove from Recent", Command::Forget(media)).icon(icon!("remove"))
+    Item::new(tr!("remove-from-recent"), Command::Forget(media)).icon(icon!("remove"))
 }
 
 fn reveal_item(path: PathBuf) -> Item {
-    Item::new("Show in File Explorer", Command::Reveal(path)).icon(icon!("arrow-right-two-tone"))
+    Item::new(tr!("show-in-explorer"), Command::Reveal(path)).icon(icon!("arrow-right-two-tone"))
 }
 
 /// An icon, then its name as the sections go from narrow to wide.
@@ -1516,14 +1520,11 @@ impl Render for Library {
                 .and_then(|server| self.sharing.read(cx).link_note(server, cx))
                 .map(|note| (note, theme::MUTED)),
             (None, _) if self.reading.is_some() || !self.entries.is_empty() => None,
-            (None, _) if found_nothing => Some(("Nothing found".into(), theme::MUTED)),
-            (None, Place::Root) => Some(("Add a folder to see it here".into(), theme::MUTED)),
-            (None, Place::Recent) => Some(("Nothing played yet".into(), theme::MUTED)),
-            (None, Place::Folder(_)) => Some(("Nothing to play here".into(), theme::MUTED)),
-            (None, Place::Devices) => Some((
-                "Add a device to read the library it shares".into(),
-                theme::MUTED,
-            )),
+            (None, _) if found_nothing => Some((tr!("nothing-found").into(), theme::MUTED)),
+            (None, Place::Root) => Some((tr!("library-empty").into(), theme::MUTED)),
+            (None, Place::Recent) => Some((tr!("recent-empty").into(), theme::MUTED)),
+            (None, Place::Folder(_)) => Some((tr!("folder-empty").into(), theme::MUTED)),
+            (None, Place::Devices) => Some((tr!("devices-empty").into(), theme::MUTED)),
         };
         let navigate = |direction| MouseButton::Navigate(direction);
         let sections = match self.display {

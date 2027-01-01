@@ -16,6 +16,7 @@ use common::settings::Settings;
 use common::state::State;
 use common::variant::VARIANT;
 use gpui::{AppContext as _, Context, Entity, EventEmitter, SharedString, Task};
+use i18n::tr;
 use log::{info, warn};
 use updates::{Arch, Build, Check, Client, Installed, Platform, Progress, Update};
 
@@ -107,17 +108,22 @@ impl Status {
     pub fn label(&self) -> Option<SharedString> {
         Some(match self {
             Self::Unknown => return None,
-            Self::Checking => "Checking…".into(),
-            Self::UpToDate => "Up to Date".into(),
-            Self::CheckFailed(_) => "Failed".into(),
-            Self::Available(_) | Self::DownloadFailed { .. } => "Available".into(),
+            Self::Checking => tr!("update-checking").into(),
+            Self::UpToDate => tr!("update-up-to-date").into(),
+            Self::CheckFailed(_) => tr!("update-failed").into(),
+            Self::Available(_) | Self::DownloadFailed { .. } => tr!("update-available").into(),
             Self::Downloading { progress, .. } => {
-                format!("Downloading {:.0} %", progress * 100.0).into()
+                tr!("update-downloading", percent = percent(*progress)).into()
             }
-            Self::Ready { .. } | Self::InstallFailed { .. } => "Ready to Install".into(),
-            Self::Installing { .. } => "Installing…".into(),
+            Self::Ready { .. } | Self::InstallFailed { .. } => tr!("update-ready").into(),
+            Self::Installing { .. } => tr!("update-installing").into(),
         })
     }
+}
+
+/// From 0 to 1, without decimals.
+fn percent(progress: f32) -> String {
+    format!("{:.0}", progress * 100.0)
 }
 
 impl Updater {

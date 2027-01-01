@@ -12,6 +12,7 @@ use gpui::{
     AnyElement, Context, Div, Hsla, Pixels, ScrollHandle, SharedString, Stateful, Window, div,
     linear_color_stop, linear_gradient, point, prelude::*, px, relative, rgb, rgba,
 };
+use i18n::tr;
 use ui::command::Command;
 use ui::controls::glyph;
 use ui::icons::icon;
@@ -246,11 +247,11 @@ fn card(
         .child(
             long_press_area(move |window, cx| {
                 let at = window.mouse_position();
-                let remove = Item::new("Remove from Queue", Command::Dequeue(held.clone()));
+                let remove = Item::new(tr!("remove-from-queue"), Command::Dequeue(held.clone()));
                 // What plays cannot be removed.
                 let remove = remove.icon(icon!("remove")).enabled(!playing);
                 let _ = player.update(cx, |view, cx| {
-                    let clear = Item::new("Clear the Queue", Command::ClearQueue)
+                    let clear = Item::new(tr!("clear-queue"), Command::ClearQueue)
                         .icon(icon!("close"))
                         .enabled(view.state.read(cx).data().queue.has_others());
                     let items = vec![remove, clear];

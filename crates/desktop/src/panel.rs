@@ -7,6 +7,7 @@ use gpui::{
     Context, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _, ScrollAnchor,
     ScrollHandle, Stateful, StatefulInteractiveElement as _, Styled as _, div, px, rgb,
 };
+use i18n::tr;
 use ui::controls::Reachable as _;
 use ui::icons::icon;
 use ui::sleep_timer::Sleep;
@@ -174,7 +175,7 @@ fn footer(active: Tab, cx: &mut Context<PlayerView>) -> Div {
             let page = tab.more();
             footer
                 .child(
-                    footer_button("reset-settings", icon!("replay"), "Reset to Default")
+                    footer_button("reset-settings", icon!("replay"), tr!("reset-to-default"))
                         .border_r_1()
                         .border_color(rgb(theme::BORDER))
                         .reachable()
@@ -183,18 +184,22 @@ fn footer(active: Tab, cx: &mut Context<PlayerView>) -> Div {
                         })),
                 )
                 .child(
-                    footer_button("more-settings", icon!("settings"), "Open Advanced Settings")
-                        .reachable()
-                        .on_click(cx.listener(move |_, _, _, cx| {
-                            cx.emit(PlayerEvent::MoreSettings(page));
-                        })),
+                    footer_button(
+                        "more-settings",
+                        icon!("settings"),
+                        tr!("open-advanced-settings"),
+                    )
+                    .reachable()
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(PlayerEvent::MoreSettings(page));
+                    })),
                 )
         }
     }
 }
 
 /// Takes its share of the bottom of the panel.
-fn footer_button(id: &'static str, icon: &'static [u8], name: &'static str) -> Stateful<Div> {
+fn footer_button(id: &'static str, icon: &'static [u8], name: String) -> Stateful<Div> {
     div()
         .id(id)
         .flex_auto()

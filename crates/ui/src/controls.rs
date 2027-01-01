@@ -9,6 +9,7 @@ use gpui::{
     Stateful, StatefulInteractiveElement, Styled, Svg, Task, Window, canvas, div,
     prelude::FluentBuilder as _, px, relative, rgb, rgba, svg,
 };
+use i18n::tr;
 
 use crate::{layout, motion};
 
@@ -110,7 +111,7 @@ impl Copied {
                         .inset_0()
                         .text_color(rgb(theme::MUTED))
                         .opacity(copied_shown)
-                        .child("Copied"),
+                        .child(tr!("copied")),
                 )
             })
     }
@@ -254,19 +255,20 @@ pub fn tabs(id: &'static str, active: usize, tabs: Vec<impl IntoElement>) -> Div
 
 /// One of [`tabs`]: the name of a part of a panel, shown once clicked.
 pub fn tab<V: 'static>(
-    name: &'static str,
+    name: impl Into<SharedString>,
     icon: &'static [u8],
     is_active: bool,
     cx: &mut Context<V>,
     show: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
 ) -> Stateful<Div> {
+    let name = name.into();
     let color = if is_active {
         theme::BRAND
     } else {
         theme::MUTED
     };
     div()
-        .id(name)
+        .id(name.clone())
         .flex_1()
         .h_full()
         .flex()
@@ -447,8 +449,11 @@ pub fn switch(on: bool) -> impl IntoElement {
         .items_center()
         .justify_center()
         .map(|name| match on {
-            true => name.left(MARGIN).right(beside_knob).child("ON"),
-            false => name.left(beside_knob).right(MARGIN).child("OFF"),
+            true => name.left(MARGIN).right(beside_knob).child(tr!("switch-on")),
+            false => name
+                .left(beside_knob)
+                .right(MARGIN)
+                .child(tr!("switch-off")),
         });
     let slide = SpringAnimation::new(motion::spring(motion::SPRING))
         .to(AnimationPhase::from(on))

@@ -52,8 +52,9 @@ pub fn layer<V: MenuHost>(popup: Div, open: bool, shown: f32, cx: &mut Context<V
 }
 
 /// The button that does what the popup is for, across its width.
-pub fn wide_button(name: &'static str, enabled: bool) -> Stateful<Div> {
-    text_button(name, name, Emphasis::Primary, enabled)
+pub fn wide_button(name: impl Into<SharedString>, enabled: bool) -> Stateful<Div> {
+    let name = name.into();
+    text_button(name.clone(), name, Emphasis::Primary, enabled)
 }
 
 /// How much a [`text_button`] stands out.

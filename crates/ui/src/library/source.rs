@@ -5,6 +5,7 @@ use std::sync::atomic::AtomicBool;
 
 use common::settings::Sort;
 use gpui::SharedString;
+use i18n::tr;
 use log::warn;
 use share::{Peer, RelPath};
 
@@ -38,16 +39,16 @@ pub async fn read(
     let mut entries = match source {
         Source::Folder(folder) => listing::read(&folder).map_err(|e| {
             warn!("cannot read {}: {e}", folder.display());
-            SharedString::from(format!("Cannot read the folder: {e}"))
+            SharedString::from(tr!("cannot-read-folder", error = e.to_string()))
         })?,
         Source::Below(roots) => listing::search(&roots, query, cancelled),
         // Already in order.
         Source::Played(videos) => return Ok(listing::existing(videos, query, cancelled)),
         Source::Shared { peer, at } => {
-            let peer = (peer.recv().await).map_err(|_| SharedString::from("Cancelled"))??;
+            let peer = (peer.recv().await).map_err(|_| SharedString::from(tr!("cancelled")))??;
             shared(&peer, &at, query).await.map_err(|e| {
                 warn!("cannot read {at:?}: {e}");
-                SharedString::from(format!("Cannot read the library of the device: {e}"))
+                SharedString::from(tr!("cannot-read-device", error = e.to_string()))
             })?
         }
     };

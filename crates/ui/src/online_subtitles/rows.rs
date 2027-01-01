@@ -7,6 +7,7 @@ use gpui::{
     ParentElement as _, ScrollAnchor, SharedString, Stateful, StatefulInteractiveElement as _,
     Styled as _, div, prelude::FluentBuilder as _, px, rgb, rgba,
 };
+use i18n::tr;
 use opensubtitles::{FileId, Found};
 
 use super::{Answer, Online, Request, language_name, languages_name};
@@ -94,7 +95,7 @@ impl Rows {
             Answer::Pending => content.push(searching().into_any_element()),
             Answer::Failed(message) => content.push(note(message.clone())),
             Answer::Found(found) if found.is_empty() => {
-                content.push(note("No subtitles found".into()));
+                content.push(note(tr!("online-none-found").into()));
             }
             Answer::Found(found) => {
                 if let Some(failure) = &self.failure {
@@ -106,10 +107,10 @@ impl Rows {
                         .map(|downloaded| downloaded.at.clone());
                     content.push(result(index, found, downloaded, self.downloading, cx));
                 }
-                let mut source = String::from("From OpenSubtitles.com");
-                if let Some(left) = self.left {
-                    source.push_str(&format!(", {left} downloads left today"));
-                }
+                let source = match self.left {
+                    Some(left) => tr!("online-source-left", count = left),
+                    None => tr!("online-source"),
+                };
                 content.push(note(source.into()));
             }
         }
@@ -121,15 +122,12 @@ impl Rows {
         let edit = button("online-edit", icon!("edit"), cx, |_, _, cx| {
             cx.emit(SourcesEvent::EditRequest);
         })
-        .tooltip(tooltip("Change the Search Options"));
+        .tooltip(tooltip(tr!("online-change")));
         let (color, about) = match super::account::username() {
-            Some(user) => (
-                theme::BRAND,
-                format!("Signed In to OpenSubtitles as {user}"),
-            ),
+            Some(user) => (theme::BRAND, tr!("online-signed-in", user = user)),
             None => (
                 theme::INK,
-                format!("Sign In to OpenSubtitles: {}", super::account::LIMITS),
+                tr!("online-sign-in", limits = tr!("online-limits")),
             ),
         };
         let account = colored_button("online-account", icon!("profile"), color, cx, |_, _, cx| {
@@ -139,8 +137,8 @@ impl Rows {
         let search = button("online-search", icon!("search"), cx, |view, window, cx| {
             view.search(window, cx);
         })
-        .tooltip(tooltip("Search OpenSubtitles.com"));
-        heading("Online Tracks")
+        .tooltip(tooltip(tr!("online-search")));
+        heading(tr!("online-tracks"))
             .id("online-tracks")
             .anchor_scroll(Some(self.anchor.clone()))
             .mt_3()
@@ -164,7 +162,7 @@ impl Rows {
             true => div()
                 .italic()
                 .text_color(rgb(theme::MUTED))
-                .child("No title"),
+                .child(tr!("online-no-title")),
             false => div().child(title.clone()),
         };
         let episode = match (season, episode) {
@@ -191,7 +189,7 @@ impl Rows {
                     .bg(rgba(theme::GREEN_DIM))
                     .text_color(rgb(theme::GREEN)),
             )
-            .when(*by_hash, |row| row.child(tag("Hash".into())))
+            .when(*by_hash, |row| row.child(tag(tr!("online-hash").into())))
     }
 }
 
@@ -216,16 +214,16 @@ fn result(
     let is_downloading = downloading == Some(*file);
     let mut about: Vec<SharedString> = Vec::new();
     if is_downloading {
-        about.push("Downloading…".into());
+        about.push(tr!("online-downloading").into());
     } else if downloaded.is_some() {
-        about.push("Downloaded".into());
+        about.push(tr!("online-downloaded").into());
     }
-    about.push(format!("{downloads} downloads").into());
+    about.push(tr!("online-downloads", count = downloads).into());
     if *hearing_impaired {
-        about.push("Hearing Impaired".into());
+        about.push(tr!("online-hearing-impaired").into());
     }
     if *machine_translated {
-        about.push("Machine Translated".into());
+        about.push(tr!("online-machine-translated").into());
     }
     let about = about.join(" · ");
     let (file, language) = (*file, language.clone());
@@ -257,7 +255,7 @@ fn result(
                             .flex_none()
                             .text_xs()
                             .text_color(rgb(theme::BRAND))
-                            .child("Hash Match"),
+                            .child(tr!("online-hash-match")),
                     )
                 }),
         )
@@ -292,7 +290,7 @@ fn searching() -> Div {
         .text_xs()
         .text_color(rgb(theme::MUTED))
         .child(motion::spin(glyph(icon!("loading"), theme::MUTED)))
-        .child("Searching OpenSubtitles.com…")
+        .child(tr!("online-searching"))
 }
 
 /// Holds the request, apart from what it found.

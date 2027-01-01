@@ -14,6 +14,7 @@ use gpui::{
     App, AppContext as _, Context, Entity, EventEmitter, Pixels, Point, ScrollAnchor, SharedString,
     Task, Window, px,
 };
+use i18n::tr;
 use log::warn;
 use opensubtitles::{Downloaded, FileId, MovieHash};
 use share::{Kept, Peer};
@@ -386,7 +387,7 @@ impl TrackSources {
                 if let Some(online) = &mut sources.online {
                     online.answer = Some(match result {
                         Ok(found) => Answer::Found(found.into()),
-                        Err(message) => Answer::Failed(message.into()),
+                        Err(e) => Answer::Failed(online_subtitles::failure(&e)),
                     });
                 }
                 cx.notify();
@@ -416,7 +417,8 @@ impl TrackSources {
                 Media::Local(media) => {
                     let known = known.as_ref().and_then(TrackFile::path).map(Path::to_owned);
                     let (path, left) =
-                        online_subtitles::download(file, language.as_deref(), &media, known)?;
+                        online_subtitles::download(file, language.as_deref(), &media, known)
+                            .map_err(|e| online_subtitles::failure(&e))?;
                     let read = SubtitleFile::open(&path).map_err(|e| e.to_string())?;
                     Ok::<_, SharedString>((read, left))
                 }
@@ -426,7 +428,8 @@ impl TrackSources {
                     {
                         return Ok((read, None));
                     }
-                    let downloaded = online_subtitles::fetch(file)?;
+                    let downloaded =
+                        online_subtitles::fetch(file).map_err(|e| online_subtitles::failure(&e))?;
                     let kept = Kept::Downloaded {
                         name: downloaded.name.clone(),
                         language,
@@ -438,13 +441,20 @@ impl TrackSources {
                         downloaded.bytes.clone(),
                     ))
                     .await
-                    .map_err(|e| format!("cannot keep the subtitles on {}: {e}", peer.name()))?;
+                    .map_err(|e| {
+                        tr!(
+                            "cannot-keep-subtitles",
+                            device = peer.name().to_string(),
+                            error = e.to_string()
+                        )
+                    })?;
                     let read =
                         SubtitleFile::read(name, &downloaded.bytes).map_err(|e| e.to_string())?;
                     Ok((read, downloaded.remaining))
                 }
                 Media::Document(document) => {
-                    let downloaded = online_subtitles::fetch(file)?;
+                    let downloaded =
+                        online_subtitles::fetch(file).map_err(|e| online_subtitles::failure(&e))?;
                     let name = given_name(&document, file, language.as_deref(), &downloaded);
                     let read =
                         SubtitleFile::read(name, &downloaded.bytes).map_err(|e| e.to_string())?;
@@ -595,12 +605,20 @@ fn keep_beside(path: &Path, media: &Path) -> Result<SubtitleFile, engine::Error>
 /// the name it got there. Shown even if it cannot be kept.
 async fn send(path: &Path, peer: &Peer, media: &RemotePath) -> Result<SubtitleFile, SharedString> {
     let name = (path.file_name().and_then(|name| name.to_str()))
-        .ok_or_else(|| SharedString::from(format!("Cannot send {}", path.display())))?
+        .ok_or_else(|| {
+            SharedString::from(tr!("cannot-send-file", file = path.display().to_string()))
+        })?
         .to_owned();
     let too_big = std::fs::metadata(path).is_ok_and(|data| data.len() > MAX_SENT);
     let bytes = match too_big {
-        true => return Err(format!("{name} is too big to be subtitles").into()),
-        false => std::fs::read(path).map_err(|e| format!("Cannot read {name}: {e}"))?,
+        true => return Err(tr!("subtitles-too-big", file = name).into()),
+        false => std::fs::read(path).map_err(|e| {
+            tr!(
+                "cannot-read-file",
+                file = name.clone(),
+                error = e.to_string()
+            )
+        })?,
     };
     let file = SubtitleFile::read(name.clone(), &bytes).map_err(|e| e.to_string())?;
     let kept = Kept::Chosen { name: name.clone() };

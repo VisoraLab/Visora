@@ -4,6 +4,7 @@ use std::sync::{Arc, LazyLock};
 
 use common::variant::VARIANT;
 use gpui::{Image, ImageFormat};
+use i18n::tr;
 
 pub const NAME: &str = VARIANT.name();
 /// `26.12-release-1a2b3c4`: the release, the variant and the commit.
@@ -18,7 +19,9 @@ pub const REPOSITORY: &str = env!("CARGO_PKG_REPOSITORY");
 pub const LICENSE: &str = env!("CARGO_PKG_LICENSE");
 
 /// What the application does, in a few words.
-pub const DESCRIPTION: &str = "Play video and audio files";
+pub fn description() -> String {
+    tr!("app-description")
+}
 
 /// The text of the license, on the web.
 pub fn license_url() -> String {

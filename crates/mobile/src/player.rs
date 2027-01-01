@@ -29,6 +29,7 @@ use gpui::{
     ScrollSource, SharedString, Size, Subscription, Task, TouchDragEvent, TouchPhase, Window,
     canvas, div, point, prelude::*, px, rgb, size,
 };
+use i18n::tr;
 use log::{error, info, warn};
 use ui::framing::{self, Framing, Placed};
 use ui::library::{Address, RemotePath};
@@ -766,7 +767,7 @@ impl PlayerView {
                     Ok(file) => file,
                     Err(e) => {
                         error!("cannot open {}: {e}", path.path);
-                        let message = format!("cannot open this file: {e}");
+                        let message = tr!("cannot-open-file", error = e.to_string());
                         view.cannot_open(message.into(), cx);
                         return;
                     }
@@ -817,7 +818,7 @@ impl PlayerView {
                     Err(e) => {
                         let named = wanted.source.named();
                         error!("cannot open {}: {e}", named.display());
-                        view.message = Some(format!("cannot open this file: {e}").into());
+                        view.message = Some(tr!("cannot-open-file", error = e.to_string()).into());
                     }
                 }
                 cx.notify();
@@ -3430,8 +3431,8 @@ impl PlayerView {
     fn watch_title(&self, cx: &mut Context<Self>) -> gpui::Div {
         let (title, folder) = match (&self.media, &self.message) {
             (Some(media), _) => (media.title.clone(), media.folder.clone()),
-            (None, Some(_)) => ("Cannot play".into(), SharedString::default()),
-            (None, None) => ("Opening…".into(), SharedString::default()),
+            (None, Some(_)) => (tr!("cannot-play").into(), SharedString::default()),
+            (None, None) => (tr!("opening").into(), SharedString::default()),
         };
         let player = cx.entity().downgrade();
         let copied = title.clone();
@@ -3535,8 +3536,8 @@ impl PlayerView {
         let bottom = window.insets().safe_area.bottom;
         let (title, folder) = match (&self.media, &self.message) {
             (Some(media), _) => (media.title.clone(), media.folder.clone()),
-            (None, Some(message)) => ("Cannot play".into(), message.clone()),
-            (None, None) => ("Opening…".into(), SharedString::default()),
+            (None, Some(message)) => (tr!("cannot-play").into(), message.clone()),
+            (None, None) => (tr!("opening").into(), SharedString::default()),
         };
         let framing = self
             .media

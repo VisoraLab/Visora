@@ -10,16 +10,18 @@ use gpui::{
     AnyElement, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div, px, rgb,
 };
+use i18n::tr;
 use ui::command::Command;
 use ui::controls;
 use ui::controls::Reachable as _;
 use ui::equalizer::Preset;
-use ui::fonts::DEFAULT_FONT;
+use ui::fonts::default_font;
 use ui::menu::{Item, Shortcut};
-use ui::online_subtitles::account;
+use ui::names::Named as _;
 use ui::options::{self, Typing};
 use ui::page::Page;
 use ui::speed::speed_slider;
+use ui::translation;
 use ui::update::{Status, Updater};
 
 use super::graph::graph;
@@ -116,25 +118,30 @@ impl Builder<'_, '_> {
         groups.collect()
     }
 
-    fn general(&mut self) -> Vec<(&'static str, Vec<Line>)> {
+    fn general(&mut self) -> Vec<(String, Vec<Line>)> {
         let file = paths::settings().join("settings.json");
-        let updates = (self.updates().into_iter()).map(|lines| ("Updates", lines));
-        let timers = SleepTimer::CHOICES.map(|timer| (SleepTimer::name(timer).into(), timer));
+        let updates = (self.updates().into_iter()).map(|lines| (tr!("updates"), lines));
+        let timers = SleepTimer::CHOICES.map(|timer| (timer.name(), timer));
         let playback = vec![
-            self.choice("sleep-timer", "Sleep Timer", timers, |s| &mut s.sleep_timer)
-                .note("Pauses that long after playback starts. The player can choose another one"),
+            self.choice("sleep-timer", tr!("sleep-timer"), timers, |s| {
+                &mut s.sleep_timer
+            })
+            .note(tr!("sleep-timer-about")),
         ];
         let groups = vec![
-            ("Playback", playback),
+            (tr!("playback"), playback),
             (
-                "Files",
+                tr!("files"),
                 vec![
                     Line::beside(
-                        "Configuration File",
-                        self.runs("Show in Folder", Command::Reveal(file)),
+                        tr!("configuration-file"),
+                        self.runs(tr!("show-in-folder"), Command::Reveal(file)),
                     ),
-                    Line::beside("Reset All Settings", self.erases("Reset", Erase::Settings))
-                        .note("The library, the queue and the bookmarks stay as they are"),
+                    Line::beside(
+                        tr!("reset-all-settings"),
+                        self.erases(tr!("reset"), Erase::Settings),
+                    )
+                    .note(tr!("reset-all-settings-about")),
                 ],
             ),
         ];
@@ -145,7 +152,7 @@ impl Builder<'_, '_> {
 
     /// A button to the page of Windows where the user makes Visora the default
     /// player, which no app can do by itself.
-    fn default_player(&mut self) -> Option<(&'static str, Vec<Line>)> {
+    fn default_player(&mut self) -> Option<(String, Vec<Line>)> {
         if !cfg!(windows) {
             return None;
         }
@@ -156,12 +163,11 @@ impl Builder<'_, '_> {
             Variant::Release => "ms-settings:defaultapps?registeredAppUser=Visora",
             Variant::Nightly => "ms-settings:defaultapps?registeredAppUser=Visora%20Nightly",
         };
-        let button = push_button("Choose in Windows…")
+        let button = push_button(tr!("choose-in-windows"))
             .reachable()
             .on_click(move |_, _, cx| cx.open_url(url));
-        let line = Line::beside("Default Player", button)
-            .note("Opens the settings of Windows, for each type of file");
-        Some(("Files Opened with Visora", vec![line]))
+        let line = Line::beside(tr!("default-player"), button).note(tr!("default-player-about"));
+        Some((tr!("default-player-group"), vec![line]))
     }
 
     /// Whether to look for a newer build each day, and a button to look now, which shows
@@ -169,12 +175,16 @@ impl Builder<'_, '_> {
     fn updates(&mut self) -> Option<Vec<Line>> {
         let status = self.update.clone()?;
         let found = status.update().is_some();
-        let button = push_button(if found { "See What's New" } else { "Check Now" })
-            .reachable()
-            .on_click((self.cx).listener(move |view, _, _, cx| match found {
-                true => cx.emit(PreferencesEvent::ShowUpdate),
-                false => view.updater.update(cx, Updater::check),
-            }));
+        let button = push_button(if found {
+            tr!("update-whats-new")
+        } else {
+            tr!("check-now")
+        })
+        .reachable()
+        .on_click((self.cx).listener(move |view, _, _, cx| match found {
+            true => cx.emit(PreferencesEvent::ShowUpdate),
+            false => view.updater.update(cx, Updater::check),
+        }));
         let label = div()
             .flex_1()
             .min_w_0()
@@ -185,56 +195,63 @@ impl Builder<'_, '_> {
         let control = (div().w_full().flex().items_center().gap_2())
             .child(label)
             .child(button);
-        let mut check = Line::beside("Check for Updates", control);
+        let mut check = Line::beside(tr!("check-for-updates"), control);
         if let Status::CheckFailed(error) = &status {
             check = check.note(error.clone());
         }
         Some(vec![
-            self.switch("Check Automatically", |s| &mut s.updates.automatic)
-                .note("Once a day, in the releases on GitHub"),
+            self.switch(tr!("check-automatically"), |s| &mut s.updates.automatic)
+                .note(tr!("check-automatically-about")),
             check,
         ])
     }
 
-    fn interface(&mut self) -> Vec<(&'static str, Vec<Line>)> {
+    fn interface(&mut self) -> Vec<(String, Vec<Line>)> {
+        let choices = translation::choices();
         vec![
             (
-                "Window",
+                tr!("interface-language"),
                 vec![
-                    self.switch("Remember Size and Position", |s| {
-                        &mut s.window.remember_bounds
+                    self.choice("language", tr!("interface-language-of-app"), choices, |s| {
+                        &mut s.window.language
                     }),
-                    self.switch("Start Videos in Full Screen", |s| &mut s.window.fullscreen),
                 ],
             ),
             (
-                "Motion",
+                tr!("window"),
                 vec![
-                    self.switch("Animations", |s| &mut s.window.animations)
-                        .note("Menus, panels and pages move and fade"),
+                    self.switch(tr!("remember-window"), |s| &mut s.window.remember_bounds),
+                    self.switch(tr!("start-in-fullscreen"), |s| &mut s.window.fullscreen),
+                ],
+            ),
+            (
+                tr!("motion"),
+                vec![
+                    self.switch(tr!("animations"), |s| &mut s.window.animations)
+                        .note(tr!("animations-about")),
                 ],
             ),
         ]
     }
 
-    fn playback(&mut self) -> Vec<(&'static str, Vec<Line>)> {
+    fn playback(&mut self) -> Vec<(String, Vec<Line>)> {
         vec![
             (
-                "Start",
-                vec![self.switch("Continue Where You Left Off", |s| &mut s.history.resume)],
+                tr!("start"),
+                vec![self.switch(tr!("resume"), |s| &mut s.history.resume)],
             ),
             (
-                "Order",
+                tr!("order"),
                 vec![
-                    self.switch("Play the Next Media Automatically", |s| {
+                    self.switch(tr!("play-next-automatically"), |s| {
                         &mut s.playback.play_next
                     }),
                     self.segments(
-                        "Repeat",
+                        tr!("repeat"),
                         [
-                            ("Off", Repeat::Off),
-                            ("All", Repeat::All),
-                            ("One", Repeat::One),
+                            (tr!("off"), Repeat::Off),
+                            (tr!("all"), Repeat::All),
+                            (tr!("one"), Repeat::One),
                         ],
                         |s| &mut s.repeat,
                     ),
@@ -243,71 +260,69 @@ impl Builder<'_, '_> {
         ]
     }
 
-    fn player(&mut self) -> Vec<(&'static str, Vec<Line>)> {
+    fn player(&mut self) -> Vec<(String, Vec<Line>)> {
         vec![
             (
-                "Mouse",
+                tr!("mouse"),
                 vec![
-                    self.switch("Click to Play or Pause", |s| &mut s.controls.click_plays),
+                    self.switch(tr!("click-to-play"), |s| &mut s.controls.click_plays),
                     self.segments(
-                        "Scroll Wheel",
+                        tr!("scroll-wheel"),
                         [
-                            ("Volume", Wheel::Volume),
-                            ("Position", Wheel::Position),
-                            ("Nothing", Wheel::Nothing),
+                            (tr!("volume"), Wheel::Volume),
+                            (tr!("position"), Wheel::Position),
+                            (tr!("nothing"), Wheel::Nothing),
                         ],
                         |s| &mut s.controls.wheel,
                     ),
-                    self.switch("Reverse Scroll Direction", |s| {
-                        &mut s.controls.wheel_reversed
-                    }),
+                    self.switch(tr!("reverse-scroll"), |s| &mut s.controls.wheel_reversed),
                 ],
             ),
             (
-                "Hold to Change the Speed",
+                tr!("hold-speed"),
+                vec![self.hold_speed().note(tr!("hold-speed-about"))],
+            ),
+            (
+                tr!("skip-amounts"),
                 vec![
-                    self.hold_speed()
-                        .note("While Space, or the button over the video, is held"),
+                    self.quantity(tr!("short-skip"), Quantity::ShortSkip)
+                        .note(tr!("short-skip-about")),
+                    self.quantity(tr!("long-skip"), Quantity::LongSkip)
+                        .note(tr!("long-skip-about")),
                 ],
             ),
             (
-                "Skip Amounts",
+                tr!("playback-controls"),
                 vec![
-                    self.quantity("Short Skip", Quantity::ShortSkip)
-                        .note("Left and right keys"),
-                    self.quantity("Long Skip", Quantity::LongSkip)
-                        .note("Up and down keys"),
-                ],
-            ),
-            (
-                "Playback Controls",
-                vec![
-                    self.quantity("Hide After", Quantity::HideAfter)
-                        .note("The mouse, and the bar in full screen, without a move"),
+                    self.quantity(tr!("hide-after"), Quantity::HideAfter)
+                        .note(tr!("hide-after-about")),
                 ],
             ),
         ]
     }
 
-    fn video(&mut self) -> Vec<(&'static str, Vec<Line>)> {
+    fn video(&mut self) -> Vec<(String, Vec<Line>)> {
         let mut colors: Vec<_> = (ColorField::ALL.into_iter())
             .map(|field| self.quantity(field.name(), Quantity::Color(field)))
             .collect();
         let reset = Command::change(|settings| settings.picture = PictureSettings::default());
-        colors.push(Line::beside("Reset Colors", self.runs("Reset", reset)));
+        colors.push(Line::beside(
+            tr!("reset-colors"),
+            self.runs(tr!("reset"), reset),
+        ));
         vec![
             (
-                "Output",
+                tr!("output"),
                 vec![
-                    self.switch("Hardware Decoding", |s| &mut s.video.hardware)
-                        .note("Uses the graphics card when it can, from the next media"),
+                    self.switch(tr!("hardware-decoding"), |s| &mut s.video.hardware)
+                        .note(tr!("hardware-decoding-about")),
                 ],
             ),
-            ("Colors", colors),
+            (tr!("colors"), colors),
         ]
     }
 
-    fn audio(&mut self) -> Vec<(&'static str, Vec<Line>)> {
+    fn audio(&mut self) -> Vec<(String, Vec<Line>)> {
         let audio = self.settings.audio;
         let current = Preset::of(&audio.equalizer);
         let presets = move |_: &gpui::App| {
@@ -322,15 +337,15 @@ impl Builder<'_, '_> {
         };
         let preset = options::dropdown(
             "preset",
-            current.map_or("Custom", Preset::name).into(),
+            current.map_or_else(|| tr!("custom"), Preset::name).into(),
             presets,
             self.cx,
         );
         let equalizer = vec![
-            self.switch("Enable Equalizer", |s| &mut s.audio.equalizer.enabled),
-            Line::beside("Preset", preset.w_full()),
+            self.switch(tr!("enable-equalizer"), |s| &mut s.audio.equalizer.enabled),
+            Line::beside(tr!("preset"), preset.w_full()),
             Line {
-                name: "Bands and Preamp".into(),
+                name: tr!("bands-and-preamp").into(),
                 note: None,
                 control: Control::Below(
                     graph(&self.settings, self.typing.as_ref(), self.cx).into_any_element(),
@@ -347,44 +362,44 @@ impl Builder<'_, '_> {
         .w_full();
         vec![
             (
-                "Volume",
+                tr!("volume"),
                 vec![
-                    self.quantity("Maximum Volume", Quantity::MaxVolume)
-                        .note("Above 100 %, the sound is louder than in the media"),
-                    self.quantity("Volume Step", Quantity::VolumeStep)
-                        .note("For each notch of the mouse wheel"),
-                    self.switch("Remember the Volume", |s| &mut s.audio.remember_volume),
-                    self.switch("Night Mode", |s| &mut s.audio.night_mode)
-                        .note("Loud sounds are quieter, and voices louder"),
+                    self.quantity(tr!("maximum-volume"), Quantity::MaxVolume)
+                        .note(tr!("maximum-volume-about")),
+                    self.quantity(tr!("volume-step"), Quantity::VolumeStep)
+                        .note(tr!("volume-step-about")),
+                    self.switch(tr!("remember-volume"), |s| &mut s.audio.remember_volume),
+                    self.switch(tr!("night-mode"), |s| &mut s.audio.night_mode)
+                        .note(tr!("night-mode-about")),
                 ],
             ),
-            ("Equalizer", equalizer),
+            (tr!("equalizer"), equalizer),
             (
-                "Output",
+                tr!("output"),
                 vec![self.choice(
                     "stereo",
-                    "Stereo Mode",
-                    Speakers::ALL.map(|mode| (mode.name().into(), mode)),
+                    tr!("stereo-mode"),
+                    Speakers::ALL.map(|mode| (mode.name(), mode)),
                     |s| &mut s.audio.stereo,
                 )],
             ),
             (
-                "Tracks",
-                vec![Line::beside("Preferred Audio Language", language)],
+                tr!("tracks"),
+                vec![Line::beside(tr!("preferred-audio-language"), language)],
             ),
             (
-                "Visualization",
+                tr!("visualization"),
                 vec![self.choice(
                     "visualizer",
-                    "Audio Visualizer",
-                    Visualizer::ALL.map(|kind| (kind.name().into(), kind)),
+                    tr!("audio-visualizer"),
+                    Visualizer::ALL.map(|kind| (kind.name(), kind)),
                     |s| &mut s.playback.visualizer,
                 )],
             ),
         ]
     }
 
-    fn subtitles(&mut self) -> Vec<(&'static str, Vec<Line>)> {
+    fn subtitles(&mut self) -> Vec<(String, Vec<Line>)> {
         let subtitles = self.settings.subtitles.clone();
         let language = options::language(
             "subtitle-language",
@@ -396,7 +411,7 @@ impl Builder<'_, '_> {
         let current = subtitles.font.clone();
         let font = options::dropdown(
             "subtitle-font",
-            (subtitles.font.clone()).map_or(DEFAULT_FONT.into(), SharedString::from),
+            (subtitles.font.clone()).map_or_else(default_font, SharedString::from),
             move |cx| fonts(current.as_ref(), cx),
             self.cx,
         );
@@ -410,60 +425,59 @@ impl Builder<'_, '_> {
         );
         vec![
             (
-                "Tracks",
+                tr!("tracks"),
                 vec![
-                    self.switch("Show Subtitles", |s| &mut s.subtitles.enabled)
-                        .note("As soon as a media that has some is opened"),
-                    self.switch("Load Subtitle Files", |s| &mut s.subtitles.load_files)
-                        .note("Those beside the video, with the same name"),
-                    Line::beside("Preferred Subtitle Language", language.w_full()),
+                    self.switch(tr!("show-subtitles"), |s| &mut s.subtitles.enabled)
+                        .note(tr!("show-subtitles-about")),
+                    self.switch(tr!("load-subtitle-files"), |s| &mut s.subtitles.load_files)
+                        .note(tr!("load-subtitle-files-about")),
+                    Line::beside(tr!("preferred-subtitle-language"), language.w_full()),
                 ],
             ),
             (
-                "Appearance",
+                tr!("appearance"),
                 vec![
-                    Line::beside("Font", font.w_full()),
+                    Line::beside(tr!("font"), font.w_full()),
                     self.subtitle_slider(
-                        "Font Size",
+                        tr!("font-size"),
                         SubtitleSlider::Size,
                         place_of(&FontSize::ALL, &subtitles.size),
-                        subtitles.size.name().into(),
+                        subtitles.size.name(),
                     ),
                     self.color(
-                        "Text Color",
+                        tr!("text-color"),
                         ["text-color", "text-swatch"],
                         SubtitleField::TextColor,
                         subtitles.color,
                         SubtitleChange::Color,
                     ),
                     self.color(
-                        "Outline Color",
+                        tr!("outline-color"),
                         ["outline-color", "outline-swatch"],
                         SubtitleField::OutlineColor,
                         subtitles.outline_color,
                         SubtitleChange::OutlineColor,
                     ),
                     self.subtitle_slider(
-                        "Outline Thickness",
+                        tr!("outline-thickness"),
                         SubtitleSlider::Outline,
                         place_of(&Outline::ALL, &subtitles.outline),
-                        subtitles.outline.name().into(),
+                        subtitles.outline.name(),
                     ),
                     self.subtitle_slider(
-                        "Background Opacity",
+                        tr!("background-opacity"),
                         SubtitleSlider::Background,
                         f32::from(subtitles.background) / 100.0,
                         format!("{} %", subtitles.background).into(),
                     ),
-                    Line::beside("Vertical Offset", offset)
-                        .note("Above their usual place, or below if negative"),
+                    Line::beside(tr!("vertical-offset"), offset).note(tr!("vertical-offset-about")),
                 ],
             ),
             (
-                "OpenSubtitles",
+                "OpenSubtitles".to_owned(),
                 vec![
-                    Line::beside("Search Languages", search_languages.w_full())
-                        .note("Any language if none is chosen"),
+                    Line::beside(tr!("search-languages"), search_languages.w_full())
+                        .note(tr!("search-languages-about")),
                 ]
                 .into_iter()
                 .chain(self.account())
@@ -472,135 +486,136 @@ impl Builder<'_, '_> {
         ]
     }
 
-    fn controls(&mut self) -> Vec<(&'static str, Vec<Line>)> {
+    fn controls(&mut self) -> Vec<(String, Vec<Line>)> {
         let controls = self.settings.controls;
         let (short, long) = (controls.short_skip, controls.long_skip);
         vec![(
-            "Keyboard Shortcuts",
+            tr!("shortcuts"),
             vec![
-                self.shortcut("Play or Pause", &[Shortcut::Key("Space")]),
-                self.shortcut("Change the Speed", &[Shortcut::Key("Hold Space")]),
-                self.shortcut("Close Media", &[Shortcut::Key("W")]),
-                self.shortcut("Previous Item", &[Shortcut::Key("P")]),
-                self.shortcut("Next Item", &[Shortcut::Key("N")]),
+                self.shortcut(tr!("shortcut-play"), &[Shortcut::Key("Space")]),
+                self.shortcut(tr!("shortcut-speed"), &[Shortcut::Key("Hold Space")]),
+                self.shortcut(tr!("close-media"), &[Shortcut::Key("W")]),
+                self.shortcut(tr!("previous-item"), &[Shortcut::Key("P")]),
+                self.shortcut(tr!("next-item"), &[Shortcut::Key("N")]),
                 self.shortcut(
-                    format!("Back or Forward {short} s"),
+                    tr!("shortcut-skip", seconds = short),
                     &[Shortcut::Key("←"), Shortcut::Key("→")],
                 ),
                 self.shortcut(
-                    format!("Back or Forward {long} s"),
+                    tr!("shortcut-skip", seconds = long),
                     &[Shortcut::Secondary("←"), Shortcut::Secondary("→")],
                 ),
-                self.shortcut("From the Beginning", &[Shortcut::Key("Home")]),
-                self.shortcut("Mute", &[Shortcut::Key("M")]),
-                self.shortcut("Louder", &[Shortcut::Key("↑")]),
-                self.shortcut("Softer", &[Shortcut::Key("↓")]),
-                self.shortcut("Faster", &[Shortcut::Key("]")]),
-                self.shortcut("Slower", &[Shortcut::Key("[")]),
-                self.shortcut("Normal Speed", &[Shortcut::Key("=")]),
-                self.shortcut("Full Screen", &[Shortcut::Key("F")]),
-                self.shortcut("Minimize or Maximize the Player", &[Shortcut::Key("Q")]),
-                self.shortcut("Hide or Show UI", &[Shortcut::Key("H")]),
-                self.shortcut("Library Beside the Video", &[Shortcut::Key("B")]),
-                self.shortcut("Queue", &[Shortcut::Key("L")]),
-                self.shortcut("Audio Tracks", &[Shortcut::Key("A")]),
-                self.shortcut("Subtitle Tracks", &[Shortcut::Key("S")]),
-                self.shortcut("Quick Settings", &[Shortcut::Key(",")]),
-                self.shortcut("Recent", &[Shortcut::Secondary("H")]),
-                self.shortcut("Back in the Library", &[Shortcut::Alt("←")]),
-                self.shortcut("Forward in the Library", &[Shortcut::Alt("→")]),
+                self.shortcut(tr!("from-the-beginning"), &[Shortcut::Key("Home")]),
+                self.shortcut(tr!("mute"), &[Shortcut::Key("M")]),
+                self.shortcut(tr!("shortcut-louder"), &[Shortcut::Key("↑")]),
+                self.shortcut(tr!("shortcut-softer"), &[Shortcut::Key("↓")]),
+                self.shortcut(tr!("shortcut-faster"), &[Shortcut::Key("]")]),
+                self.shortcut(tr!("shortcut-slower"), &[Shortcut::Key("[")]),
+                self.shortcut(tr!("shortcut-normal-speed"), &[Shortcut::Key("=")]),
+                self.shortcut(tr!("shortcut-fullscreen"), &[Shortcut::Key("F")]),
+                self.shortcut(tr!("shortcut-minimize-player"), &[Shortcut::Key("Q")]),
+                self.shortcut(tr!("shortcut-ui"), &[Shortcut::Key("H")]),
+                self.shortcut(tr!("shortcut-library"), &[Shortcut::Key("B")]),
+                self.shortcut(tr!("queue"), &[Shortcut::Key("L")]),
+                self.shortcut(tr!("audio-tracks"), &[Shortcut::Key("A")]),
+                self.shortcut(tr!("subtitle-tracks"), &[Shortcut::Key("S")]),
+                self.shortcut(tr!("quick-settings"), &[Shortcut::Key(",")]),
+                self.shortcut(tr!("recent"), &[Shortcut::Secondary("H")]),
+                self.shortcut(tr!("shortcut-library-back"), &[Shortcut::Alt("←")]),
+                self.shortcut(tr!("shortcut-library-forward"), &[Shortcut::Alt("→")]),
                 self.shortcut(
-                    "Move Through the Library, the Panel or the Settings",
+                    tr!("shortcut-move"),
                     &[Shortcut::Key("Tab"), Shortcut::Shift("Tab")],
                 ),
-                self.shortcut("Open or Choose", &[Shortcut::Key("Enter")]),
-                self.shortcut("Open Files", &[Shortcut::Secondary("O")]),
-                self.shortcut("Open Folder", &[Shortcut::SecondaryShift("O")]),
-                self.shortcut("Search", &[Shortcut::Secondary("F")]),
-                self.shortcut("Settings", &[Shortcut::Secondary(",")]),
-                self.shortcut("Share the Library", &[Shortcut::SecondaryShift("S")]),
-                self.shortcut("Quit", &[Shortcut::Secondary("Q")]),
+                self.shortcut(tr!("shortcut-choose"), &[Shortcut::Key("Enter")]),
+                self.shortcut(tr!("shortcut-open-files"), &[Shortcut::Secondary("O")]),
+                self.shortcut(
+                    tr!("shortcut-open-folder"),
+                    &[Shortcut::SecondaryShift("O")],
+                ),
+                self.shortcut(tr!("search"), &[Shortcut::Secondary("F")]),
+                self.shortcut(tr!("settings"), &[Shortcut::Secondary(",")]),
+                self.shortcut(tr!("share-the-library"), &[Shortcut::SecondaryShift("S")]),
+                self.shortcut(tr!("quit"), &[Shortcut::Secondary("Q")]),
             ],
         )]
     }
 
-    fn sharing(&mut self) -> Vec<(&'static str, Vec<Line>)> {
+    fn sharing(&mut self) -> Vec<(String, Vec<Line>)> {
         vec![
             (
-                "Start",
+                tr!("start"),
                 vec![
-                    self.switch("Share When the App Starts", |s| &mut s.sharing.automatic)
-                        .note("With the devices you let in"),
+                    self.switch(tr!("share-at-start"), |s| &mut s.sharing.automatic)
+                        .note(tr!("share-at-start-about")),
                 ],
             ),
             (
-                "Window",
+                tr!("window"),
                 vec![
-                    self.switch("Stop Sharing When Quitting", |s| {
-                        &mut s.sharing.stop_on_quit
-                    })
-                    .note("Otherwise, the library stays shared once the app is closed"),
-                    self.switch("Icon in the Tray While Sharing", |s| {
-                        &mut s.sharing.tray_icon
-                    })
-                    .note("To open the app again or stop sharing. From the next start of sharing"),
+                    self.switch(tr!("stop-sharing-at-quit"), |s| &mut s.sharing.stop_on_quit)
+                        .note(tr!("stop-sharing-at-quit-about")),
+                    self.switch(tr!("tray-icon"), |s| &mut s.sharing.tray_icon)
+                        .note(tr!("tray-icon-about")),
                 ],
             ),
-            ("Sleep", self.sleep()),
+            (tr!("sleep"), self.sleep()),
         ]
     }
 
     /// While a device reads the library, the machine never sleeps.
     fn sleep(&mut self) -> Vec<Line> {
-        let choices = AwakeUnread::ALL.map(|awake| (awake.name().into(), awake));
+        let choices = AwakeUnread::ALL.map(|awake| (awake.name(), awake));
         let mut lines = vec![
-            self.choice("awake-unread", "Stay Awake With No Device", choices, |s| {
+            self.choice("awake-unread", tr!("stay-awake"), choices, |s| {
                 &mut s.sharing.awake_unread
             })
-            .note("After the last one leaves, or since sharing started. The screen may turn off"),
+            .note(tr!("stay-awake-about")),
         ];
         if cfg!(target_os = "linux") {
             lines.push(
-                self.switch("Stay Awake With the Lid Closed", |s| {
-                    &mut s.sharing.awake_lid_closed
-                })
-                .note(
-                    "While the machine stays awake for the devices. The screen locks and turns off",
-                ),
+                self.switch(tr!("stay-awake-lid"), |s| &mut s.sharing.awake_lid_closed)
+                    .note(tr!("stay-awake-lid-about")),
             );
         }
         lines
     }
 
-    fn library(&mut self) -> Vec<(&'static str, Vec<Line>)> {
+    fn library(&mut self) -> Vec<(String, Vec<Line>)> {
         let folders: Vec<_> = self.folders.iter().map(ToOwned::to_owned).collect();
         let mut lines: Vec<_> = (folders.into_iter())
             .map(|folder| {
                 let name = folder.display().to_string();
-                Line::listed(name, self.runs("Remove", Command::RemoveFolder(folder)))
+                Line::listed(
+                    name,
+                    self.runs(tr!("remove"), Command::RemoveFolder(folder)),
+                )
             })
             .collect();
         let removed: Vec<_> = (self.folders.removed_defaults())
             .into_iter()
             .map(|folder| {
                 let name = folder.display().to_string();
-                Line::listed(name, self.runs("Add", Command::AddThisFolder(folder)))
+                Line::listed(name, self.runs(tr!("add"), Command::AddThisFolder(folder)))
             })
             .collect();
         lines.push(
-            Line::beside("Add a Folder", self.runs("Add…", Command::AddFolder))
-                .note("The files themselves are never touched"),
+            Line::beside(
+                tr!("add-a-folder"),
+                self.runs(tr!("add-button"), Command::AddFolder),
+            )
+            .note(tr!("add-a-folder-about")),
         );
-        let mut groups = vec![("Folders", lines)];
+        let mut groups = vec![(tr!("folders"), lines)];
         if !removed.is_empty() {
-            groups.push(("Removed Folders", removed));
+            groups.push((tr!("removed-folders"), removed));
         }
         groups
     }
 
     // The kinds of lines.
 
-    fn switch(&mut self, name: &'static str, place: fn(&mut Settings) -> &mut bool) -> Line {
+    fn switch(&mut self, name: String, place: fn(&mut Settings) -> &mut bool) -> Line {
         Line {
             name: name.into(),
             note: None,
@@ -612,14 +627,15 @@ impl Builder<'_, '_> {
     }
 
     /// A menu of values.
-    fn choice<T: Copy + PartialEq + Send + Sync + 'static, const N: usize>(
+    fn choice<T: Copy + PartialEq + Send + Sync + 'static>(
         &mut self,
         id: &'static str,
-        name: &'static str,
-        choices: [(SharedString, T); N],
+        name: String,
+        choices: impl IntoIterator<Item = (SharedString, T)>,
         place: fn(&mut Settings) -> &mut T,
     ) -> Line {
         let current = *place(&mut self.settings);
+        let choices: Vec<_> = choices.into_iter().collect();
         let shown = (choices.iter())
             .find_map(|(name, value)| (*value == current).then(|| name.clone()))
             .unwrap_or_default();
@@ -637,8 +653,8 @@ impl Builder<'_, '_> {
     /// A few values side by side.
     fn segments<T: Copy + PartialEq + Send + Sync + 'static, const N: usize>(
         &mut self,
-        name: &'static str,
-        choices: [(&'static str, T); N],
+        name: String,
+        choices: [(String, T); N],
         place: fn(&mut Settings) -> &mut T,
     ) -> Line {
         let current = *place(&mut self.settings);
@@ -649,11 +665,11 @@ impl Builder<'_, '_> {
         Line::beside(name, segments.w_full())
     }
 
-    fn quantity(&mut self, name: &'static str, quantity: Quantity) -> Line {
+    fn quantity(&mut self, name: String, quantity: Quantity) -> Line {
         let look = controls::track_from(quantity.start(), quantity.place(&self.settings));
         let slider = options::slider(Slider::Quantity(quantity), look, self.cx);
         let field = options::typed_field(
-            name,
+            name.clone(),
             Typed::Quantity(quantity),
             quantity.text(&self.settings),
             self.typing.as_ref(),
@@ -675,12 +691,15 @@ impl Builder<'_, '_> {
             self.cx,
         );
         // The value beside the slider, and not beside what is written below it.
-        Line::beside("Speed", beside(slider.pt(px(2.0)), field).items_start())
+        Line::beside(
+            tr!("speed"),
+            beside(slider.pt(px(2.0)), field).items_start(),
+        )
     }
 
     fn subtitle_slider(
         &mut self,
-        name: &'static str,
+        name: String,
         slider: SubtitleSlider,
         at: f32,
         value: SharedString,
@@ -705,7 +724,7 @@ impl Builder<'_, '_> {
     /// `ids` are those of the text and of the sample.
     fn color(
         &mut self,
-        name: &'static str,
+        name: String,
         ids: [&'static str; 2],
         field: SubtitleField,
         color: Color,
@@ -719,19 +738,21 @@ impl Builder<'_, '_> {
     /// Who is signed in to OpenSubtitles: the popup signs in or out.
     fn account(&mut self) -> Vec<Line> {
         let (user, button) = match &self.account {
-            Some(user) => (div().truncate().child(user.clone()), "Sign Out…"),
+            Some(user) => (div().truncate().child(user.clone()), tr!("sign-out-menu")),
             None => (
-                div().text_color(rgb(theme::MUTED)).child("Not signed in"),
-                "Sign In…",
+                div()
+                    .text_color(rgb(theme::MUTED))
+                    .child(tr!("not-signed-in")),
+                tr!("sign-in-menu"),
             ),
         };
         let control = (div().w_full().flex().items_center().gap_2())
             .child(user.flex_1().min_w_0())
             .child(self.runs(button, Command::SignIn));
-        vec![Line::beside("Account", control).note(account::LIMITS)]
+        vec![Line::beside(tr!("account"), control).note(tr!("online-limits"))]
     }
 
-    fn runs(&mut self, name: &'static str, command: Command) -> Stateful<Div> {
+    fn runs(&mut self, name: String, command: Command) -> Stateful<Div> {
         push_button(name)
             .reachable()
             .on_click((self.cx).listener(move |_, _, _, cx| {
@@ -739,7 +760,7 @@ impl Builder<'_, '_> {
             }))
     }
 
-    fn erases(&mut self, name: &'static str, what: Erase) -> Stateful<Div> {
+    fn erases(&mut self, name: String, what: Erase) -> Stateful<Div> {
         erase_button(name, what, self.confirming, self.cx)
     }
 
@@ -765,13 +786,13 @@ fn beside(slider: Div, value: impl IntoElement) -> Div {
 
 /// A button that asks for a second click.
 pub fn erase_button(
-    name: &'static str,
+    name: String,
     what: Erase,
     confirming: Option<Erase>,
     cx: &mut Context<Preferences>,
 ) -> Stateful<Div> {
     let button = if confirming == Some(what) {
-        push_button("Click Again to Confirm").text_color(rgb(theme::DANGER))
+        push_button(tr!("click-to-confirm")).text_color(rgb(theme::DANGER))
     } else {
         push_button(name)
     };
@@ -780,9 +801,10 @@ pub fn erase_button(
         .on_click(cx.listener(move |view, _, _, cx| view.erase(what, cx)))
 }
 
-fn push_button(name: &'static str) -> Stateful<Div> {
+fn push_button(name: String) -> Stateful<Div> {
+    let name = SharedString::from(name);
     div()
-        .id(name)
+        .id(name.clone())
         .h(px(28.0))
         .px_3()
         .flex()

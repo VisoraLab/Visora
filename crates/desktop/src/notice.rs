@@ -6,6 +6,7 @@ use gpui::{
     App, Context, Div, ParentElement as _, Pixels, SharedString, Styled as _, Task, Window, div,
     px, rgb, rgba,
 };
+use i18n::tr;
 use ui::controls::{glyph, key_cap};
 use ui::icons::icon;
 use ui::menu::Shortcut;
@@ -40,11 +41,14 @@ impl Change {
 
     fn text(self) -> SharedString {
         match self {
-            Self::Muted => "Muted".into(),
-            Self::Unmuted(volume) => format!("Volume {:.0} %", volume * 100.0).into(),
+            Self::Muted => tr!("notice-muted").into(),
+            Self::Unmuted(volume) => {
+                let percent = format!("{:.0}", volume * 100.0);
+                tr!("notice-volume", percent = percent).into()
+            }
             Self::Speed(speed) => speed_name(speed),
-            Self::UiHidden => "UI Hidden".into(),
-            Self::UiShown => "UI Shown".into(),
+            Self::UiHidden => tr!("notice-ui-hidden").into(),
+            Self::UiShown => tr!("notice-ui-shown").into(),
         }
     }
 }

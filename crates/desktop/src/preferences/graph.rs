@@ -7,6 +7,7 @@ use gpui::{
     Pixels, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, canvas, div,
     fill, point, prelude::FluentBuilder as _, px, rgb, size,
 };
+use i18n::tr;
 use log::warn;
 use ui::controls;
 use ui::options::{self, Typing};
@@ -48,7 +49,7 @@ pub fn graph(
     let bands: Vec<_> = bands.collect();
     let preamp = column(
         "preamp",
-        "Preamp".into(),
+        tr!("preamp").into(),
         Quantity::Preamp,
         color,
         settings,

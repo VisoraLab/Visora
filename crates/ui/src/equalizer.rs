@@ -1,6 +1,7 @@
 //! Known ways to set the equalizer.
 
 use common::settings::EqualizerSettings;
+use i18n::tr;
 
 use crate::icons::icon;
 
@@ -53,26 +54,26 @@ impl Preset {
         (Self::ALL.into_iter()).find(|preset| preset.settings().values() == settings.values())
     }
 
-    pub fn name(self) -> &'static str {
+    pub fn name(self) -> String {
         match self {
-            Self::Flat => "Flat",
-            Self::Classical => "Classical",
-            Self::Club => "Club",
-            Self::Dance => "Dance",
-            Self::FullBass => "Full Bass",
-            Self::FullBassAndTreble => "Full Bass & Treble",
-            Self::FullTreble => "Full Treble",
-            Self::Headphones => "Headphones",
-            Self::LargeHall => "Large Hall",
-            Self::Live => "Live",
-            Self::Party => "Party",
-            Self::Pop => "Pop",
-            Self::Reggae => "Reggae",
-            Self::Rock => "Rock",
-            Self::Ska => "Ska",
-            Self::Soft => "Soft",
-            Self::SoftRock => "Soft Rock",
-            Self::Techno => "Techno",
+            Self::Flat => tr!("preset-flat"),
+            Self::Classical => tr!("preset-classical"),
+            Self::Club => tr!("preset-club"),
+            Self::Dance => tr!("preset-dance"),
+            Self::FullBass => tr!("preset-full-bass"),
+            Self::FullBassAndTreble => tr!("preset-full-bass-and-treble"),
+            Self::FullTreble => tr!("preset-full-treble"),
+            Self::Headphones => tr!("preset-headphones"),
+            Self::LargeHall => tr!("preset-large-hall"),
+            Self::Live => tr!("preset-live"),
+            Self::Party => tr!("preset-party"),
+            Self::Pop => tr!("preset-pop"),
+            Self::Reggae => tr!("preset-reggae"),
+            Self::Rock => tr!("preset-rock"),
+            Self::Ska => tr!("preset-ska"),
+            Self::Soft => tr!("preset-soft"),
+            Self::SoftRock => tr!("preset-soft-rock"),
+            Self::Techno => tr!("preset-techno"),
         }
     }
 

@@ -1,6 +1,7 @@
 //! The pages of the settings.
 
 use common::settings::{PlaybackSettings, Settings, WindowSettings};
+use i18n::tr;
 
 use crate::icons::icon;
 
@@ -18,12 +19,30 @@ pub enum Page {
     Sharing,
 }
 
+/// What pages have in common, written above them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Group {
+    App,
+    Media,
+    System,
+}
+
+impl Group {
+    pub fn name(self) -> String {
+        match self {
+            Self::App => tr!("pages-app"),
+            Self::Media => tr!("pages-media"),
+            Self::System => tr!("pages-system"),
+        }
+    }
+}
+
 impl Page {
     /// By group of the sidebar.
-    pub const GROUPS: [(&str, &[Self]); 3] = [
-        ("App", &[Self::General, Self::Interface]),
+    pub const GROUPS: [(Group, &[Self]); 3] = [
+        (Group::App, &[Self::General, Self::Interface]),
         (
-            "Media",
+            Group::Media,
             &[
                 Self::Playback,
                 Self::Player,
@@ -32,25 +51,28 @@ impl Page {
                 Self::Subtitles,
             ],
         ),
-        ("System", &[Self::Controls, Self::Library, Self::Sharing]),
+        (
+            Group::System,
+            &[Self::Controls, Self::Library, Self::Sharing],
+        ),
     ];
 
     pub fn all() -> impl Iterator<Item = Self> {
         (Self::GROUPS.into_iter()).flat_map(|(_, pages)| pages.iter().copied())
     }
 
-    pub fn name(self) -> &'static str {
+    pub fn name(self) -> String {
         match self {
-            Self::General => "General",
-            Self::Interface => "Interface",
-            Self::Playback => "Playback",
-            Self::Player => "Player",
-            Self::Video => "Video",
-            Self::Audio => "Audio",
-            Self::Subtitles => "Subtitles",
-            Self::Controls => "Controls",
-            Self::Library => "Library",
-            Self::Sharing => "Sharing",
+            Self::General => tr!("page-general"),
+            Self::Interface => tr!("page-interface"),
+            Self::Playback => tr!("playback"),
+            Self::Player => tr!("page-player"),
+            Self::Video => tr!("video"),
+            Self::Audio => tr!("audio"),
+            Self::Subtitles => tr!("subtitles"),
+            Self::Controls => tr!("page-controls"),
+            Self::Library => tr!("library"),
+            Self::Sharing => tr!("sharing"),
         }
     }
 

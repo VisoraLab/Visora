@@ -15,6 +15,7 @@ use gpui::{
     TouchDragEvent, TouchPhase, UTF16Selection, UnderlineStyle, Window, anchored, canvas, deferred,
     div, fill, point, px, relative, rgb, rgba, size,
 };
+use i18n::tr;
 use log::warn;
 use unicode_segmentation::UnicodeSegmentation as _;
 
@@ -215,7 +216,8 @@ pub enum Shown {
 pub struct TextField {
     focus: FocusHandle,
     text: SharedString,
-    placeholder: SharedString,
+    /// Asked each time it is drawn, for the language to change.
+    placeholder: fn() -> String,
     selected: Range<usize>,
     /// The caret is at the start of the selection.
     reversed: bool,
@@ -244,11 +246,11 @@ pub struct TextField {
 impl EventEmitter<FieldEvent> for TextField {}
 
 impl TextField {
-    pub fn new(placeholder: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
+    pub fn new(placeholder: fn() -> String, cx: &mut Context<Self>) -> Self {
         Self {
             focus: cx.focus_handle().tab_stop(true),
             text: SharedString::default(),
-            placeholder: placeholder.into(),
+            placeholder,
             selected: 0..0,
             reversed: false,
             marked: None,
@@ -607,7 +609,7 @@ impl TextField {
         if self.selected.is_empty() || !(self.selected.start..=self.selected.end).contains(&at) {
             self.move_to(at, false, window, cx);
         }
-        let item = |name: &'static str, action: TextAction, shortcut: Shortcut| {
+        let item = |name: String, action: TextAction, shortcut: Shortcut| {
             Item::new(name, Command::Text(action))
                 .shortcut(shortcut)
                 .enabled(self.can(action))
@@ -617,13 +619,13 @@ impl TextField {
             false => Shortcut::Secondary("Y"),
         };
         let items = vec![
-            item("Undo", TextAction::Undo, Shortcut::Secondary("Z")),
-            item("Redo", TextAction::Redo, redo),
-            item("Cut", TextAction::Cut, Shortcut::Secondary("X")).separated(),
-            item("Copy", TextAction::Copy, Shortcut::Secondary("C")),
-            item("Paste", TextAction::Paste, Shortcut::Secondary("V")),
+            item(tr!("undo"), TextAction::Undo, Shortcut::Secondary("Z")),
+            item(tr!("redo"), TextAction::Redo, redo),
+            item(tr!("cut"), TextAction::Cut, Shortcut::Secondary("X")).separated(),
+            item(tr!("copy"), TextAction::Copy, Shortcut::Secondary("C")),
+            item(tr!("paste"), TextAction::Paste, Shortcut::Secondary("V")),
             item(
-                "Select All",
+                tr!("select-all"),
                 TextAction::SelectAll,
                 Shortcut::Secondary("A"),
             )
@@ -1139,7 +1141,10 @@ impl EntityInputHandler for TextField {
 fn shape(field: &TextField, window: &Window) -> ShapedLine {
     let style = window.text_style();
     let (text, color) = if field.text.is_empty() {
-        (field.placeholder.clone(), rgb(theme::MUTED).into())
+        (
+            SharedString::from((field.placeholder)()),
+            rgb(theme::MUTED).into(),
+        )
     } else {
         (field.on_screen(), style.color)
     };
@@ -1448,12 +1453,12 @@ fn actions_element(
 ) -> impl IntoElement {
     let button = |action: TextAction| {
         let label = match action {
-            TextAction::Undo => "Undo",
-            TextAction::Redo => "Redo",
-            TextAction::Cut => "Cut",
-            TextAction::Copy => "Copy",
-            TextAction::Paste => "Paste",
-            TextAction::SelectAll => "Select All",
+            TextAction::Undo => tr!("undo"),
+            TextAction::Redo => tr!("redo"),
+            TextAction::Cut => tr!("cut"),
+            TextAction::Copy => tr!("copy"),
+            TextAction::Paste => tr!("paste"),
+            TextAction::SelectAll => tr!("select-all"),
         };
         let field = field.clone();
         div()

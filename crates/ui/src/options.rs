@@ -5,16 +5,18 @@ use std::rc::Rc;
 
 use common::language::Language;
 use gpui::{
-    App, Bounds, Context, Div, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Pixels, Point, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window,
-    canvas, div, prelude::FluentBuilder as _, px, rgb,
+    App, Bounds, Context, Div, ElementId, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Pixels, Point, SharedString, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Window, canvas, div, prelude::FluentBuilder as _, px, rgb,
 };
+use i18n::tr;
 
 use crate::command::Command;
 use crate::controls::Reachable as _;
 use crate::controls::{self, Drags, glyph};
 use crate::icons::icon;
 use crate::menu::Item;
+use crate::names::Named;
 use crate::text_field::TextField;
 use crate::tooltip::tooltip;
 
@@ -64,39 +66,46 @@ pub fn slider<V: Drags>(kind: V::Slider, look: Div, cx: &mut Context<V>) -> Div 
 }
 
 /// The name of a group of rows.
-pub fn section(name: &'static str) -> Div {
+pub fn section(name: impl Into<SharedString>) -> Div {
     div()
         .h(px(32.0))
         .flex()
         .items_center()
         .text_color(rgb(theme::MUTED))
-        .child(name)
+        .child(name.into())
 }
 
 pub fn separator() -> Div {
     div().h(px(1.0)).my_2().bg(rgb(theme::BORDER))
 }
 
-pub fn row(name: &'static str) -> Div {
-    named(div().flex_1().min_w_0().truncate().child(name))
+pub fn row(name: impl Into<SharedString>) -> Div {
+    named(div().flex_1().min_w_0().truncate().child(name.into()))
 }
 
 /// Like [`row`], with a tooltip on the name, for an option that it does not
 /// explain.
-pub fn explained_row(name: &'static str, about: &'static str) -> Div {
-    let label = div().id(name).flex_1().min_w_0().truncate().child(name);
-    named(label.tooltip(tooltip(about)))
+pub fn explained_row(name: impl Into<SharedString>, about: impl Into<SharedString>) -> Div {
+    let name = name.into();
+    let label = div()
+        .id(name.clone())
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .child(name);
+    named(label.tooltip(tooltip(about.into())))
 }
 
 /// An option to turn on or off.
 pub fn switch_row<V: 'static>(
-    name: &'static str,
+    name: impl Into<SharedString>,
     on: bool,
     enabled: bool,
     cx: &mut Context<V>,
     toggle: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
 ) -> Stateful<Div> {
-    row(name)
+    let name = name.into();
+    row(name.clone())
         .id(name)
         .child(controls::switch(on))
         .map(|row| match enabled {
@@ -111,7 +120,7 @@ pub fn switch_row<V: 'static>(
 /// Buttons side by side, one of which is on. Each has its name, whether it is that
 /// one, and what `choose` is given once clicked.
 pub fn segments<V: 'static, T: Copy + 'static, const N: usize>(
-    choices: [(&'static str, bool, T); N],
+    choices: [(String, bool, T); N],
     cx: &mut Context<V>,
     choose: fn(&mut V, T, &mut Window, &mut Context<V>),
 ) -> Div {
@@ -119,8 +128,9 @@ pub fn segments<V: 'static, T: Copy + 'static, const N: usize>(
         .flex()
         .gap_1()
         .children(choices.map(|(name, on, value)| {
+            let name = SharedString::from(name);
             div()
-                .id(name)
+                .id(name.clone())
                 .flex_1()
                 .h(px(28.0))
                 .flex()
@@ -148,7 +158,7 @@ pub fn segments<V: 'static, T: Copy + 'static, const N: usize>(
 
 /// A box with a value that the user can change.
 /// The box of a value to type or choose.
-pub fn field(id: &'static str) -> Stateful<Div> {
+pub fn field(id: impl Into<ElementId>) -> Stateful<Div> {
     div()
         .id(id)
         .flex_none()
@@ -164,7 +174,7 @@ pub fn field(id: &'static str) -> Stateful<Div> {
 
 /// Shows `value`, and lets the user type another one once clicked.
 pub fn typed_field<V: Form>(
-    id: &'static str,
+    id: impl Into<ElementId>,
     typed: V::Typed,
     value: SharedString,
     typing: Option<&Typing<V::Typed>>,
@@ -205,12 +215,12 @@ pub fn language<V: Form>(
     cx: &mut Context<V>,
 ) -> Stateful<Div> {
     let unset = unset.name();
-    let name = current.map_or(unset.clone(), |language| language.name().into());
+    let name = current.map_or(unset.clone(), |language| language.name());
     let items = move |_: &App| {
         let choice = |name: SharedString, language| {
             Item::new(name, change(language)).checked(language == current)
         };
-        let known = Language::all().map(|language| choice(language.name().into(), Some(language)));
+        let known = Language::all().map(|language| choice(language.name(), Some(language)));
         std::iter::once(choice(unset.clone(), None))
             .chain(known)
             .collect()
@@ -230,15 +240,12 @@ pub enum Unset {
 impl Unset {
     pub fn name(self) -> SharedString {
         match self {
-            Self::Original => "Original".into(),
+            Self::Original => tr!("language-original").into(),
             Self::System => {
-                let names: Vec<_> = Language::preferred()
-                    .into_iter()
-                    .map(Language::name)
-                    .collect();
+                let names: Vec<_> = Language::preferred().into_iter().map(Named::name).collect();
                 match names.is_empty() {
-                    true => "System".into(),
-                    false => format!("System ({})", names.join(", ")).into(),
+                    true => tr!("language-system").into(),
+                    false => tr!("language-system-named", languages = names.join(", ")).into(),
                 }
             }
         }

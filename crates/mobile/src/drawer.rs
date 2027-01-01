@@ -9,6 +9,7 @@ use gpui::{
     App, IntoElement, Pixels, RenderOnce, SpringConfig, SpringState, TouchPhase, Window, div,
     prelude::*, px, rgb, rgba,
 };
+use i18n::tr;
 use ui::controls::glyph;
 use ui::icons::icon;
 
@@ -43,12 +44,12 @@ pub enum Destination {
 impl Destination {
     const ALL: [Self; 4] = [Self::Home, Self::Library, Self::History, Self::Stream];
 
-    pub fn name(self) -> &'static str {
+    pub fn name(self) -> String {
         match self {
-            Self::Home => "Home",
-            Self::Library => "Library",
-            Self::History => "History",
-            Self::Stream => "Stream",
+            Self::Home => tr!("home"),
+            Self::Library => tr!("library"),
+            Self::History => tr!("history"),
+            Self::Stream => tr!("stream"),
         }
     }
 

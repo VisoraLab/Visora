@@ -1,6 +1,7 @@
 //! The tabs of the panel over the video.
 
 use common::settings::{PictureSettings, PlaybackSettings, Settings, SubtitleSettings};
+use i18n::tr;
 
 use crate::icons::icon;
 use crate::page::Page;
@@ -31,11 +32,11 @@ pub enum SettingsTab {
 
 impl TracksTab {
     /// How tracks of this kind are played, and what leads there.
-    pub fn settings(self) -> (SettingsTab, &'static str) {
+    pub fn settings(self) -> (SettingsTab, String) {
         match self {
-            Self::Video => (SettingsTab::Video, "Open Video Settings"),
-            Self::Audio => (SettingsTab::Audio, "Open Audio Settings"),
-            Self::Subtitles => (SettingsTab::Subtitles, "Open Subtitle Settings"),
+            Self::Video => (SettingsTab::Video, tr!("open-video-settings")),
+            Self::Audio => (SettingsTab::Audio, tr!("open-audio-settings")),
+            Self::Subtitles => (SettingsTab::Subtitles, tr!("open-subtitle-settings")),
         }
     }
 }
@@ -101,13 +102,13 @@ impl Tab {
         }
     }
 
-    pub fn name(self) -> &'static str {
+    pub fn name(self) -> String {
         match self {
-            Self::Settings(SettingsTab::Playback) => "Playback",
-            Self::Tracks(TracksTab::Video) | Self::Settings(SettingsTab::Video) => "Video",
-            Self::Tracks(TracksTab::Audio) | Self::Settings(SettingsTab::Audio) => "Audio",
+            Self::Settings(SettingsTab::Playback) => tr!("playback"),
+            Self::Tracks(TracksTab::Video) | Self::Settings(SettingsTab::Video) => tr!("video"),
+            Self::Tracks(TracksTab::Audio) | Self::Settings(SettingsTab::Audio) => tr!("audio"),
             Self::Tracks(TracksTab::Subtitles) | Self::Settings(SettingsTab::Subtitles) => {
-                "Subtitles"
+                tr!("subtitles")
             }
         }
     }

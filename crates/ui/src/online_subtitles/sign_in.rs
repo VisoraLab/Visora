@@ -6,9 +6,11 @@ use gpui::{
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
     Subscription, Task, Window, div, rgb,
 };
+use i18n::tr;
 use opensubtitles::Rights;
 
 use super::account::{self, SignedIn};
+use super::failure;
 use crate::controls::Reachable as _;
 use crate::store::{self, Store};
 use crate::text_field::{FieldEvent, TextField};
@@ -56,9 +58,9 @@ impl EventEmitter<SignInEvent> for SignIn {}
 
 impl SignIn {
     pub fn new(state: Entity<Store<State>>, cx: &mut Context<Self>) -> Self {
-        let password = cx.new(|cx| TextField::new("Password", cx).hidden());
+        let password = cx.new(|cx| TextField::new(|| tr!("account-password"), cx).hidden());
         let username = cx
-            .new(|cx| TextField::new("Username, not the email", cx).followed_by(password.clone()));
+            .new(|cx| TextField::new(|| tr!("account-username"), cx).followed_by(password.clone()));
         let events = [
             cx.subscribe(&username, Self::typed),
             cx.subscribe(&password, Self::typed),
@@ -112,14 +114,12 @@ impl SignIn {
         let username = self.username.read(cx).text().trim().to_owned();
         let password = self.password.read(cx).text().to_owned();
         if username.is_empty() || password.is_empty() {
-            self.news = News::Failed("Type your username and your password".into());
+            self.news = News::Failed(tr!("account-missing").into());
             cx.notify();
             return;
         }
         if username.contains('@') {
-            self.news = News::Failed(
-                "Type your username: OpenSubtitles does not take the email here".into(),
-            );
+            self.news = News::Failed(tr!("account-not-email").into());
             cx.notify();
             return;
         }
@@ -141,7 +141,7 @@ impl SignIn {
                         view.remaining = remaining.and_then(Result::ok).flatten();
                         News::SignedIn(signed)
                     }
-                    Err(e) => News::Failed(e.into()),
+                    Err(e) => News::Failed(failure(&e)),
                 };
                 cx.notify();
             });
@@ -167,7 +167,7 @@ impl SignIn {
             let _ = view.update(cx, |view, cx| {
                 match remaining {
                     Ok(remaining) => view.remaining = remaining.or(view.remaining),
-                    Err(e) => view.news = News::Failed(e.into()),
+                    Err(e) => view.news = News::Failed(failure(&e)),
                 }
                 cx.notify();
             });
@@ -181,8 +181,8 @@ impl SignIn {
             _ => None,
         };
         let sign_in = match self.news {
-            News::SigningIn => popup::wide_button("Signing In…", false),
-            _ => popup::wide_button("Sign In", true)
+            News::SigningIn => popup::wide_button(tr!("account-signing-in"), false),
+            _ => popup::wide_button(tr!("account-sign-in"), true)
                 .on_click(cx.listener(|view, _, _, cx| view.sign_in(cx))),
         };
         let profile = div()
@@ -192,7 +192,7 @@ impl SignIn {
             .hover(|style| style.text_color(rgb(theme::INK)))
             .reachable()
             .on_click(|_, _, cx| cx.open_url(PROFILE))
-            .child("Find Your Username on OpenSubtitles.com");
+            .child(tr!("account-find-username"));
         let sign_up = div()
             .id("opensubtitles-sign-up")
             .text_color(rgb(theme::MUTED))
@@ -200,9 +200,9 @@ impl SignIn {
             .hover(|style| style.text_color(rgb(theme::INK)))
             .reachable()
             .on_click(|_, _, cx| cx.open_url(SIGN_UP))
-            .child("Create an Account on OpenSubtitles.com");
+            .child(tr!("account-create"));
         vec![
-            muted(account::LIMITS).into_any_element(),
+            muted(tr!("online-limits")).into_any_element(),
             options::field("opensubtitles-username")
                 .w_full()
                 .child(self.username.clone())
@@ -229,20 +229,19 @@ impl SignIn {
             _ => None,
         };
         let warning = match &self.news {
-            News::SignedIn(SignedIn { kept: false, .. }) => {
-                Some("The keychain of the system cannot keep the password: sign in again next time")
-            }
+            News::SignedIn(SignedIn { kept: false, .. }) => Some(tr!("account-not-kept")),
             _ => None,
         };
         let failure = match &self.news {
             News::Failed(e) => Some(e.clone()),
             _ => None,
         };
-        let sign_out = popup::wide_button("Sign Out", true)
+        let sign_out = popup::wide_button(tr!("account-sign-out"), true)
             .on_click(cx.listener(|view, _, _, cx| view.sign_out(cx)));
         vec![
             div()
-                .child("Signed in as ")
+                .gap_1()
+                .child(tr!("account-signed-in-as"))
                 .child(div().text_color(rgb(theme::BRAND_STRONG)).child(user))
                 .flex()
                 .into_any_element(),
@@ -267,7 +266,7 @@ impl Render for SignIn {
             Some(user) => self.signed_in(user, cx),
             None => self.signed_out(cx),
         };
-        popup::card("OpenSubtitles Account", cx, |_, _, cx| {
+        popup::card(tr!("account-title"), cx, |_, _, cx| {
             cx.emit(SignInEvent::Close);
         })
         .children(content)
@@ -278,16 +277,16 @@ impl Render for SignIn {
 fn quota(remaining: Option<u32>, rights: Option<Rights>) -> String {
     let per_day = rights.and_then(|rights| rights.downloads);
     let vip = rights.is_some_and(|rights| rights.vip);
-    let mut text = match (remaining, per_day) {
-        (Some(left), Some(all)) => format!("{left} of {all} downloads left today"),
-        (Some(left), None) => format!("{left} downloads left today"),
-        (None, Some(all)) => format!("{all} downloads a day"),
-        (None, None) => "Downloads count on this account".to_owned(),
+    let quota = match (remaining, per_day) {
+        (Some(left), Some(all)) => tr!("account-left-of", left = left, all = all),
+        (Some(left), None) => tr!("account-left", left = left),
+        (None, Some(all)) => tr!("account-per-day", all = all),
+        (None, None) => tr!("account-counted"),
     };
-    if vip {
-        text.push_str(", VIP account");
+    match vip {
+        true => tr!("account-vip", quota = quota),
+        false => quota,
     }
-    text
 }
 
 fn muted(text: impl Into<SharedString>) -> gpui::Div {

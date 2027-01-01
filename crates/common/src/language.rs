@@ -73,7 +73,8 @@ impl Language {
         (0..KNOWN.len()).map(Self)
     }
 
-    pub fn name(self) -> &'static str {
+    /// As files name it. The interface has its own names.
+    pub fn english_name(self) -> &'static str {
         KNOWN[self.0].name
     }
 
@@ -135,7 +136,7 @@ mod tests {
     #[test]
     fn language_of_a_file() {
         let media = Path::new("/videos/Make.It.mkv");
-        let of = |name| Language::of_file(Path::new(name), media).map(Language::name);
+        let of = |name| Language::of_file(Path::new(name), media).map(Language::english_name);
         assert_eq!(of("Make.It.srt"), None, "part of the title");
         assert_eq!(of("Make.It.fr.srt"), Some("French"));
         assert_eq!(of("Make.It.forced.pt-BR.srt"), Some("Portuguese"));

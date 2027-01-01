@@ -43,16 +43,29 @@ pub const GREEN_DIM: u32 = 0x7BE07B26;
 pub const NOTICE: u32 = 0xFFFFFF;
 pub const SUBTITLE: u32 = 0xFFFFFF;
 pub const SUBTITLE_OUTLINE: u32 = 0x000000;
+/// What the colours offered for the subtitles are called.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SubtitleColor {
+    White,
+    LightGray,
+    Yellow,
+    Orange,
+    Green,
+    Cyan,
+    DarkGray,
+    Black,
+}
+
 /// Those offered for the subtitles.
-pub const SUBTITLE_CHOICES: [(&str, u32); 8] = [
-    ("White", SUBTITLE),
-    ("Light Gray", 0xB8B8B8),
-    ("Yellow", 0xFFE14D),
-    ("Orange", ACCENT),
-    ("Green", GREEN),
-    ("Cyan", 0x6FE3F0),
-    ("Dark Gray", 0x303030),
-    ("Black", SUBTITLE_OUTLINE),
+pub const SUBTITLE_CHOICES: [(SubtitleColor, u32); 8] = [
+    (SubtitleColor::White, SUBTITLE),
+    (SubtitleColor::LightGray, 0xB8B8B8),
+    (SubtitleColor::Yellow, 0xFFE14D),
+    (SubtitleColor::Orange, ACCENT),
+    (SubtitleColor::Green, GREEN),
+    (SubtitleColor::Cyan, 0x6FE3F0),
+    (SubtitleColor::DarkGray, 0x303030),
+    (SubtitleColor::Black, SUBTITLE_OUTLINE),
 ];
 /// Errors only.
 pub const DANGER: u32 = 0xFF6B5B;

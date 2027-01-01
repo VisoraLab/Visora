@@ -8,16 +8,18 @@ use gpui::{
     AnyElement, App, Context, Div, IntoElement, ParentElement as _, SharedString, Styled as _, div,
     prelude::FluentBuilder as _,
 };
+use i18n::tr;
 use ui::command::Command;
 use ui::controls;
 use ui::menu::Item;
+use ui::names::{Named as _, color_name};
 use ui::options::{self, number, place, row, section, separator, value_at};
 
 use crate::player_controls::Slider;
 use crate::player_options::{self, Typed, Typing};
 use crate::view::PlayerView;
 
-use ui::fonts::{DEFAULT_FONT, font_names};
+use ui::fonts::{default_font, font_names};
 
 /// The slider of the speed goes that far on both sides of 1. The usual mistakes, between 24, 25 and
 /// 23.976 pictures per second, are about 0.04.
@@ -157,19 +159,19 @@ pub struct SubtitleOptions {
 impl SubtitleOptions {
     pub fn rows(&self, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
         vec![
-            section("Defaults").into_any_element(),
+            section(tr!("defaults")).into_any_element(),
             self.language(cx).into_any_element(),
             separator().into_any_element(),
-            section("Synchronization").into_any_element(),
+            section(tr!("synchronization")).into_any_element(),
             self.synchronization(cx).into_any_element(),
             separator().into_any_element(),
-            section("Appearance").into_any_element(),
+            section(tr!("appearance")).into_any_element(),
             self.appearance(cx).into_any_element(),
         ]
     }
 
     fn language(&self, cx: &mut Context<PlayerView>) -> Div {
-        row("Subtitle Language").child(options::language(
+        row(tr!("subtitle-language")).child(options::language(
             "subtitle-language",
             self.settings.language,
             options::Unset::System,
@@ -186,19 +188,19 @@ impl SubtitleOptions {
         } = self.timing.unwrap_or_default();
         div()
             .when(self.timing.is_none(), |group| group.opacity(0.5))
-            .child(self.typed_row("Subtitle Track Delay", SubtitleField::Delay, cx))
+            .child(self.typed_row(tr!("subtitle-track-delay"), SubtitleField::Delay, cx))
             .child(player_options::delay_slider(
                 Slider::Subtitles(SubtitleSlider::Delay),
                 delay,
                 cx,
             ))
-            .child(self.typed_row("Subtitle Speed", SubtitleField::Speed, cx))
+            .child(self.typed_row(tr!("subtitle-speed"), SubtitleField::Speed, cx))
             .child(slider(
                 SubtitleSlider::Speed,
                 controls::track_from(0.5, place(speed, 1.0 - SPEED, 1.0 + SPEED)),
                 cx,
             ))
-            .child(self.typed_row("Subtitle Duration Factor", SubtitleField::Duration, cx))
+            .child(self.typed_row(tr!("subtitle-duration"), SubtitleField::Duration, cx))
             .child(slider(
                 SubtitleSlider::Duration,
                 controls::track_from(
@@ -224,9 +226,9 @@ impl SubtitleOptions {
             search_languages: _,
         } = &self.settings;
         div()
-            .child(row("Subtitle Font").child(options::dropdown(
+            .child(row(tr!("subtitle-font")).child(options::dropdown(
                 "subtitle-font",
-                font.clone().map_or(DEFAULT_FONT.into(), SharedString::from),
+                font.clone().map_or_else(default_font, SharedString::from),
                 {
                     let current = font.clone();
                     move |cx| fonts(current.as_ref(), cx)
@@ -234,7 +236,7 @@ impl SubtitleOptions {
                 cx,
             )))
             .child(
-                self.typed_row("Text Color", SubtitleField::TextColor, cx)
+                self.typed_row(tr!("text-color"), SubtitleField::TextColor, cx)
                     .child(options::swatch(
                         "subtitle-color",
                         color.0,
@@ -243,7 +245,7 @@ impl SubtitleOptions {
                     )),
             )
             .child(
-                self.typed_row("Outline Color", SubtitleField::OutlineColor, cx)
+                self.typed_row(tr!("outline-color"), SubtitleField::OutlineColor, cx)
                     .child(options::swatch(
                         "subtitle-outline-color",
                         outline_color.0,
@@ -251,20 +253,20 @@ impl SubtitleOptions {
                         cx,
                     )),
             )
-            .child(self.typed_row("Subtitle Offset", SubtitleField::Offset, cx))
-            .child(row("Font Size").child(size.name()))
+            .child(self.typed_row(tr!("subtitle-offset"), SubtitleField::Offset, cx))
+            .child(row(tr!("font-size")).child(size.name()))
             .child(slider(
                 SubtitleSlider::Size,
                 controls::track(place_of(&FontSize::ALL, size)),
                 cx,
             ))
-            .child(row("Outline Thickness").child(outline.name()))
+            .child(row(tr!("outline-thickness")).child(outline.name()))
             .child(slider(
                 SubtitleSlider::Outline,
                 controls::track(place_of(&Outline::ALL, outline)),
                 cx,
             ))
-            .child(row("Background Opacity").child(format!("{background} %")))
+            .child(row(tr!("background-opacity")).child(format!("{background} %")))
             .child(slider(
                 SubtitleSlider::Background,
                 controls::track(place(f64::from(*background), 0.0, 100.0)),
@@ -272,13 +274,8 @@ impl SubtitleOptions {
             ))
     }
 
-    fn typed_row(
-        &self,
-        name: &'static str,
-        field: SubtitleField,
-        cx: &mut Context<PlayerView>,
-    ) -> Div {
-        row(name).child(options::typed_field(
+    fn typed_row(&self, name: String, field: SubtitleField, cx: &mut Context<PlayerView>) -> Div {
+        row(name.clone()).child(options::typed_field(
             name,
             Typed::Subtitles(field),
             field.text(&self.settings, self.timing.unwrap_or_default()),
@@ -297,7 +294,7 @@ pub fn fonts(current: Option<&Arc<str>>, cx: &App) -> Vec<Item> {
     let known = font_names(cx)
         .into_iter()
         .map(|name| choice(name.clone(), Some(name)));
-    std::iter::once(choice(DEFAULT_FONT.into(), None))
+    std::iter::once(choice(default_font(), None))
         .chain(known)
         .collect()
 }
@@ -310,7 +307,7 @@ pub fn colors(
     move |_| {
         let choices = theme::SUBTITLE_CHOICES.iter().map(|&(name, color)| {
             let color = Color(color);
-            Item::new(name, Command::Subtitles(change(color))).checked(color == current)
+            Item::new(color_name(name), Command::Subtitles(change(color))).checked(color == current)
         });
         choices.collect()
     }

@@ -15,6 +15,7 @@ use gpui::{
     Subscription, Task, UniformListScrollHandle, Window, div, prelude::FluentBuilder as _, px, rgb,
     uniform_list,
 };
+use i18n::tr;
 use log::debug;
 use ui::command::Command;
 use ui::controls::{self, button, colored_button, glyph, unavailable};
@@ -39,11 +40,11 @@ enum Tab {
 }
 
 impl Tab {
-    fn name(self) -> &'static str {
+    fn name(self) -> String {
         match self {
-            Self::Queue => "Queue",
-            Self::Bookmarks => "Bookmarks",
-            Self::Chapters => "Chapters",
+            Self::Queue => tr!("queue"),
+            Self::Bookmarks => tr!("bookmarks"),
+            Self::Chapters => tr!("chapters"),
         }
     }
 
@@ -257,7 +258,7 @@ impl Lists {
         self.selected_entry = Some(media.clone());
         let plays = self.state.read(cx).data().queue.current() == Some(&media);
         cx.emit(ListsEvent::Menu(vec![
-            Item::new("Remove from Queue", Command::Dequeue(media))
+            Item::new(tr!("remove-from-queue"), Command::Dequeue(media))
                 .icon(icon!("remove"))
                 .enabled(!plays),
             self.clear_item(cx),
@@ -266,7 +267,7 @@ impl Lists {
     }
 
     fn clear_item(&self, cx: &Context<Self>) -> Item {
-        Item::new("Clear the Queue", Command::ClearQueue)
+        Item::new(tr!("clear-queue"), Command::ClearQueue)
             .icon(icon!("close"))
             .enabled(self.state.read(cx).data().queue.has_others())
     }
@@ -330,7 +331,7 @@ impl Lists {
             .is_some_and(|media| queue.entries().iter().any(|entry| entry.media == *media));
         let repeat = self.settings.read(cx).data().repeat;
 
-        let mut summary = counted(count, "item", "items");
+        let mut summary = tr!("item-count", count = count);
         if total > 0.0 {
             summary = format!("{summary} - {}", layout::rounded_time(total));
         }
@@ -501,7 +502,7 @@ impl Lists {
         } else {
             unavailable(icon!("add")).into_any_element()
         };
-        let header = header(counted(marks.len(), "Bookmark", "Bookmarks"))
+        let header = header(tr!("bookmark-count", count = (marks.len())))
             .child(remove_button(
                 self.selected_bookmark.is_some(),
                 cx,
@@ -539,13 +540,15 @@ impl Lists {
 
     fn chapters(&self, cx: &mut Context<Self>) -> AnyElement {
         if self.chapters.is_empty() {
-            return column().child(header("No chapters")).into_any_element();
+            return column()
+                .child(header(tr!("no-chapters")))
+                .into_any_element();
         }
         let lines = self.chapters.iter().enumerate().map(|(at, chapter)| {
             let start = chapter.start;
             let title = match &chapter.title {
                 Some(title) => title.clone(),
-                None => format!("Chapter {}", at + 1),
+                None => tr!("chapter", number = (at + 1)),
             };
             line(("chapter", at), false)
                 .child(
@@ -562,13 +565,6 @@ impl Lists {
         column()
             .child(scrolled("chapters").pt_2().children(lines))
             .into_any_element()
-    }
-}
-
-fn counted(count: usize, one: &str, several: &str) -> String {
-    match count {
-        1 => format!("1 {one}"),
-        n => format!("{n} {several}"),
     }
 }
 

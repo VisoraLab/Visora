@@ -10,6 +10,7 @@ use gpui::{
     WindowControlArea, canvas, div, img, point, prelude::FluentBuilder as _, px, relative, rems,
     rgb,
 };
+use i18n::tr;
 use ui::app_info::LOGO;
 use ui::command::Command;
 use ui::controls::{BUTTON, bar, button, glyph};
@@ -52,7 +53,7 @@ const LEFT_SIDE: Pixels = px(150.0);
 /// folder, which shows it in the whole window.
 fn library_buttons(folder: Option<SharedString>, cx: &mut Context<Shell>) -> [AnyElement; 3] {
     let library = button("library", icon!("sidebar-left"), cx, Shell::toggle_panel)
-        .tooltip(tooltip_below(HEIGHT, "Library Beside the Video (B)"));
+        .tooltip(tooltip_below(HEIGHT, tr!("library-beside-key")));
     let divider = div()
         .flex_none()
         .w(px(1.0))
@@ -71,13 +72,13 @@ fn library_buttons(folder: Option<SharedString>, cx: &mut Context<Shell>) -> [An
         .cursor_pointer()
         .hover(|style| style.bg(rgb(theme::SURFACE_300)))
         .on_click(cx.listener(|shell, _, window, cx| shell.show_library(window, cx)))
-        .tooltip(tooltip_below(HEIGHT, "Library (Q)"))
+        .tooltip(tooltip_below(HEIGHT, tr!("library-key")))
         .child(glyph(icon!("folder"), theme::INK))
         .child(
             div()
                 .min_w_0()
                 .truncate()
-                .child(folder.unwrap_or_else(|| "Library".into())),
+                .child(folder.unwrap_or_else(|| tr!("library").into())),
         );
     [
         library.into_any_element(),
@@ -98,7 +99,7 @@ fn menu_button(cx: &mut Context<Shell>) -> Div {
         })
         .child(
             button("menu", icon!("more"), cx, Shell::show_menu)
-                .tooltip(tooltip_below(HEIGHT, "Menu")),
+                .tooltip(tooltip_below(HEIGHT, tr!("menu"))),
         )
 }
 
@@ -281,10 +282,10 @@ pub fn title_bar(
                         .flex_none()
                         .when(has_update, |buttons| {
                             buttons.child(
-                                text_button("update", "Update", Emphasis::Primary, true)
+                                text_button("update", tr!("update"), Emphasis::Primary, true)
                                     .h(px(22.0))
                                     .on_click(cx.listener(|shell, _, _, cx| shell.show_update(cx)))
-                                    .tooltip(tooltip_below(HEIGHT, "See What's New")),
+                                    .tooltip(tooltip_below(HEIGHT, tr!("update-whats-new"))),
                             )
                         })
                         .when(has_video, |buttons| {
@@ -292,7 +293,7 @@ pub fn title_bar(
                                 button("pip", icon!("pip"), cx, |shell, window, cx| {
                                     shell.run(Command::PictureInPicture, window, cx);
                                 })
-                                .tooltip(tooltip_below(HEIGHT, "Picture in Picture (I)")),
+                                .tooltip(tooltip_below(HEIGHT, tr!("pip-key"))),
                             )
                         }),
                 )
@@ -305,7 +306,7 @@ pub fn title_bar(
                                     window_button("minimize", icon, area, cx, |window| {
                                         window.minimize_window();
                                     })
-                                    .tooltip(tooltip_below(HEIGHT, "Minimize")),
+                                    .tooltip(tooltip_below(HEIGHT, tr!("minimize"))),
                                 )
                             })
                             .when(supported.maximize, |buttons| {
@@ -314,7 +315,7 @@ pub fn title_bar(
                                     window_button("maximize", icon, area, cx, |window| {
                                         window.zoom_window();
                                     })
-                                    .tooltip(tooltip_below(HEIGHT, "Maximize")),
+                                    .tooltip(tooltip_below(HEIGHT, tr!("maximize"))),
                                 )
                             })
                             .child(
@@ -325,7 +326,7 @@ pub fn title_bar(
                                     cx,
                                     |window| window.remove_window(),
                                 )
-                                .tooltip(tooltip_below(HEIGHT, "Close")),
+                                .tooltip(tooltip_below(HEIGHT, tr!("close"))),
                             ),
                     )
                 }),

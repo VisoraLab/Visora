@@ -23,9 +23,27 @@ pub use guess::Guess;
 /// Holds the key of the API, which OpenSubtitles requires for everything.
 /// Read when the application is compiled (the CI gives it from a secret), and
 /// again when it starts, to use another one.
-const KEY_VARIABLE: &str = "VISORA_OPENSUBTITLES_KEY";
+pub const KEY_VARIABLE: &str = "VISORA_OPENSUBTITLES_KEY";
 /// The key given when the application was compiled, if any.
 const BUILT_KEY: Option<&str> = option_env!("VISORA_OPENSUBTITLES_KEY");
+
+/// Why OpenSubtitles could not be used. Its messages are for the logs: the interface has its
+/// own.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("cannot use opensubtitles without a key: {KEY_VARIABLE} is not set")]
+    NoKey,
+    /// The password cannot be read.
+    #[error("cannot open the opensubtitles session")]
+    SignInAgain,
+    /// Refused to someone without an account, which would allow more downloads.
+    #[error("{0}")]
+    NeedsAccount(opensubtitles::Error),
+    #[error(transparent)]
+    Refused(#[from] opensubtitles::Error),
+    #[error("cannot write the subtitles: {0}")]
+    Write(#[source] io::Error),
+}
 
 /// What to ask OpenSubtitles about the media. Guessed from the name of the
 /// file, then changed by the user. The languages are a setting.
@@ -95,7 +113,7 @@ pub fn search(
     hash: impl FnOnce() -> io::Result<Option<MovieHash>>,
     request: &Request,
     languages: &[Language],
-) -> Result<Vec<Found>, String> {
+) -> Result<Vec<Found>, Error> {
     let Request {
         title,
         season,
@@ -119,7 +137,7 @@ pub fn search(
             .flat_map(|&language| codes(language))
             .collect(),
     };
-    let mut found = client()?.search(&query).map_err(|e| e.to_string())?;
+    let mut found = client()?.search(&query)?;
     sort(&mut found, languages);
     Ok(found)
 }
@@ -155,19 +173,19 @@ pub fn download(
     language: Option<&str>,
     media: &Path,
     known: Option<PathBuf>,
-) -> Result<(PathBuf, Option<u32>), String> {
+) -> Result<(PathBuf, Option<u32>), Error> {
     if let Some(known) = known.filter(|known| known.is_file()) {
         return Ok((known, None));
     }
     let downloaded = fetch(file)?;
-    let path = save(&downloaded, language, media, &subtitle_files::cache())
-        .map_err(|e| format!("cannot write the subtitles: {e}"))?;
+    let path =
+        save(&downloaded, language, media, &subtitle_files::cache()).map_err(Error::Write)?;
     // As the tracks are known, to tell whether it is one of them.
     Ok((crate::library::absolute(&path), downloaded.remaining))
 }
 
 /// Downloads `file`, without writing it anywhere. Blocks.
-pub fn fetch(file: FileId) -> Result<Downloaded, String> {
+pub fn fetch(file: FileId) -> Result<Downloaded, Error> {
     let client = client()?;
     let session = account::session(false)?;
     let downloaded = match client.download(file, session.as_ref()) {
@@ -176,18 +194,17 @@ pub fn fetch(file: FileId) -> Result<Downloaded, String> {
         }
         downloaded => downloaded,
     };
-    let downloaded = downloaded.map_err(|e| match (e, &session) {
+    downloaded.map_err(|e| match (e, &session) {
         (
             e @ (opensubtitles::Error::Quota { .. } | opensubtitles::Error::AccountRequired),
             None,
-        ) => format!("{e} ({})", account::LIMITS),
-        (e, _) => e.to_string(),
-    })?;
-    Ok(downloaded)
+        ) => Error::NeedsAccount(e),
+        (e, _) => e.into(),
+    })
 }
 
-/// `Err` with what to tell the user if there is no key.
-fn client() -> Result<&'static Client, String> {
+/// `Err` if there is no key.
+fn client() -> Result<&'static Client, Error> {
     static CLIENT: OnceLock<Option<Client>> = OnceLock::new();
     let client = CLIENT.get_or_init(|| {
         let started = std::env::var(KEY_VARIABLE).ok();
@@ -195,8 +212,7 @@ fn client() -> Result<&'static Client, String> {
         let application = format!("{} v{VERSION}", VARIANT.name());
         Some(Client::new(key, &application))
     });
-    let missing = || format!("This build has no OpenSubtitles API key: set {KEY_VARIABLE}");
-    client.as_ref().ok_or_else(missing)
+    client.as_ref().ok_or(Error::NoKey)
 }
 
 /// That given when the application starts, else that it was compiled with.

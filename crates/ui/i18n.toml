@@ -1,0 +1,6 @@
+# Read by `tr!` when it is compiled, from the crate that calls it: the same file is in each.
+fallback_language = "en"
+
+[fluent]
+assets_dir = "../../i18n"
+domain = "visora"

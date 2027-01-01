@@ -19,6 +19,7 @@ use gpui::{
     Window, div, prelude::FluentBuilder as _, px, relative, rgb,
 };
 
+use i18n::tr;
 use ui::controls::CONFIRM_WITHIN;
 use ui::controls::Reachable as _;
 use ui::page::Page;
@@ -143,8 +144,8 @@ impl Preferences {
         cx: &mut Context<Self>,
     ) -> Self {
         // It has the focus once shown: Tab does not come back to it.
-        let search = cx.new(|cx| TextField::new("Search", cx).skipped_by_tab());
-        let field = cx.new(|cx| TextField::new("", cx));
+        let search = cx.new(|cx| TextField::new(|| tr!("search"), cx).skipped_by_tab());
+        let field = cx.new(|cx| TextField::new(String::new, cx));
         let events = [
             cx.subscribe(&search, Self::search_event),
             cx.subscribe_in(&field, window, Self::value_typed),
@@ -384,13 +385,13 @@ impl Preferences {
         let mut found = Vec::new();
         for page in Page::all() {
             for mut group in builder.groups(page) {
-                if !matches(page.name()) && !matches(&group.name) {
+                if !matches(&page.name()) && !matches(&group.name) {
                     group.lines.retain(|line| {
                         matches(&line.name) || line.note.as_ref().is_some_and(|note| matches(note))
                     });
                 }
                 if !group.lines.is_empty() {
-                    if group.name != page.name() {
+                    if group.name != *page.name() {
                         group.name = format!("{} › {}", page.name(), group.name).into();
                     }
                     found.push(group);
@@ -455,7 +456,7 @@ impl Preferences {
             .gap_1()
             .border_r_1()
             .border_color(rgb(theme::BORDER));
-        for (name, pages) in Page::GROUPS {
+        for (group, pages) in Page::GROUPS {
             list = list.child(
                 div()
                     .flex_none()
@@ -465,7 +466,7 @@ impl Preferences {
                     .items_center()
                     .text_xs()
                     .text_color(rgb(theme::MUTED))
-                    .child(name),
+                    .child(group.name()),
             );
             for &page in pages {
                 let is_active = active == Some(page);
@@ -516,7 +517,7 @@ impl Preferences {
             .reachable()
             .on_click(cx.listener(|_, _, _, cx| cx.emit(PreferencesEvent::Run(Command::About))))
             .child(glyph(icon!("info"), theme::MUTED))
-            .child(format!("About {}", ui::app_info::NAME));
+            .child(tr!("about-app", name = ui::app_info::NAME));
         list.child(div().flex_1())
             .child(div().flex_none().my_1().h(px(1.0)).bg(rgb(theme::BORDER)))
             .child(about)
@@ -672,10 +673,12 @@ impl Render for Preferences {
         let active = (!is_searching).then_some(self.page);
         let reset = active.filter(|page| page.reset().is_some()).map(|page| {
             let confirming = self.confirming.as_ref().map(|(what, _)| *what);
-            let button = erase_button("Reset to Default", Erase::Page(page), confirming, cx);
+            let button = erase_button(tr!("reset-to-default"), Erase::Page(page), confirming, cx);
             div().flex().justify_end().child(button)
         });
-        let title = active.map_or("Search Results", Page::name);
+        let title: SharedString = active
+            .map_or_else(|| tr!("search-results"), Page::name)
+            .into();
         div()
             .size_full()
             .flex()
@@ -687,7 +690,7 @@ impl Render for Preferences {
             .bg(rgb(theme::SURFACE_200))
             .text_color(rgb(theme::INK))
             .text_sm()
-            .child(self.header(title.into(), cx))
+            .child(self.header(title.clone(), cx))
             .child(
                 div()
                     .flex_1()
@@ -712,7 +715,7 @@ impl Render for Preferences {
                                     .children(reset)
                                     .when(is_empty, |body| {
                                         let nothing = div().text_color(rgb(theme::MUTED));
-                                        body.child(nothing.child("No setting has such a name"))
+                                        body.child(nothing.child(tr!("no-such-setting")))
                                     }),
                             )),
                     ),

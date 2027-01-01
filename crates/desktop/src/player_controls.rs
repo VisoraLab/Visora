@@ -9,6 +9,7 @@ use gpui::{
     linear_color_stop, linear_gradient, point, prelude::FluentBuilder as _, px, relative, rgb,
     rgba, size,
 };
+use i18n::tr;
 use ui::controls::{HANDLE, bar, button, clickable, colored_button, icon_box, slider, unavailable};
 use ui::icons::icon;
 use ui::layout;
@@ -102,7 +103,7 @@ pub fn pip_controls(
             button("leave-pip", icon!("pip"), cx, |_, _, cx| {
                 cx.emit(PlayerEvent::LeavePip);
             })
-            .tooltip(tooltip("Back to the Window (Esc)")),
+            .tooltip(tooltip(tr!("pip-leave"))),
         );
     let (play, play_name) = play_icon(status.playing);
     let middle = div()
@@ -184,18 +185,18 @@ fn clock(
     }
 }
 
-fn play_icon(playing: bool) -> (&'static [u8], &'static str) {
+fn play_icon(playing: bool) -> (&'static [u8], String) {
     match playing {
-        true => (icon!("pause"), "Pause (Space)"),
-        false => (icon!("play"), "Play (Space)"),
+        true => (icon!("pause"), tr!("pause-key")),
+        false => (icon!("play"), tr!("play-key")),
     }
 }
 
 /// To enter full screen, or leave it.
-fn fullscreen_icon(window: &Window) -> (&'static [u8], &'static str) {
+fn fullscreen_icon(window: &Window) -> (&'static [u8], String) {
     match window.is_fullscreen() {
-        true => (icon!("fullscreen-active"), "Exit Fullscreen (F)"),
-        false => (icon!("fullscreen"), "Fullscreen (F)"),
+        true => (icon!("fullscreen-active"), tr!("exit-fullscreen-key")),
+        false => (icon!("fullscreen"), tr!("fullscreen-key")),
     }
 }
 

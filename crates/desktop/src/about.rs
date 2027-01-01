@@ -1,11 +1,13 @@
 //! What the application is, in the middle of the window.
 
 use gpui::{
-    ClipboardItem, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
-    SharedString, StatefulInteractiveElement as _, Styled as _, div, img, px, rgb,
+    ClipboardItem, Context, Div, ElementId, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, StatefulInteractiveElement as _, Styled as _, div, img, px,
+    rgb,
 };
+use i18n::tr;
 use ui::app_info::LOGO;
-use ui::app_info::{DESCRIPTION, LICENSE, REPOSITORY, issues_url, license_url};
+use ui::app_info::{LICENSE, REPOSITORY, description, issues_url, license_url};
 use ui::controls::glyph;
 use ui::icons::icon;
 
@@ -19,7 +21,7 @@ pub fn card(version: Div, cx: &mut Context<Shell>) -> Div {
             cx.write_to_clipboard(ClipboardItem::new_string(ui::app_info::VERSION.into()));
             shell.version_copied.start(cx);
         }))
-        .child(div().flex_1().child("Version"))
+        .child(div().flex_1().child(tr!("version")))
         .child(version.text_right().text_color(rgb(theme::MUTED)));
     div()
         .w(px(360.0))
@@ -44,29 +46,35 @@ pub fn card(version: Div, cx: &mut Context<Shell>) -> Div {
                 .gap_2()
                 .child(img(LOGO.clone()).size(px(64.0)))
                 .child(div().text_xl().child(ui::app_info::NAME))
-                .child(div().text_color(rgb(theme::MUTED)).child(DESCRIPTION)),
+                .child(div().text_color(rgb(theme::MUTED)).child(description())),
         )
         .child(line_of_version)
-        .child(link("License", Some(LICENSE), license_url().into(), cx))
-        .child(link("Source Code", None, REPOSITORY.into(), cx))
-        .child(link("Report an Issue", None, issues_url().into(), cx))
+        .child(link(
+            tr!("license"),
+            Some(LICENSE),
+            license_url().into(),
+            cx,
+        ))
+        .child(link(tr!("source-code"), None, REPOSITORY.into(), cx))
+        .child(link(tr!("report-issue"), None, issues_url().into(), cx))
 }
 
 /// Opens `url` in the browser. `value` is shown before the icon.
 fn link(
-    name: &'static str,
+    name: String,
     value: Option<&'static str>,
     url: SharedString,
     cx: &mut Context<Shell>,
 ) -> impl IntoElement {
-    line(name)
+    let name = SharedString::from(name);
+    line(name.clone())
         .on_click(cx.listener(move |_, _, _, cx| cx.open_url(&url)))
         .child(div().flex_1().child(name))
         .children(value.map(|value| div().text_color(rgb(theme::MUTED)).child(value)))
         .child(glyph(icon!("link"), theme::MUTED))
 }
 
-fn line(id: &'static str) -> gpui::Stateful<gpui::Div> {
+fn line(id: impl Into<ElementId>) -> gpui::Stateful<gpui::Div> {
     div()
         .id(id)
         .h(px(36.0))

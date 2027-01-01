@@ -8,6 +8,7 @@ use gpui::{
     AnyElement, Context, Div, Entity, EventEmitter, IntoElement, Render, SharedString, Window, div,
     prelude::*, px, rgb,
 };
+use i18n::tr;
 use share::EndpointId;
 use ui::controls::Copied;
 use ui::popup::{Emphasis, text_button, wide_button};
@@ -46,7 +47,7 @@ impl SharingPage {
     fn server(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let status = self.server.read(cx).status().clone();
         let start = || {
-            wide_button("Start Sharing", true).on_click(cx.listener(|page, _, _, cx| {
+            wide_button(tr!("sharing-start"), true).on_click(cx.listener(|page, _, _, cx| {
                 page.server.update(cx, Server::serve);
             }))
         };
@@ -63,8 +64,8 @@ impl SharingPage {
                 network: Network::Starting,
                 ..
             }) => section
-                .child(muted("Starting…"))
-                .child(wide_button("Start Sharing", false)),
+                .child(muted(tr!("sharing-starting")))
+                .child(wide_button(tr!("sharing-start"), false)),
             Status::Failed(error) => failed(section, error),
             Status::Running(server::Status {
                 network: Network::Failed(error),
@@ -74,11 +75,8 @@ impl SharingPage {
                 network: Network::On(id),
                 ..
             }) => section
-                .child(title("This Device"))
-                .child(muted(
-                    "On another device, open Stream in the library and add this id, \
-                         or scan this code with another phone.",
-                ))
+                .child(title(tr!("this-device")))
+                .child(muted(tr!("this-device-about-phone")))
                 .children(id_code(id))
                 .child(
                     div()
@@ -90,8 +88,8 @@ impl SharingPage {
                         .on_click(cx.listener(move |page, _, _, cx| page.copy(id, cx)))
                         .child(self.copied.over(id.to_string(), window, cx)),
                 )
-                .child(muted("Tap the id to copy it."))
-                .child(wide_button("Stop Sharing", true).on_click(cx.listener(
+                .child(muted(tr!("tap-to-copy-id")))
+                .child(wide_button(tr!("sharing-stop"), true).on_click(cx.listener(
                     |page, _, _, cx| {
                         page.server
                             .update(cx, |server, cx| server.stop(cx).detach());
@@ -107,14 +105,24 @@ impl SharingPage {
             return None;
         }
         let rows = asking.into_iter().map(|Device { id, name }| {
-            let refuse = text_button(row_id("refuse", id), "Refuse", Emphasis::Secondary, true)
-                .on_click(cx.listener(move |page, _, _, cx| {
-                    page.server.update(cx, |server, cx| server.refuse(id, cx));
-                }));
-            let accept = text_button(row_id("accept", id), "Accept", Emphasis::Primary, true)
-                .on_click(cx.listener(move |page, _, _, cx| {
-                    page.server.update(cx, |server, cx| server.accept(id, cx));
-                }));
+            let refuse = text_button(
+                row_id("refuse", id),
+                tr!("device-refuse"),
+                Emphasis::Secondary,
+                true,
+            )
+            .on_click(cx.listener(move |page, _, _, cx| {
+                page.server.update(cx, |server, cx| server.refuse(id, cx));
+            }));
+            let accept = text_button(
+                row_id("accept", id),
+                tr!("device-accept"),
+                Emphasis::Primary,
+                true,
+            )
+            .on_click(cx.listener(move |page, _, _, cx| {
+                page.server.update(cx, |server, cx| server.accept(id, cx));
+            }));
             device(name, id, None)
                 .child(div().flex().gap_2().child(refuse).child(accept))
                 .into_any_element()
@@ -124,7 +132,7 @@ impl SharingPage {
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(title("Asking to Connect"))
+                .child(title(tr!("devices-asking")))
                 .children(rows),
         )
     }
@@ -137,10 +145,15 @@ impl SharingPage {
         let rows: Vec<AnyElement> = clients
             .into_iter()
             .map(|(Device { id, name }, connected)| {
-                let forget = text_button(row_id("forget", id), "Forget", Emphasis::Secondary, true)
-                    .on_click(cx.listener(move |page, _, _, cx| {
-                        page.server.update(cx, |server, cx| server.forget(id, cx));
-                    }));
+                let forget = text_button(
+                    row_id("forget", id),
+                    tr!("device-forget"),
+                    Emphasis::Secondary,
+                    true,
+                )
+                .on_click(cx.listener(move |page, _, _, cx| {
+                    page.server.update(cx, |server, cx| server.forget(id, cx));
+                }));
                 device(name, id, Some(connected))
                     .child(forget)
                     .into_any_element()
@@ -150,10 +163,10 @@ impl SharingPage {
             .flex()
             .flex_col()
             .gap_2()
-            .child(title("Devices Let In"))
+            .child(title(tr!("devices-let-in")))
             .child(muted(match rows.is_empty() {
-                true => "None yet. A device asks the first time it connects.",
-                false => "A device forgotten has to ask again.",
+                true => tr!("devices-let-in-none"),
+                false => tr!("devices-let-in-about"),
             }))
             .children(rows)
     }
@@ -177,7 +190,7 @@ impl Render for SharingPage {
             .bg(rgb(theme::SURFACE_100))
             .text_color(rgb(theme::INK))
             .child(page::bar(
-                "Sharing",
+                tr!("sharing"),
                 cx.listener(|_, _, _, cx| cx.emit(SharingEvent::Closed)),
             ))
             .child(
@@ -191,11 +204,7 @@ impl Render for SharingPage {
                     .flex()
                     .flex_col()
                     .gap_6()
-                    .child(muted(
-                        "Share the folders of the library of this phone with your other \
-                         devices, even once the app is closed. The connection is encrypted, \
-                         and only the devices you let in can read them.",
-                    ))
+                    .child(muted(tr!("sharing-about-phone")))
                     .child(self.server(window, cx))
                     .children(self.asking(cx))
                     .child(self.clients(cx)),
@@ -203,7 +212,7 @@ impl Render for SharingPage {
     }
 }
 
-fn title(text: &'static str) -> Div {
+fn title(text: String) -> Div {
     div().text_lg().child(text)
 }
 

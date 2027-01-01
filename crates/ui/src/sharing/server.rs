@@ -10,6 +10,7 @@ use common::settings::Settings;
 use common::sharing::server::{self, Ask, Network};
 use common::state::State;
 use gpui::{App, AppContext as _, Context, Entity, SharedString, Task};
+use i18n::tr;
 use log::warn;
 use share::EndpointId;
 
@@ -187,7 +188,7 @@ impl Status {
                 network: Network::Failed(error),
                 ..
             }) => Self::Failed(error.clone().into()),
-            Self::Starting => Self::Failed("The server did not start".into()),
+            Self::Starting => Self::Failed(tr!("server-not-started").into()),
             Self::Off | Self::Running(_) | Self::Failed(_) => Self::Off,
         }
     }

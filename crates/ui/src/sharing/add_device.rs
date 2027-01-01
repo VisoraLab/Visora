@@ -6,6 +6,7 @@ use gpui::{
     AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
     SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, rgb,
 };
+use i18n::tr;
 use share::EndpointId;
 
 use crate::text_field::{FieldEvent, TextField};
@@ -31,7 +32,7 @@ impl EventEmitter<AddDeviceEvent> for AddDevice {}
 
 impl AddDevice {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        let field = cx.new(|cx| TextField::new("Id of the device", cx));
+        let field = cx.new(|cx| TextField::new(|| tr!("device-id"), cx));
         let events = cx.subscribe(&field, |view, _, event, cx| match event {
             FieldEvent::Changed => {
                 view.invalid = None;
@@ -107,7 +108,7 @@ impl AddDevice {
         match EndpointId::from_str(&typed) {
             Ok(server) => cx.emit(AddDeviceEvent::Added(server)),
             Err(_) => {
-                self.invalid = Some("This is not the id of a device".into());
+                self.invalid = Some(tr!("device-id-invalid").into());
                 cx.notify();
             }
         }
@@ -116,10 +117,8 @@ impl AddDevice {
 
 impl Render for AddDevice {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let explained = "On the other device, choose Share the Library… in the menu, \
-            start sharing, then copy its id here, or scan its code. \
-            Its user lets this device in once.";
-        popup::card("Add a Device", cx, |_, _, cx| {
+        let explained = tr!("device-id-about");
+        popup::card(tr!("add-device"), cx, |_, _, cx| {
             cx.emit(AddDeviceEvent::Close)
         })
         .child(div().text_color(rgb(theme::MUTED)).child(explained))
@@ -134,7 +133,7 @@ impl Render for AddDevice {
         )
         .children(phone_buttons(cx))
         .child(
-            popup::wide_button("Add", true).on_click(cx.listener(|view, _, _, cx| {
+            popup::wide_button(tr!("add"), true).on_click(cx.listener(|view, _, _, cx| {
                 view.add(cx);
             })),
         )
@@ -150,12 +149,12 @@ fn phone_buttons(cx: &mut Context<AddDevice>) -> Option<impl IntoElement + use<>
             .flex()
             .gap_2()
             .child(
-                popup::text_button("paste", "Paste", popup::Emphasis::Secondary, true)
+                popup::text_button("paste", tr!("paste"), popup::Emphasis::Secondary, true)
                     .flex_1()
                     .on_click(cx.listener(|view, _, _, cx| view.paste(cx))),
             )
             .child(
-                popup::text_button("scan", "Scan", popup::Emphasis::Secondary, true)
+                popup::text_button("scan", tr!("scan"), popup::Emphasis::Secondary, true)
                     .flex_1()
                     .on_click(cx.listener(|view, _, _, cx| view.scan(cx))),
             ),

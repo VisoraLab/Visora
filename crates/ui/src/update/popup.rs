@@ -6,6 +6,7 @@ use gpui::{
     Context, Entity, EventEmitter, IntoElement, Pixels, Render, SharedString, Window, canvas, div,
     prelude::*, px, rgb,
 };
+use i18n::tr;
 
 use super::{Status, Updater};
 use crate::controls::{Reachable as _, glyph, progress};
@@ -152,20 +153,17 @@ impl Render for UpdatePopup {
         .overflow_y_scroll()
         .track_scroll(self.scrollbar.handle());
         let Some(update) = status.update().cloned() else {
-            return self.scrolling(card.child(muted("No update for now.")), window, cx);
+            return self.scrolling(card.child(muted(tr!("update-none"))), window, cx);
         };
         let (about, notes_title) = match VARIANT {
             // A debug build sees only the fake update, of the release.
             Variant::Debug | Variant::Release => (
-                format!("Version {} is available.", update.version),
-                "What's New",
+                tr!("update-version", version = update.version.to_string()),
+                tr!("update-notes"),
             ),
             Variant::Nightly => (
-                format!(
-                    "A newer nightly is available, {}. Built from the latest changes, it may break.",
-                    update.version
-                ),
-                "Changes Since the Last Release",
+                tr!("update-nightly", version = update.version.to_string()),
+                tr!("update-notes-nightly"),
             ),
         };
         let notes = (update.notes.iter())
@@ -197,29 +195,38 @@ impl Render for UpdatePopup {
                     }))
             });
         let has_notes = update.notes.iter().any(|notes| !notes.items.is_empty());
-        let later = popup::wide_button("Later", true).on_click(cx.listener(|popup, _, _, cx| {
-            popup.updater.update(cx, Updater::skip);
-            cx.emit(UpdatePopupEvent::Close);
-        }));
+        let later = popup::wide_button(tr!("update-later"), true).on_click(cx.listener(
+            |popup, _, _, cx| {
+                popup.updater.update(cx, Updater::skip);
+                cx.emit(UpdatePopupEvent::Close);
+            },
+        ));
         let actions = match &status {
             Status::Downloading { progress: done, .. } => div()
                 .flex()
                 .flex_col()
                 .gap_2()
-                .child(muted(format!("Downloading… {:.0} %", done * 100.0)))
+                .child(muted(tr!(
+                    "update-downloading-popup",
+                    percent = super::percent(*done)
+                )))
                 .child(progress(Some(*done)).h(px(4.0)))
                 .child(pair(
-                    popup::wide_button("Stop", true).on_click(cx.listener(|popup, _, _, cx| {
-                        popup.updater.update(cx, |updater, _| updater.stop());
-                    })),
+                    popup::wide_button(tr!("stop"), true).on_click(cx.listener(
+                        |popup, _, _, cx| {
+                            popup.updater.update(cx, |updater, _| updater.stop());
+                        },
+                    )),
                     // The download goes on: the home tells when it is ready.
-                    popup::wide_button("In Background", true)
+                    popup::wide_button(tr!("update-in-background"), true)
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(UpdatePopupEvent::Close))),
                 )),
-            Status::Installing { .. } => div().child(popup::wide_button("Installing…", false)),
+            Status::Installing { .. } => {
+                div().child(popup::wide_button(tr!("update-installing"), false))
+            }
             Status::Ready { .. } | Status::InstallFailed { .. } => pair(
                 later,
-                popup::wide_button("Install", true)
+                popup::wide_button(tr!("update-install"), true)
                     .on_click(cx.listener(|_, _, _, cx| cx.emit(UpdatePopupEvent::Install))),
             ),
             Status::Available(_)
@@ -229,9 +236,11 @@ impl Render for UpdatePopup {
             | Status::UpToDate
             | Status::CheckFailed(_) => pair(
                 later,
-                popup::wide_button("Download", true).on_click(cx.listener(|popup, _, _, cx| {
-                    popup.updater.update(cx, Updater::download);
-                })),
+                popup::wide_button(tr!("update-download"), true).on_click(cx.listener(
+                    |popup, _, _, cx| {
+                        popup.updater.update(cx, Updater::download);
+                    },
+                )),
             ),
         };
         let card =

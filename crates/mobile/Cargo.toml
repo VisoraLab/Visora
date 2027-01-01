@@ -21,6 +21,7 @@ gpui.workspace = true
 [target.'cfg(target_os = "android")'.dependencies]
 common.workspace = true
 engine.workspace = true
+i18n.workspace = true
 ui.workspace = true
 opensubtitles.workspace = true
 theme = { workspace = true, features = ["gpui"] }

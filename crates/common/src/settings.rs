@@ -55,6 +55,8 @@ impl fmt::Debug for Change {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct WindowSettings {
+    /// That of the texts. `None` for that of the system.
+    pub language: Option<Language>,
     /// Opens it as it was when it was closed.
     pub remember_bounds: bool,
     /// Goes to full screen for a video, unless another one was playing.
@@ -68,6 +70,7 @@ pub struct WindowSettings {
 impl Default for WindowSettings {
     fn default() -> Self {
         Self {
+            language: None,
             remember_bounds: true,
             fullscreen: false,
             hide_after: 3,
@@ -181,14 +184,6 @@ impl SleepTimer {
             Self::EndOfMedia => None,
         }
     }
-
-    pub fn name(choice: Option<Self>) -> String {
-        match choice {
-            None => "Off".to_owned(),
-            Some(Self::After { minutes }) => format!("{minutes} Minutes"),
-            Some(Self::EndOfMedia) => "End of Media".to_owned(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -240,14 +235,6 @@ pub enum Visualizer {
 
 impl Visualizer {
     pub const ALL: [Self; 3] = [Self::Disabled, Self::Spectrum, Self::Waveform];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Disabled => "Disabled",
-            Self::Spectrum => "Spectrum",
-            Self::Waveform => "Waveform",
-        }
-    }
 }
 
 /// How to correct colours: 0 changes nothing.
@@ -356,16 +343,6 @@ impl Speakers {
         Self::Left,
         Self::Right,
     ];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Stereo => "Stereo",
-            Self::Mono => "Mono",
-            Self::Swapped => "Reverse Stereo",
-            Self::Left => "Left",
-            Self::Right => "Right",
-        }
-    }
 
     pub fn mode(self) -> StereoMode {
         match self {
@@ -527,17 +504,6 @@ impl FontSize {
         Self::Larger,
     ];
 
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Smallest => "Smallest",
-            Self::Smaller => "Smaller",
-            Self::Small => "Small",
-            Self::Auto => "Auto",
-            Self::Large => "Large",
-            Self::Larger => "Larger",
-        }
-    }
-
     /// For 1 in [`FontSize::Auto`].
     pub fn scale(self) -> f32 {
         match self {
@@ -564,15 +530,6 @@ pub enum Outline {
 impl Outline {
     /// From the thinnest.
     pub const ALL: [Self; 4] = [Self::None, Self::Thin, Self::Normal, Self::Thick];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::None => "None",
-            Self::Thin => "Thin",
-            Self::Normal => "Normal",
-            Self::Thick => "Thick",
-        }
-    }
 
     /// Its width for letters of a size of 1.
     pub fn width(self) -> f32 {
@@ -641,15 +598,6 @@ impl AwakeUnread {
         Self::Minutes(60),
         Self::Always,
     ];
-
-    pub fn name(self) -> String {
-        match self {
-            Self::No => "No".to_owned(),
-            Self::Minutes(60) => "1 Hour".to_owned(),
-            Self::Minutes(minutes) => format!("{minutes} Minutes"),
-            Self::Always => "Always".to_owned(),
-        }
-    }
 
     /// How long, `None` for ever.
     pub fn duration(self) -> Option<Duration> {

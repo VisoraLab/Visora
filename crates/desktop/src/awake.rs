@@ -5,6 +5,7 @@ use std::sync::mpsc;
 use std::thread;
 
 #[cfg(not(target_os = "android"))]
+use i18n::tr;
 use log::{debug, warn};
 
 /// Keeps the screen on until dropped.
@@ -22,7 +23,7 @@ impl Awake {
         let spawned = thread::Builder::new().name("awake".into()).spawn(move || {
             let request = keepawake::Builder::default()
                 .display(true)
-                .reason("Playing a video")
+                .reason(tr!("playing-video"))
                 .app_name(ui::app_info::NAME)
                 .app_reverse_domain(ui::app_info::APP_ID)
                 .create();

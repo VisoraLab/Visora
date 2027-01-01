@@ -16,6 +16,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use gpui::{AppContext as _, Context, Entity, SharedString, Task};
+use i18n::tr;
 use log::warn;
 use share::{ClientError, Connecting, EndpointId, Node, Peer};
 
@@ -338,11 +339,11 @@ impl Sharing {
     /// device shares.
     pub fn link_note(&self, server: EndpointId, cx: &gpui::App) -> Option<SharedString> {
         match self.link(server)? {
-            LinkStatus::Connecting => Some("Connecting…".into()),
+            LinkStatus::Connecting => Some(tr!("device-connecting").into()),
             LinkStatus::Waiting => Some(
-                format!(
-                    "Waiting for {} to let this device in…",
-                    self.device_name(server, cx)
+                tr!(
+                    "device-waiting",
+                    device = self.device_name(server, cx).to_string()
                 )
                 .into(),
             ),
