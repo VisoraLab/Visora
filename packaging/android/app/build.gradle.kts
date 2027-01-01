@@ -20,6 +20,14 @@ android {
     }
 
     signingConfigs {
+        // The key of the debug builds, kept in the repository with its password rather than made by
+        // each computer: a build from any of them then replaces that of another on the phone.
+        getByName("debug") {
+            storeFile = file("debug.p12")
+            storePassword = "visora-debug"
+            keyAlias = "debug"
+            keyPassword = storePassword
+        }
         // The key of the releases, given by the CI (android.yml): a PKCS12 keystore, whose key has
         // the keystore's password. Without it, a release build fails; a debug build does not need it.
         create("release") {
