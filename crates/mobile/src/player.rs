@@ -23,11 +23,11 @@ use common::track_choice::{self, DefaultSubtitles};
 use engine::subtitles::TrackId;
 use engine::{AudioTrackId, Bars, HwMode, Location, Look, Options, Player, State, VideoFrame};
 use gpui::{
-    App, AppContext as _, AppLifecyclePhase, Bounds, ContentMask, Context, Corners, DispatchPhase,
-    Entity, EventEmitter, HardwareBufferFrame, HitboxBehavior, ImageFrame, IntoElement, Pixels,
-    Point, Render, RenderImage, ScrollAnchor, ScrollEvent, ScrollHandle, ScrollSource,
-    SharedString, Size, Subscription, Task, TouchDragEvent, TouchPhase, Window, canvas, div, point,
-    prelude::*, px, rgb, size,
+    App, AppContext as _, AppLifecyclePhase, Axis, Bounds, ContentMask, Context, Corners,
+    DispatchPhase, Entity, EventEmitter, HardwareBufferFrame, HitboxBehavior, ImageFrame,
+    IntoElement, Pixels, Point, Render, RenderImage, ScrollAnchor, ScrollEvent, ScrollHandle,
+    ScrollSource, SharedString, Size, Subscription, Task, TouchDragEvent, TouchPhase, Window,
+    canvas, div, point, prelude::*, px, rgb, size,
 };
 use log::{error, info, warn};
 use ui::framing::{self, Framing, Placed};
@@ -45,7 +45,9 @@ use crate::gesture::{self, DragKind, Gesture, Hold, Recognizer, Room, Side};
 use crate::hint::Hint;
 use crate::java;
 use crate::swipe::{self, Speed};
-use crate::touch::{Push, Pushed, in_system_band, long_press_area, push_area, touch_area};
+use crate::touch::{
+    Push, Pushed, Slide, in_system_band, long_press_area, push_area, slide_area, touch_area,
+};
 
 use self::level::{Level, LevelKind};
 pub use self::options::Page as OptionsPage;
@@ -422,7 +424,9 @@ struct Controls {
 #[derive(Default, Clone)]
 pub(super) struct Touches {
     video: Rc<Cell<bool>>,
-    timeline: Rc<Cell<bool>>,
+    /// On the buttons over the video.
+    buttons: Rc<Cell<Slide>>,
+    timeline: Rc<Cell<Slide>>,
     queue: Rc<Cell<bool>>,
     mini: Rc<Cell<bool>>,
     gauge: Rc<Cell<bool>>,
@@ -1888,11 +1892,13 @@ impl PlayerView {
         self.panel = Some(tab);
     }
 
-    /// A drag of the video, from GPUI. `bounds` are those of the video.
+    /// A drag of the video, from GPUI. `bounds` are those of the video, and `slop` how
+    /// far the finger moves before it drags: see [`Recognizer::start`].
     fn touched(
         &mut self,
         event: &TouchDragEvent,
         bounds: Bounds<Pixels>,
+        slop: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -1912,7 +1918,7 @@ impl PlayerView {
                     Placement::Full(_) | Placement::Mini if is_sideways(window) => Room::Screen,
                     Placement::Full(_) | Placement::Mini => Room::UprightScreen,
                 };
-                (self.gestures).start(event.start_position - self.gesture_origin, room);
+                (self.gestures).start(event.start_position - self.gesture_origin, room, slop);
                 self.pending_hold = Some(cx.spawn_in(window, async move |view, cx| {
                     cx.background_executor().timer(gesture::HOLD_AFTER).await;
                     let _ = view.update_in(cx, |view, window, cx| {
@@ -1937,6 +1943,23 @@ impl PlayerView {
         if let Some(gesture) = gesture {
             self.gesture(gesture, window, cx);
         }
+    }
+
+    /// Over the buttons of the controls: a finger that slides up or down from one drags the
+    /// video, as it would beside them. Always there, as the controls hide on the way.
+    fn slides_on_buttons(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let view = cx.entity();
+        slide_area(
+            self.touches.buttons.clone(),
+            Axis::Vertical,
+            move |event, bounds, window, cx| {
+                view.update(cx, |view, cx| {
+                    view.touched(event, bounds, gesture::NO_SLOP, window, cx)
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
     }
 
     fn gesture(&mut self, gesture: Gesture, window: &mut Window, cx: &mut Context<Self>) {
@@ -3004,7 +3027,9 @@ impl PlayerView {
                 touch_area(touches.video, {
                     let view = view.clone();
                     move |event, bounds, window, cx| {
-                        view.update(cx, |view, cx| view.touched(event, bounds, window, cx));
+                        view.update(cx, |view, cx| {
+                            view.touched(event, bounds, gesture::SLOP, window, cx)
+                        });
                     }
                 })
                 .absolute()
@@ -3032,6 +3057,7 @@ impl PlayerView {
                 let title = !queue_drawn;
                 area.child(controls::overlay(self, Room::Screen, title, window, cx).opacity(shown))
             })
+            .child(self.slides_on_buttons(cx))
             .when_some(self.level, |area, level| {
                 area.child(level.render(touches.gauge.clone(), view.clone()))
             })
@@ -3182,7 +3208,9 @@ impl PlayerView {
                 touch_area(touches.video, {
                     let view = view.clone();
                     move |event, bounds, window, cx| {
-                        view.update(cx, |view, cx| view.touched(event, bounds, window, cx));
+                        view.update(cx, |view, cx| {
+                            view.touched(event, bounds, gesture::SLOP, window, cx)
+                        });
                     }
                 })
                 .absolute()
@@ -3207,6 +3235,7 @@ impl PlayerView {
                     controls::overlay(self, Room::Box, true, window, cx).opacity(controls_shown),
                 )
             })
+            .child(self.slides_on_buttons(cx))
             .when_some(self.level, |area, level| {
                 area.child(level.render(touches.gauge.clone(), view.clone()))
             })

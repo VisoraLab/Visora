@@ -4,17 +4,17 @@
 //! Smaller over the video in its box, which has no title: it is under the box.
 
 use gpui::{
-    Context, Div, Edges, ElementId, Pixels, Stateful, Window, div, prelude::*, px, relative, rgb,
-    rgba,
+    Axis, Context, Div, Edges, ElementId, Pixels, Stateful, Window, div, prelude::*, px, relative,
+    rgb, rgba,
 };
 use ui::controls::glyph;
 use ui::icons::icon;
 use ui::layout;
 
-use super::{Placement, PlayerView, Tab, touch_area};
+use super::{Placement, PlayerView, Tab};
 use crate::gesture::Room;
 use crate::java;
-use crate::touch::long_press_area;
+use crate::touch::{long_press_area, slide_area};
 
 /// The size of the round buttons over the video.
 pub const BUTTON: Pixels = px(52.0);
@@ -304,7 +304,8 @@ pub fn round_button(
 }
 
 /// A thin line, filled up to `done`. A finger moves the position by as much as it
-/// slides, from where playback was: touching it does nothing.
+/// slides sideways, from where playback was: touching it does nothing, and a finger that
+/// slides up or down is for the video.
 fn timeline(view: &PlayerView, done: Option<f32>, room: Room, cx: &mut Context<PlayerView>) -> Div {
     let entity = cx.entity();
     let scrubbing = view.scrub.is_some();
@@ -313,6 +314,8 @@ fn timeline(view: &PlayerView, done: Option<f32>, room: Room, cx: &mut Context<P
     let done = done.unwrap_or(0.0);
     div()
         .relative()
+        // A finger that stays on it is not for the video.
+        .occlude()
         .h(match room {
             Room::Screen | Room::UprightScreen => TIMELINE_HEIGHT,
             Room::Box => SMALL_TIMELINE_HEIGHT,
@@ -340,8 +343,9 @@ fn timeline(view: &PlayerView, done: Option<f32>, room: Room, cx: &mut Context<P
                 ),
         )
         .child(
-            touch_area(
+            slide_area(
                 view.touches.timeline.clone(),
+                Axis::Horizontal,
                 move |event, bounds, window, cx| {
                     entity.update(cx, |view, cx| view.scrubbed(event, bounds, window, cx));
                 },
