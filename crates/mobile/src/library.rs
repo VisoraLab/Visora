@@ -407,9 +407,15 @@ impl LibraryView {
             let history = reading.await;
             let _ = view.update(cx, |view, cx| {
                 view.history = history;
+                view.reading_home = None;
                 cx.notify();
             });
         }));
+    }
+
+    /// Whether the home page shows what was played, and not nothing until it is read.
+    pub fn is_home_read(&self) -> bool {
+        self.reading_home.is_none()
     }
 
     /// Asks to read the media of the shared storage, and reads the folder again

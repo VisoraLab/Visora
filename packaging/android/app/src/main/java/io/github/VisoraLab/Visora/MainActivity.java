@@ -116,6 +116,9 @@ public class MainActivity extends GameActivity {
     /** How long to wait for the window to be laid out again before turning the screen anyway. */
     private static final long LAYOUT_TIMEOUT_MS = 250;
 
+    /** How long the launch screen waits for the interface, should it never be drawn. */
+    private static final long LAUNCH_TIMEOUT_MS = 3000;
+
     /** Within that many degrees of upright, the phone is held upright. */
     private static final int UPRIGHT_WITHIN = 30;
 
@@ -132,6 +135,10 @@ public class MainActivity extends GameActivity {
     /** What waits for the window to be laid out with its new attributes. */
     private final ArrayList<Runnable> afterLayout = new ArrayList<>();
     private final Runnable laidOut = this::laidOut;
+
+    /** Keeps the launch screen until the interface is drawn. Null once it is. */
+    private ViewTreeObserver.OnPreDrawListener launching;
+    private final Runnable launched = this::launched;
 
     private MediaSessionCompat session;
     /** Whether leaving the app shrinks it into a window over the others, a video playing. */
@@ -227,6 +234,7 @@ public class MainActivity extends GameActivity {
         // Draw behind the system bars, as Android 15 does by default: GPUI gets their insets.
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         super.onCreate(savedInstanceState);
+        keepLaunchScreen();
         // Open again after the update the app installed: what told it is no longer needed.
         NotificationManagerCompat.from(this).cancel(UpdatedReceiver.NOTIFICATION);
         session = new MediaSessionCompat(this, TAG);
@@ -292,7 +300,37 @@ public class MainActivity extends GameActivity {
         NotificationManagerCompat.from(this).cancel(NOTIFICATION);
         session.release();
         stopWaitingUpright();
+        launched();
         super.onDestroy();
+    }
+
+    /**
+     * Keeps the launch screen of the system until {@link #showInterface}: it leaves once the
+     * window draws, which would show an empty surface until GPUI draws on it. The surface is
+     * created all the same.
+     */
+    private void keepLaunchScreen() {
+        View decor = getWindow().getDecorView();
+        launching = () -> false;
+        decor.getViewTreeObserver().addOnPreDrawListener(launching);
+        decor.postDelayed(launched, LAUNCH_TIMEOUT_MS);
+    }
+
+    /** Shows the interface in place of the launch screen, now that it is drawn. */
+    public void showInterface() {
+        runOnUiThread(launched);
+    }
+
+    /** Lets the window draw. */
+    private void launched() {
+        if (launching == null) {
+            return;
+        }
+        View decor = getWindow().getDecorView();
+        decor.getViewTreeObserver().removeOnPreDrawListener(launching);
+        decor.removeCallbacks(launched);
+        launching = null;
+        decor.invalidate();
     }
 
     /** Opens the folder picker. The answer comes later, through onFolderPicked. */

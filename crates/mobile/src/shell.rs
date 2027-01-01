@@ -53,6 +53,8 @@ enum Popup {
 }
 
 pub struct Shell {
+    /// The launch screen of the system still covers the interface.
+    launching: bool,
     focus: FocusHandle,
     state: Entity<Store<State>>,
     settings: Entity<Store<Settings>>,
@@ -239,6 +241,7 @@ impl Shell {
             library.follow_updates(updater.clone(), cx)
         });
         Self {
+            launching: true,
             focus,
             state,
             settings,
@@ -804,6 +807,13 @@ impl MenuHost for Shell {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.launching && self.library.read(cx).is_home_read() {
+            self.launching = false;
+            // The next frame starts before this one is presented, the one after it once it is.
+            window.on_next_frame(|window, _| {
+                window.on_next_frame(|_, _| java::show_interface());
+            });
+        }
         let page_shown = self.settings_page.is_some() || self.sharing_page.is_some();
         let over = match (page_shown, self.is_typing(window, cx)) {
             (true, _) => Over::Settings,
