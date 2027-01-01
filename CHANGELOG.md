@@ -11,6 +11,7 @@ that month.
 ### Added
 
 - Hold the left button on the video in picture in picture to change the speed, as in the window.
+- Hold Shift while resizing the picture in picture to keep the proportions of the video, on Windows.
 
 ### Changed
 

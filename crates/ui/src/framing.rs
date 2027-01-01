@@ -59,10 +59,7 @@ pub fn place(
     bounds: Bounds<Pixels>,
     scale: f32,
 ) -> Placed {
-    let whole = match framing.aspect {
-        Some(aspect) => size(picture.height * aspect.value(), picture.height),
-        None => picture,
-    };
+    let whole = whole(framing, picture);
     let (shift, kept) = kept(framing.crop, bars, whole);
     let fit = layout::fit(kept, bounds);
     let fitted = fit.size.width / px(kept.width);
@@ -83,6 +80,21 @@ pub fn place(
     Placed {
         picture: Bounds::centered_at(bounds.center() - shift, scaled(whole)),
         visible: shown.intersect(&bounds),
+    }
+}
+
+/// The width of what `framing` shows of a picture, divided by its height: the proportions
+/// of a window without bars around it. The arguments are those of [`place`].
+pub fn shown_ratio(framing: &Framing, picture: Size<f32>, bars: Option<Bars>) -> Option<f32> {
+    let (_, kept) = kept(framing.crop, bars, whole(framing, picture));
+    (kept.width > 0.0 && kept.height > 0.0).then(|| kept.width / kept.height)
+}
+
+/// The size of the whole picture, in the shape that `framing` forces.
+fn whole(framing: &Framing, picture: Size<f32>) -> Size<f32> {
+    match framing.aspect {
+        Some(aspect) => size(picture.height * aspect.value(), picture.height),
+        None => picture,
     }
 }
 
@@ -232,5 +244,26 @@ mod tests {
         assert!(((cropped.picture.top() + top) / px(1.0)).abs() < 0.1);
         let unknown = place(&Framing::default(), size(1600.0, 900.0), None, bounds, 1.0);
         assert_eq!(placed(Crop::Nothing), unknown);
+    }
+
+    #[test]
+    fn the_ratio_shown_leaves_no_bar_around() {
+        let picture = size(1600.0, 900.0);
+        let bars = Some(Bars {
+            top: 0.1,
+            bottom: 0.1,
+            ..Bars::default()
+        });
+        for crop in [Crop::Nothing, Crop::Bars, cropped("4:3")] {
+            let framing = Framing {
+                crop,
+                ..Framing::default()
+            };
+            let ratio = shown_ratio(&framing, picture, bars).unwrap();
+            let bounds = area(0.0, 0.0, 480.0, 480.0 / ratio);
+            let visible = place(&framing, picture, bars, bounds, 1.0).visible;
+            assert!((visible.size.width - bounds.size.width).abs() < px(0.1));
+            assert!((visible.size.height - bounds.size.height).abs() < px(0.1));
+        }
     }
 }
