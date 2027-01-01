@@ -1486,11 +1486,10 @@ impl PlayerView {
                     state.choices.set(&path, chosen.clone())
                 });
             }
-            MediaFile::Remote { path, .. } if self.settings.read(cx).data().history.remember => {
+            MediaFile::Remote { path, .. } => {
                 let (path, chosen) = (path.clone(), media.chosen.clone());
                 (self.sharing).update(cx, |sharing, cx| sharing.choose(&path, &chosen, cx));
             }
-            MediaFile::Remote { .. } => {}
         }
     }
 
@@ -1564,10 +1563,7 @@ impl PlayerView {
         };
         let position = media.player.position(Instant::now());
         self.saved = position;
-        let (Some(duration), true) = (
-            media.player.info().duration,
-            self.settings.read(cx).data().history.remember,
-        ) else {
+        let Some(duration) = media.player.info().duration else {
             return;
         };
         let address = match &media.source {

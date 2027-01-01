@@ -83,18 +83,13 @@ impl Default for WindowSettings {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HistorySettings {
-    /// Keeps them.
-    pub remember: bool,
     /// Plays a video from there.
     pub resume: bool,
 }
 
 impl Default for HistorySettings {
     fn default() -> Self {
-        Self {
-            remember: true,
-            resume: true,
-        }
+        Self { resume: true }
     }
 }
 
@@ -763,7 +758,7 @@ mod tests {
             ..AudioSettings::default()
         };
         assert_eq!(read.audio, expected);
-        assert!(read.history.remember);
+        assert!(read.history.resume);
     }
 
     #[test]

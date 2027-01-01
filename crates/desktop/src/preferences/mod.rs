@@ -86,7 +86,6 @@ enum Erase {
     Settings,
     /// Only those of a page.
     Page(Page),
-    History,
 }
 
 pub enum PreferencesEvent {
@@ -354,7 +353,6 @@ impl Preferences {
                         self.change(cx, reset);
                     }
                 }
-                Erase::History => cx.emit(PreferencesEvent::Run(Command::ClearHistory)),
             }
         }
         cx.notify();
@@ -723,7 +721,6 @@ mod tests {
             repeat: Repeat::All,
             ..Settings::default()
         };
-        settings.history.remember = false;
         settings.history.resume = false;
         settings.playback.play_next = false;
         settings.playback.statistics = true;
@@ -738,7 +735,6 @@ mod tests {
         let playback = after(Page::Playback);
         assert!(playback.history.resume && playback.playback.play_next);
         assert_eq!(playback.repeat, Repeat::Off);
-        assert!(!playback.history.remember, "on the page about privacy");
         assert!(playback.playback.statistics);
         assert_eq!(playback.playback.visualizer, Visualizer::Spectrum);
 

@@ -8,7 +8,6 @@ use crate::icons::icon;
 pub enum Page {
     General,
     Interface,
-    Privacy,
     Playback,
     Video,
     Audio,
@@ -21,7 +20,7 @@ pub enum Page {
 impl Page {
     /// By group of the sidebar.
     pub const GROUPS: [(&str, &[Self]); 3] = [
-        ("App", &[Self::General, Self::Interface, Self::Privacy]),
+        ("App", &[Self::General, Self::Interface]),
         (
             "Media",
             &[Self::Playback, Self::Video, Self::Audio, Self::Subtitles],
@@ -37,7 +36,6 @@ impl Page {
         match self {
             Self::General => "General",
             Self::Interface => "Interface",
-            Self::Privacy => "Privacy",
             Self::Playback => "Playback",
             Self::Video => "Video",
             Self::Audio => "Audio",
@@ -54,11 +52,8 @@ impl Page {
         Some(match self {
             Self::General => return None,
             Self::Interface => |settings| settings.window = Default::default(),
-            Self::Privacy => {
-                |settings| settings.history.remember = Settings::default().history.remember
-            }
             Self::Playback => |settings| {
-                settings.history.resume = Settings::default().history.resume;
+                settings.history = Default::default();
                 settings.repeat = Default::default();
                 settings.playback = PlaybackSettings {
                     statistics: settings.playback.statistics, // on the general page
@@ -90,7 +85,6 @@ impl Page {
         match self {
             Self::General => icon!("settings"),
             Self::Interface => icon!("interface"),
-            Self::Privacy => icon!("privacy"),
             Self::Playback => icon!("playback"),
             Self::Video => icon!("video"),
             Self::Audio => icon!("audio"),

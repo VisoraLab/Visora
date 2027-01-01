@@ -88,7 +88,6 @@ impl Builder<'_, '_> {
         let groups = match page {
             Page::General => self.general(),
             Page::Interface => self.interface(),
-            Page::Privacy => self.privacy(),
             Page::Playback => self.playback(),
             Page::Video => self.video(),
             Page::Audio => self.audio(),
@@ -188,18 +187,6 @@ impl Builder<'_, '_> {
                 ],
             ),
         ]
-    }
-
-    fn privacy(&mut self) -> Vec<(&'static str, Vec<Line>)> {
-        vec![(
-            "History",
-            vec![
-                self.switch("Remember Playback Positions", |s| &mut s.history.remember)
-                    .note("With the tracks and options chosen for each video, on this computer. Also fills Recent in the library"),
-                Line::beside("Clear History", self.erases("Clear", Erase::History))
-                    .note("Forgets where you stopped, what you watched and what you chose for each video"),
-            ],
-        )]
     }
 
     fn playback(&mut self) -> Vec<(&'static str, Vec<Line>)> {
