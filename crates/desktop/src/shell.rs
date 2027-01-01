@@ -911,7 +911,6 @@ impl Shell {
                 if hides_ui { "Show UI" } else { "Hide UI" },
                 Command::ToggleUi,
             )
-            .icon(icon!("ui"))
             .shortcut(Shortcut::Key("H"))
             .separated(),
             Item::new("Library", Command::ToggleLibrary)
