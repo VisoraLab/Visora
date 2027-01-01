@@ -9,10 +9,11 @@ mod tray;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use common::paths;
+use common::launch::Program;
 use common::sharing::key::{self, Key};
 use common::sharing::server::{self, Ask, Network, Status};
 use common::variant::VERSION;
+use common::{logs, paths};
 use share::EndpointId;
 
 /// What is logged without `RUST_LOG`: what the server does, and only the
@@ -52,12 +53,12 @@ enum Command {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(LOG_FILTER)).init();
-    engine::follow_log();
     // Before anything reads the disk.
     if let Some(profile) = cli.profile {
         paths::use_profile(profile);
     }
+    logs::start(Program::Server, LOG_FILTER);
+    engine::follow_log();
     let result = match cli.command {
         None => ::server::run(
             device_name(),

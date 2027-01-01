@@ -21,7 +21,6 @@ share.workspace = true
 anyhow.workspace = true
 async-channel.workspace = true
 clap.workspace = true
-env_logger.workspace = true
 interprocess.workspace = true
 log.workspace = true
 

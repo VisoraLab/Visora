@@ -37,7 +37,7 @@ use background::Background;
 use clap::Parser;
 use common::instance::{self, Request, Role};
 use common::launch::{self, Program};
-use common::{paths, settings, state};
+use common::{logs, paths, settings, state};
 #[cfg(target_os = "linux")]
 use gpui::WindowDecorations;
 use gpui::{App, AppContext as _, BgraImage, TitlebarOptions, WindowBounds, WindowOptions};
@@ -132,12 +132,12 @@ fn share() {
 /// line, and returns once it is closed.
 fn main() {
     let cli = Cli::parse();
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
-    engine::follow_log();
     // Before anything reads the disk.
     if let Some(profile) = cli.profile {
         paths::use_profile(profile);
     }
+    logs::start(Program::App, "warn");
+    engine::follow_log();
     if cli.share {
         share();
         if cli.path.is_none() {

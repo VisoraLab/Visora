@@ -45,6 +45,7 @@ that month.
 - Open the quick settings over the video with , on the desktop, and close them with it, also from the menu of the video.
 - Play videos on Windows with hardware decoding through D3D11VA, falling back to the CPU: about a third of the processor for a 4K HEVC video.
 - Install Visora on Windows with an installer, for the current user only and without an administrator, and open videos and music with it from Open With in the file explorer. Visora Nightly installs beside it.
+- Find what Visora and its sharing server logged in the `logs` folder of their cache, to tell of a problem: at most 4 MB in all, and nothing leaves your machine.
 - Update Visora on Windows from the app: an Update button in the title bar tells of a new release, or of a new nightly for Visora Nightly, looked for once a day. See what changed, download it, then install it: Visora closes, and opens again once updated. Turn the daily check off, or check now, in the general settings.
 - Play the videos of your other devices one after the other: the series of the one you play comes in your queue, where you can also add others, beside those of this device, from their menu. Those of a device that is off are skipped.
 - Find the videos played from your other devices in Recent, and in the history on Android, with their pictures and how far you played them.

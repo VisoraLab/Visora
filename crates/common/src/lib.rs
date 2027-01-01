@@ -12,6 +12,8 @@ pub mod language;
 pub mod launch;
 pub mod library;
 pub mod lists;
+#[cfg(not(target_os = "android"))]
+pub mod logs;
 pub mod online_subtitles;
 pub mod paths;
 pub mod settings;
