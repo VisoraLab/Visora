@@ -2028,8 +2028,7 @@ impl Render for Shell {
                                 .top_0()
                                 .right(-lists::PANEL_WIDTH * (1.0 - lists_shown))
                                 .bottom_0()
-                                .py(LISTS_MARGIN)
-                                // Around them, apart from the library.
+                                // Beside them, apart from the library, which is as high.
                                 .bg(rgb(theme::SURFACE_200)),
                         )
                     }),
