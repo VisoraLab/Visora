@@ -10,6 +10,7 @@ use gpui::{
 use super::{Status, Updater};
 use crate::controls::{Reachable as _, glyph, progress};
 use crate::icons::icon;
+use crate::motion::Presence;
 use crate::popup;
 use crate::scrollbar::Scrollbar;
 
@@ -37,6 +38,8 @@ pub enum UpdatePopupEvent {
 pub struct UpdatePopup {
     updater: Entity<Updater>,
     scrollbar: Scrollbar,
+    /// The button that goes to the end.
+    to_end: Presence,
 }
 
 impl UpdatePopup {
@@ -45,19 +48,27 @@ impl UpdatePopup {
         Self {
             updater,
             scrollbar: Scrollbar::default(),
+            to_end: Presence::new(false),
         }
     }
 
     /// To call when it is shown: it starts at the top, wherever it was left.
     pub fn opened(&mut self, cx: &mut Context<Self>) {
         self.scrollbar = Scrollbar::default();
+        self.to_end.jump(false);
         cx.notify();
     }
 
     /// Holds `card`, which scrolls, with its bar and the button that goes to its end,
     /// for those who do not read it all.
-    fn scrolling(&self, card: impl IntoElement, cx: &mut Context<Self>) -> gpui::Div {
+    fn scrolling(
+        &mut self,
+        card: impl IntoElement,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
         let has_more = self.scrollbar.below() > NEAR_END;
+        let to_end_shown = self.to_end.follow(has_more, window, cx);
         let scroll = self.scrollbar.handle().clone();
         // The card is laid out after this: what it holds may be known only then.
         let check = canvas(
@@ -71,25 +82,29 @@ impl UpdatePopup {
         );
         let to_end = div()
             .id("to-end")
-            .size(px(36.0))
+            .size(px(44.0))
             .flex()
             .items_center()
             .justify_center()
             .rounded_full()
-            .border_1()
-            .border_color(rgb(theme::BORDER))
-            .bg(rgb(theme::SURFACE_300))
-            .shadow_md()
-            .cursor_pointer()
-            .hover(|style| style.bg(rgb(theme::BORDER)))
-            .reachable()
-            // A finger or the wheel still scrolls from it.
-            .block_mouse_except_scroll()
-            .child(glyph(icon!("arrow-down"), theme::INK))
-            .on_click(cx.listener(|popup, _, _, cx| {
-                popup.scrollbar.handle().scroll_to_bottom();
-                cx.notify();
-            }));
+            .bg(rgb(theme::BRAND))
+            .shadow_lg()
+            .opacity(to_end_shown)
+            .child(glyph(icon!("arrow-down"), theme::ON_BRAND).size(px(26.0)))
+            // On its way out, it lets through to what it was over.
+            .when(has_more, |button| {
+                button
+                    .reachable()
+                    .cursor_pointer()
+                    .hover(|style| style.bg(rgb(theme::BRAND_STRONG)))
+                    .active(|style| style.bg(rgb(theme::BRAND_STRONG)))
+                    // A finger or the wheel still scrolls from it.
+                    .block_mouse_except_scroll()
+                    .on_click(cx.listener(|popup, _, _, cx| {
+                        popup.scrollbar.handle().scroll_to_bottom();
+                        cx.notify();
+                    }))
+            });
         div()
             .relative()
             .min_h_0()
@@ -97,8 +112,8 @@ impl UpdatePopup {
             .flex_col()
             .child(card)
             .child(check.absolute().size_0())
-            .child(self.scrollbar.bar())
-            .when(has_more, |popup| {
+            .child(self.scrollbar.bar(window, cx))
+            .when(to_end_shown > 0.0, |popup| {
                 popup.child(
                     div()
                         .absolute()
@@ -137,7 +152,7 @@ impl Render for UpdatePopup {
         .overflow_y_scroll()
         .track_scroll(self.scrollbar.handle());
         let Some(update) = status.update().cloned() else {
-            return self.scrolling(card.child(muted("No update for now.")), cx);
+            return self.scrolling(card.child(muted("No update for now.")), window, cx);
         };
         let (about, notes_title) = match VARIANT {
             // A debug build sees only the fake update, of the release.
@@ -234,7 +249,7 @@ impl Render for UpdatePopup {
                     |card, error| card.child(div().text_color(rgb(theme::DANGER)).child(error)),
                 )
                 .child(div().pt_2().child(actions));
-        self.scrolling(card, cx)
+        self.scrolling(card, window, cx)
     }
 }
 
