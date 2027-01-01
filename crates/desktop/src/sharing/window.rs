@@ -5,15 +5,16 @@ use common::sharing::server;
 use gpui::WindowDecorations;
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, ClipboardItem, Context, Div, Entity, FocusHandle,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Task, TitlebarOptions, Window,
-    WindowBounds, WindowHandle, WindowOptions, div, prelude::FluentBuilder as _, px, rgb, size,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, Render,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
+    TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, div,
+    prelude::FluentBuilder as _, px, rgb, size,
 };
 use share::EndpointId;
 use ui::controls::{Copied, button, glyph};
 use ui::icons::icon;
 use ui::popup::{Emphasis, text_button, wide_button};
-use ui::tooltip::tooltip;
+use ui::tooltip::{tooltip, tooltip_below};
 
 use common::sharing::server::Network;
 
@@ -21,6 +22,9 @@ use super::Device;
 use super::server::{Server, Status};
 use super::view::{device, id_code, row_id};
 use crate::title_bar;
+
+/// Height of [`header`].
+const HEADER: Pixels = px(40.0);
 
 /// The root of the window.
 pub struct ServerWindow {
@@ -244,7 +248,7 @@ impl Render for ServerWindow {
 fn header(cx: &mut Context<ServerWindow>) -> Div {
     title_bar::grabs_window(div())
         .flex_none()
-        .h(px(40.0))
+        .h(HEADER)
         .px_3()
         .flex()
         .items_center()
@@ -256,7 +260,7 @@ fn header(cx: &mut Context<ServerWindow>) -> Div {
                 title_bar::fill_bar(button("close", icon!("close"), cx, |_, window, _| {
                     window.remove_window()
                 }))
-                .tooltip(tooltip("Close")),
+                .tooltip(tooltip_below(HEADER, "Close")),
             ),
         )
 }

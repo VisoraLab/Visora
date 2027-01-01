@@ -1,16 +1,25 @@
 //! What a button does, shown when the mouse stays over it.
 
 use gpui::{
-    AnyView, App, AppContext as _, Context, Div, IntoElement, ParentElement as _, Render,
+    AnyView, App, AppContext as _, Context, Div, IntoElement, ParentElement as _, Pixels, Render,
     SharedString, Styled as _, Window, div, px, rgb,
 };
 
-/// The text of a tooltip.
-struct Tooltip(SharedString);
+/// Between a bar and the tooltips below it.
+const GAP: Pixels = px(4.0);
+
+/// From the point of the mouse to a tooltip, for the cursor not to be covered.
+const CURSOR: Pixels = px(20.0);
+
+struct Tooltip {
+    text: SharedString,
+    /// Left empty above the text, from the mouse, where GPUI puts a tooltip.
+    above: Pixels,
+}
 
 impl Render for Tooltip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        bubble(self.0.clone())
+        div().pt(self.above).child(bubble(self.text.clone()))
     }
 }
 
@@ -32,5 +41,26 @@ pub fn bubble(text: impl Into<SharedString>) -> Div {
 /// For `.tooltip(…)` of an element.
 pub fn tooltip(text: impl Into<SharedString>) -> impl Fn(&mut Window, &mut App) -> AnyView {
     let text = text.into();
-    move |_, cx| cx.new(|_| Tooltip(text.clone())).into()
+    move |_, cx| {
+        let text = text.clone();
+        cx.new(|_| Tooltip {
+            text,
+            above: CURSOR,
+        })
+        .into()
+    }
+}
+
+/// The same for a button of a bar at the top of the window: shown below the bar, which
+/// ends at `bottom`, rather than over its buttons.
+pub fn tooltip_below(
+    bottom: Pixels,
+    text: impl Into<SharedString>,
+) -> impl Fn(&mut Window, &mut App) -> AnyView {
+    let text = text.into();
+    move |window, cx| {
+        let text = text.clone();
+        let above = (bottom + GAP - window.mouse_position().y).max(CURSOR);
+        cx.new(|_| Tooltip { text, above }).into()
+    }
 }
