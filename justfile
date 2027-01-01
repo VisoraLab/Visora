@@ -47,9 +47,12 @@ license-dst := share-dst / 'licenses' / desktop-app-id / 'LICENSE'
 linux-rename := if variant == 'nightly' { 'sed -f assets/linux/nightly.sed' } else { 'cat' }
 # Where MSYS2 is installed, whose shell builds FFmpeg for Windows.
 msys2 := env('MSYS2_ROOT', 'C:\msys64')
+# The processor of the installer of Windows, as Rust names it: x86_64, or aarch64, which only the CI
+# builds, from x86_64.
+windows-arch := 'x86_64'
 # On Windows, where cargo finds FFmpeg: that of `just windows-ffmpeg`, unless given.
 [windows]
-export FFMPEG_DIR := env('FFMPEG_DIR', justfile_directory() / 'packaging' / 'windows' / 'ffmpeg' / 'x86_64')
+export FFMPEG_DIR := env('FFMPEG_DIR', justfile_directory() / 'packaging' / 'windows' / 'ffmpeg' / windows-arch)
 # Where Windows finds its DLLs, to run Visora, and last the `sh` of MSYS2, for the recipes of Android.
 [windows]
 export PATH := FFMPEG_DIR + '/bin;' + env('PATH') + ';' + msys2 + '\usr\bin'
@@ -78,6 +81,9 @@ android-release-version-code := if version =~ '^\d{2}\.\d{2}(\.\d{1,2})?$' { rep
 # grows with each commit of main. Read by the recipe: the Flatpak, without git, evaluates the variables.
 # Also given to the app (`VISORA_BUILD`), which compares it with that of update.json to update itself.
 android-version-code := if variant == 'nightly' { '"$(($(git show -s --format=%ct HEAD) / 60))"' } else { android-release-version-code }
+# Given to cargo only to build for another processor: with it, it has a folder of its own.
+windows-target := if windows-arch == 'x86_64' { '' } else { windows-arch + '-pc-windows-msvc' }
+windows-bin := if windows-target == '' { bin-src } else { cargo-target-dir / windows-target / file_name(parent_directory(bin-src)) / name }
 # The same number for the app on Windows, read by PowerShell.
 windows-build := if variant == 'nightly' { '[math]::Floor((git show -s --format=%ct HEAD) / 60)' } else { android-release-version-code }
 android-version-name := if variant == 'nightly' { version + '-nightly-' + commit } else { version }
@@ -245,21 +251,22 @@ _android-clippy abi: (_android-ffmpeg abi)
 [env('MSYSTEM', 'UCRT64')]
 [windows]
 windows-ffmpeg:
-    & '{{ msys2 }}\usr\bin\bash.exe' -l packaging/windows/ffmpeg/build.sh; exit $LASTEXITCODE
+    & '{{ msys2 }}\usr\bin\bash.exe' -l packaging/windows/ffmpeg/build.sh {{ windows-arch }}; exit $LASTEXITCODE
 
-# Build the installer of Visora for Windows, for `variant=release` or `variant=nightly`, into
-# packaging/windows/output. The app knows its build from it, to update itself.
+# Build the installer of Visora for Windows, for `variant=release` or `variant=nightly`, and the
+# processor of `windows-arch`, into packaging/windows/output. The app knows its build from it, to
+# update itself.
 [env('VISORA_COMMIT', commit)]
 [env('VISORA_VARIANT', variant)]
 [env('VISORA_VERSION', version)]
 [windows]
 windows-installer: windows-ffmpeg
-    $env:VISORA_BUILD = {{ windows-build }}; cargo build {{ profile-flag }} -p desktop -p server {{ if features == '' { '' } else { '--features desktop/' + features } }}; exit $LASTEXITCODE
-    powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File packaging/windows/build.ps1 -Variant {{ variant }} -Version {{ android-version-name }} -App {{ bin-src }} -Server {{ server-src }} -FfmpegDir '{{ FFMPEG_DIR }}'; exit $LASTEXITCODE
+    $env:VISORA_BUILD = {{ windows-build }}; cargo build {{ profile-flag }} -p desktop -p server {{ if windows-target == '' { '' } else { '--target ' + windows-target } }} {{ if features == '' { '' } else { '--features desktop/' + features } }}; exit $LASTEXITCODE
+    powershell.exe -NoLogo -NoProfile -ExecutionPolicy Bypass -File packaging/windows/build.ps1 -Variant {{ variant }} -Arch {{ windows-arch }} -Version {{ android-version-name }} -App {{ windows-bin }} -Server {{ windows-bin }}-server -FfmpegDir '{{ FFMPEG_DIR }}'; exit $LASTEXITCODE
 
 # Print the key of the CI cache of FFmpeg for Windows: it changes with the script.
 windows-ffmpeg-cache-key:
-    @echo windows-ffmpeg-x86_64-{{ sha256_file('packaging/windows/ffmpeg/build.sh') }}
+    @echo windows-ffmpeg-{{ windows-arch }}-{{ sha256_file('packaging/windows/ffmpeg/build.sh') }}
 
 # Serve a fake update to the app built with the feature of the same name (`just features=fake-update
 # android-app`), to try its popup and its download, until stopped. Its notes are the section of

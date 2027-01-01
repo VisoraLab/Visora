@@ -3,14 +3,22 @@
 name: Set up Windows
 description: Install the tools of the Windows build and FFmpeg.
 
+inputs:
+  arch:
+    description: The processor to build for, x86_64 or aarch64, as Rust names it
+    default: x86_64
+
 runs:
   using: composite
   steps:
     - name: Install Rust
       shell: bash
+      env:
+        ARCH: ${{ inputs.arch }}
       # The version of `rust-toolchain.toml`.
       run: |
         rustup toolchain install
+        rustup target add "$ARCH-pc-windows-msvc"
         echo "LIBCLANG_PATH=C:\\Program Files\\LLVM\\bin" >> "$GITHUB_ENV"
 
     - uses: taiki-e/install-action@v2
@@ -20,22 +28,26 @@ runs:
     - name: Cache key of FFmpeg
       id: ffmpeg
       shell: bash
-      run: echo "key=$(just windows-ffmpeg-cache-key | tr -d '\r')" >> "$GITHUB_OUTPUT"
+      env:
+        ARCH: ${{ inputs.arch }}
+      run: echo "key=$(just windows-arch="$ARCH" windows-ffmpeg-cache-key | tr -d '\r')" >> "$GITHUB_OUTPUT"
 
     # The longest step: only when the script changes.
     - uses: actions/cache@v6
       id: cache
       with:
-        path: packaging/windows/ffmpeg/x86_64
+        path: packaging/windows/ffmpeg/${{ inputs.arch }}
         key: ${{ steps.ffmpeg.outputs.key }}
 
     - name: Build FFmpeg
       if: steps.cache.outputs.cache-hit != 'true'
       shell: pwsh
+      env:
+        ARCH: ${{ inputs.arch }}
       run: |
-        # Those the script names.
+        # Those the script names, and perl for the assembly of ARM.
         $packages = (Select-String '^PACKAGES="(.*)"' packaging/windows/ffmpeg/build.sh).Matches[0].Groups[1].Value
-        C:\msys64\usr\bin\bash.exe -lc "pacman -Sy --needed --noconfirm $packages"
+        C:\msys64\usr\bin\bash.exe -lc "pacman -Sy --needed --noconfirm $packages perl"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-        just windows-ffmpeg
+        just windows-arch="$env:ARCH" windows-ffmpeg
         exit $LASTEXITCODE
