@@ -160,7 +160,7 @@ pub struct Shell {
     popup_shown: Closing<Popup>,
     /// Above everything, a popup too.
     menu: Option<Menu>,
-    /// Around the menu: what Tab and the arrows go through while it is open.
+    /// Around the menu: has the keys while it is open.
     menu_area: FocusHandle,
     /// Around the popup: what Tab goes through while it is open.
     popup_area: FocusHandle,
@@ -849,7 +849,7 @@ impl Shell {
     }
 
     /// The menu of the title bar.
-    pub fn show_menu(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    pub fn show_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut items = open_items();
         items.push(
             Item::new("Share the Library…", Command::Sharing)
@@ -868,7 +868,7 @@ impl Shell {
                 .icon(icon!("info-two-tone"))
                 .shortcut(Shortcut::Shift("F1")),
         );
-        self.show_items(items, self.menu_corner, cx);
+        self.show_items(items, self.menu_corner, window, cx);
     }
 
     pub fn set_menu_corner(&mut self, corner: Point<Pixels>) {
@@ -992,25 +992,24 @@ impl Shell {
                 .icon(icon!("quit-two-tone"))
                 .separated(),
         ];
-        self.show_items(items, window.mouse_position(), cx);
+        self.show_items(items, window.mouse_position(), window, cx);
     }
 
-    /// Opens a menu with its corner at `position`.
-    /// The same, for a menu opened from what has the focus, which gets it back.
-    fn show_items_from(
+    /// Opens a menu with its corner at `position`. It has the keys, which go back to what
+    /// had them once it closes.
+    fn show_items(
         &mut self,
         items: Vec<Item>,
         position: Point<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.show_items(items, position, cx);
-        self.menu_opener = window.focused(cx);
-    }
-
-    fn show_items(&mut self, items: Vec<Item>, position: Point<Pixels>, cx: &mut Context<Self>) {
-        self.menu_opener = None;
+        // Not the previous menu, which is no more.
+        if self.menu.is_none() {
+            self.menu_opener = window.focused(cx);
+        }
         self.menu = Some(Menu::new(position, items, Input::KeyboardAndMouse));
+        window.focus(&self.menu_area, cx);
         cx.notify();
     }
 
@@ -1065,7 +1064,7 @@ impl Shell {
             }
             RequestFormEvent::Typed => self.dismiss_popup(window, cx),
             RequestFormEvent::Choose { items, at } => {
-                self.show_items_from(items.clone(), *at, window, cx)
+                self.show_items(items.clone(), *at, window, cx)
             }
         }
     }
@@ -1440,9 +1439,7 @@ impl Shell {
             PlayerEvent::ToggleLists => self.toggle_lists(cx),
             PlayerEvent::Menu => self.show_player_menu(window, cx),
             PlayerEvent::LeavePip => self.leave_pip(cx),
-            PlayerEvent::Choose { items, at } => {
-                self.show_items_from(items.clone(), *at, window, cx)
-            }
+            PlayerEvent::Choose { items, at } => self.show_items(items.clone(), *at, window, cx),
             PlayerEvent::Typed => window.focus(&self.focus, cx),
             PlayerEvent::MoreSettings(page) => self.show_preferences(Some(*page), window, cx),
             PlayerEvent::SignIn => self.show_sign_in(window, cx),
@@ -1461,7 +1458,7 @@ impl Shell {
             PreferencesEvent::Close => self.hide_preferences(window, cx),
             PreferencesEvent::Run(command) => self.run(command.clone(), window, cx),
             PreferencesEvent::Choose { items, at } => {
-                self.show_items_from(items.clone(), *at, window, cx)
+                self.show_items(items.clone(), *at, window, cx)
             }
             PreferencesEvent::ShowUpdate => self.show_update(cx),
             PreferencesEvent::Typed => window.focus(&self.focus, cx),
@@ -1495,7 +1492,7 @@ impl Shell {
                 }
             }
             ListsEvent::Menu(items) => {
-                self.show_items(items.clone(), window.mouse_position(), cx);
+                self.show_items(items.clone(), window.mouse_position(), window, cx);
             }
             ListsEvent::Error(message) => {
                 self.player
@@ -1517,7 +1514,7 @@ impl Shell {
             LibraryEvent::Typed => window.focus(&self.focus, cx),
             LibraryEvent::Expand => self.show(Screen::Library, window, cx),
             LibraryEvent::Menu(items) => {
-                self.show_items(items.clone(), window.mouse_position(), cx);
+                self.show_items(items.clone(), window.mouse_position(), window, cx);
             }
         }
     }
@@ -1639,22 +1636,20 @@ impl Shell {
             self.key_in_pip(event, window, cx);
             return;
         }
+        if self.menu.is_some() {
+            return menu::key_pressed(self, event, window, cx);
+        }
         let back = match key {
             "tab" => Some(keystroke.modifiers.shift),
-            "up" | "down" if self.menu.is_some() => Some(key == "up"),
             _ => None,
         };
         if let Some(back) = back {
-            let area = match (&self.menu, &self.popup) {
-                (Some(_), _) => Some(self.menu_area.clone()),
-                (None, Some(_)) => Some(self.popup_area.clone()),
-                (None, None) => None,
-            };
+            let area = self.popup.is_some().then(|| self.popup_area.clone());
             if let Some(area) = area {
                 return self.go_through(&area, back, window, cx);
             }
         }
-        if self.popup.is_some() || self.menu.is_some() {
+        if self.popup.is_some() {
             if key == "escape" {
                 self.dismiss_popup(window, cx);
             }
@@ -1981,8 +1976,11 @@ impl Render for Shell {
         let has_video = player.aspect().is_some();
         let shows_bottom_bar = player.shows_bottom_bar(window);
         let hides_ui = player.hides_ui();
+        let menu_open = self.menu.is_some();
         let shows_panel = player.status(cx).panel_open.is_some();
         let fullscreen = window.is_fullscreen();
+        // Its controls stay while the mouse is over the menu, outside of the window.
+        (self.player).update(cx, |player, _| player.set_menu_open(menu_open));
         // Redrawn only when it changes, and not for each picture of the video.
         let library = (self.library.clone()).cached(StyleRefinement::default().size_full());
 

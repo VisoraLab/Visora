@@ -263,6 +263,8 @@ pub struct PlayerView {
     bars_visible: bool,
     /// How much of the bottom bar is over the video, in full screen.
     bar: Presence,
+    /// A menu is open above the video.
+    menu_open: bool,
     /// Where the picture was last drawn, in the window.
     drawn: Rc<Cell<Option<Placed>>>,
     /// The picture is on its way to its place in another [`Placement`], or in
@@ -352,6 +354,7 @@ impl PlayerView {
             reported: 0.0,
             bars_visible: true,
             bar: Presence::new(true),
+            menu_open: false,
             drawn: Rc::default(),
             glide: None,
             was_fullscreen: window.is_fullscreen(),
@@ -1812,11 +1815,17 @@ impl PlayerView {
         }));
     }
 
+    /// Says whether a menu is open above the video.
+    pub fn set_menu_open(&mut self, open: bool) {
+        self.menu_open = open;
+    }
+
     fn hide_bars(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let has_picture = self.picture.is_some();
         // GPUI believes the mouse is in the top left corner until it enters.
         let elsewhere = !self.over_video && window.is_window_hovered();
-        let busy = elsewhere || self.panel_open.is_some() || self.dragged.is_some();
+        let busy =
+            elsewhere || self.menu_open || self.panel_open.is_some() || self.dragged.is_some();
         let is_big = matches!(self.placement, Placement::Main | Placement::Pip);
         if is_big && has_picture && self.is_playing() && !busy {
             self.bars_visible = false;

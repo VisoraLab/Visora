@@ -464,6 +464,10 @@ impl TextField {
     /// Letters are not handled here: the system gives them to
     /// [`EntityInputHandler`], as long as nothing stops the event.
     fn key_pressed(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if self.menu.is_some() {
+            menu::key_pressed(self, event, window, cx);
+            return cx.stop_propagation();
+        }
         let modifiers = event.keystroke.modifiers;
         let shift = modifiers.shift;
         // Ctrl, or Cmd on a Mac.
@@ -475,7 +479,6 @@ impl TextField {
         };
         // Other keys go on to the parents, such as Escape to close a popup.
         match event.keystroke.key.as_str() {
-            "escape" if self.menu.is_some() => self.dismiss_popup(window, cx),
             "a" if secondary => self.act(TextAction::SelectAll, window, cx),
             "c" if secondary => self.copy(cx),
             "z" if secondary && !shift => self.act(TextAction::Undo, window, cx),
@@ -1499,7 +1502,6 @@ impl MenuHost for TextField {
 
     fn dismiss_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
-        // An item took the focus as it was clicked.
         window.focus(&self.focus, cx);
         cx.notify();
     }
