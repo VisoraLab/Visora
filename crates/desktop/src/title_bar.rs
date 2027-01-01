@@ -4,7 +4,7 @@ use gpui::{
     AnyElement, Context, CursorStyle, Decorations, Div, InteractiveElement, IntoElement,
     MouseButton, ParentElement as _, Pixels, ResizeEdge, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Window, WindowControlArea, div, img, point,
-    prelude::FluentBuilder as _, px, relative, rgb,
+    prelude::FluentBuilder as _, px, relative, rems, rgb,
 };
 use ui::app_info::LOGO;
 use ui::command::Command;
@@ -31,6 +31,9 @@ const EDGE: Pixels = px(6.0);
 
 /// Between the button of the menu and the menu.
 const MENU_GAP: Pixels = px(8.0);
+
+/// Width of a button of the window, as those that Windows draws.
+const WINDOW_BUTTON: Pixels = px(46.0);
 
 /// An icon and the name of the folder: both open and close the panel.
 fn panel_buttons(
@@ -122,6 +125,18 @@ pub fn grabs_window<E: InteractiveElement>(area: E) -> E {
     })
 }
 
+/// Gives `button` the look of those of the window: as high as its bar and without round
+/// corners, for the mouse to reach it from the very edge. Goes in [`window_buttons`].
+pub fn fill_bar(button: Stateful<Div>) -> Stateful<Div> {
+    button.w(WINDOW_BUTTON).h_full().rounded_none()
+}
+
+/// Where the buttons of the window are, side by side up to its right edge: over the
+/// padding of their bar, which must be `px_3`.
+pub fn window_buttons() -> Div {
+    div().flex_none().h_full().flex().mr(rems(-0.75)).occlude()
+}
+
 /// A button of the window. Windows acts itself on a click there, and offers its
 /// layouts over the one that maximizes: `run` is for the others.
 fn window_button(
@@ -131,12 +146,20 @@ fn window_button(
     cx: &mut Context<Shell>,
     run: fn(&mut Window),
 ) -> Stateful<Div> {
-    button(id, icon, cx, move |_, window, _| {
+    fill_bar(button(id, icon, cx, move |_, window, _| {
         if cfg!(not(windows)) {
             run(window);
         }
-    })
+    }))
     .window_control_area(area)
+}
+
+fn fullscreen_button(window: &Window, cx: &mut Context<Shell>) -> Stateful<Div> {
+    let (icon, name) = crate::player_controls::fullscreen_icon(window);
+    button("fullscreen", icon, cx, |_, window, _| {
+        window.toggle_fullscreen()
+    })
+    .tooltip(tooltip(name))
 }
 
 /// Our title bar. Where the system draws one, a toolbar below it. With `has_update`, a
@@ -188,59 +211,65 @@ pub fn title_bar(
             )
         })
         .child(
-            side().justify_end().child(
-                buttons()
-                    .when(has_update, |buttons| {
-                        buttons.child(
-                            text_button("update", "Update", Emphasis::Primary, true)
-                                .h(px(22.0))
-                                .on_click(cx.listener(|shell, _, _, cx| shell.show_update(cx)))
-                                .tooltip(tooltip("See What's New")),
-                        )
-                    })
-                    .when(has_video, |buttons| {
-                        buttons.child(
-                            button("pip", icon!("pip"), cx, |shell, window, cx| {
-                                shell.run(Command::PictureInPicture, window, cx);
-                            })
-                            .tooltip(tooltip("Picture in Picture (I)")),
-                        )
-                    })
-                    .when(owns_frame && supported.minimize, |buttons| {
-                        let (icon, area) = (icon!("minimize"), WindowControlArea::Min);
-                        buttons.child(
-                            window_button("minimize", icon, area, cx, |window| {
-                                window.minimize_window();
-                            })
-                            .tooltip(tooltip("Minimize")),
-                        )
-                    })
-                    .when(owns_frame && supported.maximize, |buttons| {
-                        let (icon, area) = (icon!("maximize"), WindowControlArea::Max);
-                        buttons.child(
-                            window_button("maximize", icon, area, cx, |window| {
-                                window.zoom_window();
-                            })
-                            .tooltip(tooltip("Maximize")),
-                        )
-                    })
-                    .child({
-                        let (icon, name) = crate::player_controls::fullscreen_icon(window);
-                        button("fullscreen", icon, cx, |_, window, _| {
-                            window.toggle_fullscreen()
+            side()
+                .h_full()
+                .justify_end()
+                .child(
+                    buttons()
+                        .when(has_update, |buttons| {
+                            buttons.child(
+                                text_button("update", "Update", Emphasis::Primary, true)
+                                    .h(px(22.0))
+                                    .on_click(cx.listener(|shell, _, _, cx| shell.show_update(cx)))
+                                    .tooltip(tooltip("See What's New")),
+                            )
                         })
-                        .tooltip(tooltip(name))
-                    })
-                    .when(owns_frame, |buttons| {
-                        let (icon, area) = (icon!("close"), WindowControlArea::Close);
-                        buttons.child(
-                            window_button("close", icon, area, cx, |window| {
-                                window.remove_window();
+                        .when(has_video, |buttons| {
+                            buttons.child(
+                                button("pip", icon!("pip"), cx, |shell, window, cx| {
+                                    shell.run(Command::PictureInPicture, window, cx);
+                                })
+                                .tooltip(tooltip("Picture in Picture (I)")),
+                            )
+                        })
+                        .when(!owns_frame, |buttons| {
+                            buttons.child(fullscreen_button(window, cx))
+                        }),
+                )
+                .when(owns_frame, |side| {
+                    side.child(
+                        window_buttons()
+                            .when(supported.minimize, |buttons| {
+                                let (icon, area) = (icon!("minimize"), WindowControlArea::Min);
+                                buttons.child(
+                                    window_button("minimize", icon, area, cx, |window| {
+                                        window.minimize_window();
+                                    })
+                                    .tooltip(tooltip("Minimize")),
+                                )
                             })
-                            .tooltip(tooltip("Close")),
-                        )
-                    }),
-            ),
+                            .when(supported.maximize, |buttons| {
+                                let (icon, area) = (icon!("maximize"), WindowControlArea::Max);
+                                buttons.child(
+                                    window_button("maximize", icon, area, cx, |window| {
+                                        window.zoom_window();
+                                    })
+                                    .tooltip(tooltip("Maximize")),
+                                )
+                            })
+                            .child(fill_bar(fullscreen_button(window, cx)))
+                            .child(
+                                window_button(
+                                    "close",
+                                    icon!("close"),
+                                    WindowControlArea::Close,
+                                    cx,
+                                    |window| window.remove_window(),
+                                )
+                                .tooltip(tooltip("Close")),
+                            ),
+                    )
+                }),
         )
         .into_any_element()
 }
