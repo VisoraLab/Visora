@@ -29,6 +29,8 @@ use crate::mediacodec;
 use crate::pace::Direction;
 use crate::packets::{Message, PacketRx};
 use crate::present::{TOLERANCE, Timed};
+#[cfg(windows)]
+use crate::surface::Exporter;
 #[cfg(target_os = "linux")]
 use crate::surface::GpuSurface;
 #[cfg(target_os = "android")]
@@ -311,8 +313,8 @@ impl VideoDecoder {
         };
         #[cfg(not(target_os = "android"))]
         let on_gpu = {
-            // Only shared under Linux: elsewhere they are copied at once.
-            let keep_surfaces = gpu_pictures && cfg!(target_os = "linux");
+            // Not shared elsewhere: they are copied at once.
+            let keep_surfaces = gpu_pictures && cfg!(any(target_os = "linux", windows));
             hardware
                 .then(|| source.open_on_gpu(keep_surfaces))
                 .flatten()
@@ -552,8 +554,10 @@ struct State {
     /// What the container says of it.
     pixel_aspect: Option<f64>,
     /// Surfaces cannot be shared on this GPU: do not try again.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     cannot_export: bool,
+    #[cfg(windows)]
+    exporter: Exporter,
     surfaces: SurfaceReader,
     /// Where the decoder draws its pictures, when they stay in GPU memory.
     #[cfg(target_os = "android")]
@@ -576,8 +580,10 @@ impl State {
         Self {
             control,
             pixel_aspect,
-            #[cfg(target_os = "linux")]
+            #[cfg(any(target_os = "linux", windows))]
             cannot_export: false,
+            #[cfg(windows)]
+            exporter: Exporter::default(),
             surfaces: SurfaceReader::default(),
             #[cfg(target_os = "android")]
             images: None,
@@ -704,13 +710,17 @@ impl State {
     }
 
     /// Shares a surface as is, if the front-end wants that and the GPU can.
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", windows))]
     fn export(&mut self, decoded: &frame::Video, look: Look) -> Option<Picture> {
         let wanted = self.control.gpu_pictures.load(Ordering::Relaxed);
         if !hw::is_surface(decoded) || !wanted || self.cannot_export {
             return None;
         }
-        match GpuSurface::export(decoded, look) {
+        #[cfg(target_os = "linux")]
+        let exported = GpuSurface::export(decoded, look);
+        #[cfg(windows)]
+        let exported = self.exporter.export(decoded, look);
+        match exported {
             Ok(surface) => Some(Picture::Surface(Arc::new(surface))),
             Err(e) => {
                 info!("video: cannot share GPU surfaces, copying them instead: {e}");
@@ -736,7 +746,7 @@ impl State {
         }
     }
 
-    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    #[cfg(not(any(target_os = "linux", target_os = "android", windows)))]
     fn export(&mut self, _: &frame::Video, _: Look) -> Option<Picture> {
         None
     }

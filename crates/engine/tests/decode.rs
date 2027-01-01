@@ -371,7 +371,7 @@ fn hd_colors_are_right() {
 }
 
 /// 2 s of 4:2:0 video, in the given pixel format.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 fn yuv420(dir: &Path, format: &str) -> Option<PathBuf> {
     let source = "testsrc2=size=640x360:rate=25:duration=2";
     let name = format!("{format}.webm");
@@ -385,7 +385,7 @@ fn yuv420(dir: &Path, format: &str) -> Option<PathBuf> {
 
 /// Pictures left in GPU memory are the same as those decoded by the CPU, and
 /// stay intact while they are held, however many the decoder has made since.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", windows))]
 #[test]
 fn pictures_left_on_the_gpu_stay_intact() {
     use engine::{GpuSurface, Picture, SurfaceFormat};
@@ -407,6 +407,8 @@ fn pictures_left_on_the_gpu_stay_intact() {
         let mut player = Player::open_with(&path, options).unwrap();
         let expected = all_frames(&path, HwMode::Disabled);
 
+        #[cfg(windows)]
+        let drawing = other_device::Device::open();
         let check = |index: usize, surface: &GpuSurface| {
             let worst = surface
                 .read()
@@ -416,6 +418,8 @@ fn pictures_left_on_the_gpu_stay_intact() {
                 .map(|(a, b)| a.abs_diff(*b))
                 .max();
             assert!(worst <= Some(4), "{pixel_format} {index}: off by {worst:?}");
+            #[cfg(windows)]
+            drawing.check(surface, pixels(&expected[index]));
         };
         // What the application holds: the picture on screen, and the previous
         // ones until the GPU has drawn them.
@@ -455,6 +459,163 @@ fn pictures_left_on_the_gpu_stay_intact() {
         drop(player);
         for (index, surface) in held {
             check(index, &surface);
+        }
+    }
+}
+
+/// Reads the pictures of the decoder as the device that draws the window does.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod other_device {
+    use std::cell::RefCell;
+    use std::os::windows::io::{AsRawHandle as _, OwnedHandle};
+    use std::sync::Arc;
+
+    use engine::{GpuSurface, SurfaceFormat};
+    use windows::Win32::Foundation::{HANDLE, HMODULE};
+    use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
+    use windows::Win32::Graphics::Direct3D11::{
+        D3D11_BOX, D3D11_CPU_ACCESS_READ, D3D11_CREATE_DEVICE_BGRA_SUPPORT, D3D11_MAP_READ,
+        D3D11_MAPPED_SUBRESOURCE, D3D11_SDK_VERSION, D3D11_TEXTURE2D_DESC, D3D11_USAGE_STAGING,
+        D3D11CreateDevice, ID3D11Device, ID3D11Device1, ID3D11DeviceContext, ID3D11Texture2D,
+    };
+    use windows::core::Interface as _;
+
+    pub struct Device {
+        device: ID3D11Device,
+        context: ID3D11DeviceContext,
+        opened: RefCell<Option<(Arc<OwnedHandle>, ID3D11Texture2D)>>,
+    }
+
+    impl Device {
+        pub fn open() -> Self {
+            let (mut device, mut context) = (None, None);
+            // SAFETY: valid places for what is returned.
+            unsafe {
+                D3D11CreateDevice(
+                    None,
+                    D3D_DRIVER_TYPE_HARDWARE,
+                    HMODULE::default(),
+                    D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                    None,
+                    D3D11_SDK_VERSION,
+                    Some(&mut device),
+                    None,
+                    Some(&mut context),
+                )
+                .unwrap();
+            }
+            Self {
+                device: device.unwrap(),
+                context: context.unwrap(),
+                opened: RefCell::default(),
+            }
+        }
+
+        /// Checks some pixels of `surface`, converted by its matrix, against
+        /// `bgra`. Away from edges, where the chroma is not interpolated alike.
+        pub fn check(&self, surface: &GpuSurface, bgra: &[u8]) {
+            let (width, height) = surface.size();
+            let (width, height) = (width as usize, height as usize);
+            let texture = self.texture(surface);
+            let wide = surface.format() == SurfaceFormat::P010;
+            let matrix = surface.yuv_to_rgb();
+            let (mut close, mut total) = (0, 0);
+            // SAFETY: the staging texture is mapped for reading, and holds a plane
+            // of `height` rows then one of half as many, each `RowPitch` apart.
+            unsafe {
+                let mut desc = D3D11_TEXTURE2D_DESC::default();
+                texture.GetDesc(&mut desc);
+                assert_eq!(surface.texture_size(), (desc.Width, desc.Height));
+                let desc = D3D11_TEXTURE2D_DESC {
+                    Width: width as u32,
+                    Height: height as u32,
+                    ArraySize: 1,
+                    Usage: D3D11_USAGE_STAGING,
+                    BindFlags: 0,
+                    CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+                    MiscFlags: 0,
+                    ..desc
+                };
+                let mut staging = None;
+                (self.device)
+                    .CreateTexture2D(&desc, None, Some(&mut staging))
+                    .unwrap();
+                let staging = staging.unwrap();
+                let visible = D3D11_BOX {
+                    left: 0,
+                    top: 0,
+                    front: 0,
+                    right: width as u32,
+                    bottom: height as u32,
+                    back: 1,
+                };
+                let index = surface.texture_index();
+                self.context.CopySubresourceRegion(
+                    &staging,
+                    0,
+                    0,
+                    0,
+                    0,
+                    &texture,
+                    index,
+                    Some(&visible),
+                );
+                let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+                self.context
+                    .Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped))
+                    .unwrap();
+                let value = |row: usize, column: usize| {
+                    let start = mapped
+                        .pData
+                        .cast::<u8>()
+                        .add(row * mapped.RowPitch as usize);
+                    if wide {
+                        f32::from(start.cast::<u16>().add(column).read()) / 65535.0
+                    } else {
+                        f32::from(start.add(column).read()) / 255.0
+                    }
+                };
+                for y in (1..height).step_by(7) {
+                    for x in (0..width).step_by(6) {
+                        let chroma = height + y / 2;
+                        let yuv = [
+                            value(y, x),
+                            value(chroma, x / 2 * 2),
+                            value(chroma, x / 2 * 2 + 1),
+                            1.0,
+                        ];
+                        let pixel = &bgra[(y * width + x) * 4..][..3];
+                        let near = matrix.iter().zip(pixel.iter().rev()).all(|(row, cpu)| {
+                            let gpu: f32 = row.iter().zip(yuv).map(|(m, v)| m * v).sum();
+                            ((gpu * 255.0).clamp(0.0, 255.0) - f32::from(*cpu)).abs() <= 6.0
+                        });
+                        close += usize::from(near);
+                        total += 1;
+                    }
+                }
+                self.context.Unmap(&staging, 0);
+            }
+            assert!(
+                close * 100 >= total * 85,
+                "only {close} pixels of {total} are right"
+            );
+        }
+
+        fn texture(&self, surface: &GpuSurface) -> ID3D11Texture2D {
+            let mut opened = self.opened.borrow_mut();
+            if let Some((handle, texture)) = &*opened
+                && Arc::ptr_eq(handle, surface.texture())
+            {
+                return texture.clone();
+            }
+            let handle = surface.texture();
+            let device: ID3D11Device1 = self.device.cast().unwrap();
+            // SAFETY: the handle is open for as long as `surface` lives.
+            let texture: ID3D11Texture2D =
+                unsafe { device.OpenSharedResource1(HANDLE(handle.as_raw_handle())) }.unwrap();
+            *opened = Some((handle.clone(), texture.clone()));
+            texture
         }
     }
 }

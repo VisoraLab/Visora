@@ -44,7 +44,7 @@ impl Colors {
 
     /// Rows of the matrix from `(y, u, v, 1)` to red, green and blue, all from 0
     /// to 1, for values of `bits` bits.
-    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[cfg(any(target_os = "linux", target_os = "android", windows))]
     pub(crate) fn matrix(self, bits: u32) -> [[f64; 4]; 3] {
         // Share of red and blue in the luma, which defines each standard.
         let (red, blue) = match self.matrix {

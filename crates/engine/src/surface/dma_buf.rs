@@ -7,20 +7,8 @@ use std::os::fd::BorrowedFd;
 
 use ffmpeg_next::{self as ffmpeg, ffi, util::frame};
 
-use super::{GpuSurface, Sampling};
-use crate::hw::SurfaceReader;
+use super::{GpuSurface, SurfaceFormat, reference};
 use crate::look::Look;
-use crate::video::Converter;
-
-/// How the pixels of a [`GpuSurface`] are stored: a plane of luma (Y), then a
-/// plane of interleaved chroma (U, V) with half the width and height.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SurfaceFormat {
-    /// 8 bits per value.
-    Nv12,
-    /// 10 bits per value, in the high bits of 16.
-    P010,
-}
 
 /// Where one plane of a [`GpuSurface`] is.
 #[derive(Debug, Clone, Copy)]
@@ -39,27 +27,11 @@ pub struct Plane<'a> {
 /// The memory of a [`GpuSurface`] under Linux.
 pub(super) struct Memory {
     /// The decoder's picture.
-    surface: frame::Video,
+    pub(super) surface: frame::Video,
     /// The same as dma-bufs: `data[0]` is an `AVDRMFrameDescriptor`, checked
     /// by `export`. It owns the file descriptors.
     exported: frame::Video,
-    format: SurfaceFormat,
-}
-
-impl Memory {
-    pub(super) fn sampling(&self) -> Sampling {
-        // A 10-bit value is in the high bits of 16: 1023 reads as 0.99.
-        match self.format {
-            SurfaceFormat::Nv12 => Sampling {
-                bits: 8,
-                scale: 1.0,
-            },
-            SurfaceFormat::P010 => Sampling {
-                bits: 10,
-                scale: 65535.0 / (1023.0 * 64.0),
-            },
-        }
-    }
+    pub(super) format: SurfaceFormat,
 }
 
 impl fmt::Debug for Memory {
@@ -95,10 +67,6 @@ impl GpuSurface {
         Ok(Self::new(memory, surface, look))
     }
 
-    pub fn format(&self) -> SurfaceFormat {
-        self.memory.format
-    }
-
     /// The luma plane, then the chroma plane.
     pub fn planes(&self) -> [Plane<'_>; 2] {
         let descriptor = descriptor(&self.memory.exported);
@@ -114,19 +82,6 @@ impl GpuSurface {
                 stride: plane.pitch as u64,
             }
         })
-    }
-
-    /// Copies the picture to main memory, as opaque pixels, oriented as displayed,
-    /// each the bytes B, G, R, A. Slow: this is for when the GPU that draws
-    /// cannot use the surface.
-    pub fn read(&self) -> Result<Vec<u8>, crate::Error> {
-        let pixels = SurfaceReader::default()
-            .read(&self.memory.surface)
-            .map_err(crate::Error::Surface)?;
-        let pixels =
-            Converter::convert(&mut None, &pixels, self.colors).map_err(crate::Error::Surface)?;
-        let (width, height) = self.size();
-        Ok(self.look.apply(pixels, width, height))
     }
 }
 
@@ -158,14 +113,4 @@ fn check(descriptor: &ffi::AVDRMFrameDescriptor) -> Option<SurfaceFormat> {
         (R16, GR32) => Some(SurfaceFormat::P010),
         _ => None,
     }
-}
-
-fn reference(frame: &frame::Video) -> Result<frame::Video, ffmpeg::Error> {
-    let mut copy = frame::Video::empty();
-    // SAFETY: both frames are valid, and `copy` is empty as required.
-    let ret = unsafe { ffi::av_frame_ref(copy.as_mut_ptr(), frame.as_ptr()) };
-    if ret < 0 {
-        return Err(ffmpeg::Error::from(ret));
-    }
-    Ok(copy)
 }

@@ -41,7 +41,7 @@ pub mod present;
 mod spectrum;
 mod streams;
 pub mod subtitles;
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "android", windows))]
 mod surface;
 mod thumbnail;
 mod timeline;
@@ -63,10 +63,12 @@ pub use media::{MediaKind, duration};
 pub use pace::{MAX_SPEED, MIN_SPEED};
 pub use player::{MAX_VOLUME, Player, Stats};
 pub use spectrum::Sound;
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "android", windows))]
 pub use surface::GpuSurface;
 #[cfg(target_os = "linux")]
-pub use surface::{Plane, SurfaceFormat};
+pub use surface::Plane;
+#[cfg(any(target_os = "linux", windows))]
+pub use surface::SurfaceFormat;
 pub use thumbnail::Thumbnail;
 
 /// The pixels of a [`VideoFrame`].
@@ -75,7 +77,7 @@ pub enum Picture {
     /// `width * height` opaque pixels, row by row, each the bytes B, G, R, A.
     Pixels(Vec<u8>),
     /// Still in GPU memory. Only with [`Options::gpu_pictures`].
-    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[cfg(any(target_os = "linux", target_os = "android", windows))]
     Surface(std::sync::Arc<GpuSurface>),
 }
 
@@ -100,7 +102,7 @@ impl VideoFrame {
     pub fn pixels(&self) -> Option<&[u8]> {
         match &self.picture {
             Picture::Pixels(pixels) => Some(pixels),
-            #[cfg(any(target_os = "linux", target_os = "android"))]
+            #[cfg(any(target_os = "linux", target_os = "android", windows))]
             Picture::Surface(_) => None,
         }
     }
@@ -132,7 +134,7 @@ pub struct Options {
     pub hw: HwMode,
     /// Leave the pictures decoded by the GPU in its memory, which saves most
     /// of the CPU work: see [`Picture::Surface`]. Others are not affected.
-    /// Linux and Android only for now, ignored elsewhere.
+    /// Linux, Windows and Android only for now, ignored elsewhere.
     pub gpu_pictures: bool,
     /// The black bars of the media, if [`Poll::bars_found`] already told them:
     /// they are not looked for again.
