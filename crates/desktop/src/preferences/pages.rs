@@ -5,6 +5,7 @@ use common::settings::{
     Arrangement, AwakeUnread, Color, FontSize, Outline, PictureSettings, Repeat, Settings,
     Speakers, SubtitleChange, Visualizer, Wheel,
 };
+use common::variant::{VARIANT, Variant};
 use gpui::{
     AnyElement, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, div, px, rgb,
@@ -126,7 +127,30 @@ impl Builder<'_, '_> {
                 ],
             ),
         ];
-        updates.chain(groups).collect()
+        (updates.chain(self.default_player()))
+            .chain(groups)
+            .collect()
+    }
+
+    /// A button to the page of Windows where the user makes Visora the default
+    /// player, which no app can do by itself.
+    fn default_player(&mut self) -> Option<(&'static str, Vec<Line>)> {
+        if !cfg!(windows) {
+            return None;
+        }
+        // The name the installer registers: a debug build has none, and gets the
+        // page of all the apps.
+        let url = match VARIANT {
+            Variant::Debug => "ms-settings:defaultapps",
+            Variant::Release => "ms-settings:defaultapps?registeredAppUser=Visora",
+            Variant::Nightly => "ms-settings:defaultapps?registeredAppUser=Visora%20Nightly",
+        };
+        let button = push_button("Choose in Windows…")
+            .reachable()
+            .on_click(move |_, _, cx| cx.open_url(url));
+        let line = Line::beside("Default Player", button)
+            .note("Opens the settings of Windows, for each type of file");
+        Some(("Files Opened with Visora", vec![line]))
     }
 
     /// Whether to look for a newer build each day, and a button to look now, which shows

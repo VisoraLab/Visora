@@ -31,7 +31,8 @@
 #endif
 #define Root SourcePath + "..\..\"
 ; Those of `engine::media`, for the app to be offered in "Open With".
-#define Extensions "3g2 3gp asf avi divx f4v flv m2ts m2v m4v mkv mov mp4 mpeg mpg mts mxf ogm ogv rm rmvb ts vob webm wmv aac ac3 aif aiff alac ape dts flac m4a m4b mka mp3 oga ogg opus wav wma wv"
+#define Videos "3g2 3gp asf avi divx f4v flv m2ts m2v m4v mkv mov mp4 mpeg mpg mts mxf ogm ogv rm rmvb ts vob webm wmv"
+#define Sounds "aac ac3 aif aiff alac ape dts flac m4a m4b mka mp3 oga ogg opus wav wma wv"
 
 [Setup]
 AppId={#Id}
@@ -64,8 +65,20 @@ RestartApplications=no
 Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "fr"; MessagesFile: "compiler:Languages\French.isl"
 
+[CustomMessages]
+; The types of files, as the explorer names them: "MKV video (Visora)".
+en.VideoType=%1 video ({#Name})
+fr.VideoType=Vidéo %1 ({#Name})
+en.SoundType=%1 audio ({#Name})
+fr.SoundType=Audio %1 ({#Name})
+en.OpenFolder=Open with {#Name}
+fr.OpenFolder=Ouvrir avec {#Name}
+en.FolderMenu=Add "Open with {#Name}" to the menu of folders
+fr.FolderMenu=Ajouter « Ouvrir avec {#Name} » au menu des dossiers
+
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
+Name: "foldermenu"; Description: "{cm:FolderMenu}"; Flags: unchecked
 
 [InstallDelete]
 ; Those of an older FFmpeg have other names.
@@ -93,6 +106,7 @@ Name: "{autodesktop}\{#Name}"; Filename: "{app}\{#Exe}.exe"; AppUserModelID: "{#
 
 [Registry]
 ; Offered in "Open With" and in the default apps of the system, without taking any type of file.
+; This type was that of every extension: no longer offered, but kept for those who chose it.
 Root: HKA; Subkey: "Software\Classes\{#Id}"; ValueType: string; ValueData: "{#Name}"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\{#Id}\DefaultIcon"; ValueType: string; ValueData: "{app}\{#Exe}.exe,0"
 Root: HKA; Subkey: "Software\Classes\{#Id}\shell\open\command"; ValueType: string; ValueData: """{app}\{#Exe}.exe"" ""%1"""
@@ -100,14 +114,30 @@ Root: HKA; Subkey: "Software\{#Id}"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\{#Id}\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{#Name}"
 Root: HKA; Subkey: "Software\{#Id}\Capabilities"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "A media player"
 Root: HKA; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "{#Name}"; ValueData: "Software\{#Id}\Capabilities"; Flags: uninsdeletevalue
+; A type for each extension, for the explorer to tell them apart once the app is the default one.
+; `Player`: without it, Windows opens 15 files at once at most.
 #define Extension
+#define Type
 #define Rest
 #sub Associate
-Root: HKA; Subkey: "Software\Classes\.{#Extension}\OpenWithProgids"; ValueType: string; ValueName: "{#Id}"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
-Root: HKA; Subkey: "Software\{#Id}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".{#Extension}"; ValueData: "{#Id}"
+Root: HKA; Subkey: "Software\Classes\{#Id}.{#Extension}"; ValueType: string; ValueData: "{cm:{#Type},{#Uppercase(Extension)}}"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\{#Id}.{#Extension}\DefaultIcon"; ValueType: string; ValueData: "{app}\{#Exe}.exe,0"
+Root: HKA; Subkey: "Software\Classes\{#Id}.{#Extension}\shell\open"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Player"
+Root: HKA; Subkey: "Software\Classes\{#Id}.{#Extension}\shell\open\command"; ValueType: string; ValueData: """{app}\{#Exe}.exe"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\.{#Extension}\OpenWithProgids"; ValueType: none; ValueName: "{#Id}"; Flags: deletevalue
+Root: HKA; Subkey: "Software\Classes\.{#Extension}\OpenWithProgids"; ValueType: string; ValueName: "{#Id}.{#Extension}"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKA; Subkey: "Software\{#Id}\Capabilities\FileAssociations"; ValueType: string; ValueName: ".{#Extension}"; ValueData: "{#Id}.{#Extension}"
 #endsub
-#for {Rest = Extensions + " "; Pos(" ", Rest) > 0; Rest = Copy(Rest, Pos(" ", Rest) + 1)} \
-  Extension = Copy(Rest, 1, Pos(" ", Rest) - 1), Associate
+#for {Rest = Videos + " "; Pos(" ", Rest) > 0; Rest = Copy(Rest, Pos(" ", Rest) + 1)} \
+  Type = "VideoType", Extension = Copy(Rest, 1, Pos(" ", Rest) - 1), Associate
+#for {Rest = Sounds + " "; Pos(" ", Rest) > 0; Rest = Copy(Rest, Pos(" ", Rest) + 1)} \
+  Type = "SoundType", Extension = Copy(Rest, 1, Pos(" ", Rest) - 1), Associate
+; In the menu of folders, if asked for. Taken out when it no longer is.
+Root: HKA; Subkey: "Software\Classes\Directory\shell\{#Id}"; ValueType: none; Flags: deletekey; Tasks: not foldermenu
+Root: HKA; Subkey: "Software\Classes\Directory\shell\{#Id}"; ValueType: string; ValueData: "{cm:OpenFolder}"; Flags: uninsdeletekey; Tasks: foldermenu
+Root: HKA; Subkey: "Software\Classes\Directory\shell\{#Id}"; ValueType: string; ValueName: "Icon"; ValueData: "{app}\{#Exe}.exe,0"; Tasks: foldermenu
+Root: HKA; Subkey: "Software\Classes\Directory\shell\{#Id}"; ValueType: string; ValueName: "MultiSelectModel"; ValueData: "Single"; Tasks: foldermenu
+Root: HKA; Subkey: "Software\Classes\Directory\shell\{#Id}\command"; ValueType: string; ValueData: """{app}\{#Exe}.exe"" ""%1"""; Tasks: foldermenu
 
 [Run]
 Filename: "{app}\{#Exe}.exe"; Parameters: "--share"; Flags: nowait; Check: WasSharing
