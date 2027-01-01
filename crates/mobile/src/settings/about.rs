@@ -1,6 +1,6 @@
 //! What the application is, and where it is made.
 
-use gpui::{AnyElement, Context, SharedString, div, img, prelude::*, px, rgb};
+use gpui::{AnyElement, Context, SharedString, Window, div, img, prelude::*, px, rgb};
 use ui::app_info::LOGO;
 use ui::app_info::{DESCRIPTION, LICENSE, REPOSITORY, issues_url, license_url};
 use ui::controls::glyph;
@@ -10,7 +10,7 @@ use super::{SettingsPage, heading, row};
 use crate::{java, size};
 
 impl SettingsPage {
-    pub(super) fn about(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    pub(super) fn about(&self, window: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let identity = div()
             .pt_8()
             .pb_4()
@@ -29,14 +29,14 @@ impl SettingsPage {
                 // Copied, for a bug report.
                 .on_click(cx.listener(|page, _, _, cx| {
                     java::copy_text(ui::app_info::VERSION);
-                    page.version_copied
-                        .start(|page| &mut page.version_copied, cx);
+                    page.version_copied.start(cx);
                 }))
                 .child(div().flex_1().child("Version"))
                 .child(
-                    div()
-                        .text_color(rgb(theme::MUTED))
-                        .child(self.version_copied.or(ui::app_info::VERSION)),
+                    (self.version_copied)
+                        .over(ui::app_info::VERSION, window, cx)
+                        .text_right()
+                        .text_color(rgb(theme::MUTED)),
                 )
                 .into_any_element(),
             link("License", Some(LICENSE), license_url().into()),

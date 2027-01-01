@@ -289,6 +289,49 @@ impl Presence {
     }
 }
 
+/// Something that closes at once for the rest of the application, but is still drawn
+/// while it fades away.
+pub struct Closing<T> {
+    /// What is drawn, open or on its way out.
+    drawn: Option<T>,
+    presence: Presence,
+}
+
+impl<T> Default for Closing<T> {
+    fn default() -> Self {
+        Self {
+            drawn: None,
+            presence: Presence::new(false),
+        }
+    }
+}
+
+impl<T: Copy + PartialEq> Closing<T> {
+    /// To be called for each picture of the window, with what is open. Returns what
+    /// to draw and how much of it, as [`Presence::follow`].
+    pub fn follow(&mut self, open: Option<T>, window: &Window, cx: &App) -> Option<(T, f32)> {
+        self.take(open);
+        let shown = self.presence.follow(open.is_some(), window, cx);
+        if open.is_none() && shown <= 0.0 {
+            self.drawn = None;
+        }
+        self.drawn.map(|drawn| (drawn, shown))
+    }
+
+    /// What opens in the place of something else appears from the start.
+    fn take(&mut self, open: Option<T>) {
+        if open.is_some() && open != self.drawn {
+            self.presence.jump(false);
+            self.drawn = open;
+        }
+    }
+
+    /// Draws it no more, without waiting for it to fade.
+    pub fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
 /// Something that goes from one place to another. Only what is drawn moves: the
 /// mouse already finds it at the end.
 #[derive(Debug, Clone, Copy)]
@@ -314,6 +357,11 @@ impl<T: Interpolate> Glide<T> {
         let time = self.started.elapsed().as_secs_f32() / slowed(GLIDE).as_secs_f32();
         T::interpolate(self.from, to, ease_out(time.min(1.0)))
     }
+}
+
+/// How long a text takes to fade into another one in its place.
+pub fn fade_time() -> Duration {
+    slowed(FADE)
 }
 
 /// Turns the animations on or off, as the settings say. Every hover and press
@@ -361,6 +409,20 @@ mod tests {
         // Exactly nothing at the end, for it not to be drawn anymore.
         assert_eq!(presence.step(false, half + DURATION), 0.0);
         assert!(presence.changed.is_none(), "asks for no more pictures");
+    }
+
+    #[test]
+    fn what_opens_over_what_closes_appears_from_the_start() {
+        let mut closing = Closing::default();
+        closing.take(Some("first"));
+        closing.presence.jump(true);
+        closing.take(None);
+        assert_eq!(closing.drawn, Some("first"), "still drawn while it closes");
+        closing.take(Some("first"));
+        assert!(closing.presence.shown, "opened again, from where it is");
+        closing.take(Some("second"));
+        assert_eq!(closing.drawn, Some("second"));
+        assert!(!closing.presence.shown, "not as far as the first was");
     }
 
     #[test]

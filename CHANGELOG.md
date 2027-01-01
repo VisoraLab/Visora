@@ -50,6 +50,7 @@ that month.
 ### Changed
 
 - See the whole library beside the queue, bookmarks and chapters on the desktop, which no longer cover its last columns while the small player is shown.
+- See popups fade away when they close, and the version or the id of the device fade into "Copied" and back when you copy it.
 - Change the speed, zoom, repeat, delays and statistics on Android from the gear over the video: a Playback tab beside Audio and Subtitles in the panel of the tracks.
 - Play a media of the queue with a single click.
 - Find a subtitle file you added by hand with the video next time: it is copied to the `Subs` folder beside it, in a folder named like the episode for a series, as subtitles downloaded from OpenSubtitles now are. Where that folder cannot be written, as often on Android, both are kept in a folder of the app for that video, read with it every time.

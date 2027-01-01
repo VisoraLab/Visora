@@ -7,7 +7,7 @@ use common::settings::{Repeat, Settings};
 use common::state::State;
 use engine::subtitles::is_subtitle_file;
 use gpui::{
-    AnyView, AnyWindowHandle, App, AppContext as _, Context, Entity, ExternalPaths, FocusHandle,
+    AnyWindowHandle, App, AppContext as _, Context, Entity, ExternalPaths, FocusHandle,
     InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent, Modifiers, MouseButton,
     ParentElement as _, Pixels, Point, Render, SharedString, StyleRefinement, Styled as _,
     Subscription, Task, WeakEntity, Window, WindowHandle, div, prelude::FluentBuilder as _, px,
@@ -22,10 +22,11 @@ use ui::layout;
 use ui::media_session;
 use ui::menu::{self, Item, Menu, Shortcut};
 use ui::motion::apply_motion;
-use ui::motion::{self, Presence};
+use ui::motion::{self, Closing, Presence};
 use ui::online_subtitles::request_form::{RequestForm, RequestFormEvent};
 use ui::online_subtitles::sign_in::{SignIn, SignInEvent};
 use ui::page::Page;
+use ui::popup;
 use ui::store::{self, Store};
 use ui::tab::{Tab, TracksTab};
 use ui::track_sources::{Input, TrackSources};
@@ -84,6 +85,7 @@ enum Front {
 }
 
 /// What is above everything else but a menu, until a click elsewhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Popup {
     About,
     SignIn,
@@ -137,6 +139,8 @@ pub struct Shell {
     /// The media whose folder the panel already went to.
     followed: Option<PathBuf>,
     popup: Option<Popup>,
+    /// The popup as it is drawn, also while it closes.
+    popup_shown: Closing<Popup>,
     /// Above everything, a popup too.
     menu: Option<Menu>,
     /// Around the menu: what Tab and the arrows go through while it is open.
@@ -251,6 +255,7 @@ impl Shell {
             before_fullscreen: None,
             followed: None,
             popup: None,
+            popup_shown: Closing::default(),
             menu: None,
             menu_area: cx.focus_handle(),
             popup_area: cx.focus_handle(),
@@ -1048,10 +1053,11 @@ impl Shell {
         cx.notify();
     }
 
-    /// Closes the menu and the popup, without searching again.
+    /// Closes the menu and the popup at once, without searching again.
     fn forget_popups(&mut self, cx: &mut Context<Self>) {
         self.menu = None;
         self.popup = None;
+        self.popup_shown.clear();
         self.request_form.update(cx, |form, _| form.forget());
         cx.notify();
     }
@@ -1900,6 +1906,7 @@ impl Render for Shell {
         let lists_shown = self.lists_shown.follow(shows_lists, window, cx);
         let bar_shown = (self.player).update(cx, |player, cx| player.bottom_bar(window, cx));
         let preferences_shown = (self.preferences_shown).follow(self.shows_preferences, window, cx);
+        let popup_shown = self.popup_shown.follow(self.popup, window, cx);
         // Last in what surrounds the video: a click there closes the panel over it.
         // In front, as what blocks the mouse would hide a click from its parent,
         // it lets the click through.
@@ -2114,49 +2121,26 @@ impl Render for Shell {
                         ),
                 )
             })
-            .when_some(self.popup.as_ref(), |root, popup| {
-                let area = &self.popup_area;
-                let centered = |id, view: AnyView, cx: &mut Context<Self>| {
-                    menu::backdrop(cx)
-                        .track_focus(area)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(motion::rise(id, div().child(view)))
-                };
-                match popup {
-                    Popup::About => root.child(about::overlay(
-                        self.version_copied.or(ui::app_info::VERSION),
-                        cx,
-                    )),
-                    Popup::SignIn => {
-                        root.child(centered("sign-in-rises", self.sign_in.clone().into(), cx))
+            .when_some(popup_shown, |root, (popup, shown)| {
+                let content = match popup {
+                    Popup::About => {
+                        let version = (self.version_copied).over(ui::app_info::VERSION, window, cx);
+                        about::card(version, cx)
                     }
-                    Popup::Request => root.child(centered(
-                        "request-rises",
-                        self.request_form.clone().into(),
-                        cx,
-                    )),
-                    Popup::AddDevice => root.child(centered(
-                        "add-device-rises",
-                        self.add_device.clone().into(),
-                        cx,
-                    )),
+                    Popup::SignIn => div().child(self.sign_in.clone()),
+                    Popup::Request => div().child(self.request_form.clone()),
+                    Popup::AddDevice => div().child(self.add_device.clone()),
                     // Within the window, where what changed scrolls.
-                    Popup::Update => root.child(
-                        menu::backdrop(cx)
-                            .track_focus(area)
-                            .p_4()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(motion::rise(
-                                "update-rises",
-                                (div().max_h_full().flex().flex_col())
-                                    .child(self.update_popup.clone()),
-                            )),
-                    ),
-                }
+                    Popup::Update => {
+                        (div().max_h_full().flex().flex_col()).child(self.update_popup.clone())
+                    }
+                };
+                let open = self.popup.is_some();
+                root.child(
+                    popup::layer(content, open, shown, cx)
+                        .p_4()
+                        .when(open, |layer| layer.track_focus(&self.popup_area)),
+                )
             })
             .when_some(self.menu.as_ref(), |root, menu| {
                 // On the backdrop itself: a box around it would be what it covers.

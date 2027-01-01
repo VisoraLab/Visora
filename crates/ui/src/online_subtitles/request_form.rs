@@ -33,7 +33,7 @@ pub enum RequestFormEvent {
 /// shown. What is typed is taken at once.
 pub struct RequestForm {
     settings: Entity<Store<Settings>>,
-    /// Those whose request is shown, while it is.
+    /// Those whose request is shown, or was the last time.
     sources: Option<WeakEntity<TrackSources>>,
     title: Entity<TextField>,
     season: Entity<TextField>,
@@ -103,15 +103,15 @@ impl RequestForm {
         cx.notify();
     }
 
-    /// Searches again if the request changed while it was shown.
+    /// Searches again if the request changed while it was shown. The sources are kept:
+    /// it still shows their request while it fades away.
     pub fn closed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let shown_with = self.shown_with.take();
-        let Some(sources) = self.sources.take().and_then(|sources| sources.upgrade()) else {
+        let (Some(shown_with), Some(sources)) = (self.shown_with.take(), self.sources()) else {
             return;
         };
         let request = (sources.read(cx).online()).map(|online| online.request.clone());
         let now = request.map(|request| (request, self.languages(cx).to_vec()));
-        if now.is_some() && now != shown_with {
+        if now.is_some_and(|now| now != shown_with) {
             sources.update(cx, |sources, cx| sources.search(window, cx));
         }
     }

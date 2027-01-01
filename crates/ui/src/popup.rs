@@ -6,6 +6,8 @@ use gpui::{
 
 use crate::controls::{Reachable as _, button};
 use crate::icons::icon;
+use crate::menu::{self, MenuHost};
+use crate::motion;
 
 /// The card of a popup, with its title and a button that calls `close`.
 pub fn card<V: 'static>(
@@ -34,6 +36,19 @@ pub fn card<V: 'static>(
                 .child(div().flex_1().text_lg().child(title.into()))
                 .child(close),
         )
+}
+
+/// A popup in the middle of the window, `shown` from 0 to 1. Once it is not `open`
+/// anymore, it takes no click, and lets those around it through.
+pub fn layer<V: MenuHost>(popup: Div, open: bool, shown: f32, cx: &mut Context<V>) -> Div {
+    let area = match open {
+        true => menu::backdrop(cx),
+        false => div().absolute().inset_0(),
+    };
+    let popup = motion::risen(popup, shown).when(!open, |popup| {
+        popup.child(div().absolute().inset_0().occlude())
+    });
+    (area.flex().items_center().justify_center()).child(popup)
 }
 
 /// The button that does what the popup is for, across its width.
