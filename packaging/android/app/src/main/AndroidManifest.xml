@@ -68,6 +68,11 @@
                 <data android:mimeType="application/x-matroska" />
                 <data android:mimeType="application/x-ogg" />
             </intent-filter>
+            <!-- A long press on the tile of the Quick Settings: the page of sharing. -->
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
         </activity>
         <!-- The scanner of ZXing, which turns with the phone instead of staying in landscape. -->
         <activity
@@ -84,6 +89,22 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Shares the media library of the phone with the other devices of the user, which stream it over an encrypted connection." />
+        </service>
+        <!-- The tile of the Quick Settings that shares the library, in the process of the service,
+             which tells it whether it shares. -->
+        <service
+            android:name=".ShareTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile_share"
+            android:label="Share Library"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
+            android:process=":share">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.service.quicksettings.TOGGLEABLE_TILE"
+                android:value="true" />
         </service>
         <!-- Opens the app again once it replaced itself with its update. -->
         <receiver

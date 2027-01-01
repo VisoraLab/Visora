@@ -7,7 +7,7 @@
 //! the server stops, until Android ends it, and may run another one.
 
 use std::path::PathBuf;
-use std::sync::{LazyLock, Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard};
 
 use anyhow::Context as _;
 use common::sharing::server::{Ask, Network, Status};
@@ -25,11 +25,19 @@ const STORE: &str = "share";
 
 /// The service, kept while the server runs.
 static SERVICE: Mutex<Option<Global<JObject<'static>>>> = Mutex::new(None);
-/// What the user chooses in the notification, for the loop of the server.
-static ASKS: LazyLock<(async_channel::Sender<Ask>, async_channel::Receiver<Ask>)> =
-    LazyLock::new(async_channel::unbounded);
+/// What the user chooses in the notification or with the tile, for the loop of
+/// the server. Each server has its own, made by `prepare`: the process outlives
+/// it, and a thread of the last one would take what is meant for the next.
+static ASKS: Mutex<Option<Asks>> = Mutex::new(None);
 
-/// `ShareService.runServer`, found by Java through the symbol this exports.
+type Asks = (async_channel::Sender<Ask>, async_channel::Receiver<Ask>);
+
+/// The native methods of `ShareService`, found by Java through the symbols
+/// these export.
+const _: jni::NativeMethod = native_method! {
+    java_type = "io.github.VisoraLab.Visora.ShareService",
+    extern fn prepare() -> void,
+};
 const _: jni::NativeMethod = native_method! {
     java_type = "io.github.VisoraLab.Visora.ShareService",
     extern fn run_server(folder: JString, name: JString) -> void,
@@ -63,6 +71,13 @@ impl server::Show for Notification {
     }
 }
 
+/// Takes the choices of the user from now on, for the server about to run: one
+/// may come before its thread starts.
+fn prepare<'local>(_env: &mut Env<'local>, _service: JObject<'local>) -> jni::errors::Result<()> {
+    *lock(&ASKS) = Some(async_channel::unbounded());
+    Ok(())
+}
+
 /// Runs the server until it is asked to stop, with the files of the app in
 /// `folder`, under `name`. Blocks the thread that the service made for it.
 fn run_server<'local>(
@@ -91,16 +106,19 @@ fn run_server<'local>(
         warn!("{e:#}");
     }
     *lock(&SERVICE) = Some(env.new_global_ref(&service)?);
-    // The process outlives a server stopped: what was chosen for the last one is not
-    // for this one.
-    while ASKS.1.try_recv().is_ok() {}
-    let indicator = server::Indicator {
-        show: Box::new(Notification),
-        asks: ASKS.1.clone(),
-    };
-    if let Err(e) = server::run(name, Some(indicator), Box::new(WakeLock)) {
-        error!("{e:#}");
+    let asks = lock(&ASKS).as_ref().map(|(_, asks)| asks.clone());
+    if let Some(asks) = asks {
+        let indicator = server::Indicator {
+            show: Box::new(Notification),
+            asks,
+        };
+        if let Err(e) = server::run(name, Some(indicator), Box::new(WakeLock)) {
+            error!("{e:#}");
+        }
+    } else {
+        error!("cannot run a server that was not prepared");
     }
+    *lock(&ASKS) = None;
     *lock(&SERVICE) = None;
     Ok(())
 }
@@ -128,7 +146,9 @@ fn on_choice<'local>(
             return Ok(());
         }
     };
-    let _ = ASKS.0.try_send(ask);
+    if let Some((asks, _)) = &*lock(&ASKS) {
+        let _ = asks.try_send(ask);
+    }
     Ok(())
 }
 

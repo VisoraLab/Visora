@@ -15,6 +15,7 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.provider.Settings;
+import android.service.quicksettings.Tile;
 import android.util.Log;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
@@ -65,6 +66,11 @@ public class ShareService extends Service {
     /** What the notification of the service says: see show. */
     private boolean on;
     private int connected;
+    /** Told to stop by the user, which takes the server a few seconds. */
+    private boolean stopping;
+
+    /** To be called before runServer, on the main thread: onChoice is for that server from then on. */
+    private native void prepare();
 
     /**
      * Runs the server, with the files of the app in folder, under name. Blocks until it stops.
@@ -74,9 +80,14 @@ public class ShareService extends Service {
     /** A button of a notification, about the device id (null for stop). */
     private native void onChoice(int choice, String id);
 
-    /** Starts sharing, from the app in front: nothing if it already shares. */
+    /** Starts sharing, from the app in front or a tap on the tile: nothing if it already shares. */
     static void start(Context context) {
         ContextCompat.startForegroundService(context, new Intent(context, ShareService.class));
+    }
+
+    /** Stops sharing: nothing if it does not share. */
+    static void stop(Context context) {
+        context.startService(new Intent(context, ShareService.class).setAction(ACTION_STOP));
     }
 
     /** What the user named the phone in its settings, or else its model: shown to other devices. */
@@ -141,6 +152,7 @@ public class ShareService extends Service {
             Keyring.Companion.initializeNdkContext(getApplicationContext());
             String folder = getFilesDir().getAbsolutePath();
             String name = deviceName(this);
+            prepare();
             server =
                     new Thread(
                             () -> {
@@ -149,6 +161,7 @@ public class ShareService extends Service {
                             },
                             "server");
             server.start();
+            showTile();
         }
         // Started again by the system if it ends the process.
         return START_STICKY;
@@ -181,6 +194,7 @@ public class ShareService extends Service {
                     }
                     this.on = on;
                     this.connected = connected;
+                    showTile();
                     NotificationManagerCompat notifications = NotificationManagerCompat.from(this);
                     try {
                         notifications.notify(NOTIFICATION, sharing(on, connected));
@@ -220,10 +234,23 @@ public class ShareService extends Service {
         server = null;
         on = false;
         connected = 0;
+        stopping = false;
+        showTile();
         release();
         NotificationManagerCompat.from(this).cancel(ASKING_NOTIFICATION);
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE);
         stopSelf();
+    }
+
+    /** Tells the tile of the Quick Settings what the server is. */
+    private void showTile() {
+        if (server == null) {
+            ShareTileService.show(Tile.STATE_INACTIVE, null);
+        } else if (stopping) {
+            ShareTileService.show(Tile.STATE_UNAVAILABLE, "Stopping…");
+        } else {
+            ShareTileService.show(Tile.STATE_ACTIVE, text(on, connected));
+        }
     }
 
     private void release() {
@@ -242,28 +269,33 @@ public class ShareService extends Service {
             onChoice(CHOICE_REFUSE, id);
         } else if (ACTION_STOP.equals(action)) {
             onChoice(CHOICE_STOP, null);
+            stopping = true;
+            showTile();
         } else {
             Log.w(TAG, "unknown action: " + action);
         }
     }
 
+    /** What the notification and the tile say of the server. */
+    private static String text(boolean on, int connected) {
+        if (!on) {
+            return "Starting…";
+        } else if (connected == 0) {
+            return "No device connected";
+        } else if (connected == 1) {
+            return "Read by 1 device";
+        } else {
+            return "Read by " + connected + " devices";
+        }
+    }
+
     /** The notification of the service. */
     private Notification sharing(boolean on, int connected) {
-        String text;
-        if (!on) {
-            text = "Starting…";
-        } else if (connected == 0) {
-            text = "No device connected";
-        } else if (connected == 1) {
-            text = "Read by 1 device";
-        } else {
-            text = "Read by " + connected + " devices";
-        }
         return new NotificationCompat.Builder(this, CHANNEL)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setColor(getColor(R.color.brand))
                 .setContentTitle("Sharing the library")
-                .setContentText(text)
+                .setContentText(text(on, connected))
                 .setContentIntent(openApp())
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
