@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use engine::MediaKind;
 use gpui::{
-    App, Div, InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Pixels,
+    App, Div, Img, InteractiveElement as _, IntoElement, ObjectFit, ParentElement as _, Pixels,
     RenderImage, RenderOnce, SharedString, Styled as _, StyledImage as _, Window, div, img,
     prelude::FluentBuilder as _, px, rgb,
 };
@@ -98,13 +98,8 @@ impl Card {
 impl RenderOnce for Card {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let picture = match self.image {
-            Some(image) => img(image)
-                .size_full()
+            Some(image) => picture(image, self.kind)
                 .rounded(px(8.0))
-                .object_fit(match self.kind {
-                    Kind::Media(MediaKind::Audio) => ObjectFit::Contain, // a square cover
-                    Kind::Media(MediaKind::Video) | Kind::Folder | Kind::Device => ObjectFit::Cover,
-                })
                 .into_any_element(),
             None => glyph(kind_icon(self.kind), theme::MUTED)
                 .size(px(40.0))
@@ -149,6 +144,19 @@ impl RenderOnce for Card {
                     .child(self.name),
             )
     }
+}
+
+/// The `image` of an entry of that `kind`, over its whole frame, which is in 16:9; a cover,
+/// or a video taller than wide, is whole in the middle of it instead, as little of it
+/// would be seen otherwise.
+pub fn picture(image: Arc<RenderImage>, kind: Kind) -> Img {
+    let shape = image.size(0);
+    let fit = match kind {
+        Kind::Media(MediaKind::Audio) => ObjectFit::Contain,
+        Kind::Media(MediaKind::Video) if shape.height > shape.width => ObjectFit::Contain,
+        Kind::Media(MediaKind::Video) | Kind::Folder | Kind::Device => ObjectFit::Cover,
+    };
+    img(image).size_full().object_fit(fit)
 }
 
 /// Of a card `width` wide, as a video is.
