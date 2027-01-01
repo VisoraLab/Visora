@@ -14,6 +14,13 @@ use ffmpeg_next::{self as ffmpeg, ffi, format::Pixel, util::frame};
 #[cfg(not(target_os = "android"))]
 use ffmpeg_next::{Codec, codec};
 use log::debug;
+#[cfg(windows)]
+use log::info;
+#[cfg(windows)]
+use windows::{Win32::Graphics::Direct3D11::ID3D11Device, core::Interface as _};
+
+#[cfg(windows)]
+use crate::surface;
 
 /// The API, for the logs.
 #[cfg(windows)]
@@ -82,6 +89,8 @@ impl HwDevice {
         context: &mut codec::Context,
         keep_surfaces: bool,
     ) -> Result<(), ffmpeg::Error> {
+        #[cfg(windows)]
+        let keep_surfaces = keep_surfaces && self.share_surfaces();
         // SAFETY: `self.0` is a valid reference for as long as `self` lives.
         let device = unsafe { ffi::av_buffer_ref(self.0) };
         if device.is_null() {
@@ -99,6 +108,31 @@ impl HwDevice {
             }
         }
         Ok(())
+    }
+
+    /// Makes the decoders opened from now on draw in textures that another
+    /// device can open. Returns whether this GPU can.
+    #[cfg(windows)]
+    fn share_surfaces(&self) -> bool {
+        // SAFETY: `self.0` holds an `AVHWDeviceContext` of D3D11VA, as
+        // `DEVICE_TYPE` asked. No decoder uses it yet, so nothing else reads or
+        // writes it, and its device lives as long as it does.
+        unsafe {
+            let context = (*(*self.0).data.cast::<ffi::AVHWDeviceContext>())
+                .hwctx
+                .cast::<ffi::AVD3D11VADeviceContext>();
+            let Some(device) =
+                ID3D11Device::from_raw_borrowed(&*(&raw const (*context).device).cast())
+            else {
+                return false;
+            };
+            if let Err(e) = surface::check_sharing(device) {
+                info!("video: this GPU cannot share its pictures, copying them instead: {e}");
+                return false;
+            }
+            (*context).MiscFlags |= surface::SHARED;
+        }
+        true
     }
 }
 

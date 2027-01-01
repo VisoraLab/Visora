@@ -43,7 +43,7 @@ that month.
 - Move or select a word at a time in a field with Ctrl + ← and Ctrl + → (Alt on a Mac), with Shift to select, and delete a word with Ctrl + Backspace and Ctrl + Delete, also with a keyboard plugged into an Android phone.
 - Move the caret by sliding on the space bar of the keyboard on Android, and see the text of a long field scroll with it, rather than jump.
 - Open the quick settings over the video with , on the desktop, and close them with it, also from the menu of the video.
-- Play videos on Windows with hardware decoding through D3D11VA, falling back to the CPU: about a third of the processor for a 4K HEVC video.
+- Play videos on Windows with hardware decoding through D3D11VA, falling back to the CPU, the pictures staying in the memory of the GPU until they are shown, which leaves the processor little to do.
 - Install Visora on Windows with an installer, for the current user only and without an administrator, and open videos and music with it from Open With in the file explorer. Visora Nightly installs beside it.
 - Install Visora on a Windows machine with an ARM processor with an installer of its own.
 - Play, pause, and go to the next or previous media from the preview of Visora in the Windows taskbar.

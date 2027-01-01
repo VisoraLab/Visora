@@ -22,6 +22,15 @@ ffmpeg-next = { workspace = true, features = ["static"] }
 jni.workspace = true
 ndk.workspace = true
 
+# The textures of the decoder, shared with the device that draws. Same version as GPUI's.
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+    "Win32_Graphics_Direct3D11",
+    "Win32_Graphics_Dxgi_Common",
+    "Win32_Security",
+    "Win32_System_Threading",
+] }
+
 [dev-dependencies]
 tempfile.workspace = true
 

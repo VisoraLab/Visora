@@ -3,11 +3,14 @@
 //! Copying a picture to main memory, converting it and sending it back to the
 //! GPU is most of the CPU cost of playing a video. Sharing the GPU memory
 //! avoids it: as dma-bufs under Linux (`dma_buf.rs`), as an `AHardwareBuffer`
-//! under Android (`hardware_buffer.rs`).
+//! under Android (`hardware_buffer.rs`), as a shared texture under Windows
+//! (`d3d11.rs`).
 //!
 //! The picture is still YUV: the front-end's shader has to convert it, using
 //! [`GpuSurface::yuv_to_rgb`].
 
+#[cfg(windows)]
+mod d3d11;
 #[cfg(target_os = "linux")]
 mod dma_buf;
 #[cfg(target_os = "android")]
@@ -16,15 +19,25 @@ mod hardware_buffer;
 use std::fmt;
 
 use ffmpeg_next::util::{chroma, frame};
+#[cfg(any(target_os = "linux", windows))]
+use ffmpeg_next::{self as ffmpeg, ffi};
 
 use crate::color::Colors;
+#[cfg(any(target_os = "linux", windows))]
+use crate::hw::SurfaceReader;
 use crate::look::Look;
+#[cfg(any(target_os = "linux", windows))]
+use crate::video::Converter;
 
+#[cfg(windows)]
+pub(crate) use d3d11::{Exporter, SHARED, check_sharing};
 #[cfg(target_os = "linux")]
-pub use dma_buf::{Plane, SurfaceFormat};
+pub use dma_buf::Plane;
 #[cfg(target_os = "android")]
 pub(crate) use hardware_buffer::Images;
 
+#[cfg(windows)]
+use d3d11::Memory;
 #[cfg(target_os = "linux")]
 use dma_buf::Memory;
 #[cfg(target_os = "android")]
@@ -51,6 +64,34 @@ struct Sampling {
     bits: u32,
     /// What turns a value as read into the value out of `(1 << bits) - 1`.
     scale: f64,
+}
+
+/// How the pixels of a [`GpuSurface`] are stored: a plane of luma (Y), then a
+/// plane of interleaved chroma (U, V) with half the width and height.
+#[cfg(any(target_os = "linux", windows))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SurfaceFormat {
+    /// 8 bits per value.
+    Nv12,
+    /// 10 bits per value, in the high bits of 16.
+    P010,
+}
+
+#[cfg(any(target_os = "linux", windows))]
+impl SurfaceFormat {
+    fn sampling(self) -> Sampling {
+        // A 10-bit value is in the high bits of 16: 1023 reads as 0.99.
+        match self {
+            Self::Nv12 => Sampling {
+                bits: 8,
+                scale: 1.0,
+            },
+            Self::P010 => Sampling {
+                bits: 10,
+                scale: 65535.0 / (1023.0 * 64.0),
+            },
+        }
+    }
 }
 
 impl GpuSurface {
@@ -81,7 +122,11 @@ impl GpuSurface {
     /// Rows of the matrix that turns `(y, u, v, 1)` into red, green and blue.
     /// Everything goes from 0 to 1, as when a shader reads and writes it.
     pub fn yuv_to_rgb(&self) -> [[f32; 4]; 3] {
-        let Sampling { bits, scale } = self.memory.sampling();
+        #[cfg(target_os = "android")]
+        let sampling = self.memory.sampling();
+        #[cfg(any(target_os = "linux", windows))]
+        let sampling = self.memory.format.sampling();
+        let Sampling { bits, scale } = sampling;
         self.look
             .colors
             .after(self.colors.matrix(bits))
@@ -101,6 +146,26 @@ impl GpuSurface {
     }
 }
 
+#[cfg(any(target_os = "linux", windows))]
+impl GpuSurface {
+    pub fn format(&self) -> SurfaceFormat {
+        self.memory.format
+    }
+
+    /// Copies the picture to main memory, as opaque pixels, oriented as displayed,
+    /// each the bytes B, G, R, A. Slow: this is for when the GPU that draws
+    /// cannot use the surface.
+    pub fn read(&self) -> Result<Vec<u8>, crate::Error> {
+        let pixels = SurfaceReader::default()
+            .read(&self.memory.surface)
+            .map_err(crate::Error::Surface)?;
+        let pixels =
+            Converter::convert(&mut None, &pixels, self.colors).map_err(crate::Error::Surface)?;
+        let (width, height) = self.size();
+        Ok(self.look.apply(pixels, width, height))
+    }
+}
+
 impl fmt::Debug for GpuSurface {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("GpuSurface")
@@ -108,6 +173,19 @@ impl fmt::Debug for GpuSurface {
             .field("memory", &self.memory)
             .finish_non_exhaustive()
     }
+}
+
+/// Another reference to the same picture.
+#[cfg(any(target_os = "linux", windows))]
+#[allow(unsafe_code)]
+fn reference(frame: &frame::Video) -> Result<frame::Video, ffmpeg::Error> {
+    let mut copy = frame::Video::empty();
+    // SAFETY: both frames are valid, and `copy` is empty as required.
+    let ret = unsafe { ffi::av_frame_ref(copy.as_mut_ptr(), frame.as_ptr()) };
+    if ret < 0 {
+        return Err(ffmpeg::Error::from(ret));
+    }
+    Ok(copy)
 }
 
 #[cfg(test)]

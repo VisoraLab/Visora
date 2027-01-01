@@ -29,7 +29,7 @@ pub mod speed;
 pub mod statistics;
 pub mod store;
 pub mod subtitles;
-#[cfg(any(target_os = "linux", target_os = "android"))]
+#[cfg(any(target_os = "linux", target_os = "android", windows))]
 pub mod surface;
 pub mod tab;
 pub mod text_field;
