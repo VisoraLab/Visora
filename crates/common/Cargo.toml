@@ -26,6 +26,7 @@ atomicwrites.workspace = true
 sys-locale.workspace = true
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
+env_logger.workspace = true
 gethostname.workspace = true
 keyring.workspace = true
 
