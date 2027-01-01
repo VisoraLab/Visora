@@ -37,7 +37,7 @@ for path in "$FOLDER"/*.apk "$FOLDER"/*-setup.exe; do
   esac
   # As Rust names the processor (target_arch).
   case "$file" in
-    *arm64-v8a*) arch=aarch64 ;;
+    *arm64-v8a* | *aarch64*) arch=aarch64 ;;
     *armeabi-v7a*) arch=arm ;;
     *x86_64*) arch=x86_64 ;;
     *)

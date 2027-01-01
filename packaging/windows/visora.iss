@@ -1,6 +1,7 @@
 ; The installer of Visora for Windows (Inno Setup 6.3 or later), for the current user: neither the
 ; first install nor an update asks for an administrator. Compiled by build.ps1, which gives:
 ;   Variant   release or nightly, installed side by side
+;   Arch      x86_64 or aarch64
 ;   Version   as the user reads it
 ;   Numbers   the same in numbers, for the properties of the file
 ;   App, Server       the programs, without `.exe`
@@ -22,6 +23,12 @@
   #define Exe "visora"
   #define Icon "icon.ico"
 #endif
+#if Arch == "aarch64"
+  #define Processors "arm64"
+#else
+  ; Those of ARM run it too, more slowly.
+  #define Processors "x64compatible"
+#endif
 #define Root SourcePath + "..\..\"
 ; Those of `engine::media`, for the app to be offered in "Open With".
 #define Extensions "3g2 3gp asf avi divx f4v flv m2ts m2v m4v mkv mov mp4 mpeg mpg mts mxf ogm ogv rm rmvb ts vob webm wmv aac ac3 aif aiff alac ape dts flac m4a m4b mka mp3 oga ogg opus wav wma wv"
@@ -37,8 +44,8 @@ VersionInfoVersion={#Numbers}
 DefaultDirName={autopf}\{#Name}
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
-ArchitecturesAllowed=x64compatible
-ArchitecturesInstallIn64BitMode=x64compatible
+ArchitecturesAllowed={#Processors}
+ArchitecturesInstallIn64BitMode={#Processors}
 MinVersion=10.0.17763
 SetupIconFile={#Root}assets\windows\{#Icon}
 UninstallDisplayIcon={app}\{#Exe}.exe
@@ -69,7 +76,10 @@ Source: "{#App}.exe"; DestDir: "{app}"; DestName: "{#Exe}.exe"; Flags: ignorever
 Source: "{#Server}.exe"; DestDir: "{app}"; DestName: "{#Exe}-server.exe"; Flags: ignoreversion
 Source: "{#Libraries}\*.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Runtime}\vcruntime140.dll"; DestDir: "{app}"; Flags: ignoreversion
+; Not every version of the compiler has it for ARM.
+#if Arch == "x86_64" || FileExists(Runtime + "\vcruntime140_1.dll")
 Source: "{#Runtime}\vcruntime140_1.dll"; DestDir: "{app}"; Flags: ignoreversion
+#endif
 Source: "{#Root}LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 
 [Icons]

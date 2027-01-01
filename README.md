@@ -8,7 +8,7 @@
 
 ## Install
 
-Visora runs on Linux, Windows and Android, and aims to run on macOS. On Windows, run `visora-…-setup.exe` from the [latest release](https://github.com/VisoraLab/Visora/releases/latest), or [build it from source](BUILD.md#windows). On Linux, it is packaged as a Flatpak, for x86_64 and aarch64:
+Visora runs on Linux, Windows and Android, and aims to run on macOS. On Windows, run `visora-…-x86_64-setup.exe`, or `visora-…-aarch64-setup.exe` on an ARM processor, from the [latest release](https://github.com/VisoraLab/Visora/releases/latest), or [build it from source](BUILD.md#windows). On Linux, it is packaged as a Flatpak, for x86_64 and aarch64:
 
 ```sh
 flatpak install --user https://visoralab.github.io/Visora-Flatpak/visora.flatpakref
