@@ -40,8 +40,7 @@ case "$ARCH" in
     COMPONENT=Microsoft.VisualStudio.Component.VC.Tools.ARM64
     TOOLS+=" perl"
     DAV1D_OPTIONS=(--cross-file "$(cygpath -m "$WORK/aarch64.ini")")
-    # The programs for this machine are only checked, never run: the same compiler does.
-    FFMPEG_OPTIONS=(--enable-cross-compile --host-cc=cl.exe)
+    FFMPEG_OPTIONS=(--enable-cross-compile --host-cc=host-cl)
     ;;
   *)
     echo "cannot build for $ARCH: neither x86_64 nor aarch64" >&2
@@ -133,6 +132,14 @@ if [[ "$ARCH" == aarch64 ]]; then
   mkdir -p "$WORK/bin"
   cp "$SOURCES/gas-preprocessor.pl" "$WORK/bin/"
   chmod +x "$WORK/bin/gas-preprocessor.pl"
+  # The compiler for this machine: FFmpeg builds a program, then runs it around each call of `cl`.
+  cat > "$WORK/bin/host-cl" <<'EOF'
+#!/bin/bash
+PATH="$(cygpath -u "$VCTOOLSINSTALLDIR")/bin/Hostx64/x64:$PATH"
+export LIB="${LIB//\\[Aa][Rr][Mm]64/\\x64}"
+exec cl "$@"
+EOF
+  chmod +x "$WORK/bin/host-cl"
   export PATH="$WORK/bin:$PATH"
   cat > "$WORK/aarch64.ini" <<'EOF'
 [binaries]
