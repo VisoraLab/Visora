@@ -21,6 +21,8 @@ mod preferences;
 mod sharing;
 mod shell;
 mod subtitle_options;
+#[cfg(windows)]
+mod taskbar;
 mod title_bar;
 mod trash;
 mod update;
