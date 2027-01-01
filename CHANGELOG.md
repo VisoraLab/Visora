@@ -8,10 +8,6 @@ that month.
 
 ## [Unreleased]
 
-### Fixed
-
-- Open a folder or a disk of the library itself in the file manager on the desktop, rather than the folder that contains it, and the closest folder when the file to show is missing, such as the configuration file before any setting is changed.
-
 ## [27.01] - 2027-01-01
 
 ### Added
@@ -37,7 +33,7 @@ that month.
 - Watch a film without the black bars written in its picture: Visora finds them and leaves them out, so it fills more of a wide or phone screen without hiding any of the picture. Choose another crop, or none, under Crop in the video options, now also on Android.
 - Open the queue, bookmarks and chapters with L over the library too, while the video plays in the small player.
 - Keep sharing your library once Visora is closed, from an icon in the tray that opens Visora again or stops sharing; share as soon as Visora starts, stop sharing when quitting, or hide the icon, in the Sharing settings.
-- See the icon in the tray on Windows too while your library is shared: click it to open Visora again, or right-click it to lock and turn off the screen, or stop sharing.
+- See the icon in the tray on Windows too while your library is shared: point at it to see how many devices are connected, click it to open Visora again, or right-click it to lock and turn off the screen, or stop sharing.
 - Start sharing your library without opening Visora, from Visora Server in the applications of the Linux desktop, which shows its icon in the tray.
 - Share your library from a machine without a screen with `visora-server`, and let devices in from the command line (`visora-server pending`, `accept`, `forget`).
 - See only the buttons that do something in Recent, without the arrows to go back and forward.
@@ -114,6 +110,7 @@ that month.
 - Keep what you played and chose when Visora and its sharing server start together, rather than one of them sometimes writing over what the other just saved.
 - See where you type in a field: the caret blinks, no longer covers the first letter of the hint in an empty field, and gives way to the selection.
 - Close the panel of the tracks and options with a click on any button around the video on the desktop, or on the library, the queue or the title bar, as with one on the video.
+- Open a folder or a disk of the library itself in the file manager on the desktop, rather than the folder that contains it, and the closest folder when the file to show is missing, such as the configuration file before any setting is changed.
 
 ## [26.12.1] - 2026-12-25
 

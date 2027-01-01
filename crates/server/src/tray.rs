@@ -1,6 +1,8 @@
 //! The icon of the server in the tray of the system, when the app started it:
 //! the way back to the app once it is closed. Its menu opens the app, locks the
-//! screen and turns it off while the machine stays awake, or stops sharing.
+//! screen and turns it off while the machine stays awake, or stops sharing. Its
+//! tooltip says how many devices are connected, and so does the first line of the
+//! menu under Linux, where GNOME shows no tooltip.
 //!
 //! It cannot change thread: it lives on a thread of its own. Under Linux, it is
 //! a StatusNotifierItem on D-Bus (`tray-icon` with `ksni`), and removing it waits
@@ -23,7 +25,9 @@ use common::sharing::server::{Ask, Status};
 use common::variant::VARIANT;
 use log::warn;
 use resvg::{tiny_skia, usvg};
-use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+#[cfg(target_os = "linux")]
+use tray_icon::menu::PredefinedMenuItem;
+use tray_icon::menu::{Menu, MenuEvent, MenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 /// The size of the icon, in pixels.
@@ -59,9 +63,11 @@ struct IconThread {
     ended: Receiver<()>,
 }
 
-/// The icon in the tray, and the line of its menu that changes.
+/// The icon in the tray, and the line of its menu that changes. Windows has no
+/// such line: it greys one that does nothing, and highlights it all the same.
 struct Built {
-    _icon: TrayIcon,
+    icon: TrayIcon,
+    #[cfg(target_os = "linux")]
     status: MenuItem,
 }
 
@@ -134,7 +140,13 @@ impl Built {
     /// Shows the icon the first time, then changes what it says.
     fn apply(built: &mut Option<Self>, shown: Shown) {
         match built {
-            Some(built) => built.status.set_text(status(shown)),
+            Some(built) => {
+                if let Err(e) = built.icon.set_tooltip(Some(tooltip(shown))) {
+                    warn!("cannot change the tooltip of the tray: {e}");
+                }
+                #[cfg(target_os = "linux")]
+                built.status.set_text(status(shown));
+            }
             None => *built = Self::new(shown),
         }
     }
@@ -144,10 +156,13 @@ impl Built {
         let icon = Icon::from_rgba(rgba, width, height)
             .inspect_err(|e| warn!("cannot draw the icon in the tray: {e}"))
             .ok()?;
-        let status = MenuItem::new(status(shown), false, None);
         let menu = Menu::new();
+        #[cfg(target_os = "linux")]
+        let status = MenuItem::new(status(shown), false, None);
         let items = menu.append_items(&[
+            #[cfg(target_os = "linux")]
             &status,
+            #[cfg(target_os = "linux")]
             &PredefinedMenuItem::separator(),
             &MenuItem::with_id(OPEN, format!("Open {}", VARIANT.name()), true, None),
             &MenuItem::with_id(LOCK, "Lock and Turn Off the Screen", true, None),
@@ -159,7 +174,7 @@ impl Built {
         let tray = TrayIconBuilder::new()
             .with_id(VARIANT.app_id())
             .with_title(title())
-            .with_tooltip(format!("{} shares the library", title()))
+            .with_tooltip(tooltip(shown))
             .with_icon(icon)
             .with_menu(Box::new(menu))
             // It opens the app, and the right one the menu.
@@ -168,7 +183,8 @@ impl Built {
             .inspect_err(|e| warn!("cannot show the icon in the tray: {e}"))
             .ok()?;
         Some(Self {
-            _icon: tray,
+            icon: tray,
+            #[cfg(target_os = "linux")]
             status,
         })
     }
@@ -262,6 +278,10 @@ fn title() -> String {
         Some(profile) => format!("{} ({profile})", VARIANT.name()),
         None => VARIANT.name().to_owned(),
     }
+}
+
+fn tooltip(shown: Shown) -> String {
+    format!("{}\n{}", title(), status(shown))
 }
 
 fn status(shown: Shown) -> String {
