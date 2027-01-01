@@ -551,6 +551,7 @@ impl Shell {
     }
 
     fn show_update(&mut self, cx: &mut Context<Self>) {
+        self.update_popup.update(cx, UpdatePopup::opened);
         self.popup = Some(Popup::Update);
         cx.notify();
     }
