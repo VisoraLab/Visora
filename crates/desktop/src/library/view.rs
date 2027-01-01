@@ -911,6 +911,7 @@ impl Library {
                 }
                 if let Some(path) = address.local() {
                     items.push(self.toggle_command(path, cx));
+                    items.push(reveal_item(path.to_owned()));
                 }
             }
         }
