@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use common::settings::{AudioSettings, HOLD_SPEED_STEP, MIN_HOLD_SPEED, Settings};
+use common::settings::{AudioSettings, HOLD_SPEED_STEP, MIN_HOLD_SPEED, Settings, SharingSettings};
 use engine::MAX_SPEED;
 use gpui::{AnyElement, Context, SharedString, div, prelude::*, px, rgb};
 use ui::controls::glyph;
@@ -30,6 +30,7 @@ pub enum Section {
     Audio,
     Subtitles,
     Library,
+    Sharing,
 }
 
 /// A setting that is on or off.
@@ -42,7 +43,7 @@ struct Toggle {
 }
 
 impl Section {
-    pub const ALL: [Self; 7] = [
+    pub const ALL: [Self; 8] = [
         Self::General,
         Self::Interface,
         Self::Playback,
@@ -50,6 +51,7 @@ impl Section {
         Self::Audio,
         Self::Subtitles,
         Self::Library,
+        Self::Sharing,
     ];
 
     pub fn name(self) -> &'static str {
@@ -61,6 +63,7 @@ impl Section {
             Self::Audio => "Audio",
             Self::Subtitles => "Subtitles",
             Self::Library => "Library",
+            Self::Sharing => "Sharing",
         }
     }
 
@@ -73,6 +76,7 @@ impl Section {
             Self::Audio => icon!("audio"),
             Self::Subtitles => icon!("subtitles"),
             Self::Library => icon!("folder"),
+            Self::Sharing => icon!("streaming"),
         }
     }
 
@@ -99,6 +103,11 @@ impl Section {
                 settings.audio.language = first.language;
             },
             Self::Subtitles => |settings| settings.subtitles = Default::default(),
+            Self::Sharing => |settings| {
+                let first = SharingSettings::default();
+                settings.sharing.automatic = first.automatic;
+                settings.sharing.awake_unread = first.awake_unread;
+            },
         })
     }
 }
@@ -194,7 +203,22 @@ impl SettingsPage {
                 self.link(Choice::AudioLanguage, settings, None, cx),
             ],
             Section::Subtitles => self.subtitles(settings, cx),
-            Section::Library => self.library(settings, cx),
+            Section::Library => self.library(cx),
+            Section::Sharing => vec![
+                heading("Start"),
+                self.toggle(
+                    Toggle {
+                        id: "share-on-start",
+                        name: "Share When the App Starts",
+                        note: Some("With the devices you let in"),
+                        on: settings.sharing.automatic,
+                        change: |settings| settings.sharing.automatic ^= true,
+                    },
+                    cx,
+                ),
+                heading("Sleep"),
+                self.link(Choice::AwakeUnread, settings, None, cx),
+            ],
         };
         if section.reset().is_some() {
             rows.push(div().h_4().into_any_element());
@@ -335,7 +359,7 @@ impl SettingsPage {
         ]
     }
 
-    fn library(&mut self, settings: &Settings, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn library(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let folders: Vec<PathBuf> = (self.state.read(cx).data().folders.iter())
             .map(Path::to_owned)
             .collect();
@@ -391,18 +415,6 @@ impl SettingsPage {
                 .child(add)
                 .into_any_element(),
         );
-        rows.push(heading("Sharing"));
-        rows.push(self.toggle(
-            Toggle {
-                id: "share-on-start",
-                name: "Share When the App Starts",
-                note: Some("With the devices you let in"),
-                on: settings.sharing.automatic,
-                change: |settings| settings.sharing.automatic ^= true,
-            },
-            cx,
-        ));
-        rows.push(self.link(Choice::AwakeUnread, settings, None, cx));
         rows
     }
 
@@ -433,7 +445,7 @@ impl SettingsPage {
     ) -> AnyElement {
         row(choice.title())
             .on_click(cx.listener(move |page, _, _, cx| page.open(Page::Choice(choice), cx)))
-            .child(named(choice.title(), None))
+            .child(named(choice.title(), choice.note()))
             .child(value(choice.value(settings)))
             .when_some(swatch, |row, color| row.child(super::swatch(color)))
             .child(glyph(icon!("chevron-right"), theme::MUTED).size(size::ROW_ICON))

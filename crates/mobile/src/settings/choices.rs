@@ -64,6 +64,13 @@ impl Choice {
         }
     }
 
+    /// Under its name, on the page of the section.
+    pub fn note(self) -> Option<&'static str> {
+        (self == Self::AwakeUnread).then_some(
+            "After the last one leaves, or since sharing started. The screen may turn off",
+        )
+    }
+
     /// The current value, as its line on the page of the section shows it.
     pub fn value(self, settings: &Settings) -> SharedString {
         let subtitles = &settings.subtitles;
