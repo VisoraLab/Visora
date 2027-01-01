@@ -14,8 +14,9 @@ use share::{Catalog, Kept, Listed, Remembered};
 
 use crate::choices::{Choices, Chosen};
 use crate::history::History;
+use crate::library::Address;
 use crate::library::listing::{self, Entry, Kind};
-use crate::{library, online_subtitles, subtitle_files};
+use crate::{library, lists, online_subtitles, subtitle_files};
 
 /// A copy of what the state remembers of the media, which the server reads
 /// away from the UI thread. The `Sharing` of the app keeps it up to
@@ -77,7 +78,7 @@ impl Catalog for LibraryCatalog {
         let memory = self.memory();
         let chosen = Some(memory.choices.of(media)).filter(|chosen| *chosen != Chosen::default());
         Remembered {
-            progress: memory.history.get(media).copied().map(Into::into),
+            progress: (memory.history.get(&media.into())).copied().map(Into::into),
             chosen: chosen.and_then(|chosen| {
                 let json = serde_json::to_string(&chosen.named());
                 json.inspect_err(|e| warn!("cannot tell what was chosen: {e}"))
@@ -88,11 +89,12 @@ impl Catalog for LibraryCatalog {
     }
 
     fn record(&self, media: &Path, position: f64, duration: f64) {
-        if !History::accepts(media) {
+        let address = Address::from(media);
+        if !History::accepts(&address) {
             return;
         }
         // Seen at once by the next request, before the state is written.
-        (self.memory().history).record(media, position, duration);
+        (self.memory().history).record(&address, position, duration);
         let media = media.to_owned();
         let _ = self.changes.try_send(Change::Record {
             media,
@@ -102,7 +104,7 @@ impl Catalog for LibraryCatalog {
     }
 
     fn choose(&self, media: &Path, chosen: share::Chosen) {
-        if !History::accepts(media) {
+        if !History::accepts(&media.into()) {
             return;
         }
         let chosen: Chosen = match serde_json::from_str(&chosen.0) {
@@ -120,6 +122,10 @@ impl Catalog for LibraryCatalog {
 
     fn subtitles(&self, video: &Path) -> Vec<PathBuf> {
         subtitle_files::found_with(video, &subtitle_files::cache())
+    }
+
+    fn siblings(&self, media: &Path) -> Vec<PathBuf> {
+        lists::siblings(media)
     }
 
     fn keep_subtitles(&self, video: &Path, kept: Kept, bytes: &[u8]) -> io::Result<PathBuf> {

@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use common::lists::queue::Entry;
 use common::settings::{Repeat, Settings};
@@ -23,7 +23,7 @@ use ui::store::{self, Store};
 use ui::{layout, motion};
 
 use super::Bookmarks;
-use crate::library;
+use crate::library::Address;
 
 pub const PANEL_WIDTH: Pixels = px(320.0);
 /// Height of a line.
@@ -56,7 +56,7 @@ impl Tab {
 
 pub enum ListsEvent {
     /// The user chose an entry of the queue.
-    Play(PathBuf),
+    Play(Address),
     /// Go there in the media, in seconds.
     Seek(f64),
     /// Mark where playback is: [`Lists::add_bookmark`] must follow.
@@ -76,7 +76,11 @@ enum Probe {
 
 impl Probe {
     /// Blocks.
-    fn of(path: &Path) -> Self {
+    fn of(media: &Address) -> Self {
+        // The device that shares it is not connected to only for that.
+        let Some(path) = media.local() else {
+            return Self::Duration(None);
+        };
         if !path.exists() {
             return Self::Missing;
         }
@@ -90,7 +94,7 @@ impl Probe {
 
 /// An entry of the queue that follows the mouse.
 struct DraggedEntry {
-    path: PathBuf,
+    media: Address,
     /// Where it is, from its usual place.
     offset: Point<Pixels>,
 }
@@ -107,7 +111,7 @@ impl Render for DraggedEntry {
                 .bg(rgb(theme::SURFACE_300))
                 .text_color(rgb(theme::INK))
                 .text_sm()
-                .child(library::name(&self.path)),
+                .child(SharedString::from(self.media.name())),
         )
     }
 }
@@ -120,10 +124,10 @@ pub struct Lists {
     /// The one being played.
     media: Option<PathBuf>,
     chapters: Vec<Chapter>,
-    selected_entry: Option<PathBuf>,
+    selected_entry: Option<Address>,
     /// The number of a bookmark of the media.
     selected_bookmark: Option<u32>,
-    probes: HashMap<PathBuf, Probe>,
+    probes: HashMap<Address, Probe>,
     /// Reads the files of the queue one by one, as long as the queue is shown.
     probing: Option<Task<()>>,
     scroll: UniformListScrollHandle,
@@ -227,15 +231,15 @@ impl Lists {
     }
 
     fn remove_entry(&mut self, cx: &mut Context<Self>) {
-        let Some(path) = self.selected_entry.take() else {
+        let Some(media) = self.selected_entry.take() else {
             return;
         };
         let entries = self.state.read(cx).data().queue.entries();
         // Selects another one: the user may want to remove several.
-        self.selected_entry = (entries.iter().position(|entry| entry.path == path))
+        self.selected_entry = (entries.iter().position(|entry| entry.media == media))
             .and_then(|at| entries.get(at + 1).or(entries.get(at.checked_sub(1)?)))
-            .map(|entry| entry.path.clone());
-        store::update(&self.state, cx, move |state| state.queue.remove(&path));
+            .map(|entry| entry.media.clone());
+        store::update(&self.state, cx, move |state| state.queue.remove(&media));
         cx.notify();
     }
 
@@ -246,7 +250,10 @@ impl Lists {
             let result = choice.await;
             let _ = lists.update(cx, |lists, cx| match result {
                 Ok(Some(path)) => {
-                    store::update(&lists.state, cx, move |state| state.queue.add(path.clone()));
+                    let media = Address::Local(path);
+                    store::update(&lists.state, cx, move |state| {
+                        state.queue.add(media.clone())
+                    });
                 }
                 Ok(None) => {}
                 Err(message) => cx.emit(ListsEvent::Error(message)),
@@ -263,18 +270,18 @@ impl Lists {
         let entries = self.state.read(cx).data().queue.entries();
         let next = entries
             .iter()
-            .find(|entry| !self.probes.contains_key(&entry.path));
-        let Some(path) = next.map(|entry| entry.path.clone()) else {
+            .find(|entry| !self.probes.contains_key(&entry.media));
+        let Some(media) = next.map(|entry| entry.media.clone()) else {
             return;
         };
         let probe = cx.background_spawn({
-            let path = path.clone();
-            async move { Probe::of(&path) }
+            let media = media.clone();
+            async move { Probe::of(&media) }
         });
         self.probing = Some(cx.spawn(async move |lists, cx| {
             let probe = probe.await;
             let _ = lists.update(cx, |lists, cx| {
-                lists.probes.insert(path, probe);
+                lists.probes.insert(media, probe);
                 lists.probing = None;
                 lists.probe(cx);
                 cx.notify();
@@ -287,10 +294,10 @@ impl Lists {
     fn queue(&self, cx: &mut Context<Self>) -> AnyElement {
         let queue = &self.state.read(cx).data().queue;
         let (count, shuffled) = (queue.entries().len(), queue.is_shuffled());
-        let known = (queue.entries().iter()).filter_map(|entry| self.duration(&entry.path));
+        let known = (queue.entries().iter()).filter_map(|entry| self.duration(&entry.media));
         let total: f64 = known.sum();
-        let selected = (self.selected_entry.as_deref())
-            .is_some_and(|path| queue.entries().iter().any(|entry| entry.path == path));
+        let selected = (self.selected_entry.as_ref())
+            .is_some_and(|media| queue.entries().iter().any(|entry| entry.media == *media));
         let repeat = self.settings.read(cx).data().repeat;
 
         let mut summary = counted(count, "item", "items");
@@ -358,8 +365,8 @@ impl Lists {
     }
 
     /// `None` as long as it is not known.
-    fn duration(&self, path: &Path) -> Option<f64> {
-        match self.probes.get(path)? {
+    fn duration(&self, media: &Address) -> Option<f64> {
+        match self.probes.get(media)? {
             Probe::Duration(duration) => *duration,
             Probe::Missing => None,
         }
@@ -383,30 +390,30 @@ impl Lists {
     fn entry(
         &self,
         at: usize,
-        Entry { path, origin: _ }: Entry,
+        Entry { media, origin: _ }: Entry,
         is_current: bool,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        let is_missing = self.probes.get(&path) == Some(&Probe::Missing);
+        let is_missing = self.probes.get(&media) == Some(&Probe::Missing);
         let color = if is_current { theme::BRAND } else { theme::INK };
-        let is_selected = self.selected_entry.as_ref() == Some(&path);
+        let is_selected = self.selected_entry.as_ref() == Some(&media);
         let handle = div()
             .id(("move", at))
             .flex_none()
             .cursor_move()
             .child(glyph(icon!("move"), theme::MUTED))
-            .on_drag(path.clone(), |path: &PathBuf, offset, _, cx| {
-                let path = path.clone();
-                cx.new(|_| DraggedEntry { path, offset })
+            .on_drag(media.clone(), |media: &Address, offset, _, cx| {
+                let media = media.clone();
+                cx.new(|_| DraggedEntry { media, offset })
             });
         line(("entry", at), is_selected)
             .w_full()
             .text_color(rgb(color))
             .when(is_missing, |line| line.opacity(0.5))
-            .drag_over::<PathBuf>(|style, _, _, _| style.bg(rgb(theme::SURFACE_300)))
+            .drag_over::<Address>(|style, _, _, _| style.bg(rgb(theme::SURFACE_300)))
             .on_drop(cx.listener({
-                let target = path.clone();
-                move |lists, dragged: &PathBuf, _, cx| {
+                let target = media.clone();
+                move |lists, dragged: &Address, _, cx| {
                     let (dragged, target) = (dragged.clone(), target.clone());
                     store::update(&lists.state, cx, move |state| {
                         state.queue.move_to(&dragged, &target);
@@ -414,16 +421,16 @@ impl Lists {
                 }
             }))
             .child(handle)
-            .child(name(library::name(&path)))
-            .when_some(self.duration(&path), |line, duration| {
+            .child(name(media.name()))
+            .when_some(self.duration(&media), |line, duration| {
                 line.child(time(layout::short_time(duration)))
             })
             .on_click(cx.listener(move |lists, event: &ClickEvent, _, cx| {
                 // The second click of a double click would play it again.
                 if event.click_count() == 1 {
-                    cx.emit(ListsEvent::Play(path.clone()));
+                    cx.emit(ListsEvent::Play(media.clone()));
                 }
-                lists.selected_entry = Some(path.clone());
+                lists.selected_entry = Some(media.clone());
                 cx.notify();
             }))
     }

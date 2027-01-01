@@ -1,10 +1,10 @@
 //! What plays, and what comes before and after.
 
-use std::path::{Path, PathBuf};
-
 use serde::{Deserialize, Serialize};
+use share::EndpointId;
 
 use super::series::compare;
+use crate::library::Address;
 use crate::settings::Repeat;
 
 /// Why a media is in the queue.
@@ -17,10 +17,12 @@ pub enum Origin {
     User,
 }
 
-/// The path tells an entry from the others: none is there twice.
+/// The media, of this machine or of another device, tells an entry from the
+/// others: none is there twice.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Entry {
-    pub path: PathBuf,
+    #[serde(rename = "path")]
+    pub media: Address,
     pub origin: Origin,
 }
 
@@ -82,9 +84,9 @@ impl From<Saved> for Queue {
 
 impl From<Queue> for Saved {
     fn from(mut queue: Queue) -> Self {
-        // JSON only holds valid text: the others would prevent any save.
+        // The others would prevent any save.
         for at in (0..queue.entries.len()).rev() {
-            if queue.entries[at].path.to_str().is_none() {
+            if !queue.entries[at].media.can_be_saved() {
                 queue.take(at);
             }
         }
@@ -106,9 +108,9 @@ impl Queue {
     }
 
     /// What plays. `None` if it was removed since, or before the start.
-    pub fn current(&self) -> Option<&Path> {
+    pub fn current(&self) -> Option<&Address> {
         match self.cursor {
-            Cursor::At(at) => Some(&self.entries[at].path),
+            Cursor::At(at) => Some(&self.entries[at].media),
             Cursor::Before(_) => None,
         }
     }
@@ -121,36 +123,36 @@ impl Queue {
     }
 
     /// What to play next, in order.
-    pub fn after(&self, repeat: Repeat) -> impl Iterator<Item = &Path> {
+    pub fn after(&self, repeat: Repeat) -> impl Iterator<Item = &Address> {
         let (before, after) = self.entries.split_at(self.next_index());
         let again = match repeat {
             Repeat::All => before,
             Repeat::Off | Repeat::One => &[],
         };
-        after.iter().chain(again).map(|entry| entry.path.as_path())
+        after.iter().chain(again).map(|entry| &entry.media)
     }
 
     /// What to play when going back, from the closest.
-    pub fn before(&self, repeat: Repeat) -> impl Iterator<Item = &Path> {
+    pub fn before(&self, repeat: Repeat) -> impl Iterator<Item = &Address> {
         let (Cursor::At(at) | Cursor::Before(at)) = self.cursor;
         let (before, after) = self.entries.split_at(at);
         let again = match repeat {
             Repeat::All => after,
             Repeat::Off | Repeat::One => &[],
         };
-        (before.iter().rev().chain(again.iter().rev())).map(|entry| entry.path.as_path())
+        (before.iter().rev().chain(again.iter().rev())).map(|entry| &entry.media)
     }
 
     /// What to play once the current media ends by itself.
-    pub fn at_end(&self, repeat: Repeat) -> Vec<PathBuf> {
+    pub fn at_end(&self, repeat: Repeat) -> Vec<Address> {
         match (repeat, self.current()) {
-            (Repeat::One, Some(current)) => vec![current.to_owned()],
-            _ => self.after(repeat).map(Path::to_owned).collect(),
+            (Repeat::One, Some(current)) => vec![current.clone()],
+            _ => self.after(repeat).cloned().collect(),
         }
     }
 
     /// What to play when the user wants to resume: the current one first.
-    pub fn resume(&self) -> impl Iterator<Item = &Path> {
+    pub fn resume(&self) -> impl Iterator<Item = &Address> {
         self.current().into_iter().chain(self.after(Repeat::Off))
     }
 
@@ -161,16 +163,16 @@ impl Queue {
         }
     }
 
-    fn index_of(&self, path: &Path) -> Option<usize> {
-        self.entries.iter().position(|entry| entry.path == path)
+    fn index_of(&self, media: &Address) -> Option<usize> {
+        self.entries.iter().position(|entry| entry.media == *media)
     }
 
     // What the user plays.
 
-    /// The user plays `path` from outside of the queue. Its series must follow,
+    /// The user plays `media` from outside of the queue. Its series must follow,
     /// with [`Self::set_series`] if it is new, or else [`Self::extend_series`].
-    pub fn open(&mut self, path: &Path) -> Opened {
-        if let Some(at) = self.index_of(path)
+    pub fn open(&mut self, media: &Address) -> Opened {
+        if let Some(at) = self.index_of(media)
             && self.entries[at].origin == Origin::Series
         {
             self.cursor = Cursor::At(at);
@@ -178,11 +180,11 @@ impl Queue {
         }
         // What the user added and did not see yet stays.
         let mut entries = self.entries.split_off(self.next_index());
-        entries.retain(|entry| entry.origin == Origin::User && entry.path != path);
+        entries.retain(|entry| entry.origin == Origin::User && entry.media != *media);
         entries.insert(
             0,
             Entry {
-                path: path.to_owned(),
+                media: media.clone(),
                 origin: Origin::Series,
             },
         );
@@ -194,18 +196,18 @@ impl Queue {
         Opened::New
     }
 
-    /// Puts the whole series of `path` around it. `siblings` has `path`.
-    pub fn set_series(&mut self, path: &Path, siblings: Vec<PathBuf>) {
-        if self.index_of(path).is_none() {
+    /// Puts the whole series of `media` around it. `siblings` has `media`.
+    pub fn set_series(&mut self, media: &Address, siblings: Vec<Address>) {
+        if self.index_of(media).is_none() {
             return; // removed meanwhile
         }
         self.rearrange(|entries| {
             // Those the user added are now in their place in the series.
-            entries.retain(|entry| entry.path == path || !siblings.contains(&entry.path));
-            let at = (entries.iter()).position(|entry| entry.path == path);
+            entries.retain(|entry| entry.media == *media || !siblings.contains(&entry.media));
+            let at = (entries.iter()).position(|entry| entry.media == *media);
             let at = at.unwrap_or(entries.len());
-            let series = siblings.into_iter().map(|path| Entry {
-                path,
+            let series = siblings.into_iter().map(|media| Entry {
+                media,
                 origin: Origin::Series,
             });
             entries.splice(at..=at, series);
@@ -214,87 +216,97 @@ impl Queue {
 
     /// Adds the episodes that came after the last known one. Others that are
     /// missing were removed by the user.
-    pub fn extend_series(&mut self, siblings: Vec<PathBuf>) {
-        let is_known = |path: &PathBuf| {
-            (self.entries.iter()).any(|entry| entry.origin == Origin::Series && entry.path == *path)
+    pub fn extend_series(&mut self, siblings: Vec<Address>) {
+        let is_known = |media: &Address| {
+            (self.entries.iter())
+                .any(|entry| entry.origin == Origin::Series && entry.media == *media)
         };
         let Some(last) = siblings.iter().rposition(is_known) else {
             return;
         };
-        let series = |entry: &Entry| siblings.contains(&entry.path);
+        let series = |entry: &Entry| siblings.contains(&entry.media);
         let Some(mut at) = self.entries.iter().rposition(series) else {
             return;
         };
-        for path in &siblings[last + 1..] {
-            if self.index_of(path).is_none() {
+        for media in &siblings[last + 1..] {
+            if self.index_of(media).is_none() {
                 at += 1;
-                let path = path.clone();
+                let media = media.clone();
                 let origin = Origin::Series;
-                self.insert(at, Entry { path, origin });
+                self.insert(at, Entry { media, origin });
             }
         }
     }
 
     /// Replaces everything by what the user chose. Nothing is played yet.
-    pub fn replace(&mut self, paths: Vec<PathBuf>) {
+    pub fn replace(&mut self, added: Vec<Address>) {
         *self = Self::default();
-        for path in paths {
-            self.add(path);
+        for media in added {
+            self.add(media);
         }
     }
 
     /// Moves to an entry. Does nothing if it was removed.
-    pub fn select(&mut self, path: &Path) {
-        if let Some(at) = self.index_of(path) {
+    pub fn select(&mut self, media: &Address) {
+        if let Some(at) = self.index_of(media) {
             self.cursor = Cursor::At(at);
         }
     }
 
     // What the user changes.
 
-    /// Adds `path` at the end, or moves it there.
-    pub fn add(&mut self, path: PathBuf) {
-        if self.make_room(&path) {
+    /// Adds `media` at the end, or moves it there.
+    pub fn add(&mut self, media: Address) {
+        if self.make_room(&media) {
             let origin = Origin::User;
-            self.insert(self.entries.len(), Entry { path, origin });
+            self.insert(self.entries.len(), Entry { media, origin });
         }
     }
 
-    /// Adds `path` just after the current media, or moves it there.
-    pub fn add_next(&mut self, path: PathBuf) {
-        if self.make_room(&path) {
+    /// Adds `media` just after the current media, or moves it there.
+    pub fn add_next(&mut self, media: Address) {
+        if self.make_room(&media) {
             let origin = Origin::User;
-            self.insert(self.next_index(), Entry { path, origin });
+            self.insert(self.next_index(), Entry { media, origin });
         }
     }
 
     /// Same as [`Self::add_next`] for several media, to play in that order.
-    pub fn add_all_next(&mut self, paths: Vec<PathBuf>) {
-        for path in paths.into_iter().rev() {
-            self.add_next(path);
+    pub fn add_all_next(&mut self, added: Vec<Address>) {
+        for media in added.into_iter().rev() {
+            self.add_next(media);
         }
     }
 
-    /// Prepares to add `path`. Returns `false` if it is playing: it stays where
+    /// Prepares to add `media`. Returns `false` if it is playing: it stays where
     /// it is.
-    fn make_room(&mut self, path: &Path) -> bool {
-        if self.current() == Some(path) {
+    fn make_room(&mut self, media: &Address) -> bool {
+        if self.current() == Some(media) {
             return false;
         }
-        self.remove(path);
+        self.remove(media);
         true
     }
 
     /// If this is what plays, what followed is still next.
-    pub fn remove(&mut self, path: &Path) {
-        if let Some(at) = self.index_of(path) {
+    pub fn remove(&mut self, media: &Address) {
+        if let Some(at) = self.index_of(media) {
             self.take(at);
         }
     }
 
-    /// Moves `path` to where `target` is. Does nothing if either was removed.
-    pub fn move_to(&mut self, path: &Path, target: &Path) {
-        let (Some(from), Some(to)) = (self.index_of(path), self.index_of(target)) else {
+    /// Removes the media that `server` shares.
+    pub fn remove_device(&mut self, server: EndpointId) {
+        for at in (0..self.entries.len()).rev() {
+            if self.entries[at].media.server() == Some(server) {
+                self.take(at);
+            }
+        }
+    }
+
+    /// Moves `media` to where `target` is. Does nothing if either was removed.
+    pub fn move_to(&mut self, media: &Address, target: &Address) {
+        let (Some(from), Some(to)) = (self.index_of(media), self.index_of(target)) else {
             return;
         };
         let is_current = self.cursor == Cursor::At(from);
@@ -307,7 +319,7 @@ impl Queue {
 
     /// Back to the order of the names.
     pub fn sort(&mut self) {
-        self.rearrange(|entries| entries.sort_by(|a, b| compare(&a.path, &b.path)));
+        self.rearrange(|entries| entries.sort_by(|a, b| compare(&a.media, &b.media)));
         self.shuffled = false;
     }
 
@@ -347,10 +359,10 @@ impl Queue {
     /// For changes of the whole list, that keep the entry of the cursor.
     fn rearrange(&mut self, change: impl FnOnce(&mut Vec<Entry>)) {
         let (Cursor::At(at) | Cursor::Before(at)) = self.cursor;
-        let anchor = self.entries.get(at).map(|entry| entry.path.clone());
+        let anchor = self.entries.get(at).map(|entry| entry.media.clone());
         change(&mut self.entries);
         let end = self.entries.len();
-        let found = anchor.and_then(|path| self.index_of(&path));
+        let found = anchor.and_then(|media| self.index_of(&media));
         self.cursor = match (self.cursor, found) {
             (Cursor::At(_), Some(at)) => Cursor::At(at),
             (Cursor::Before(_), Some(at)) => Cursor::Before(at),
@@ -361,17 +373,23 @@ impl Queue {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
 
-    fn paths(names: &str) -> Vec<PathBuf> {
-        names.split_whitespace().map(PathBuf::from).collect()
+    fn file(name: &str) -> Address {
+        Path::new(name).into()
+    }
+
+    fn paths(names: &str) -> Vec<Address> {
+        names.split_whitespace().map(file).collect()
     }
 
     /// `1 2 [3] 4 5`: as when the user plays the third episode.
     fn series() -> Queue {
         let mut queue = Queue::default();
-        assert_eq!(queue.open(Path::new("3")), Opened::New);
-        queue.set_series(Path::new("3"), paths("1 2 3 4 5"));
+        assert_eq!(queue.open(&file("3")), Opened::New);
+        queue.set_series(&file("3"), paths("1 2 3 4 5"));
         queue
     }
 
@@ -379,7 +397,7 @@ mod tests {
     fn shown(queue: &Queue) -> String {
         let mut shown = Vec::new();
         for (i, entry) in queue.entries.iter().enumerate() {
-            let name = entry.path.display();
+            let name = entry.media.name();
             match queue.cursor {
                 Cursor::At(at) if at == i => shown.push(format!("[{name}]")),
                 Cursor::Before(at) if at == i => shown.push(format!("|{name}")),
@@ -398,84 +416,83 @@ mod tests {
     #[test]
     fn adds_to_a_series() {
         assert_eq!(after(|_| {}), "1 2 [3] 4 5");
-        assert_eq!(after(|q| q.add("x".into())), "1 2 [3] 4 5 x");
-        assert_eq!(after(|q| q.add_next("x".into())), "1 2 [3] x 4 5");
-        assert_eq!(after(|q| q.add("1".into())), "2 [3] 4 5 1");
-        assert_eq!(after(|q| q.add_next("1".into())), "2 [3] 1 4 5");
-        assert_eq!(after(|q| q.add("3".into())), "1 2 [3] 4 5");
+        assert_eq!(after(|q| q.add(file("x"))), "1 2 [3] 4 5 x");
+        assert_eq!(after(|q| q.add_next(file("x"))), "1 2 [3] x 4 5");
+        assert_eq!(after(|q| q.add(file("1"))), "2 [3] 4 5 1");
+        assert_eq!(after(|q| q.add_next(file("1"))), "2 [3] 1 4 5");
+        assert_eq!(after(|q| q.add(file("3"))), "1 2 [3] 4 5");
         assert_eq!(after(|q| q.add_all_next(paths("x 5 1"))), "2 [3] x 5 1 4");
     }
 
     #[test]
     fn adds_to_an_empty_queue() {
         let mut queue = Queue::default();
-        queue.add("x".into());
-        queue.add("y".into());
+        queue.add(file("x"));
+        queue.add(file("y"));
         assert_eq!(shown(&queue), "|x y");
-        queue.add_next("z".into());
+        queue.add_next(file("z"));
         assert_eq!(shown(&queue), "|z x y");
     }
 
     #[test]
     fn another_series_keeps_what_the_user_added() {
         let mut queue = series();
-        queue.add("x".into());
-        queue.add("b3".into());
-        assert_eq!(queue.open(Path::new("b2")), Opened::New);
-        queue.set_series(Path::new("b2"), paths("b1 b2 b3"));
+        queue.add(file("x"));
+        queue.add(file("b3"));
+        assert_eq!(queue.open(&file("b2")), Opened::New);
+        queue.set_series(&file("b2"), paths("b1 b2 b3"));
         assert_eq!(shown(&queue), "b1 [b2] b3 x");
 
         // One that the user added brings its series too.
-        assert_eq!(queue.open(Path::new("x")), Opened::New);
-        queue.set_series(Path::new("x"), paths("w x"));
+        assert_eq!(queue.open(&file("x")), Opened::New);
+        queue.set_series(&file("x"), paths("w x"));
         assert_eq!(shown(&queue), "w [x]");
     }
 
     #[test]
     fn the_series_comes_after_the_user_moved_on() {
         let mut queue = Queue::default();
-        queue.add("x".into());
-        queue.open(Path::new("2"));
-        queue.select(Path::new("x"));
-        queue.set_series(Path::new("2"), paths("1 2 3"));
+        queue.add(file("x"));
+        queue.open(&file("2"));
+        queue.select(&file("x"));
+        queue.set_series(&file("2"), paths("1 2 3"));
         assert_eq!(shown(&queue), "1 2 3 [x]");
-        queue.remove(Path::new("2"));
-        queue.set_series(Path::new("2"), paths("1 2 3"));
+        queue.remove(&file("2"));
+        queue.set_series(&file("2"), paths("1 2 3"));
         assert_eq!(shown(&queue), "1 3 [x]", "removed meanwhile");
     }
 
     #[test]
     fn known_episodes_keep_the_changes_of_the_user() {
         let mut queue = series();
-        queue.add("x".into());
-        queue.remove(Path::new("2"));
-        assert_eq!(queue.open(Path::new("4")), Opened::Known);
+        queue.add(file("x"));
+        queue.remove(&file("2"));
+        assert_eq!(queue.open(&file("4")), Opened::Known);
         queue.extend_series(paths("1 2 3 4 5 6 7"));
         assert_eq!(shown(&queue), "1 3 [4] 5 6 7 x");
     }
 
     #[test]
     fn the_cursor_follows_its_entry() {
-        let moved = |from: &'static str, to: &'static str| {
-            after(|q| q.move_to(Path::new(from), Path::new(to)))
-        };
+        let moved =
+            |from: &'static str, to: &'static str| after(|q| q.move_to(&file(from), &file(to)));
         assert_eq!(moved("1", "4"), "2 [3] 4 1 5");
         assert_eq!(moved("5", "1"), "5 1 2 [3] 4");
         assert_eq!(moved("3", "5"), "1 2 4 5 [3]");
         assert_eq!(moved("3", "1"), "[3] 1 2 4 5");
-        assert_eq!(after(|q| q.remove(Path::new("1"))), "2 [3] 4 5");
+        assert_eq!(after(|q| q.remove(&file("1"))), "2 [3] 4 5");
     }
 
     #[test]
     fn removing_what_plays_keeps_what_follows() {
         let mut queue = series();
-        queue.remove(Path::new("3"));
+        queue.remove(&file("3"));
         assert_eq!(shown(&queue), "1 2 |4 5");
         assert_eq!(queue.at_end(Repeat::One), paths("4 5"));
-        assert_eq!(queue.before(Repeat::Off).next(), Some(Path::new("2")));
-        queue.add_next("x".into());
+        assert_eq!(queue.before(Repeat::Off).next(), Some(&file("2")));
+        queue.add_next(file("x"));
         assert_eq!(shown(&queue), "1 2 |x 4 5");
-        queue.move_to(Path::new("5"), Path::new("1"));
+        queue.move_to(&file("5"), &file("1"));
         assert_eq!(shown(&queue), "5 1 2 |x 4");
     }
 
@@ -485,27 +502,27 @@ mod tests {
         assert_eq!(queue.at_end(Repeat::Off), paths("4 5"));
         assert_eq!(queue.at_end(Repeat::One), paths("3"));
         assert_eq!(queue.at_end(Repeat::All), paths("4 5 1 2 3"));
-        let back: Vec<_> = queue.before(Repeat::All).collect();
-        assert_eq!(back, ["2", "1", "5", "4", "3"].map(Path::new));
+        let back: Vec<_> = queue.before(Repeat::All).cloned().collect();
+        assert_eq!(back, paths("2 1 5 4 3"));
     }
 
     #[test]
     fn shuffles_only_what_comes_next() {
         let mut queue = Queue::default();
-        let all: Vec<_> = (0..100).map(|i| PathBuf::from(i.to_string())).collect();
-        queue.open(Path::new("9"));
-        queue.set_series(Path::new("9"), all.clone());
+        let all: Vec<_> = (0..100).map(|i| file(&i.to_string())).collect();
+        queue.open(&file("9"));
+        queue.set_series(&file("9"), all.clone());
         queue.toggle_shuffle();
         let order = |queue: &Queue| -> Vec<_> {
             (queue.entries.iter())
-                .map(|entry| entry.path.clone())
+                .map(|entry| entry.media.clone())
                 .collect()
         };
         assert_eq!(order(&queue)[..10], all[..10]);
         assert_ne!(order(&queue), all);
         queue.toggle_shuffle();
         assert_eq!(order(&queue), all);
-        assert_eq!(queue.current(), Some(Path::new("9")));
+        assert_eq!(queue.current(), Some(&file("9")));
     }
 
     #[test]
@@ -523,8 +540,8 @@ mod tests {
             use std::ffi::OsStr;
             use std::os::unix::ffi::OsStrExt as _;
             let mut queue = queue;
-            queue.add_next(OsStr::from_bytes(b"\xff").into());
-            queue.move_to(Path::new("3"), Path::new("5"));
+            queue.add_next(Path::new(OsStr::from_bytes(b"\xff")).into());
+            queue.move_to(&file("3"), &file("5"));
             let json = serde_json::to_string(&queue).unwrap();
             assert_eq!(shown(&read(&json)), "1 2 4 5 [3]");
         }

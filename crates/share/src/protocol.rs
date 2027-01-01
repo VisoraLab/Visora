@@ -7,6 +7,7 @@
 //! end or until the client stops the stream.
 
 use std::fmt;
+use std::path::Path;
 
 use iroh::endpoint::{ReadExactError, RecvStream, SendStream, WriteError};
 use serde::de::DeserializeOwned;
@@ -81,6 +82,10 @@ pub(crate) enum Request {
         kept: Kept,
         bytes: Vec<u8>,
     },
+    /// The media that go with one, itself included, in the order to play them:
+    /// the episodes of its series, or the songs of its folder. Answered by
+    /// `Response<Vec<RelPath>>`, from the same root.
+    Siblings { root: RootId, path: RelPath },
 }
 
 /// How far a media was played, as the history of the server says.
@@ -148,13 +153,26 @@ pub enum Refusal {
     Unwritable,
 }
 
-/// One of the folders of the library of the server, by its place in it when
-/// it was listed. Out of date once the library changes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct RootId(pub(crate) u32);
+/// One of the folders of the library of the server. Stays the same whatever
+/// other folders it has, for a client to remember what it played.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct RootId(u64);
+
+impl RootId {
+    /// That of `folder`: a hash of its path that never changes, unlike the one of
+    /// the standard library.
+    pub(crate) fn of(folder: &Path) -> Self {
+        // FNV-1a.
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for byte in folder.as_os_str().as_encoded_bytes() {
+            hash = (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        Self(hash)
+    }
+}
 
 /// A folder of the library of the server.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Root {
     pub id: RootId,
     pub name: String,
@@ -192,7 +210,7 @@ pub struct Found {
 /// A path below a [`Root`], by its names. Never absolute, never `..`: a
 /// client cannot name anything out of the library. Checked when it is made,
 /// and again when it is read from a message.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "Vec<String>", into = "Vec<String>")]
 pub struct RelPath(Vec<String>);
 
@@ -297,7 +315,7 @@ fn check(name: &str) -> Result<(), InvalidName> {
         || name == ".."
         || name.contains(['/', '\\', '\0'])
         // A drive or a prefix on Windows (`C:`), which a join would jump to.
-        || std::path::Path::new(name).components().count() != 1;
+        || Path::new(name).components().count() != 1;
     match invalid {
         true => Err(InvalidName(name.to_owned())),
         false => Ok(()),

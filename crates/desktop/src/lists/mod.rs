@@ -3,5 +3,5 @@
 
 mod view;
 
-pub use common::lists::{Bookmarks, Opened, among, siblings};
+pub use common::lists::{Bookmarks, Opened, among};
 pub use view::{Lists, ListsEvent, PANEL_WIDTH};

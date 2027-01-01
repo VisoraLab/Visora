@@ -71,6 +71,15 @@ impl Catalog for Plain {
         Ok(path)
     }
 
+    fn siblings(&self, media: &Path) -> Vec<PathBuf> {
+        let folder = media.parent().unwrap();
+        let mut siblings: Vec<_> = (self.list(folder).unwrap().into_iter())
+            .map(|listed| listed.path)
+            .collect();
+        siblings.sort();
+        siblings
+    }
+
     fn search(&self, folders: &[PathBuf], query: &str, _: &AtomicBool) -> Vec<Listed> {
         let mut found = Vec::new();
         let mut to_read = folders.to_vec();
@@ -268,6 +277,33 @@ fn what_a_client_plays_and_keeps_stays_on_the_server() {
     let elsewhere = wait(peer.read_subtitles(root, film(), "../film.mkv".into()));
     assert!(matches!(
         elsewhere,
+        Err(ClientError::Refusal(Refusal::NotFound))
+    ));
+}
+
+#[test]
+fn what_a_client_remembers_outlives_a_change_of_the_library() {
+    let (folder, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let season = folder.path().join("S01");
+    fs::create_dir(&season).unwrap();
+    for name in ["E01.mkv", "E02.mkv"] {
+        fs::write(season.join(name), b"...").unwrap();
+    }
+    let (server, client) = (node(), node());
+    serve(&server, folder.path());
+    let peer = let_in(&server, &client);
+    let root = wait(peer.roots()).unwrap()[0].id;
+    let siblings = || wait(peer.siblings(root, names(&["S01", "E02.mkv"])));
+    let expected = [names(&["S01", "E01.mkv"]), names(&["S01", "E02.mkv"])];
+    assert_eq!(siblings().unwrap(), expected);
+
+    // Another folder takes its place.
+    let (folder, other) = (folder.path().to_owned(), other.path().to_owned());
+    server.set_roots(vec![other.clone(), folder]);
+    assert_eq!(siblings().unwrap(), expected);
+    server.set_roots(vec![other]);
+    assert!(matches!(
+        siblings(),
         Err(ClientError::Refusal(Refusal::NotFound))
     ));
 }

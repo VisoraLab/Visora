@@ -17,7 +17,7 @@ pub enum Source {
     /// Searches these folders, and those they hold.
     Below(Vec<PathBuf>),
     /// Only these videos.
-    Played(Vec<PathBuf>),
+    Played(Vec<Address>),
     /// What a device shares at this address, a device or one of its folders,
     /// once connected.
     Shared {

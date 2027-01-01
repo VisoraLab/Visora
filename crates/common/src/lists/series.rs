@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use engine::MediaKind;
 use log::warn;
 
-use crate::library::{media_in, natural};
+use crate::library::{Address, RemotePath, media_in, natural};
 
 /// The media that go with `media`, itself included, in the order to play them:
 /// the episodes of the same series, or the songs of the same folder. Blocks.
@@ -33,7 +33,7 @@ pub fn siblings(media: &Path) -> Vec<PathBuf> {
     if !found.iter().any(|other| other == media) {
         found.push(media.to_owned());
     }
-    found.sort_by(|a, b| compare(a, b));
+    found.sort_by(|a, b| compare_paths(a, b));
     found
 }
 
@@ -46,12 +46,27 @@ pub fn is_series(media: &Path) -> bool {
 pub fn among(paths: &[PathBuf]) -> Vec<PathBuf> {
     let media = paths.iter().filter(|path| MediaKind::of(path).is_some());
     let mut media: Vec<_> = media.cloned().collect();
-    media.sort_by(|a, b| compare(a, b));
+    media.sort_by(|a, b| compare_paths(a, b));
     media
 }
 
+/// The media of this machine, then device by device: see [`compare_paths`].
+pub fn compare(a: &Address, b: &Address) -> Ordering {
+    match (a, b) {
+        (Address::Local(a), Address::Local(b)) => compare_paths(a, b),
+        (Address::Remote(a), Address::Remote(b)) => (a.server.cmp(&b.server))
+            .then_with(|| natural(&a.root.name, &b.root.name))
+            .then_with(|| a.root.cmp(&b.root))
+            .then_with(|| {
+                let path = |remote: &RemotePath| PathBuf::from_iter(remote.path.names());
+                compare_paths(&path(a), &path(b))
+            }),
+        (a, b) => a.cmp(b),
+    }
+}
+
 /// Folder by folder, then as people sort names.
-pub fn compare(a: &Path, b: &Path) -> Ordering {
+fn compare_paths(a: &Path, b: &Path) -> Ordering {
     let folder = |path: &Path| {
         path.parent()
             .map(|path| path.to_string_lossy().into_owned())

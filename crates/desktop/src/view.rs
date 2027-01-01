@@ -202,7 +202,7 @@ pub struct PlayerView {
     /// opens, until its first picture.
     cover: Option<Arc<RenderImage>>,
     /// What the user may resume, whose picture is [`Self::cover`].
-    offered: Option<PathBuf>,
+    offered: Option<Address>,
     /// How much of it was played, from 0 to 1, if it is known.
     offered_done: Option<f32>,
     /// Reads it. Playing something else cancels it.
@@ -440,17 +440,29 @@ impl PlayerView {
         (self.player.as_ref()).map_or(&[], |player| &player.info().chapters)
     }
 
-    /// Without a media, offers to play `path`, of which `done` was played
-    /// (from 0 to 1): [`PlayerEvent::Resume`] follows if the user accepts.
-    pub fn offer(&mut self, path: &Path, done: Option<f32>, cx: &mut Context<Self>) {
+    /// Without a media, offers to play `media`, of which `done` was played
+    /// (from 0 to 1): [`PlayerEvent::Resume`] follows if the user accepts. `device`
+    /// is the name of the one that shares it, which is not asked for its picture.
+    pub fn offer(
+        &mut self,
+        media: &Address,
+        device: Option<SharedString>,
+        done: Option<f32>,
+        cx: &mut Context<Self>,
+    ) {
         if self.player.is_none() && self.opening.is_none() {
             self.can_resume = true;
             self.offered_done = done;
-            self.set_names(path);
             self.drop_cover(cx);
-            self.offered = Some(path.to_owned());
-            let path = path.to_owned();
-            let reading = cx.background_spawn(async move { crate::library::thumbnail(&path) });
+            self.offered = Some(media.clone());
+            match media.local() {
+                Some(path) => self.set_names(path),
+                None => {
+                    self.title = media.name().into();
+                    self.folder = device;
+                }
+            }
+            let reading = crate::library::picture(media.clone(), None, cx);
             self.covering = Some(cx.spawn(async move |view, cx| {
                 let cover = reading.await;
                 let _ = view.update(cx, |view, cx| {
@@ -679,7 +691,11 @@ impl PlayerView {
         self.message = None;
         self.can_resume = false;
         // Shown until its first picture, to glide from the small card to there.
-        let resumed = matches!(&opened, Opened::File(path) if self.offered.as_ref() == Some(path));
+        let resumed = match (&opened, &self.offered) {
+            (Opened::File(path), Some(Address::Local(offered))) => path == offered,
+            (Opened::Remote { path, .. }, Some(Address::Remote(offered))) => path == offered,
+            _ => false,
+        };
         if !resumed {
             self.drop_cover(cx);
         }

@@ -8,7 +8,7 @@ use common::settings::{Change, Repeat, Settings, SortBy, SubtitleChange};
 use engine::subtitles::TrackId;
 
 use crate::framing::FramingChange;
-use crate::library::{Place, RemotePath};
+use crate::library::{Address, Place};
 use crate::page::Page;
 use crate::sleep_timer::SleepTimer;
 use crate::tab::Tab;
@@ -32,15 +32,15 @@ pub enum Command {
     Refresh,
     SortBy(SortBy),
     ReverseSort,
-    MarkWatched(Vec<PathBuf>),
+    MarkWatched(Vec<Address>),
     /// Forgets that they were played, and where the user stopped.
-    Forget(Vec<PathBuf>),
+    Forget(Vec<Address>),
     /// Plays one with its series, or several in that order.
-    Play(Vec<PathBuf>),
+    Play(Vec<Address>),
     /// Plays them after the current media.
-    PlayNext(Vec<PathBuf>),
+    PlayNext(Vec<Address>),
     /// Plays them after the whole queue.
-    Enqueue(Vec<PathBuf>),
+    Enqueue(Vec<Address>),
     /// Starts a selection with this folder or media, to select others.
     #[cfg_attr(
         not(target_os = "android"),
@@ -83,8 +83,6 @@ pub enum Command {
     PictureInPicture,
     /// Opens the window to share the library with other devices.
     Sharing,
-    /// Plays a media of another device.
-    Stream(RemotePath),
     /// Shows the popup to add a device whose library to read.
     AddDevice,
     /// Forgets a device whose library was read.

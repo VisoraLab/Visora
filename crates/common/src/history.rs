@@ -2,11 +2,14 @@
 
 use std::cmp::Reverse;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use engine::MediaKind;
 use serde::{Deserialize, Serialize};
+use share::EndpointId;
+
+use crate::library::Address;
 
 /// Below that, in seconds, a video was not really started.
 const STARTED: f64 = 5.0;
@@ -99,36 +102,39 @@ impl From<share::Progress> for Progress {
     }
 }
 
+/// The media of this machine, and those of other devices played here. Of those, it
+/// only tells what was played: the device that shares one knows where to resume it,
+/// as it may have been played elsewhere since.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(transparent)]
-pub struct History(HashMap<PathBuf, Progress>);
+pub struct History(HashMap<Address, Progress>);
 
 impl History {
-    pub fn get(&self, media: &Path) -> Option<&Progress> {
+    pub fn get(&self, media: &Address) -> Option<&Progress> {
         self.0.get(media)
     }
 
     /// Where to play `media` from, if not from the start.
-    pub fn resume_at(&self, media: &Path) -> Option<f64> {
+    pub fn resume_at(&self, media: &Address) -> Option<f64> {
         self.get(media).and_then(Progress::resume_at)
     }
 
     /// What was played, the last one first.
-    pub fn recent(&self) -> Vec<&Path> {
+    pub fn recent(&self) -> Vec<&Address> {
         let mut played: Vec<_> = (self.0.iter())
             .filter(|(_, progress)| progress.was_played())
             .collect();
         played.sort_by_key(|(media, progress)| (Reverse(progress.last_played), *media));
-        played.into_iter().map(|(media, _)| &**media).collect()
+        played.into_iter().map(|(media, _)| media).collect()
     }
 
     /// Whether to remember the position in `media`. A song always starts from
     /// the start, and JSON only holds valid text.
-    pub fn accepts(media: &Path) -> bool {
-        media.to_str().is_some() && MediaKind::of(media) != Some(MediaKind::Audio)
+    pub fn accepts(media: &Address) -> bool {
+        media.can_be_saved() && MediaKind::of(Path::new(&*media.name())) != Some(MediaKind::Audio)
     }
 
-    pub fn record(&mut self, media: &Path, position: f64, duration: f64) {
+    pub fn record(&mut self, media: &Address, position: f64, duration: f64) {
         let progress = Progress {
             position,
             duration,
@@ -140,7 +146,7 @@ impl History {
 
     /// Does as if `media` was played to its end, but not just now: it keeps its
     /// place among the recent ones.
-    pub fn mark_watched(&mut self, media: &Path) {
+    pub fn mark_watched(&mut self, media: &Address) {
         let played = self.get(media).copied();
         let progress = Progress {
             position: played.map_or(0.0, |played| played.position),
@@ -151,7 +157,7 @@ impl History {
         self.keep(media, progress);
     }
 
-    fn insert(&mut self, media: &Path, progress: Progress) {
+    fn insert(&mut self, media: &Address, progress: Progress) {
         if progress.duration <= 0.0 {
             return;
         }
@@ -166,8 +172,8 @@ impl History {
     }
 
     /// Makes room for it if needed.
-    fn keep(&mut self, media: &Path, progress: Progress) {
-        self.0.insert(media.to_owned(), progress);
+    fn keep(&mut self, media: &Address, progress: Progress) {
+        self.0.insert(media.clone(), progress);
         while self.0.len() > MAX_KEPT {
             let oldest = (self.0.iter()).min_by_key(|(_, progress)| progress.last_played);
             let Some(oldest) = oldest.map(|(media, _)| media.clone()) else {
@@ -177,8 +183,13 @@ impl History {
         }
     }
 
-    pub fn forget(&mut self, media: &Path) {
+    pub fn forget(&mut self, media: &Address) {
         self.0.remove(media);
+    }
+
+    /// Forgets the media that `server` shares.
+    pub fn forget_device(&mut self, server: EndpointId) {
+        self.0.retain(|media, _| media.server() != Some(server));
     }
 
     pub fn clear(&mut self) {
@@ -196,10 +207,14 @@ fn now() -> u64 {
 mod tests {
     use super::*;
 
+    fn file(name: &str) -> Address {
+        Path::new(name).into()
+    }
+
     #[test]
     fn resumes_only_in_the_middle() {
         let mut history = History::default();
-        let film = Path::new("film.mkv");
+        let film = &file("film.mkv");
         let mut resume = |position| {
             history.record(film, position, 1000.0);
             history.resume_at(film)
@@ -213,7 +228,7 @@ mod tests {
     #[test]
     fn watched_without_being_played() {
         let mut history = History::default();
-        let film = Path::new("film.mkv");
+        let film = &file("film.mkv");
         let is_finished = |history: &History| history.get(film).is_some_and(Progress::is_finished);
         history.mark_watched(film);
         assert!(is_finished(&history));
@@ -235,13 +250,14 @@ mod tests {
                 last_played,
                 watched: false,
             };
-            history.insert(Path::new(media), progress);
+            history.insert(&file(media), progress);
         }
-        history.mark_watched(Path::new("a.mkv"));
-        history.mark_watched(Path::new("never played.mkv"));
-        assert_eq!(history.recent(), ["c.mkv", "b.mkv", "a.mkv"].map(Path::new));
-        history.record(Path::new("a.mkv"), 50.0, 100.0);
-        assert_eq!(history.recent()[0], Path::new("a.mkv"), "played again");
+        history.mark_watched(&file("a.mkv"));
+        history.mark_watched(&file("never played.mkv"));
+        let recent = ["c.mkv", "b.mkv", "a.mkv"].map(file);
+        assert_eq!(history.recent(), recent.each_ref());
+        history.record(&file("a.mkv"), 50.0, 100.0);
+        assert_eq!(history.recent()[0], &file("a.mkv"), "played again");
     }
 
     #[test]
@@ -254,10 +270,10 @@ mod tests {
                 last_played: 1_000_000 - i,
                 watched: false,
             };
-            history.insert(Path::new(&format!("{i}.mkv")), progress);
+            history.insert(&file(&format!("{i}.mkv")), progress);
         }
         assert_eq!(history.0.len(), MAX_KEPT);
-        assert!(history.get(Path::new("0.mkv")).is_some());
-        assert!(history.get(Path::new(&format!("{MAX_KEPT}.mkv"))).is_none());
+        assert!(history.get(&file("0.mkv")).is_some());
+        assert!(history.get(&file(&format!("{MAX_KEPT}.mkv"))).is_none());
     }
 }

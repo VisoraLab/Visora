@@ -567,9 +567,9 @@ impl Library {
 
     // What the user played, and where they stopped.
 
-    fn recent(&self, cx: &App) -> Vec<PathBuf> {
+    fn recent(&self, cx: &App) -> Vec<Address> {
         let recent = self.state.read(cx).data().history.recent();
-        recent.into_iter().map(Path::to_owned).collect()
+        recent.into_iter().cloned().collect()
     }
 
     /// Also shows the change, if the user is looking at what was played.
@@ -586,13 +586,6 @@ impl Library {
         cx.notify();
     }
 
-    pub fn resume_at(&self, media: &Path, cx: &App) -> Option<f64> {
-        if !self.settings.read(cx).data().history.resume {
-            return None;
-        }
-        self.state.read(cx).data().history.resume_at(media)
-    }
-
     /// Where to start a media played this far, here or on another device.
     pub fn resume_from(&self, progress: Option<Progress>, cx: &App) -> Option<f64> {
         if !self.settings.read(cx).data().history.resume {
@@ -601,33 +594,30 @@ impl Library {
         progress?.resume_at()
     }
 
-    /// Keeps how far a media was played: here, or on the device that shares
-    /// it, which shows it to all.
+    /// Keeps how far a media was played: here, and on the device that shares
+    /// it, if another one does, which shows it to all.
     pub fn remember(&mut self, at: &Position, cx: &mut Context<Self>) {
         if !self.settings.read(cx).data().history.remember {
             return;
         }
-        match &at.media {
-            Address::Local(media) if History::accepts(media) => {
-                let (media, position, duration) = (media.to_owned(), at.position, at.duration);
-                self.change_history(
-                    move |state| (state.history).record(&media, position, duration),
-                    cx,
-                );
+        if History::accepts(&at.media) && self.sharing.read(cx).remembers(&at.media, cx) {
+            let (media, position, duration) = (at.media.clone(), at.position, at.duration);
+            self.change_history(
+                move |state| (state.history).record(&media, position, duration),
+                cx,
+            );
+        }
+        if let Address::Remote(media) = &at.media {
+            self.sharing.update(cx, |sharing, cx| {
+                sharing.record(media, at.position, at.duration, cx);
+            });
+            // Shown at once, as the device keeps it.
+            let progress = Progress::played(at.position, at.duration);
+            let entries = self.entries.iter_mut();
+            for entry in entries.filter(|entry| entry.address == at.media) {
+                entry.tell(progress);
+                cx.notify();
             }
-            Address::Remote(media) => {
-                self.sharing.update(cx, |sharing, cx| {
-                    sharing.record(media, at.position, at.duration, cx);
-                });
-                // Shown at once, as the device keeps it.
-                let progress = Progress::played(at.position, at.duration);
-                let entries = self.entries.iter_mut();
-                for entry in entries.filter(|entry| entry.address == at.media) {
-                    entry.shared_progress = progress;
-                    cx.notify();
-                }
-            }
-            Address::Local(_) | Address::Device(_) => {}
         }
     }
 
@@ -637,8 +627,8 @@ impl Library {
             return;
         }
         match media {
-            Address::Local(media) if History::accepts(media) => {
-                let (media, chosen) = (media.to_owned(), chosen.clone());
+            Address::Local(path) if History::accepts(media) => {
+                let (media, chosen) = (path.to_owned(), chosen.clone());
                 store::update(&self.state, cx, move |state| {
                     state.choices.set(&media, chosen.clone());
                 });
@@ -661,10 +651,10 @@ impl Library {
         );
     }
 
-    pub fn mark_watched(&mut self, media: &[PathBuf], cx: &mut Context<Self>) {
+    pub fn mark_watched(&mut self, media: &[Address], cx: &mut Context<Self>) {
         let media = media.to_vec();
         self.change_history(
-            move |state| (media.iter()).for_each(|path| state.history.mark_watched(path)),
+            move |state| (media.iter()).for_each(|media| state.history.mark_watched(media)),
             cx,
         );
         self.clear_selection(cx);
@@ -672,10 +662,10 @@ impl Library {
 
     /// Forgets that they were played, where the user stopped and what was chosen
     /// for them.
-    pub fn forget(&mut self, media: &[PathBuf], cx: &mut Context<Self>) {
+    pub fn forget(&mut self, media: &[Address], cx: &mut Context<Self>) {
         let media = media.to_vec();
         self.change_history(
-            move |state| media.iter().for_each(|path| state.forget_played(path)),
+            move |state| media.iter().for_each(|media| state.forget_played(media)),
             cx,
         );
         self.clear_selection(cx);
@@ -848,8 +838,12 @@ impl Library {
             (Kind::Media(_), Address::Local(path)) => {
                 self.media_items(path.clone(), vec![path], cx)
             }
-            (Kind::Media(_), Address::Remote(remote)) => {
-                vec![Item::new("Play", Command::Stream(remote)).icon(icon!("playback-two-tone"))]
+            (Kind::Media(_), media @ Address::Remote(_)) => {
+                let mut items = play_items(std::slice::from_ref(&media));
+                if self.place == Place::Recent {
+                    items.push(forget_item(vec![media]).separated());
+                }
+                items
             }
             (Kind::Device, Address::Device(server)) => vec![
                 Item::new("Remove Device", Command::RemoveDevice(server)).icon(icon!("remove")),
@@ -863,31 +857,27 @@ impl Library {
     /// What to do with `media`. `clicked` is the one under the mouse.
     fn media_items(&self, clicked: PathBuf, media: Vec<PathBuf>, cx: &App) -> Vec<Item> {
         let history = &self.state.read(cx).data().history;
+        let media: Vec<_> = media.into_iter().map(Address::Local).collect();
         // Songs are not.
         let watchable: Vec<_> = (media.iter())
-            .filter(|path| History::accepts(path))
+            .filter(|media| History::accepts(media))
             .cloned()
             .collect();
-        let is_watched = |path: &PathBuf| history.get(path).is_some_and(Progress::is_finished);
+        let is_watched = |media: &Address| history.get(media).is_some_and(Progress::is_finished);
         let can_mark = !watchable.is_empty();
         let mark = if can_mark && watchable.iter().all(is_watched) {
             Item::new("Mark as Unwatched", Command::Forget(watchable))
         } else {
             Item::new("Mark as Watched", Command::MarkWatched(watchable))
         };
-        let mut items = vec![
-            Item::new("Play", Command::Play(media.clone())).icon(icon!("playback-two-tone")),
-            Item::new("Play Next", Command::PlayNext(media.clone())).icon(icon!("next-two-tone")),
-            Item::new("Add to Queue", Command::Enqueue(media.clone()))
-                .icon(icon!("queue-two-tone")),
+        let mut items = play_items(&media);
+        items.push(
             mark.icon(icon!("check-selected-two-tone"))
                 .enabled(can_mark)
                 .separated(),
-        ];
+        );
         if self.place == Place::Recent {
-            items.push(
-                Item::new("Remove from Recent", Command::Forget(media)).icon(icon!("remove")),
-            );
+            items.push(forget_item(media));
         }
         items.push(reveal_item(clicked));
         items
@@ -1475,6 +1465,20 @@ fn media(entries: &[Entry]) -> impl DoubleEndedIterator<Item = &Address> {
     (entries.iter())
         .filter(|entry| !entry.kind.is_folder())
         .map(|entry| &entry.address)
+}
+
+/// What plays `media`, now or later, wherever they are.
+fn play_items(media: &[Address]) -> Vec<Item> {
+    let media = media.to_vec();
+    vec![
+        Item::new("Play", Command::Play(media.clone())).icon(icon!("playback-two-tone")),
+        Item::new("Play Next", Command::PlayNext(media.clone())).icon(icon!("next-two-tone")),
+        Item::new("Add to Queue", Command::Enqueue(media)).icon(icon!("queue-two-tone")),
+    ]
+}
+
+fn forget_item(media: Vec<Address>) -> Item {
+    Item::new("Remove from Recent", Command::Forget(media)).icon(icon!("remove"))
 }
 
 fn reveal_item(path: PathBuf) -> Item {
