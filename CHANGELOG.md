@@ -8,6 +8,10 @@ that month.
 
 ## [Unreleased]
 
+### Fixed
+
+- Double-click the video several times in a row to enter and leave full screen each time on the desktop.
+
 ## [27.01] - 2027-01-01
 
 ### Added

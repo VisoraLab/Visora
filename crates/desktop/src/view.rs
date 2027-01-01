@@ -1826,9 +1826,10 @@ impl PlayerView {
             return;
         }
         let controls = self.settings.read(cx).data().controls;
-        // Two clicks are first seen as one: the second one undoes it.
-        self.press(controls.click_plays && event.click_count <= 2, window, cx);
-        if event.click_count == 2 {
+        // Two clicks are first seen as one: the second one undoes it. The count goes on
+        // with quick clicks: each pair of them is a double click.
+        self.press(controls.click_plays, window, cx);
+        if event.click_count.is_multiple_of(2) {
             window.toggle_fullscreen();
         }
     }
