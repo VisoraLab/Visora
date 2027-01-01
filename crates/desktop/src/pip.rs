@@ -14,7 +14,7 @@ use crate::title_bar;
 use crate::view::PlayerView;
 use crate::window_bounds::{self, SavedBounds};
 
-/// Of the window each time it opens.
+/// Of the window the first time it opens.
 const FIRST_WIDTH: Pixels = px(480.0);
 const SMALLEST: Size<Pixels> = size(px(200.0), px(112.0));
 /// Between the window and the corner of the screen, the first time.
@@ -39,7 +39,7 @@ pub struct Pip {
 }
 
 impl Pip {
-    /// Opens the window where it was, or in a corner. Its size is not kept: it has the
+    /// Opens the window where it was and as large, or in a corner. It always has the
     /// proportions of the video, `aspect` being its width divided by its height.
     pub fn open(
         shell: Entity<Shell>,
@@ -49,10 +49,10 @@ impl Pip {
         main: MainWindow,
         cx: &mut App,
     ) -> Task<anyhow::Result<WindowHandle<Self>>> {
-        let first = size(FIRST_WIDTH, FIRST_WIDTH / aspect.max(0.1));
+        let aspect = aspect.max(0.1);
         let bounds = saved
-            .and_then(|saved| again(saved, first, cx))
-            .unwrap_or_else(|| corner(first, cx));
+            .and_then(|saved| again(saved, aspect, cx))
+            .unwrap_or_else(|| corner(size(FIRST_WIDTH, FIRST_WIDTH / aspect), cx));
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(SMALLEST),
@@ -98,7 +98,7 @@ impl Pip {
         }
     }
 
-    /// Where the window is, to open it there the next time.
+    /// Where the window is and its size, to open it so the next time.
     pub fn bounds(&self) -> SavedBounds {
         self.bounds
     }
@@ -131,13 +131,29 @@ impl Render for Pip {
     }
 }
 
-/// Where the window was. `None` if that screen is not there anymore.
-fn again(saved: SavedBounds, size: Size<Pixels>, cx: &App) -> Option<Bounds<Pixels>> {
+/// Where the window was, as large. `None` if that screen is not there anymore.
+fn again(saved: SavedBounds, aspect: f32, cx: &App) -> Option<Bounds<Pixels>> {
     let was = window_bounds::bounds(saved);
     let displays = cx.displays();
     let screen = (displays.iter().map(|display| display.bounds()))
         .find(|screen| screen.contains(&was.center()))?;
-    Some(aligned(was, size, screen))
+    Some(aligned(
+        was,
+        as_large(was.size, aspect, screen.size),
+        screen,
+    ))
+}
+
+/// The size with the proportions `aspect` that covers as much of the screen as `was`: the
+/// same one for the same video, and a likely one for a video of another shape.
+fn as_large(was: Size<Pixels>, aspect: f32, screen: Size<Pixels>) -> Size<Pixels> {
+    let width = (f32::from(was.width) * f32::from(was.height) * aspect).sqrt();
+    let width = px(width)
+        .max(SMALLEST.width)
+        .max(SMALLEST.height * aspect)
+        .min(screen.width)
+        .min(screen.height * aspect);
+    size(width, width / aspect)
 }
 
 /// Bounds of `size` on the sides of `was` that are the closest to those of `screen`: a
@@ -168,6 +184,20 @@ fn corner(size: Size<Pixels>, cx: &App) -> Bounds<Pixels> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn is_as_large_as_it_was() {
+        let screen = size(px(1920.0), px(1080.0));
+        let sized = |w, h, aspect| {
+            let Size { width, height } = as_large(size(px(w), px(h)), aspect, screen);
+            (f32::from(width).round(), f32::from(height).round())
+        };
+        assert_eq!(sized(800.0, 400.0, 2.0), (800.0, 400.0));
+        assert_eq!(sized(800.0, 400.0, 0.5), (400.0, 800.0));
+        assert_eq!(sized(400.0, 800.0, 2.0), (800.0, 400.0));
+        assert_eq!(sized(200.0, 112.0, 0.5), (200.0, 400.0), "the smallest");
+        assert_eq!(sized(1900.0, 950.0, 0.5), (540.0, 1080.0), "the screen");
+    }
 
     #[test]
     fn stays_in_its_corner_with_another_size() {

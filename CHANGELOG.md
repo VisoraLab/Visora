@@ -11,7 +11,7 @@ that month.
 ### Added
 
 - Hold the left button on the video in picture in picture to change the speed, as in the window.
-- Hold Shift while resizing the picture in picture to keep the proportions of the video, on Windows.
+- Hold Shift while resizing the picture in picture to keep the proportions of the video, on Windows, even if Shift is released before the button.
 - See in the corner of the video which key was pressed and what it did, when it mutes the sound, changes the speed or hides the UI on the desktop.
 
 ### Changed
@@ -19,7 +19,7 @@ that month.
 - Fade the controls of the picture in picture, and the close button of the small player, in and out on the desktop.
 - Let the menus extend past the window on Windows and Wayland, so that a small window no longer squeezes them.
 - Find "Stop" under the name "Close Media" in the menu of the video and in the keyboard shortcuts, as it closes what is playing.
-- Open the picture in picture with the proportions of the video each time, where it was left, rather than with its last size.
+- Open the picture in picture where it was left and as large, always with the proportions of the video.
 - Let the controls hide while the button is held over the video to change the speed on the desktop.
 - Open or close the library beside the video with its button in the title bar on the desktop; the name of the folder still shows it in the whole window.
 
@@ -34,6 +34,7 @@ that month.
 - Find the volume again on the desktop even when the app did not quit by itself the last time.
 - Double-click the video several times in a row to enter and leave full screen each time on the desktop.
 - Let the video grow from its place into full screen, and back, without showing for a moment in the top left corner on Windows.
+- Resize the picture in picture from its top edge without changing the speed of the video on Windows.
 - Press the title bar, or the video in picture in picture, to move the window without freezing it for a moment on Windows.
 - Reach the Picture in Picture button in a small window on the desktop: the buttons of the window no longer cover it.
 
