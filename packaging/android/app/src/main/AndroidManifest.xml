@@ -99,7 +99,7 @@
             android:name=".ShareTileService"
             android:exported="true"
             android:icon="@drawable/ic_tile_share"
-            android:label="Share Library"
+            android:label="@string/share_tile"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
             android:process=":share">
             <intent-filter>

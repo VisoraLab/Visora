@@ -19,6 +19,12 @@ android {
         manifestPlaceholders["appName"] = "Visora"
     }
 
+    androidResources {
+        // Only the languages of the interface: the libraries have texts in many others, and Android
+        // would choose one of those for a user whose next language is one of ours.
+        localeFilters += rootDir.resolve("../../i18n").list()!!.sorted()
+    }
+
     signingConfigs {
         // The key of the debug builds, kept in the repository with its password rather than made by
         // each computer: a build from any of them then replaces that of another on the phone.

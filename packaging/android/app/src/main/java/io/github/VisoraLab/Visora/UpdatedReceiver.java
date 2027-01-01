@@ -77,15 +77,16 @@ public class UpdatedReceiver extends BroadcastReceiver {
         // High: over the screen, not only in the status bar.
         notifications.createNotificationChannel(
                 new NotificationChannel(
-                        CHANNEL, "Installed Updates", NotificationManager.IMPORTANCE_HIGH));
+                        CHANNEL,
+                        context.getString(R.string.channel_updates),
+                        NotificationManager.IMPORTANCE_HIGH));
         CharSequence name = context.getApplicationInfo().loadLabel(context.getPackageManager());
         String version = "";
         try {
             version =
-                    " "
-                            + context.getPackageManager()
-                                    .getPackageInfo(context.getPackageName(), 0)
-                                    .versionName;
+                    context.getPackageManager()
+                            .getPackageInfo(context.getPackageName(), 0)
+                            .versionName;
         } catch (PackageManager.NameNotFoundException error) {
             Log.w(TAG, "cannot read the version of the app", error);
         }
@@ -100,8 +101,8 @@ public class UpdatedReceiver extends BroadcastReceiver {
                 new NotificationCompat.Builder(context, CHANNEL)
                         .setSmallIcon(R.drawable.ic_notification)
                         .setColor(context.getColor(R.color.brand))
-                        .setContentTitle(name + version + " is installed")
-                        .setContentText("Tap to go back to " + name + ".")
+                        .setContentTitle(context.getString(R.string.updated_title, name, version))
+                        .setContentText(context.getString(R.string.updated_about, name))
                         .setContentIntent(open)
                         .setCategory(NotificationCompat.CATEGORY_STATUS)
                         .setAutoCancel(true)

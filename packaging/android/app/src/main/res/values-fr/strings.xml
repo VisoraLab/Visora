@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="channel_playback">Lecture</string>
+    <string name="channel_sharing">Partage</string>
+    <string name="channel_asking">Demandes de connexion</string>
+    <string name="channel_updates">Mises à jour installées</string>
+
+    <string name="play">Lecture</string>
+    <string name="pause">Pause</string>
+
+    <string name="share_tile">Partager la bibliothèque</string>
+    <string name="sharing_title">Bibliothèque partagée</string>
+    <string name="sharing_starting">Démarrage…</string>
+    <string name="sharing_stopping">Arrêt…</string>
+    <string name="sharing_stop">Arrêter le partage</string>
+    <string name="sharing_unread">Aucun appareil connecté</string>
+    <plurals name="sharing_read">
+        <item quantity="one">Lue par %1$d appareil</item>
+        <item quantity="other">Lue par %1$d appareils</item>
+    </plurals>
+
+    <string name="asking_title">Accepter %1$s ?</string>
+    <string name="asking_about">Il pourra alors lire la bibliothèque.</string>
+    <plurals name="asking_more">
+        <item quantity="one">Il pourra alors lire la bibliothèque. %1$d autre appareil demande aussi.</item>
+        <item quantity="other">Il pourra alors lire la bibliothèque. %1$d autres appareils demandent aussi.</item>
+    </plurals>
+    <string name="asking_accept">Accepter</string>
+    <string name="asking_refuse">Refuser</string>
+
+    <string name="updated_title">%1$s %2$s est installé</string>
+    <string name="updated_about">Touchez pour revenir à %1$s.</string>
+
+    <string name="scan_prompt">Scannez le code de l\'autre appareil</string>
+    <string name="copied">Copié</string>
+</resources>

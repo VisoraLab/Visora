@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What Java shows: the notifications, the tile and the scanner. The texts of the interface are in
+     `i18n/`, at the root of the repository, a test of that crate checking that these are in each
+     of its languages. -->
+<resources>
+    <string name="channel_playback">Playback</string>
+    <string name="channel_sharing">Sharing</string>
+    <string name="channel_asking">Devices asking to connect</string>
+    <string name="channel_updates">Installed Updates</string>
+
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+
+    <string name="share_tile">Share Library</string>
+    <string name="sharing_title">Sharing the library</string>
+    <string name="sharing_starting">Starting…</string>
+    <string name="sharing_stopping">Stopping…</string>
+    <string name="sharing_stop">Stop Sharing</string>
+    <string name="sharing_unread">No device connected</string>
+    <plurals name="sharing_read">
+        <item quantity="one">Read by %1$d device</item>
+        <item quantity="other">Read by %1$d devices</item>
+    </plurals>
+
+    <string name="asking_title">Let %1$s in?</string>
+    <string name="asking_about">It can then read the library.</string>
+    <!-- How many devices ask besides the one named in the title. -->
+    <plurals name="asking_more">
+        <item quantity="one">It can then read the library. %1$d more asks too.</item>
+        <item quantity="other">It can then read the library. %1$d more ask too.</item>
+    </plurals>
+    <string name="asking_accept">Accept</string>
+    <string name="asking_refuse">Refuse</string>
+
+    <!-- The name of the app, then its version. -->
+    <string name="updated_title">%1$s %2$s is installed</string>
+    <string name="updated_about">Tap to go back to %1$s.</string>
+
+    <string name="scan_prompt">Scan the code of the other device</string>
+    <string name="copied">Copied</string>
+</resources>

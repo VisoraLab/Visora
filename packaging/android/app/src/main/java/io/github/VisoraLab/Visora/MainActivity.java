@@ -289,7 +289,10 @@ public class MainActivity extends GameActivity {
                     }
                 });
         NotificationChannel channel =
-                new NotificationChannel(CHANNEL, "Playback", NotificationManager.IMPORTANCE_LOW);
+                new NotificationChannel(
+                        CHANNEL,
+                        getString(R.string.channel_playback),
+                        NotificationManager.IMPORTANCE_LOW);
         getSystemService(NotificationManager.class).createNotificationChannel(channel);
         IntentFilter filter = new IntentFilter();
         filter.addAction(ACTION_TOGGLE);
@@ -365,7 +368,7 @@ public class MainActivity extends GameActivity {
         ScanOptions options =
                 new ScanOptions()
                         .setDesiredBarcodeFormats(ScanOptions.QR_CODE)
-                        .setPrompt("Scan the code of the other device")
+                        .setPrompt(getString(R.string.scan_prompt))
                         .setBeepEnabled(false)
                         // Held as the phone is: the manifest lets its activity turn.
                         .setOrientationLocked(false);
@@ -757,7 +760,7 @@ public class MainActivity extends GameActivity {
                     ClipboardManager clipboard = getSystemService(ClipboardManager.class);
                     clipboard.setPrimaryClip(ClipData.newPlainText("Visora", text));
                     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
-                        Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, R.string.copied, Toast.LENGTH_SHORT).show();
                     }
                 });
     }
@@ -1026,7 +1029,7 @@ public class MainActivity extends GameActivity {
                                 playing
                                         ? android.R.drawable.ic_media_pause
                                         : android.R.drawable.ic_media_play,
-                                playing ? "Pause" : "Play",
+                                getString(playing ? R.string.pause : R.string.play),
                                 toggle)
                         .setStyle(
                                 new MediaStyle()

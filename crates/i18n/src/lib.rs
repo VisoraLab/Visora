@@ -172,6 +172,26 @@ mod tests {
         assert_eq!(declared, tags());
     }
 
+    /// The notifications and the tile of Android have their own texts, for Java.
+    #[test]
+    fn android_has_its_texts_in_every_language() {
+        let names = |folder: &str| -> BTreeSet<String> {
+            let resources = concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../packaging/android/app/src/main/res"
+            );
+            let file = format!("{resources}/{folder}/strings.xml");
+            let source = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{file}: {e}"));
+            (source.split(" name=\"").skip(1))
+                .filter_map(|rest| Some(rest.split_once('"')?.0.to_owned()))
+                .collect()
+        };
+        let english = names("values");
+        for language in tags().iter().filter(|tag| *tag != "en") {
+            assert_eq!(names(&format!("values-{language}")), english, "{language}");
+        }
+    }
+
     /// Only the English texts are checked when `tr!` is compiled.
     #[test]
     fn translations_fit_the_english_texts() {
