@@ -27,6 +27,7 @@ that month.
 
 ### Fixed
 
+- No longer flash the title of a video over it while it opens on the desktop.
 - Change the speed with the keys on Windows with a keyboard that types the brackets with AltGr, such as a French one, and in picture in picture.
 - Find the volume again on the desktop even when the app did not quit by itself the last time.
 - Double-click the video several times in a row to enter and leave full screen each time on the desktop.
