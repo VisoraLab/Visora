@@ -11,6 +11,7 @@ mod background;
 mod library;
 mod lists;
 mod media_controls;
+mod notice;
 mod on_screen;
 mod panel;
 mod pip;
@@ -21,6 +22,7 @@ mod preferences;
 mod reveal;
 mod sharing;
 mod shell;
+mod speed_key;
 mod subtitle_options;
 #[cfg(windows)]
 mod taskbar;

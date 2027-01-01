@@ -12,6 +12,7 @@ that month.
 
 - Hold the left button on the video in picture in picture to change the speed, as in the window.
 - Hold Shift while resizing the picture in picture to keep the proportions of the video, on Windows.
+- See in the corner of the video which key was pressed and what it did, when it mutes the sound, changes the speed or hides the UI on the desktop.
 
 ### Changed
 
@@ -26,6 +27,7 @@ that month.
 
 ### Fixed
 
+- Change the speed with the keys on Windows with a keyboard that types the brackets with AltGr, such as a French one, and in picture in picture.
 - Find the volume again on the desktop even when the app did not quit by itself the last time.
 - Double-click the video several times in a row to enter and leave full screen each time on the desktop.
 - Let the video grow from its place into full screen, and back, without showing for a moment in the top left corner on Windows.

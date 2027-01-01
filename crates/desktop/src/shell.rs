@@ -44,6 +44,7 @@ use crate::player_controls::{self, Around};
 use crate::preferences::{self, Preferences, PreferencesEvent, Step};
 use crate::reveal::reveal;
 use crate::sharing::{AddDevice, AddDeviceEvent, ServerWindow, Sharing};
+use crate::speed_key::SpeedKey;
 #[cfg(windows)]
 use crate::taskbar::{self, Taskbar};
 use crate::title_bar::{self, Grab, LibraryButton};
@@ -1663,6 +1664,14 @@ impl Shell {
             return;
         }
         let shows_library = self.screen != (Screen::Player { panel: false });
+        // Before the shortcuts with Ctrl, which AltGr looks like on Windows.
+        if let Some(key) = SpeedKey::of(keystroke, keystroke.modifiers.secondary(cx))
+            && self.screen != Screen::Library
+            && !self.is_typing(window, cx)
+        {
+            return (self.player)
+                .update(cx, |player, cx| player.speed_key_pressed(key, window, cx));
+        }
         // Ctrl, or Cmd on a Mac.
         if keystroke.modifiers.secondary(cx) {
             match key {
@@ -1711,24 +1720,16 @@ impl Shell {
                 .library
                 .update(cx, |library, cx| library.move_cursor(by, cx));
         }
-        // By the character: AltGr types the brackets on some keyboards.
-        let typed = keystroke.key_char.as_deref();
-        if let Some("[" | "]" | "=") = typed
-            && self.screen != Screen::Library
-            && !self.is_typing(window, cx)
-        {
-            return self.player.update(cx, |player, cx| match typed {
-                Some("=") => player.reset_speed(window, cx),
-                _ => player.step_speed(typed == Some("]"), window, cx),
-            });
-        }
         // Letters are for the field in which the user is typing.
         if keystroke.modifiers.modified() || self.is_typing(window, cx) {
             return;
         }
         match key {
             "n" | "p" | "w" | "i" | "q" | "h" if event.is_held => return,
-            "h" if self.screen != Screen::Library => return self.toggle_ui(window, cx),
+            "h" if self.screen != Screen::Library => {
+                (self.player).update(cx, |player, cx| player.toggle_ui_by_key("H", window, cx));
+                return cx.notify();
+            }
             "i" => return self.enter_pip(window, cx),
             "q" => return self.toggle_mini(window, cx),
             "n" => return self.next(window, cx),
@@ -1862,6 +1863,10 @@ impl Shell {
     /// Only for what is seen there: the video.
     fn key_in_pip(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
+        if let Some(key) = SpeedKey::of(keystroke, keystroke.modifiers.secondary(cx)) {
+            return (self.player)
+                .update(cx, |player, cx| player.speed_key_pressed(key, window, cx));
+        }
         if keystroke.modifiers.secondary(cx) {
             if keystroke.key == "q" {
                 self.quit(cx);
