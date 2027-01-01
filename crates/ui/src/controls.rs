@@ -1,6 +1,6 @@
 //! The buttons, tabs, sliders and tracks of the application.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::{
     AnimationExt as _, AnimationPhase, App, Bounds, Canvas, Context, DispatchPhase, Div, ElementId,
@@ -37,35 +37,82 @@ pub trait Reachable: InteractiveElement + StatefulInteractiveElement + Styled + 
 
 impl<E: InteractiveElement + StatefulInteractiveElement + Styled> Reachable for E {}
 
-/// Says, for a moment, that a text was copied: "Copied" is shown in its place.
+/// Says, for a moment, that a text was copied: it fades into "Copied", then back.
 #[derive(Default)]
-pub struct Copied(Option<Task<()>>);
+pub struct Copied(Option<CopiedSince>);
+
+struct CopiedSince {
+    at: Instant,
+    /// Draws the view again for the text to come back.
+    _back: Task<()>,
+}
 
 impl Copied {
-    /// Starts saying it, again from the start if it already did. The caller writes
-    /// the text to the clipboard; `field` finds this in the view, to stop.
-    pub fn start<V: 'static>(&mut self, field: fn(&mut V) -> &mut Copied, cx: &mut Context<V>) {
-        self.0 = Some(cx.spawn(async move |view, cx| {
-            cx.background_executor().timer(COPIED_FOR).await;
-            let _ = view.update(cx, |view, cx| {
-                field(view).0 = None;
-                cx.notify();
-            });
-        }));
+    /// Starts saying it, or goes on for as long if it already did. The caller writes
+    /// the text to the clipboard.
+    pub fn start<V: 'static>(&mut self, cx: &mut Context<V>) {
+        let now = Instant::now();
+        let fade = motion::fade_time();
+        // From where it is, already fading or not.
+        let gone = fade.mul_f32(self.amount(now));
+        let back = cx.spawn(async move |view, cx| {
+            // Then at the end, without animations nothing else draws it.
+            for wait in [COPIED_FOR.saturating_sub(gone), fade] {
+                cx.background_executor().timer(wait).await;
+                let _ = view.update(cx, |_, cx| cx.notify());
+            }
+        });
+        self.0 = Some(CopiedSince {
+            at: now - gone,
+            _back: back,
+        });
         cx.notify();
     }
 
-    /// While "Copied" is shown.
-    pub fn shown(&self) -> bool {
-        self.0.is_some()
+    /// How much "Copied" took the place of the text, from 0 to 1.
+    fn amount(&self, now: Instant) -> f32 {
+        let Some(since) = &self.0 else {
+            return 0.0;
+        };
+        let elapsed = now.duration_since(since.at).as_secs_f32();
+        let fade = motion::fade_time().as_secs_f32();
+        let left = COPIED_FOR.as_secs_f32() + fade - elapsed;
+        (elapsed.min(left) / fade).clamp(0.0, 1.0)
     }
 
-    /// `text`, or "Copied" in its place.
-    pub fn or(&self, text: impl Into<SharedString>) -> SharedString {
-        match self.shown() {
-            true => "Copied".into(),
-            false => text.into(),
+    /// `text`, or "Copied" in its place, aligned as the text of its parent. Asks for
+    /// the next picture while one fades into the other.
+    pub fn over(&self, text: impl Into<SharedString>, window: &Window, cx: &App) -> Div {
+        let mut copied = self.amount(Instant::now());
+        if let Some(since) = &self.0
+            && since.at.elapsed() < COPIED_FOR + motion::fade_time()
+        {
+            if cx.reduce_motion() {
+                copied = 1.0;
+            } else if copied < 1.0 {
+                window.request_animation_frame();
+            }
         }
+        // One after the other: both at once could not be read.
+        let (text_shown, copied_shown) = (1.0 - 2.0 * copied, 2.0 * copied - 1.0);
+        div()
+            .relative()
+            .child(
+                div()
+                    .truncate()
+                    .opacity(text_shown.max(0.0))
+                    .child(text.into()),
+            )
+            .when(copied_shown > 0.0, |area| {
+                area.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .text_color(rgb(theme::MUTED))
+                        .opacity(copied_shown)
+                        .child("Copied"),
+                )
+            })
     }
 }
 

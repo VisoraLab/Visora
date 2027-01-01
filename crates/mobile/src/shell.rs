@@ -19,9 +19,10 @@ use ui::command::Command;
 use ui::library::{Address, RemotePath};
 use ui::media_session;
 use ui::menu::{self, Item, Menu, MenuHost};
-use ui::motion;
+use ui::motion::{self, Closing};
 use ui::online_subtitles::request_form::{RequestForm, RequestFormEvent};
 use ui::online_subtitles::sign_in::{SignIn, SignInEvent};
+use ui::popup;
 use ui::sharing::{AddDevice, AddDeviceEvent, Server, Sharing};
 use ui::store::{self, Store};
 use ui::track_sources::{Input, TrackSources};
@@ -42,6 +43,7 @@ pub const KEY_CONTEXT: &str = "Shell";
 actions!(shell, [Back]);
 
 /// What is over everything else but a menu.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Popup {
     SignIn,
     /// Changes the request of the subtitles searched on the internet.
@@ -71,6 +73,11 @@ pub struct Shell {
     sharing_page: Option<(Entity<SharingPage>, Subscription)>,
     /// Over the settings.
     popup: Option<Popup>,
+    /// The popup as it is drawn, also while it closes.
+    popup_shown: Closing<Popup>,
+    /// What the popup leaves below it, for the keyboard: kept while it closes, for it
+    /// not to follow a keyboard that closes too.
+    below_popup: Pixels,
     /// Above everything, a popup too.
     menu: Option<Menu>,
     /// Kept while the app runs, so that closing it does not stop a sign in.
@@ -106,7 +113,7 @@ impl Shell {
         // The server that shares the library, in another process, writes the state too.
         store::follow(&state, cx);
         store::follow(&settings, cx);
-        ui::motion::apply_motion(&settings, cx);
+        motion::apply_motion(&settings, cx);
         let sharing = cx.new(|cx| Sharing::new(state.clone(), cx));
         let server = cx.new(|cx| Server::new(state.clone(), settings.clone(), cx));
         if settings.read(cx).data().sharing.automatic {
@@ -145,7 +152,7 @@ impl Shell {
                 },
             ),
             cx.observe(&settings, |_, settings, cx| {
-                ui::motion::apply_motion(&settings, cx)
+                motion::apply_motion(&settings, cx)
             }),
             // What a tap gave the focus is gone (a tab or a track of the panel once it
             // closed): without this, the back button would not reach the shell anymore.
@@ -241,6 +248,8 @@ impl Shell {
             settings_page: None,
             sharing_page: None,
             popup: None,
+            popup_shown: Closing::default(),
+            below_popup: Pixels::ZERO,
             menu: None,
             sign_in,
             request_form,
@@ -326,6 +335,7 @@ impl Shell {
         self.menu = None;
         if let Some(Popup::Request) = self.popup {
             self.popup = None;
+            self.popup_shown.clear();
             self.request_form.update(cx, |form, _| form.forget());
         }
     }
@@ -788,20 +798,10 @@ impl Render for Shell {
         let destination = self.library.read(cx).destination();
         let drawer_shown = self.drawer.shown(window, cx);
         let insets = window.insets();
-        // Above the keyboard. A popup that lets itself shrink (`min_h_0`) is held
-        // within the screen.
-        let centered = |id, view: AnyView, cx: &mut Context<Self>| {
-            menu::backdrop(cx)
-                .flex()
-                .items_center()
-                .justify_center()
-                .pt(insets.safe_area.top)
-                .pb(insets.ime.bottom.max(insets.safe_area.bottom))
-                .child(motion::rise(
-                    id,
-                    div().max_h_full().flex().flex_col().child(view),
-                ))
-        };
+        let popup_shown = self.popup_shown.follow(self.popup, window, cx);
+        if self.popup.is_some() {
+            self.below_popup = insets.ime.bottom.max(insets.safe_area.bottom);
+        }
         div()
             .key_context(KEY_CONTEXT)
             .track_focus(&self.focus)
@@ -866,26 +866,21 @@ impl Render for Shell {
             .when_some(self.sharing_page.as_ref(), |shell, (page, _)| {
                 shell.child(div().absolute().inset_0().child(page.clone()))
             })
-            .map(|shell| match &self.popup {
-                None => shell,
-                Some(Popup::SignIn) => {
-                    shell.child(centered("sign-in-rises", self.sign_in.clone().into(), cx))
-                }
-                Some(Popup::Request) => shell.child(centered(
-                    "request-rises",
-                    self.request_form.clone().into(),
-                    cx,
-                )),
-                Some(Popup::Update) => shell.child(centered(
-                    "update-rises",
-                    self.update_popup.clone().into(),
-                    cx,
-                )),
-                Some(Popup::AddDevice) => shell.child(centered(
-                    "add-device-rises",
-                    self.add_device.clone().into(),
-                    cx,
-                )),
+            .when_some(popup_shown, |shell, (popup, shown)| {
+                let view: AnyView = match popup {
+                    Popup::SignIn => self.sign_in.clone().into(),
+                    Popup::Request => self.request_form.clone().into(),
+                    Popup::Update => self.update_popup.clone().into(),
+                    Popup::AddDevice => self.add_device.clone().into(),
+                };
+                // Above the keyboard. A popup that lets itself shrink (`min_h_0`) is
+                // held within the screen.
+                let content = div().max_h_full().flex().flex_col().child(view);
+                shell.child(
+                    popup::layer(content, self.popup.is_some(), shown, cx)
+                        .pt(insets.safe_area.top)
+                        .pb(self.below_popup),
+                )
             })
             .when_some(self.menu.as_ref(), |shell, menu| {
                 shell.child(menu::overlay(menu, window, cx))

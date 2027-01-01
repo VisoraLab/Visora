@@ -1,32 +1,29 @@
 //! What the application is, in the middle of the window.
 
 use gpui::{
-    ClipboardItem, Context, InteractiveElement as _, IntoElement, ParentElement as _, SharedString,
-    StatefulInteractiveElement as _, Styled as _, div, img, px, rgb,
+    ClipboardItem, Context, Div, InteractiveElement as _, IntoElement, ParentElement as _,
+    SharedString, StatefulInteractiveElement as _, Styled as _, div, img, px, rgb,
 };
 use ui::app_info::LOGO;
 use ui::app_info::{DESCRIPTION, LICENSE, REPOSITORY, issues_url, license_url};
 use ui::controls::glyph;
 use ui::icons::icon;
 use ui::tooltip::tooltip;
-use ui::{menu, motion};
 
 use crate::shell::Shell;
 
-/// Covers the window, until a click outside of the card. `version` is the
-/// version, or what the shell says in its place once it was copied.
-pub fn overlay(version: SharedString, cx: &mut Context<Shell>) -> impl IntoElement {
+/// The card of the popup. `version` is the version, or what the shell says in its
+/// place once it was copied.
+pub fn card(version: Div, cx: &mut Context<Shell>) -> Div {
     let line_of_version = line("version")
         .on_click(cx.listener(|shell, _, _, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(ui::app_info::VERSION.into()));
-            shell
-                .version_copied
-                .start(|shell| &mut shell.version_copied, cx);
+            shell.version_copied.start(cx);
         }))
         .child(div().flex_1().child("Version"))
-        .child(div().text_color(rgb(theme::MUTED)).child(version))
+        .child(version.text_right().text_color(rgb(theme::MUTED)))
         .tooltip(tooltip("Click to Copy"));
-    let card = div()
+    div()
         .w(px(360.0))
         .px_6()
         .pt_6()
@@ -54,12 +51,7 @@ pub fn overlay(version: SharedString, cx: &mut Context<Shell>) -> impl IntoEleme
         .child(line_of_version)
         .child(link("License", Some(LICENSE), license_url().into(), cx))
         .child(link("Source Code", None, REPOSITORY.into(), cx))
-        .child(link("Report an Issue", None, issues_url().into(), cx));
-    menu::backdrop(cx)
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(motion::rise("about-rises", card))
+        .child(link("Report an Issue", None, issues_url().into(), cx))
 }
 
 /// Opens `url` in the browser. `value` is shown before the icon.

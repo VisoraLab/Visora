@@ -71,11 +71,11 @@ impl ServerWindow {
 
     fn copy(&mut self, id: EndpointId, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(id.to_string()));
-        self.copied.start(|window| &mut window.copied, cx);
+        self.copied.start(cx);
     }
 
     /// Starting or stopping, and the id to give to the others.
-    fn server(&self, cx: &mut Context<Self>) -> Div {
+    fn server(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let status = self.server.read(cx).status().clone();
         let start = || {
             wide_button("Start Sharing", true).on_click(cx.listener(|window, _, _, cx| {
@@ -124,14 +124,7 @@ impl ServerWindow {
                             .hover(|style| style.bg(rgb(theme::SURFACE_300)))
                             .on_click(cx.listener(move |window, _, _, cx| window.copy(id, cx)))
                             .tooltip(tooltip("Click to Copy"))
-                            .child(
-                                div()
-                                    .truncate()
-                                    .when(self.copied.shown(), |text| {
-                                        text.text_color(rgb(theme::MUTED))
-                                    })
-                                    .child(self.copied.or(id.to_string())),
-                            ),
+                            .child(self.copied.over(id.to_string(), window, cx)),
                     )
                     .child(wide_button("Stop Sharing", true).on_click(cx.listener(
                         |window, _, _, cx| {
@@ -238,7 +231,7 @@ impl Render for ServerWindow {
                         "Share the folders of your library with your other devices. \
                          The connection is encrypted, and only the devices you let in can read them.",
                     ))
-                    .child(self.server(cx))
+                    .child(self.server(window, cx))
                     .children(self.asking(cx))
                     .child(self.clients(cx)),
             )

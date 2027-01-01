@@ -188,7 +188,7 @@ impl SettingsPage {
                 choice.title().into(),
                 self.choice(choice, settings, cx),
             ),
-            Some(Page::About) => ("about".into(), "About".into(), self.about(cx)),
+            Some(Page::About) => ("about".into(), "About".into(), self.about(window, cx)),
         };
         let first = page.is_none();
         div()
