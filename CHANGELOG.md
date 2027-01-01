@@ -35,6 +35,7 @@ that month.
 - Double-click the video several times in a row to enter and leave full screen each time on the desktop.
 - Let the video grow from its place into full screen, and back, without showing for a moment in the top left corner on Windows.
 - Resize the picture in picture from its top edge without changing the speed of the video on Windows.
+- Open the window in place when it is maximized, as when leaving picture in picture, without its title bar going past the top of the screen for a moment on Windows.
 - Press the title bar, or the video in picture in picture, to move the window without freezing it for a moment on Windows.
 - Reach the Picture in Picture button in a small window on the desktop: the buttons of the window no longer cover it.
 
