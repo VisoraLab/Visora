@@ -17,6 +17,7 @@ that month.
 ### Changed
 
 - Let the menus extend past the window on Windows and Wayland, so that a small window no longer squeezes them.
+- Find "Stop" under the name "Close Media" in the menu of the video and in the keyboard shortcuts, as it closes what is playing.
 - Open the picture in picture with the proportions of the video each time, where it was left, rather than with its last size.
 - Let the controls hide while the button is held over the video to change the speed on the desktop.
 - Open or close the library beside the video with its button in the title bar on the desktop; the name of the folder still shows it in the whole window.
