@@ -9,13 +9,14 @@ use gpui::{
 };
 use ui::controls::Reachable as _;
 use ui::icons::icon;
+use ui::sleep_timer::Sleep;
 use ui::tab::{SettingsTab, Tab, TracksTab};
 use ui::track_sources::{Input, TrackSources};
 use ui::tracks::{self, Tracks};
 use ui::{controls, motion};
 
 use crate::audio_options::AudioOptions;
-use crate::playback::{Playback, Sleep};
+use crate::playback::Playback;
 use crate::subtitle_options::SubtitleOptions;
 use crate::video_options::VideoOptions;
 use crate::view::{PlayerEvent, PlayerView};
@@ -78,7 +79,7 @@ pub fn panel(
     active: Tab,
     content: &Content,
     memory: &Memory,
-    sleep: Option<&Sleep>,
+    sleep: &Sleep,
     cx: &mut Context<PlayerView>,
 ) -> impl IntoElement {
     let rows = match content {

@@ -86,17 +86,19 @@ mod tests {
 
     #[test]
     fn changes_the_duration_and_not_the_pitch() {
+        const SECONDS: u32 = 4;
         ffmpeg::init().unwrap();
         let format = DeviceFormat {
             rate: 48_000,
             channels: 2,
         };
-        // One second at 480 Hz.
-        let sound: Vec<_> = (0..48_000)
+        // At 480 Hz, long enough for the few hundredths of a second that the filter
+        // gains or loses at the ends not to count.
+        let sound: Vec<_> = (0..SECONDS * 48_000)
             .map(|i| (i as f32 / 100.0 * std::f32::consts::TAU).sin())
             .flat_map(|sample| [sample, sample])
             .collect();
-        for speed in [0.25, 0.7, 1.5, 2.0] {
+        for speed in [0.25, 0.7, 1.5, 2.0, 4.0] {
             let mut stretcher = Stretcher::new(speed, format).unwrap();
             let mut result = Vec::new();
             for part in sound.chunks(2048) {
@@ -108,7 +110,10 @@ mod tests {
 
             let left: Vec<_> = result.iter().step_by(2).collect();
             let seconds = left.len() as f64 / 48_000.0;
-            assert!((seconds * speed - 1.0).abs() < 0.05, "{speed}: {seconds} s");
+            assert!(
+                (seconds * speed / f64::from(SECONDS) - 1.0).abs() < 0.05,
+                "{speed}: {seconds} s"
+            );
             let periods = left
                 .windows(2)
                 .filter(|w| *w[0] < 0.0 && *w[1] >= 0.0)

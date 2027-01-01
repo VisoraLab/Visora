@@ -4,13 +4,12 @@
 use std::path::PathBuf;
 
 use common::language::Language;
-use common::settings::{Change, Repeat, Settings, SortBy, SubtitleChange};
+use common::settings::{Change, Repeat, Settings, SleepTimer, SortBy, SubtitleChange};
 use engine::subtitles::TrackId;
 
 use crate::framing::FramingChange;
 use crate::library::{Address, Place};
 use crate::page::Page;
-use crate::sleep_timer::SleepTimer;
 use crate::tab::Tab;
 use crate::text_field::TextAction;
 use crate::tracks::Selection;

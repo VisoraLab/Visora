@@ -564,6 +564,9 @@ impl Preferences {
             .gap_4();
         match control {
             Control::Below(element) => row.child(element),
+            Control::Listed(element) => {
+                (row.min_h(px(34.0)).py_0().child(title)).child(div().flex_none().child(element))
+            }
             Control::Beside(element) => row.child(title).child(
                 div()
                     .flex_none()

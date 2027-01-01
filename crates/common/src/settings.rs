@@ -26,6 +26,8 @@ pub struct Settings {
     pub controls: ControlSettings,
     pub library: LibrarySettings,
     pub repeat: Repeat,
+    /// The one of every playback, unless the user chooses another in the player.
+    pub sleep_timer: Option<SleepTimer>,
     pub playback: PlaybackSettings,
     pub video: VideoSettings,
     pub picture: PictureSettings,
@@ -98,16 +100,13 @@ impl Default for HistorySettings {
 pub struct ControlSettings {
     /// A click on the video plays or pauses.
     pub click_plays: bool,
-    /// Two clicks on it go to full screen.
-    pub double_click_fullscreen: bool,
     pub wheel: Wheel,
     pub wheel_reversed: bool,
     /// How far the left and right keys go, in seconds.
     pub short_skip: u32,
     /// The same for the up and down keys.
     pub long_skip: u32,
-    /// Holding Space, or the button over the video, plays at `hold_speed`.
-    pub hold_faster: bool,
+    /// That of playback while Space, or the button over the video, is held.
     pub hold_speed: f64,
 }
 
@@ -115,12 +114,10 @@ impl Default for ControlSettings {
     fn default() -> Self {
         Self {
             click_plays: false,
-            double_click_fullscreen: true,
             wheel: Wheel::Volume,
             wheel_reversed: false,
             short_skip: 5,
             long_skip: 30,
-            hold_faster: true,
             hold_speed: 2.0,
         }
     }
@@ -159,6 +156,46 @@ impl Repeat {
     }
 }
 
+/// When to pause without being asked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SleepTimer {
+    After {
+        minutes: u64,
+    },
+    /// Instead of playing the next media.
+    EndOfMedia,
+}
+
+impl SleepTimer {
+    pub const CHOICES: [Option<Self>; 8] = [
+        None,
+        Some(Self::After { minutes: 15 }),
+        Some(Self::After { minutes: 30 }),
+        Some(Self::After { minutes: 45 }),
+        Some(Self::After { minutes: 60 }),
+        Some(Self::After { minutes: 90 }),
+        Some(Self::After { minutes: 120 }),
+        Some(Self::EndOfMedia),
+    ];
+
+    /// How long it lasts, if that is known.
+    pub fn duration(self) -> Option<Duration> {
+        match self {
+            Self::After { minutes } => Some(Duration::from_secs(minutes * 60)),
+            Self::EndOfMedia => None,
+        }
+    }
+
+    pub fn name(choice: Option<Self>) -> String {
+        match choice {
+            None => "Off".to_owned(),
+            Some(Self::After { minutes }) => format!("{minutes} Minutes"),
+            Some(Self::EndOfMedia) => "End of Media".to_owned(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PlaybackSettings {
@@ -190,16 +227,11 @@ impl Default for PlaybackSettings {
 pub struct VideoSettings {
     /// Decodes on the GPU if it can.
     pub hardware: bool,
-    /// The screen does not turn off during a video.
-    pub keep_screen_on: bool,
 }
 
 impl Default for VideoSettings {
     fn default() -> Self {
-        Self {
-            hardware: true,
-            keep_screen_on: true,
-        }
+        Self { hardware: true }
     }
 }
 

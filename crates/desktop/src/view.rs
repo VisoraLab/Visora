@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use common::choices::{AudioChoice, Chosen, SubtitleChoice, TrackFile};
-use common::settings::{PlaybackSettings, Settings, Visualizer, Wheel};
+use common::settings::{PlaybackSettings, Settings, SleepTimer, Visualizer, Wheel};
 use common::track_choice::{self, DefaultSubtitles};
 use engine::subtitles::{self as engine_subtitles, Timing, TrackId};
 use engine::{Bars, Chapter, HwMode, Location, Look, Options, Player, State, VideoFrame};
@@ -31,7 +31,7 @@ use ui::motion::{self, Glide, Presence};
 use ui::online_subtitles::{Known, Rows};
 use ui::options::{self, Form};
 use ui::page::Page;
-use ui::sleep_timer::SleepTimer;
+use ui::sleep_timer::Sleep;
 use ui::speed::speed_name;
 use ui::store::{self, Store};
 use ui::subtitles::Subtitles;
@@ -46,7 +46,7 @@ use crate::awake::Awake;
 use crate::library::{Address, RemotePath};
 use crate::on_screen;
 use crate::panel::{self, Content};
-use crate::playback::{Playback, Sleep, parse_speed, speed_at, stepped_speed};
+use crate::playback::{Playback, parse_speed, speed_at, stepped_speed};
 use crate::player_controls::{self, Slider, Status};
 use crate::player_options::{self, Typed, Typing};
 use crate::subtitle_options::{Edit, SubtitleOptions};
@@ -240,7 +240,9 @@ pub struct PlayerView {
     _events: [Subscription; 5],
     /// The last one typed: see [`Self::typing`].
     typed: Typed,
-    sleep: Option<Sleep>,
+    sleep: Sleep,
+    /// Pauses once the timer is over.
+    sleeping: Option<Task<()>>,
     /// Of the sound.
     drawing: Drawing,
 
@@ -311,7 +313,8 @@ impl PlayerView {
             field,
             _events: events,
             typed: Typed::Speed,
-            sleep: None,
+            sleep: Sleep::default(),
+            sleeping: None,
             drawing: Drawing::default(),
             placement: Placement::Main,
             player: None,
@@ -584,12 +587,7 @@ impl PlayerView {
         self.drawn.set(None); // in another window
         self.was_fullscreen = window.is_fullscreen();
         self.content_origin = on_screen::content_origin(window, cx);
-        if let Some(sleep) = &mut self.sleep
-            && let Some(duration) = sleep.timer.duration()
-        {
-            let left = duration.saturating_sub(sleep.started.elapsed());
-            sleep._task = Some(Self::sleep_after(left, window, cx));
-        }
+        self.plan_sleep(window, cx);
         #[cfg(any(target_os = "linux", target_os = "android", windows))]
         if let Some(Picture {
             source: Source::Surface(frame),
@@ -615,12 +613,13 @@ impl PlayerView {
         self.report(cx);
         self.show_picture(None, window, cx);
         self.drop_cover(cx);
+        self.sleep.follow(None, false);
         *self = Self {
             placement: self.placement,
             volume: self.volume,
             muted: self.muted,
             speed: self.speed,
-            sleep: self.sleep.take(),
+            sleep: std::mem::take(&mut self.sleep),
             ..Self::build(
                 self.settings.clone(),
                 self.panel_memory.clone(),
@@ -629,6 +628,7 @@ impl PlayerView {
                 cx,
             )
         };
+        self.plan_sleep(window, cx);
         (self.sources).update(cx, |sources, cx| sources.media_changed(None, cx));
         window.set_window_title(&crate::window_title());
         cx.emit(PlayerEvent::MediaChanged);
@@ -1033,6 +1033,7 @@ impl PlayerView {
         let content = match tab {
             Tab::Settings(SettingsTab::Playback) => Content::Playback(Playback {
                 settings: self.settings(cx),
+                sleep_timer: self.settings.read(cx).data().sleep_timer,
                 reversed: player.is_some_and(Player::is_reversed),
                 can_reverse: player.is_some_and(Player::can_reverse),
                 speed: self.speed,
@@ -1235,7 +1236,7 @@ impl PlayerView {
 
         let settings = self.settings.read(cx).data();
         let marks_cues = settings.playback.subtitle_timeline;
-        let keep_screen_on = settings.video.keep_screen_on;
+        let sleep_timer = settings.sleep_timer;
         if marks_cues {
             player.load_all_cues();
         }
@@ -1264,9 +1265,8 @@ impl PlayerView {
                 info!("end, {} late pictures dropped", player.dropped_frames());
                 // Not when the user only looks at the end, or is back at the start.
                 if self.scrub.is_none() && !player.is_paused() && !player.is_reversed() {
-                    let timer = self.sleep.as_ref().map(|sleep| sleep.timer);
-                    if timer == Some(SleepTimer::EndOfMedia) {
-                        self.sleep = None;
+                    if self.sleep.ends_with_media() {
+                        self.sleep.finish();
                     } else {
                         cx.emit(PlayerEvent::Ended);
                     }
@@ -1276,7 +1276,12 @@ impl PlayerView {
         }
         self.stopped = ended;
 
-        if !(has_video && keep_screen_on && self.is_playing()) {
+        // At the end, the next media may follow: the timer goes on.
+        if !ended && self.sleep.follow(sleep_timer, self.is_playing()) {
+            self.plan_sleep(window, cx);
+        }
+
+        if !(has_video && self.is_playing()) {
             self.awake = None;
         } else if self.awake.is_none() {
             self.awake = Awake::new();
@@ -1463,7 +1468,9 @@ impl PlayerView {
         store::update(&self.settings, cx, move |settings| tab.reset(settings));
         match tab {
             SettingsTab::Playback => {
-                self.set_sleep_timer(None, window, cx);
+                self.sleep.finish();
+                self.plan_sleep(window, cx);
+                self.tick(window, cx); // that of the settings
                 if self.player.as_ref().is_some_and(Player::is_reversed) {
                     self.toggle_reversed(window, cx);
                 }
@@ -1485,7 +1492,7 @@ impl PlayerView {
         cx.notify();
     }
 
-    /// To the next speed written below the slider, or the one before.
+    /// To the next speed offered in the menus, or the one before.
     pub fn step_speed(&mut self, faster: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.set_speed(stepped_speed(self.speed, faster), window, cx);
         self.show_bars(window, cx);
@@ -1596,7 +1603,7 @@ impl PlayerView {
         if let Some(Hold::Faster { .. }) = self.hold {
             self.release(window, cx);
         }
-        if !self.settings.read(cx).data().controls.hold_faster || self.player.is_none() {
+        if self.player.is_none() {
             if toggles {
                 self.toggle_play(window, cx);
             }
@@ -1714,31 +1721,31 @@ impl PlayerView {
         self.stop_typing(window, cx);
     }
 
-    /// `None` cancels the current one.
+    /// Until Visora quits, instead of that of the settings. `None` for no timer.
     pub fn set_sleep_timer(
         &mut self,
         timer: Option<SleepTimer>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.sleep = timer.map(|timer| Sleep {
-            timer,
-            started: Instant::now(),
-            _task: (timer.duration()).map(|duration| Self::sleep_after(duration, window, cx)),
+        self.sleep.choose(timer);
+        self.plan_sleep(window, cx);
+    }
+
+    /// Pauses in time, or not any more. To be called once the timer changed.
+    fn plan_sleep(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sleeping = self.sleep.left().map(|left| {
+            cx.spawn_in(window, async move |view, cx| {
+                cx.background_executor().timer(left).await;
+                let _ = view.update_in(cx, |view, window, cx| view.sleep(window, cx));
+            })
         });
         cx.notify();
     }
 
-    fn sleep_after(duration: Duration, window: &mut Window, cx: &mut Context<Self>) -> Task<()> {
-        cx.spawn_in(window, async move |view, cx| {
-            cx.background_executor().timer(duration).await;
-            let _ = view.update_in(cx, |view, window, cx| view.sleep(window, cx));
-        })
-    }
-
     fn sleep(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         info!("the sleep timer pauses playback");
-        self.sleep = None;
+        self.sleep.finish();
         self.opening = None; // it would play
         self.command(window, cx, Player::pause);
         cx.notify();
@@ -1812,7 +1819,7 @@ impl PlayerView {
         let controls = self.settings.read(cx).data().controls;
         // Two clicks are first seen as one: the second one undoes it.
         self.press(controls.click_plays && event.click_count <= 2, window, cx);
-        if controls.double_click_fullscreen && event.click_count == 2 {
+        if event.click_count == 2 {
             window.toggle_fullscreen();
         }
     }
@@ -2184,13 +2191,7 @@ impl PlayerView {
                             area.pb(player_controls::BAR_OVER_VIDEO + px(12.0))
                         })
                         .child(div().track_focus(&self.panel_area).tab_group().child(
-                            panel::panel(
-                                tab,
-                                &content,
-                                &self.panel_memory,
-                                self.sleep.as_ref(),
-                                cx,
-                            ),
+                            panel::panel(tab, &content, &self.panel_memory, &self.sleep, cx),
                         )),
                 )
             })

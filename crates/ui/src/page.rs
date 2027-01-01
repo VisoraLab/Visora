@@ -47,10 +47,10 @@ impl Page {
     }
 
     /// Gives their first value to the settings of the page. `None` for the page
-    /// that already resets all of them.
+    /// that already resets all of them, and for that of the folders.
     pub fn reset(self) -> Option<fn(&mut Settings)> {
         Some(match self {
-            Self::General => return None,
+            Self::General | Self::Library => return None,
             Self::Interface => |settings| settings.window = Default::default(),
             Self::Playback => |settings| {
                 settings.history = Default::default();
@@ -71,12 +71,6 @@ impl Page {
             },
             Self::Subtitles => |settings| settings.subtitles = Default::default(),
             Self::Controls => |settings| settings.controls = Default::default(),
-            Self::Library => |settings| {
-                let library = Settings::default().library;
-                settings.library.folders_full = library.folders_full;
-                settings.library.folders_panel = library.folders_panel;
-                settings.library.recent = library.recent;
-            },
             Self::Sharing => |settings| settings.sharing = Default::default(),
         })
     }

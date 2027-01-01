@@ -2,8 +2,8 @@
 
 use common::paths;
 use common::settings::{
-    Arrangement, AwakeUnread, Color, FontSize, Outline, PictureSettings, Repeat, Settings,
-    Speakers, SubtitleChange, Visualizer, Wheel,
+    AwakeUnread, Color, FontSize, Outline, PictureSettings, Repeat, Settings, SleepTimer, Speakers,
+    SubtitleChange, Visualizer, Wheel,
 };
 use common::variant::{VARIANT, Variant};
 use gpui::{
@@ -52,6 +52,9 @@ pub enum Control {
     },
     /// On the right of the name.
     Beside(AnyElement),
+    /// The same, for the many lines of a list: closer to each other, and the name
+    /// takes the room that the control leaves.
+    Listed(AnyElement),
     /// Takes the whole line.
     Below(AnyElement),
 }
@@ -62,6 +65,14 @@ impl Line {
             name: name.into(),
             note: None,
             control: Control::Beside(control.into_any_element()),
+        }
+    }
+
+    fn listed(name: impl Into<SharedString>, control: impl IntoElement) -> Self {
+        Self {
+            name: name.into(),
+            note: None,
+            control: Control::Listed(control.into_any_element()),
         }
     }
 
@@ -107,17 +118,25 @@ impl Builder<'_, '_> {
     fn general(&mut self) -> Vec<(&'static str, Vec<Line>)> {
         let file = paths::settings().join("settings.json");
         let updates = (self.updates().into_iter()).map(|lines| ("Updates", lines));
-        let groups = vec![(
-            "Files",
-            vec![
-                Line::beside(
-                    "Configuration File",
-                    self.runs("Show in Folder", Command::Reveal(file)),
-                ),
-                Line::beside("Reset All Settings", self.erases("Reset", Erase::Settings))
-                    .note("The library, the queue and the bookmarks stay as they are"),
-            ],
-        )];
+        let timers = SleepTimer::CHOICES.map(|timer| (SleepTimer::name(timer).into(), timer));
+        let playback = vec![
+            self.choice("sleep-timer", "Sleep Timer", timers, |s| &mut s.sleep_timer)
+                .note("Pauses that long after playback starts. The player can choose another one"),
+        ];
+        let groups = vec![
+            ("Playback", playback),
+            (
+                "Files",
+                vec![
+                    Line::beside(
+                        "Configuration File",
+                        self.runs("Show in Folder", Command::Reveal(file)),
+                    ),
+                    Line::beside("Reset All Settings", self.erases("Reset", Erase::Settings))
+                        .note("The library, the queue and the bookmarks stay as they are"),
+                ],
+            ),
+        ];
         (updates.chain(self.default_player()))
             .chain(groups)
             .collect()
@@ -254,8 +273,6 @@ impl Builder<'_, '_> {
                 vec![
                     self.switch("Hardware Decoding", |s| &mut s.video.hardware)
                         .note("Uses the graphics card when it can, from the next media"),
-                    self.switch("Keep the Screen On", |s| &mut s.video.keep_screen_on)
-                        .note("While a video plays"),
                 ],
             ),
             ("Colors", colors),
@@ -435,9 +452,6 @@ impl Builder<'_, '_> {
                 "Mouse",
                 vec![
                     self.switch("Click to Play or Pause", |s| &mut s.controls.click_plays),
-                    self.switch("Double Click for Full Screen", |s| {
-                        &mut s.controls.double_click_fullscreen
-                    }),
                     self.segments(
                         "Scroll Wheel",
                         [
@@ -455,9 +469,8 @@ impl Builder<'_, '_> {
             (
                 "Hold to Play Faster",
                 vec![
-                    self.switch("Hold Space or Click", |s| &mut s.controls.hold_faster)
-                        .note("On the video, as long as it is held"),
-                    self.quantity("Speed", Quantity::HoldSpeed),
+                    self.quantity("Speed", Quantity::HoldSpeed)
+                        .note("While Space, or the button over the video, is held"),
                 ],
             ),
             (
@@ -574,45 +587,25 @@ impl Builder<'_, '_> {
         let mut lines: Vec<_> = (folders.into_iter())
             .map(|folder| {
                 let name = folder.display().to_string();
-                Line::beside(name, self.runs("Remove", Command::RemoveFolder(folder)))
+                Line::listed(name, self.runs("Remove", Command::RemoveFolder(folder)))
             })
             .collect();
-        let removed = self.folders.removed_defaults().into_iter().map(|folder| {
-            let name = folder.display().to_string();
-            Line::beside(name, self.runs("Add", Command::AddThisFolder(folder)))
-                .note("In the library at first, then removed")
-        });
-        lines.extend(removed.collect::<Vec<_>>());
+        let removed: Vec<_> = (self.folders.removed_defaults())
+            .into_iter()
+            .map(|folder| {
+                let name = folder.display().to_string();
+                Line::listed(name, self.runs("Add", Command::AddThisFolder(folder)))
+            })
+            .collect();
         lines.push(
             Line::beside("Add a Folder", self.runs("Add…", Command::AddFolder))
                 .note("The files themselves are never touched"),
         );
-        let arrangements = [("Grid", Arrangement::Grid), ("List", Arrangement::List)];
-        vec![
-            ("Folders", lines),
-            (
-                "Folders Display",
-                vec![
-                    self.segments("In the Whole Window", arrangements, |s| {
-                        &mut s.library.folders_full
-                    }),
-                    self.segments("Beside the Video", arrangements, |s| {
-                        &mut s.library.folders_panel
-                    }),
-                ],
-            ),
-            (
-                "Recent Display",
-                vec![
-                    self.segments("In the Whole Window", arrangements, |s| {
-                        &mut s.library.recent.full
-                    }),
-                    self.segments("Beside the Video", arrangements, |s| {
-                        &mut s.library.recent.panel
-                    }),
-                ],
-            ),
-        ]
+        let mut groups = vec![("Folders", lines)];
+        if !removed.is_empty() {
+            groups.push(("Removed Folders", removed));
+        }
+        groups
     }
 
     // The kinds of lines.

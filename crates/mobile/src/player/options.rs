@@ -1,8 +1,8 @@
 //! The options of playback, a tab of the panel of the tracks opened by the gear: speed,
-//! zoom, crop, repeat, the delays of the sound and of the subtitles, and the statistics. A
+//! the sleep timer, zoom, crop, repeat, the delays of the sound and of the subtitles, and the statistics. A
 //! choice among several opens a page of its own in the tab, with a way back.
 
-use common::settings::Repeat;
+use common::settings::{Repeat, SleepTimer};
 use gpui::{
     AnyElement, Context, Div, ElementId, IntoElement, SharedString, Stateful, Window, div,
     prelude::*, rgb,
@@ -25,6 +25,7 @@ const SUBTITLE_DELAY_STEP: f64 = 0.1;
 pub enum Page {
     Main,
     Speed,
+    SleepTimer,
     Zoom,
     Crop,
 }
@@ -34,7 +35,7 @@ pub enum Page {
 pub fn header(view: &PlayerView, cx: &mut Context<PlayerView>) -> Option<AnyElement> {
     match view.options_page {
         Page::Main => None,
-        Page::Speed | Page::Zoom | Page::Crop => Some(back(cx)),
+        Page::Speed | Page::SleepTimer | Page::Zoom | Page::Crop => Some(back(cx)),
     }
 }
 
@@ -43,6 +44,7 @@ pub fn rows(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyElement> 
     match view.options_page {
         Page::Main => main(view, cx),
         Page::Speed => speeds(view, cx),
+        Page::SleepTimer => sleep_timers(view, cx),
         Page::Zoom => zooms(view, cx),
         Page::Crop => crops(view, cx),
     }
@@ -54,6 +56,7 @@ fn main(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
     };
     let player = &media.player;
     let repeat = view.settings.read(cx).data().repeat;
+    let sleep_timer = view.settings.read(cx).data().sleep_timer;
     let statistics = view.settings.read(cx).data().playback.statistics;
     let audio_delay = player.audio_delay();
     let subtitle_delay = player.subtitle_timing().delay;
@@ -66,6 +69,18 @@ fn main(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
             cx,
             |view, _, cx| {
                 view.options_page = Page::Speed;
+                cx.notify();
+            },
+        )
+        .into_any_element(),
+        row(
+            "sleep-timer",
+            icon!("recent"),
+            "Sleep Timer",
+            Some(view.sleep.label(sleep_timer)),
+            cx,
+            |view, _, cx| {
+                view.options_page = Page::SleepTimer;
                 cx.notify();
             },
         )
@@ -196,6 +211,30 @@ fn speeds(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
                     view.session = None;
                     view.options_page = Page::Main;
                     view.tick(window, cx);
+                },
+            )
+        })
+        .collect()
+}
+
+/// Kept until the app quits, instead of that of the settings.
+fn sleep_timers(view: &PlayerView, cx: &mut Context<PlayerView>) -> Vec<AnyElement> {
+    let current = (view.sleep).timer(view.settings.read(cx).data().sleep_timer);
+    SleepTimer::CHOICES
+        .iter()
+        .enumerate()
+        .map(|(index, &timer)| {
+            choice(
+                view,
+                ("sleep-timer", index),
+                SleepTimer::name(timer).into(),
+                None,
+                current == timer,
+                cx,
+                move |view, window, cx| {
+                    view.sleep.choose(timer);
+                    view.plan_sleep(window, cx);
+                    view.options_page = Page::Main;
                 },
             )
         })
