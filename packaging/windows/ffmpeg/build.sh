@@ -30,6 +30,7 @@ GAS_PREPROCESSOR_SHA256=7124d70cdecba7c5612f9a71fbf3f28514dd9c2ca3022f58ad793f88
 TOOLS="make cmp meson ninja nasm pkg-config"
 DAV1D_OPTIONS=()
 FFMPEG_OPTIONS=()
+MAKE_OPTIONS=()
 case "$ARCH" in
   x86_64)
     VCVARS=vcvars64.bat
@@ -41,6 +42,8 @@ case "$ARCH" in
     TOOLS+=" perl"
     DAV1D_OPTIONS=(--cross-file "$(cygpath -m "$WORK/aarch64.ini")")
     FFMPEG_OPTIONS=(--enable-cross-compile --host-cc=host-cl)
+    # Called as it is: FFmpeg would start it from its own program, which cannot run a script.
+    MAKE_OPTIONS=(HOSTCC=host-cl)
     ;;
   *)
     echo "cannot build for $ARCH: neither x86_64 nor aarch64" >&2
@@ -132,7 +135,7 @@ if [[ "$ARCH" == aarch64 ]]; then
   mkdir -p "$WORK/bin"
   cp "$SOURCES/gas-preprocessor.pl" "$WORK/bin/"
   chmod +x "$WORK/bin/gas-preprocessor.pl"
-  # The compiler for this machine: FFmpeg builds a program, then runs it around each call of `cl`.
+  # The compiler for this machine: FFmpeg runs some of the programs it builds.
   cat > "$WORK/bin/host-cl" <<'EOF'
 #!/bin/bash
 PATH="$(cygpath -u "$VCTOOLSINSTALLDIR")/bin/Hostx64/x64:$PATH"
@@ -198,8 +201,8 @@ cd "$WORK/ffmpeg-$FFMPEG_VERSION"
   --disable-outdevs \
   --enable-zlib \
   --enable-libdav1d
-make -j"$(nproc)"
-make install
+make -j"$(nproc)" ${MAKE_OPTIONS[@]+"${MAKE_OPTIONS[@]}"}
+make install ${MAKE_OPTIONS[@]+"${MAKE_OPTIONS[@]}"}
 # FFmpeg puts the import libraries beside its DLLs: `ffmpeg-sys-next` looks for them in lib/.
 for library in "$PREFIX"/bin/*.lib; do
   [[ "$library" == */avcodec.lib ]] || mv "$library" "$PREFIX/lib/"
