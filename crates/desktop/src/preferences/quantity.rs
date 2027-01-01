@@ -1,13 +1,12 @@
 //! The settings that are numbers: a slider moves them, and the user can also
 //! type them.
 
-use common::settings::{HOLD_SPEED_STEP, MIN_HOLD_SPEED, Settings};
-use engine::{Equalizer, MAX_SPEED, MAX_VOLUME};
+use common::settings::Settings;
+use engine::{Equalizer, MAX_SPEED, MAX_VOLUME, MIN_SPEED};
 use gpui::SharedString;
 use ui::options::{number, place, value_at};
-use ui::speed::speed_name;
+use ui::speed::{SPEED_STEP, parse_speed, place_of_speed, speed_at, speed_name};
 
-use crate::playback::parse_speed;
 use crate::video_options::ColorField;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -38,7 +37,7 @@ impl Quantity {
             Self::HideAfter => (1.0, 10.0, 1.0),
             Self::ShortSkip => (1.0, 60.0, 1.0),
             Self::LongSkip => (10.0, 600.0, 10.0),
-            Self::HoldSpeed => (MIN_HOLD_SPEED, MAX_SPEED, HOLD_SPEED_STEP),
+            Self::HoldSpeed => (MIN_SPEED, MAX_SPEED, SPEED_STEP),
             Self::MaxVolume => (100.0, f64::from(MAX_VOLUME) * 100.0, 5.0),
             Self::VolumeStep => (1.0, 20.0, 1.0),
             Self::Color(field) => {
@@ -79,9 +78,7 @@ impl Quantity {
             Self::HideAfter => settings.window.hide_after = whole,
             Self::ShortSkip => settings.controls.short_skip = whole,
             Self::LongSkip => settings.controls.long_skip = whole,
-            Self::HoldSpeed => {
-                settings.controls.hold_speed = (value / HOLD_SPEED_STEP).round() * HOLD_SPEED_STEP;
-            }
+            Self::HoldSpeed => settings.controls.hold_speed = value,
             Self::MaxVolume => settings.audio.max_volume = whole,
             Self::VolumeStep => settings.audio.volume_step = whole,
             Self::Color(field) => field.set(&mut settings.picture, value),
@@ -117,12 +114,18 @@ impl Quantity {
 
     /// The value at a place of the slider, from 0 to 1.
     pub fn at(self, place: f32) -> f64 {
+        if self == Self::HoldSpeed {
+            return speed_at(place);
+        }
         let Scale { from, to, step } = self.scale();
         value_at(place, from, to, step)
     }
 
     /// The place of the value on the slider.
     pub fn place(self, settings: &Settings) -> f32 {
+        if self == Self::HoldSpeed {
+            return place_of_speed(self.get(settings));
+        }
         let Scale { from, to, .. } = self.scale();
         place(self.get(settings), from, to)
     }

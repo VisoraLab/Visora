@@ -2,13 +2,11 @@
 
 use std::path::{Path, PathBuf};
 
-use common::settings::{AudioSettings, HOLD_SPEED_STEP, MIN_HOLD_SPEED, Settings, SharingSettings};
-use engine::MAX_SPEED;
+use common::settings::{AudioSettings, Settings, SharingSettings};
 use gpui::{AnyElement, Context, SharedString, div, prelude::*, px, rgb};
 use ui::controls::glyph;
 use ui::icons::icon;
 use ui::online_subtitles::account;
-use ui::speed::speed_name;
 use ui::update::{Status, Updater};
 
 use super::choices::Choice;
@@ -158,19 +156,8 @@ impl SettingsPage {
                     },
                     cx,
                 ),
-                heading("Hold to Play Faster"),
-                self.step(
-                    "hold-speed",
-                    "Speed",
-                    Some("While a finger is held on the video"),
-                    speed_name(settings.controls.hold_speed),
-                    |settings, sign| {
-                        let speed =
-                            settings.controls.hold_speed + f64::from(sign) * HOLD_SPEED_STEP;
-                        settings.controls.hold_speed = speed.clamp(MIN_HOLD_SPEED, MAX_SPEED);
-                    },
-                    cx,
-                ),
+                heading("Speed"),
+                self.link(Choice::HoldSpeed, settings, None, cx),
             ],
             Section::Video => vec![
                 heading("Output"),

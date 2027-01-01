@@ -12,11 +12,6 @@ use crate::language::Language;
 use crate::paths;
 use crate::store::{Access, Store};
 
-/// The slowest speed of a hold, and the step between two: the fastest is the
-/// engine's.
-pub const MIN_HOLD_SPEED: f64 = 1.25;
-pub const HOLD_SPEED_STEP: f64 = 0.25;
-
 /// A field missing from the file, such as a new one, takes its default value.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -199,8 +194,6 @@ impl SleepTimer {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PlaybackSettings {
-    /// That of the first media, until the user changes it.
-    pub speed: f64,
     /// Goes on with the next media at the end of one.
     pub play_next: bool,
     /// Marks on the timeline where there are subtitles.
@@ -213,7 +206,6 @@ pub struct PlaybackSettings {
 impl Default for PlaybackSettings {
     fn default() -> Self {
         Self {
-            speed: 1.0,
             play_next: true,
             subtitle_timeline: false,
             statistics: false,

@@ -19,7 +19,7 @@ use ui::menu::{Item, Shortcut};
 use ui::online_subtitles::account;
 use ui::options::{self, Typing};
 use ui::page::Page;
-use ui::speed::{SPEEDS, speed_name};
+use ui::speed::speed_slider;
 use ui::update::{Status, Updater};
 
 use super::graph::graph;
@@ -101,6 +101,7 @@ impl Builder<'_, '_> {
             Page::General => self.general(),
             Page::Interface => self.interface(),
             Page::Playback => self.playback(),
+            Page::Player => self.player(),
             Page::Video => self.video(),
             Page::Audio => self.audio(),
             Page::Subtitles => self.subtitles(),
@@ -213,27 +214,14 @@ impl Builder<'_, '_> {
                         .note("Menus, panels and pages move and fade"),
                 ],
             ),
-            (
-                "Playback Controls",
-                vec![
-                    self.quantity("Hide After", Quantity::HideAfter)
-                        .note("The mouse, and the bar in full screen, without a move"),
-                ],
-            ),
         ]
     }
 
     fn playback(&mut self) -> Vec<(&'static str, Vec<Line>)> {
-        let speeds = SPEEDS.map(|speed| (speed_name(speed), speed));
         vec![
             (
                 "Start",
-                vec![
-                    self.switch("Continue Where You Left Off", |s| &mut s.history.resume),
-                    self.choice("speed", "Speed at Startup", speeds, |s| {
-                        &mut s.playback.speed
-                    }),
-                ],
+                vec![self.switch("Continue Where You Left Off", |s| &mut s.history.resume)],
             ),
             (
                 "Order",
@@ -250,6 +238,52 @@ impl Builder<'_, '_> {
                         ],
                         |s| &mut s.repeat,
                     ),
+                ],
+            ),
+        ]
+    }
+
+    fn player(&mut self) -> Vec<(&'static str, Vec<Line>)> {
+        vec![
+            (
+                "Mouse",
+                vec![
+                    self.switch("Click to Play or Pause", |s| &mut s.controls.click_plays),
+                    self.segments(
+                        "Scroll Wheel",
+                        [
+                            ("Volume", Wheel::Volume),
+                            ("Position", Wheel::Position),
+                            ("Nothing", Wheel::Nothing),
+                        ],
+                        |s| &mut s.controls.wheel,
+                    ),
+                    self.switch("Reverse Scroll Direction", |s| {
+                        &mut s.controls.wheel_reversed
+                    }),
+                ],
+            ),
+            (
+                "Hold to Change the Speed",
+                vec![
+                    self.hold_speed()
+                        .note("While Space, or the button over the video, is held"),
+                ],
+            ),
+            (
+                "Skip Amounts",
+                vec![
+                    self.quantity("Short Skip", Quantity::ShortSkip)
+                        .note("Left and right keys"),
+                    self.quantity("Long Skip", Quantity::LongSkip)
+                        .note("Up and down keys"),
+                ],
+            ),
+            (
+                "Playback Controls",
+                vec![
+                    self.quantity("Hide After", Quantity::HideAfter)
+                        .note("The mouse, and the bar in full screen, without a move"),
                 ],
             ),
         ]
@@ -441,91 +475,55 @@ impl Builder<'_, '_> {
     fn controls(&mut self) -> Vec<(&'static str, Vec<Line>)> {
         let controls = self.settings.controls;
         let (short, long) = (controls.short_skip, controls.long_skip);
-        vec![
-            (
-                "Mouse",
-                vec![
-                    self.switch("Click to Play or Pause", |s| &mut s.controls.click_plays),
-                    self.segments(
-                        "Scroll Wheel",
-                        [
-                            ("Volume", Wheel::Volume),
-                            ("Position", Wheel::Position),
-                            ("Nothing", Wheel::Nothing),
-                        ],
-                        |s| &mut s.controls.wheel,
-                    ),
-                    self.switch("Reverse Scroll Direction", |s| {
-                        &mut s.controls.wheel_reversed
-                    }),
-                ],
-            ),
-            (
-                "Hold to Play Faster",
-                vec![
-                    self.quantity("Speed", Quantity::HoldSpeed)
-                        .note("While Space, or the button over the video, is held"),
-                ],
-            ),
-            (
-                "Skip Amounts",
-                vec![
-                    self.quantity("Short Skip", Quantity::ShortSkip)
-                        .note("Left and right keys"),
-                    self.quantity("Long Skip", Quantity::LongSkip)
-                        .note("Up and down keys"),
-                ],
-            ),
-            (
-                "Keyboard Shortcuts",
-                vec![
-                    self.shortcut("Play or Pause", &[Shortcut::Key("Space")]),
-                    self.shortcut("Play Faster", &[Shortcut::Key("Hold Space")]),
-                    self.shortcut("Stop", &[Shortcut::Key("W")]),
-                    self.shortcut("Previous Item", &[Shortcut::Key("P")]),
-                    self.shortcut("Next Item", &[Shortcut::Key("N")]),
-                    self.shortcut(
-                        format!("Back or Forward {short} s"),
-                        &[Shortcut::Key("←"), Shortcut::Key("→")],
-                    ),
-                    self.shortcut(
-                        format!("Back or Forward {long} s"),
-                        &[Shortcut::Secondary("←"), Shortcut::Secondary("→")],
-                    ),
-                    self.shortcut("From the Beginning", &[Shortcut::Key("Home")]),
-                    self.shortcut("Mute", &[Shortcut::Key("M")]),
-                    self.shortcut("Louder", &[Shortcut::Key("↑")]),
-                    self.shortcut("Softer", &[Shortcut::Key("↓")]),
-                    self.shortcut("Faster", &[Shortcut::Key("]")]),
-                    self.shortcut("Slower", &[Shortcut::Key("[")]),
-                    self.shortcut("Normal Speed", &[Shortcut::Key("=")]),
-                    self.shortcut("Full Screen", &[Shortcut::Key("F")]),
-                    self.shortcut("Minimize or Maximize the Player", &[Shortcut::Key("Q")]),
-                    self.shortcut("Hide or Show UI", &[Shortcut::Key("H")]),
-                    self.shortcut("Library Beside the Video", &[Shortcut::Key("B")]),
-                    self.shortcut("Queue", &[Shortcut::Key("L")]),
-                    self.shortcut("Audio Tracks", &[Shortcut::Key("A")]),
-                    self.shortcut("Subtitle Tracks", &[Shortcut::Key("S")]),
-                    self.shortcut("Quick Settings", &[Shortcut::Key(",")]),
-                    self.shortcut("Recent", &[Shortcut::Secondary("H")]),
-                    self.shortcut("Back in the Library", &[Shortcut::Alt("←")]),
-                    self.shortcut("Forward in the Library", &[Shortcut::Alt("→")]),
-                    self.shortcut(
-                        "Move Through the Library, the Panel or the Settings",
-                        &[Shortcut::Key("Tab"), Shortcut::Shift("Tab")],
-                    ),
-                    self.shortcut("Open or Choose", &[Shortcut::Key("Enter")]),
-                    self.shortcut("Open Files", &[Shortcut::Secondary("O")]),
-                    self.shortcut("Open Folder", &[Shortcut::SecondaryShift("O")]),
-                    self.shortcut("Search", &[Shortcut::Secondary("F")]),
-                    self.shortcut("Settings", &[Shortcut::Secondary(",")]),
-                    self.shortcut("Share the Library", &[Shortcut::SecondaryShift("S")]),
-                    self.shortcut("Undo in the Equalizer", &[Shortcut::Secondary("Z")]),
-                    self.shortcut("Redo in the Equalizer", &[Shortcut::SecondaryShift("Z")]),
-                    self.shortcut("Quit", &[Shortcut::Secondary("Q")]),
-                ],
-            ),
-        ]
+        vec![(
+            "Keyboard Shortcuts",
+            vec![
+                self.shortcut("Play or Pause", &[Shortcut::Key("Space")]),
+                self.shortcut("Change the Speed", &[Shortcut::Key("Hold Space")]),
+                self.shortcut("Stop", &[Shortcut::Key("W")]),
+                self.shortcut("Previous Item", &[Shortcut::Key("P")]),
+                self.shortcut("Next Item", &[Shortcut::Key("N")]),
+                self.shortcut(
+                    format!("Back or Forward {short} s"),
+                    &[Shortcut::Key("←"), Shortcut::Key("→")],
+                ),
+                self.shortcut(
+                    format!("Back or Forward {long} s"),
+                    &[Shortcut::Secondary("←"), Shortcut::Secondary("→")],
+                ),
+                self.shortcut("From the Beginning", &[Shortcut::Key("Home")]),
+                self.shortcut("Mute", &[Shortcut::Key("M")]),
+                self.shortcut("Louder", &[Shortcut::Key("↑")]),
+                self.shortcut("Softer", &[Shortcut::Key("↓")]),
+                self.shortcut("Faster", &[Shortcut::Key("]")]),
+                self.shortcut("Slower", &[Shortcut::Key("[")]),
+                self.shortcut("Normal Speed", &[Shortcut::Key("=")]),
+                self.shortcut("Full Screen", &[Shortcut::Key("F")]),
+                self.shortcut("Minimize or Maximize the Player", &[Shortcut::Key("Q")]),
+                self.shortcut("Hide or Show UI", &[Shortcut::Key("H")]),
+                self.shortcut("Library Beside the Video", &[Shortcut::Key("B")]),
+                self.shortcut("Queue", &[Shortcut::Key("L")]),
+                self.shortcut("Audio Tracks", &[Shortcut::Key("A")]),
+                self.shortcut("Subtitle Tracks", &[Shortcut::Key("S")]),
+                self.shortcut("Quick Settings", &[Shortcut::Key(",")]),
+                self.shortcut("Recent", &[Shortcut::Secondary("H")]),
+                self.shortcut("Back in the Library", &[Shortcut::Alt("←")]),
+                self.shortcut("Forward in the Library", &[Shortcut::Alt("→")]),
+                self.shortcut(
+                    "Move Through the Library, the Panel or the Settings",
+                    &[Shortcut::Key("Tab"), Shortcut::Shift("Tab")],
+                ),
+                self.shortcut("Open or Choose", &[Shortcut::Key("Enter")]),
+                self.shortcut("Open Files", &[Shortcut::Secondary("O")]),
+                self.shortcut("Open Folder", &[Shortcut::SecondaryShift("O")]),
+                self.shortcut("Search", &[Shortcut::Secondary("F")]),
+                self.shortcut("Settings", &[Shortcut::Secondary(",")]),
+                self.shortcut("Share the Library", &[Shortcut::SecondaryShift("S")]),
+                self.shortcut("Undo in the Equalizer", &[Shortcut::Secondary("Z")]),
+                self.shortcut("Redo in the Equalizer", &[Shortcut::SecondaryShift("Z")]),
+                self.shortcut("Quit", &[Shortcut::Secondary("Q")]),
+            ],
+        )]
     }
 
     fn sharing(&mut self) -> Vec<(&'static str, Vec<Line>)> {
@@ -664,6 +662,22 @@ impl Builder<'_, '_> {
             self.cx,
         );
         Line::beside(name, beside(slider, field))
+    }
+
+    /// With the slider of the speed of the player.
+    fn hold_speed(&mut self) -> Line {
+        let quantity = Quantity::HoldSpeed;
+        let speed = self.settings.controls.hold_speed;
+        let slider = speed_slider(Slider::Quantity(quantity), speed, self.cx);
+        let field = options::typed_field(
+            "hold-speed",
+            Typed::Quantity(quantity),
+            quantity.text(&self.settings),
+            self.typing.as_ref(),
+            self.cx,
+        );
+        // The value beside the slider, and not beside what is written below it.
+        Line::beside("Speed", beside(slider.pt(px(2.0)), field).items_start())
     }
 
     fn subtitle_slider(
