@@ -52,8 +52,8 @@ pub enum Control {
     },
     /// On the right of the name.
     Beside(AnyElement),
-    /// The same, for the many lines of a list: closer to each other, and the name
-    /// takes the room that the control leaves.
+    /// The same, for the many lines of a list: closer to each other, and the name,
+    /// written as a note, takes the room that the control leaves.
     Listed(AnyElement),
     /// Takes the whole line.
     Below(AnyElement),
@@ -251,12 +251,6 @@ impl Builder<'_, '_> {
                         |s| &mut s.repeat,
                     ),
                 ],
-            ),
-            (
-                "Timeline",
-                vec![self.switch("Show Where There Are Subtitles", |s| {
-                    &mut s.playback.subtitle_timeline
-                })],
             ),
         ]
     }

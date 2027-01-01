@@ -56,7 +56,9 @@ impl Page {
                 settings.history = Default::default();
                 settings.repeat = Default::default();
                 settings.playback = PlaybackSettings {
-                    statistics: settings.playback.statistics, // only in the player
+                    // Only in the player.
+                    statistics: settings.playback.statistics,
+                    subtitle_timeline: settings.playback.subtitle_timeline,
                     visualizer: settings.playback.visualizer, // with the sound
                     ..Default::default()
                 };
