@@ -8,9 +8,14 @@ that month.
 
 ## [Unreleased]
 
+### Removed
+
+- The full screen button of the title bar on the desktop: double-click the video, press F or use the menu instead.
+
 ### Fixed
 
 - Double-click the video several times in a row to enter and leave full screen each time on the desktop.
+- Reach the Picture in Picture button in a small window on the desktop: the buttons of the window no longer cover it.
 
 ## [27.01] - 2027-01-01
 

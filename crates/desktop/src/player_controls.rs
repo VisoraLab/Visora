@@ -193,7 +193,7 @@ fn play_icon(playing: bool) -> (&'static [u8], &'static str) {
 }
 
 /// To enter full screen, or leave it.
-pub fn fullscreen_icon(window: &Window) -> (&'static [u8], &'static str) {
+fn fullscreen_icon(window: &Window) -> (&'static [u8], &'static str) {
     match window.is_fullscreen() {
         true => (icon!("fullscreen-active"), "Exit Fullscreen (F)"),
         false => (icon!("fullscreen"), "Fullscreen (F)"),
