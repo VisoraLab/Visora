@@ -22,6 +22,7 @@ pub mod page;
 #[cfg(target_os = "android")]
 pub mod phone;
 pub mod popup;
+pub mod popup_window;
 pub mod qr_code;
 pub mod scrollbar;
 pub mod sharing;
