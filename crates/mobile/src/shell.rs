@@ -16,7 +16,7 @@ use log::warn;
 use ui::command::Command;
 use ui::library::Address;
 use ui::media_session;
-use ui::menu::{self, Item, Menu, MenuHost};
+use ui::menu::{Item, Menu, MenuHost, MenuSlot};
 use ui::motion::{self, Closing};
 use ui::online_subtitles::request_form::{RequestForm, RequestFormEvent};
 use ui::online_subtitles::sign_in::{SignIn, SignInEvent};
@@ -77,7 +77,7 @@ pub struct Shell {
     /// not to follow a keyboard that closes too.
     below_popup: Pixels,
     /// Above everything, a popup too.
-    menu: Option<Menu>,
+    menu: MenuSlot,
     /// Kept while the app runs, so that closing it does not stop a sign in.
     sign_in: Entity<SignIn>,
     request_form: Entity<RequestForm>,
@@ -253,7 +253,7 @@ impl Shell {
             popup: None,
             popup_shown: Closing::default(),
             below_popup: Pixels::ZERO,
-            menu: None,
+            menu: MenuSlot::default(),
             sign_in,
             request_form,
             updater,
@@ -323,7 +323,7 @@ impl Shell {
 
     /// Closes what may be about the previous media.
     fn close_media_popups(&mut self, cx: &mut Context<Self>) {
-        self.menu = None;
+        self.menu.close();
         if let Some(Popup::Request) = self.popup {
             self.popup = None;
             self.popup_shown.clear();
@@ -385,7 +385,7 @@ impl Shell {
 
     /// The page that shares the library of the phone, over the rest.
     fn open_sharing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        while self.popup.is_some() || self.menu.is_some() {
+        while self.popup.is_some() || self.menu.is_open() {
             self.dismiss_popup(window, cx);
         }
         self.drawer.set_open(false);
@@ -467,7 +467,7 @@ impl Shell {
     }
 
     fn show_items(&mut self, items: Vec<Item>, at: Point<Pixels>) {
-        self.menu = Some(Menu::new(at, items, Input::Touch));
+        self.menu.open(Menu::new(at, items, Input::Touch));
     }
 
     fn show_request(
@@ -489,7 +489,7 @@ impl Shell {
     ) {
         match event {
             RequestFormEvent::Close => {
-                self.menu = None;
+                self.menu.close();
                 self.dismiss_popup(window, cx);
             }
             RequestFormEvent::Typed => window.focus(&self.focus, cx),
@@ -535,7 +535,7 @@ impl Shell {
     /// Closes what is over the player, for it to come over the whole window.
     fn uncover_player(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The menu first, then the popup under it.
-        while self.popup.is_some() || self.menu.is_some() {
+        while self.popup.is_some() || self.menu.is_open() {
             self.dismiss_popup(window, cx);
         }
         self.settings_page = None;
@@ -654,7 +654,7 @@ impl Shell {
             || self.settings_page.is_some()
             || self.sharing_page.is_some()
             || self.popup.is_some()
-            || self.menu.is_some();
+            || self.menu.is_open();
         let library = self.library.read(cx);
         let open = self.drawer.is_open();
         let at = event.position;
@@ -671,7 +671,7 @@ impl Shell {
     /// Closes what is on top, or goes up. When there is nothing to close, Android goes
     /// back, which leaves the app, still playing.
     fn back(&mut self, _: &Back, window: &mut Window, cx: &mut Context<Self>) {
-        if self.popup.is_some() || self.menu.is_some() {
+        if self.popup.is_some() || self.menu.is_open() {
             self.dismiss_popup(window, cx);
             return;
         }
@@ -740,7 +740,7 @@ impl Drop for Shell {
 
 impl MenuHost for Shell {
     fn menu(&mut self) -> Option<&mut Menu> {
-        self.menu.as_mut()
+        self.menu.get_mut()
     }
 
     /// Runs the commands of the menus that Android shows: those of the panel of the
@@ -780,7 +780,7 @@ impl MenuHost for Shell {
 
     /// Closes the menu, once an item is chosen.
     fn close_popup(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        self.menu = None;
+        self.menu.close();
         self.library.update(cx, LibraryView::menu_closed);
         cx.notify();
     }
@@ -788,10 +788,10 @@ impl MenuHost for Shell {
     /// Closes the menu, or else the popup, and takes back the keys from a
     /// field it may have. A popup below a menu keeps them.
     fn dismiss_popup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let menu = self.menu.take();
+        let closed_menu = self.menu.close();
         self.library.update(cx, LibraryView::menu_closed);
         cx.notify();
-        if menu.is_some() && self.popup.is_some() {
+        if closed_menu && self.popup.is_some() {
             return;
         }
         if let Some(Popup::Request) = self.popup.take() {
@@ -816,6 +816,7 @@ impl Render for Shell {
         let drawer_shown = self.drawer.shown(window, cx);
         let insets = window.insets();
         let popup_shown = self.popup_shown.follow(self.popup, window, cx);
+        let menu = self.menu.layer(window, cx);
         if self.popup.is_some() {
             self.below_popup = insets.ime.bottom.max(insets.safe_area.bottom);
         }
@@ -904,8 +905,6 @@ impl Render for Shell {
                         .pb(self.below_popup),
                 )
             })
-            .when_some(self.menu.as_ref(), |shell, menu| {
-                shell.child(menu::overlay(menu, window, cx))
-            })
+            .children(menu)
     }
 }
