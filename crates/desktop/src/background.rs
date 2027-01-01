@@ -19,7 +19,7 @@ use ui::store::{self, Store};
 
 use crate::sharing::{Server, Sharing};
 use crate::shell::{Shell, Target};
-use crate::window_bounds;
+use crate::{translation, window_bounds};
 
 /// How long to wait for the next file of a selection opened in the explorer of
 /// Windows, which starts the application once for each.
@@ -53,7 +53,7 @@ impl Background {
         // The server of the profile writes the state too.
         store::follow(&state, cx);
         store::follow(&settings, cx);
-        ui::translation::follow(&settings, cx);
+        translation::follow(&settings, cx);
         let sharing = cx.new(|cx| Sharing::new(state.clone(), cx));
         let server = cx.new(|cx| Server::new(state.clone(), settings.clone(), cx));
         // Before the windows go: their shell saves what it holds first.

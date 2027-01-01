@@ -21,7 +21,6 @@ use ui::names::Named as _;
 use ui::options::{self, Typing};
 use ui::page::Page;
 use ui::speed::speed_slider;
-use ui::translation;
 use ui::update::{Status, Updater};
 
 use super::graph::graph;
@@ -30,6 +29,7 @@ use super::{Erase, Preferences, PreferencesEvent, Slider, Typed};
 use crate::audio_options::audio_language;
 use crate::library::Folders;
 use crate::subtitle_options::{SubtitleField, SubtitleSlider, colors, fonts, place_of};
+use crate::translation;
 use crate::video_options::ColorField;
 
 use ui::online_subtitles;

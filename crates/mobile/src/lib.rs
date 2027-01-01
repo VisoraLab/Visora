@@ -86,6 +86,8 @@ fn android_main(app: AndroidApp) {
     if let Err(e) = java::init(&app) {
         error!("{e:#}");
     }
+    // Android creates the activity again when they change, and this runs again.
+    i18n::prefer(&java::languages());
     phone::give(Phone {
         device_name: java::device_name,
         pasted_text: java::pasted_text,
