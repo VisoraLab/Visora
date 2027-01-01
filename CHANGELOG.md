@@ -81,6 +81,8 @@ that month.
 - Tell Visora Nightly from Visora in the Windows taskbar by its yellow icon.
 - See a single title bar on Windows, that of Visora, with the title and the buttons of the window, rather than that of Windows above it.
 - Reach the buttons of the window on the desktop from its very corner: they are larger, as high as the title bar, and go up to the edge.
+- Show the library in the whole window from its button at the top left on the desktop, rather than beside the video, which B still does.
+- Read tooltips on the desktop without the cursor over them, and those of the title bar below it.
 
 ### Fixed
 

@@ -11,16 +11,15 @@ use ui::command::Command;
 use ui::controls::{BUTTON, bar, button, glyph};
 use ui::icons::icon;
 use ui::popup::{Emphasis, text_button};
-use ui::tooltip::tooltip;
+use ui::tooltip::tooltip_below;
 
 use crate::shell::Shell;
 
-/// What opens the library beside the video.
-pub enum PanelButton {
+/// What shows the library in place of the video.
+pub enum LibraryButton {
     /// The library already takes the whole window.
     Hidden,
     Shown {
-        open: bool,
         /// Name of the folder of the media, if there is one.
         folder: Option<SharedString>,
     },
@@ -32,24 +31,16 @@ const EDGE: Pixels = px(6.0);
 /// Between the button of the menu and the menu.
 const MENU_GAP: Pixels = px(8.0);
 
+/// Height of the title bar.
+const HEIGHT: Pixels = px(32.0);
+
 /// Width of a button of the window, as those that Windows draws.
 const WINDOW_BUTTON: Pixels = px(46.0);
 
-/// An icon and the name of the folder: both open and close the panel.
-fn panel_buttons(
-    open: bool,
-    folder: Option<SharedString>,
-    cx: &mut Context<Shell>,
-) -> [AnyElement; 3] {
-    let icon = if open {
-        icon!("sidebar-active")
-    } else {
-        icon!("sidebar-left")
-    };
-    let sidebar = button("panel", icon, cx, |shell, window, cx| {
-        shell.toggle_panel(window, cx);
-    })
-    .tooltip(tooltip("Library"));
+/// An icon and the name of the folder: both show the library in the whole window.
+fn library_buttons(folder: Option<SharedString>, cx: &mut Context<Shell>) -> [AnyElement; 3] {
+    let library = button("library", icon!("sidebar-left"), cx, Shell::show_library)
+        .tooltip(tooltip_below(HEIGHT, "Library (Q)"));
     let divider = div()
         .flex_none()
         .w(px(1.0))
@@ -67,7 +58,8 @@ fn panel_buttons(
         .rounded(px(6.0))
         .cursor_pointer()
         .hover(|style| style.bg(rgb(theme::SURFACE_300)))
-        .on_click(cx.listener(|shell, _, window, cx| shell.toggle_panel(window, cx)))
+        .on_click(cx.listener(|shell, _, window, cx| shell.show_library(window, cx)))
+        .tooltip(tooltip_below(HEIGHT, "Library (Q)"))
         .child(glyph(icon!("folder"), theme::INK))
         .child(
             div()
@@ -76,7 +68,7 @@ fn panel_buttons(
                 .child(folder.unwrap_or_else(|| "Library".into())),
         );
     [
-        sidebar.into_any_element(),
+        library.into_any_element(),
         divider.into_any_element(),
         folder.into_any_element(),
     ]
@@ -92,7 +84,10 @@ fn menu_button(cx: &mut Context<Shell>) -> Div {
                 shell.update(cx, |shell, _| shell.set_menu_corner(below));
             }
         })
-        .child(button("menu", icon!("more"), cx, Shell::show_menu).tooltip(tooltip("Menu")))
+        .child(
+            button("menu", icon!("more"), cx, Shell::show_menu)
+                .tooltip(tooltip_below(HEIGHT, "Menu")),
+        )
 }
 
 /// Whether we draw the top of the window ourselves, with its buttons. Windows is
@@ -159,14 +154,14 @@ fn fullscreen_button(window: &Window, cx: &mut Context<Shell>) -> Stateful<Div> 
     button("fullscreen", icon, cx, |_, window, _| {
         window.toggle_fullscreen()
     })
-    .tooltip(tooltip(name))
+    .tooltip(tooltip_below(HEIGHT, name))
 }
 
 /// Our title bar. Where the system draws one, a toolbar below it. With `has_update`, a
 /// button tells of the update found.
 pub fn title_bar(
     title: SharedString,
-    panel: PanelButton,
+    panel: LibraryButton,
     has_update: bool,
     has_video: bool,
     window: &Window,
@@ -179,15 +174,15 @@ pub fn title_bar(
     // Not places to grab the window from.
     let buttons = || div().min_w_0().flex().items_center().gap_2().occlude();
     bar("title")
-        .h(px(32.0))
+        .h(HEIGHT)
         .when(owns_frame, grabs_window)
         .child(
             side()
                 .child(img(LOGO.clone()).flex_none().size(px(18.0)).mx_1())
                 .child(buttons().child(menu_button(cx)).map(|buttons| match panel {
-                    PanelButton::Hidden => buttons,
-                    PanelButton::Shown { open, folder } => {
-                        buttons.children(panel_buttons(open, folder, cx))
+                    LibraryButton::Hidden => buttons,
+                    LibraryButton::Shown { folder } => {
+                        buttons.children(library_buttons(folder, cx))
                     }
                 })),
         )
@@ -221,7 +216,7 @@ pub fn title_bar(
                                 text_button("update", "Update", Emphasis::Primary, true)
                                     .h(px(22.0))
                                     .on_click(cx.listener(|shell, _, _, cx| shell.show_update(cx)))
-                                    .tooltip(tooltip("See What's New")),
+                                    .tooltip(tooltip_below(HEIGHT, "See What's New")),
                             )
                         })
                         .when(has_video, |buttons| {
@@ -229,7 +224,7 @@ pub fn title_bar(
                                 button("pip", icon!("pip"), cx, |shell, window, cx| {
                                     shell.run(Command::PictureInPicture, window, cx);
                                 })
-                                .tooltip(tooltip("Picture in Picture (I)")),
+                                .tooltip(tooltip_below(HEIGHT, "Picture in Picture (I)")),
                             )
                         })
                         .when(!owns_frame, |buttons| {
@@ -245,7 +240,7 @@ pub fn title_bar(
                                     window_button("minimize", icon, area, cx, |window| {
                                         window.minimize_window();
                                     })
-                                    .tooltip(tooltip("Minimize")),
+                                    .tooltip(tooltip_below(HEIGHT, "Minimize")),
                                 )
                             })
                             .when(supported.maximize, |buttons| {
@@ -254,7 +249,7 @@ pub fn title_bar(
                                     window_button("maximize", icon, area, cx, |window| {
                                         window.zoom_window();
                                     })
-                                    .tooltip(tooltip("Maximize")),
+                                    .tooltip(tooltip_below(HEIGHT, "Maximize")),
                                 )
                             })
                             .child(fill_bar(fullscreen_button(window, cx)))
@@ -266,7 +261,7 @@ pub fn title_bar(
                                     cx,
                                     |window| window.remove_window(),
                                 )
-                                .tooltip(tooltip("Close")),
+                                .tooltip(tooltip_below(HEIGHT, "Close")),
                             ),
                     )
                 }),

@@ -1195,9 +1195,12 @@ impl Library {
                                 .child(self.name_of(&self.place, cx)),
                         )
                         .child(self.place_menu(cx))
-                        .child(button("expand", icon!("open"), cx, |_, _, cx| {
-                            cx.emit(LibraryEvent::Expand);
-                        })),
+                        .child(
+                            button("expand", icon!("open"), cx, |_, _, cx| {
+                                cx.emit(LibraryEvent::Expand);
+                            })
+                            .tooltip(tooltip("Expand (Q)")),
+                        ),
                 )
                 .child(
                     div()
