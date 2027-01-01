@@ -53,6 +53,10 @@ export FFMPEG_DIR := env('FFMPEG_DIR', justfile_directory() / 'packaging' / 'win
 # Where Windows finds its DLLs, to run Visora, and last the `sh` of MSYS2, for the recipes of Android.
 [windows]
 export PATH := FFMPEG_DIR + '/bin;' + env('PATH') + ';' + msys2 + '\usr\bin'
+# Git Bash sets it, PowerShell does not, and cargo-ndk then writes the paths of the compiler with `/`
+# or `\`: cargo would take them for two compilers, and build again after a change of shell.
+[windows]
+export MSYSTEM := 'UCRT64'
 # After a command that may fail, without showing its error.
 or-nothing := if os() == 'windows' { '2>$null; exit 0' } else { '2>/dev/null || true' }
 # Where Android Studio installs it.
@@ -229,9 +233,12 @@ android-clippy: *(_android-clippy *split(android-abi))
 
 [env('ANDROID_HOME', android-sdk)]
 [env('ANDROID_NDK_HOME', android-ndk)]
+[env('VISORA_COMMIT', commit)]
+[env('VISORA_VARIANT', variant)]
+[env('VISORA_VERSION', version)]
 [script('sh', '-eux')]
 _android-clippy abi: (_android-ffmpeg abi)
-    {{ android-engine-env(abi) }} cargo ndk -t {{ abi }} -P {{ android-min-api }} clippy -p engine -p common -p ui -p mobile --all-targets {{ profile-flag }} -- -D warnings
+    VISORA_BUILD={{ android-version-code }} {{ android-engine-env(abi) }} cargo ndk -t {{ abi }} -P {{ android-min-api }} clippy -p engine -p common -p ui -p mobile --all-targets {{ profile-flag }} -- -D warnings
 
 # Build FFmpeg and its libraries for Windows, once, in the shell of MSYS2.
 [env('CHERE_INVOKING', '1')]
