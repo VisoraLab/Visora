@@ -8,7 +8,6 @@ use ui::app_info::LOGO;
 use ui::app_info::{DESCRIPTION, LICENSE, REPOSITORY, issues_url, license_url};
 use ui::controls::glyph;
 use ui::icons::icon;
-use ui::tooltip::tooltip;
 
 use crate::shell::Shell;
 
@@ -21,8 +20,7 @@ pub fn card(version: Div, cx: &mut Context<Shell>) -> Div {
             shell.version_copied.start(cx);
         }))
         .child(div().flex_1().child("Version"))
-        .child(version.text_right().text_color(rgb(theme::MUTED)))
-        .tooltip(tooltip("Click to Copy"));
+        .child(version.text_right().text_color(rgb(theme::MUTED)));
     div()
         .w(px(360.0))
         .px_6()
