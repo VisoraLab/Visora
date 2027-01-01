@@ -453,6 +453,7 @@ impl Shell {
                 }
             }
             PlayerEvent::Play(media) => self.start(media.clone(), None, window, cx),
+            PlayerEvent::Menu { items, at } => self.show_items(items.clone(), *at),
             PlayerEvent::Next => self.next(window, cx),
             PlayerEvent::Previous => self.previous(window, cx),
             PlayerEvent::OpenSettings => self.open_settings(window, cx),
@@ -743,7 +744,7 @@ impl MenuHost for Shell {
     }
 
     /// Runs the commands of the menus that Android shows: those of the panel of the
-    /// tracks, and those of the library.
+    /// tracks, those of the library and those of the queue.
     fn run(&mut self, command: Command, window: &mut Window, cx: &mut Context<Self>) {
         match command {
             Command::ToggleSearchLanguage(language) => {
@@ -760,6 +761,9 @@ impl MenuHost for Shell {
             }
             Command::Enqueue(media) => {
                 (self.library).update(cx, |library, cx| library.enqueue(media, cx));
+            }
+            Command::Dequeue(media) => {
+                store::update(&self.state, cx, move |state| state.queue.remove(&media));
             }
             Command::Forget(media) => {
                 (self.library).update(cx, |library, cx| library.forget(&media, cx));

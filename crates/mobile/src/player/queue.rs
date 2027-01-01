@@ -12,11 +12,13 @@ use gpui::{
     AnyElement, Context, Div, Hsla, Pixels, ScrollHandle, SharedString, Stateful, Window, div,
     linear_color_stop, linear_gradient, point, prelude::*, px, relative, rgb, rgba,
 };
+use ui::command::Command;
 use ui::controls::glyph;
 use ui::icons::icon;
 use ui::library::{self, Address, listing::Kind};
+use ui::menu::Item;
 
-use super::{PlayerEvent, PlayerView, push_area, touch_area};
+use super::{PlayerEvent, PlayerView, long_press_area, push_area, touch_area};
 
 /// The width of a card, and of its picture.
 const CARD_WIDTH: Pixels = px(224.0);
@@ -191,7 +193,7 @@ pub fn scroll_to(scroll: &ScrollHandle, index: usize, sideways: bool) {
 }
 
 /// A media of the queue: its picture, `width` wide, the one that plays framed, and its
-/// name under it.
+/// name under it. A finger held on it shows what can be done to it.
 fn card(
     view: &PlayerView,
     index: usize,
@@ -202,8 +204,11 @@ fn card(
 ) -> Stateful<Div> {
     let name = SharedString::from(media.name());
     let picture = picture(view, &media, px(32.0));
+    let player = cx.entity().downgrade();
+    let held = media.clone();
     div()
         .id(("queue-card", index))
+        .relative()
         .flex_none()
         .w(width)
         .flex()
@@ -236,6 +241,17 @@ fn card(
                     false => theme::INK,
                 }))
                 .child(name),
+        )
+        // Over the whole card, last.
+        .child(
+            long_press_area(move |window, cx| {
+                let at = window.mouse_position();
+                let remove = Item::new("Remove from Queue", Command::Dequeue(held.clone()));
+                let items = vec![remove.icon(icon!("remove"))];
+                let _ = player.update(cx, |_, cx| cx.emit(PlayerEvent::Menu { items, at }));
+            })
+            .absolute()
+            .inset_0(),
         )
 }
 

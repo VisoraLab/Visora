@@ -33,6 +33,7 @@ use log::{error, info, warn};
 use ui::framing::{self, Framing, Placed};
 use ui::library::{Address, RemotePath};
 use ui::media_session::{Command, Session};
+use ui::menu::Item;
 use ui::motion::Presence;
 use ui::sharing::Sharing;
 use ui::store::{self, Store};
@@ -343,6 +344,11 @@ pub enum PlayerEvent {
     Ended,
     /// The user picked this media in the queue.
     Play(Address),
+    /// Shows these commands there.
+    Menu {
+        items: Vec<Item>,
+        at: Point<Pixels>,
+    },
     /// The user asked for the next or the previous media.
     Next,
     Previous,
