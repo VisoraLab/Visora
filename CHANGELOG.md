@@ -22,6 +22,7 @@ that month.
 
 ### Fixed
 
+- Find the volume again on the desktop even when the app did not quit by itself the last time.
 - Double-click the video several times in a row to enter and leave full screen each time on the desktop.
 - Press the title bar, or the video in picture in picture, to move the window without freezing it for a moment on Windows.
 - Reach the Picture in Picture button in a small window on the desktop: the buttons of the window no longer cover it.
