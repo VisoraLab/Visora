@@ -8,6 +8,8 @@ that month.
 
 ## [Unreleased]
 
+## [27.01] - 2027-01-01
+
 ### Added
 
 - Open videos and music with Visora from Open With in the file manager on Linux, or make it the default player.
@@ -164,6 +166,7 @@ First release, as a Flatpak for x86_64 and aarch64 Linux.
 - Play the original audio by default, with subtitles in the system language when it differs.
 - Keep a single window open: media opened from elsewhere play in it.
 
-[Unreleased]: https://github.com/VisoraLab/Visora/compare/v26.12.1...HEAD
+[Unreleased]: https://github.com/VisoraLab/Visora/compare/v27.01...HEAD
+[27.01]: https://github.com/VisoraLab/Visora/compare/v26.12.1...v27.01
 [26.12.1]: https://github.com/VisoraLab/Visora/compare/v26.12...v26.12.1
 [26.12]: https://github.com/VisoraLab/Visora/releases/tag/v26.12

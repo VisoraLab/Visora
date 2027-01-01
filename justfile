@@ -18,7 +18,7 @@ desktop-app-id := appid + if variant == 'nightly' { '.Nightly' } else { '' }
 bin-name := if variant == 'nightly' { name + '-nightly' } else { name }
 # The release, `AA.MM` (year and month), then `.N` for the Nth release within the month, shown by
 # `visora --version` with the commit and the profile.
-version := '26.12.1'
+version := '27.01'
 # The commit, 7 characters. Read from git unless given: the Flatpak has no `.git`.
 commit := `git rev-parse --short=7 HEAD`
 cargo-target-dir := env('CARGO_TARGET_DIR', 'target')
