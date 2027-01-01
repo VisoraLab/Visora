@@ -2432,10 +2432,7 @@ impl PlayerView {
 
 impl Render for PlayerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.glide = self.glide.filter(|glide| !glide.is_over(cx));
-        if self.glide.is_some() {
-            window.request_animation_frame();
-        }
+        self.glide = self.glide.and_then(|glide| glide.follow(window, cx));
         match self.placement {
             Placement::Main => self.render_main(window, cx),
             Placement::Mini => self.render_mini(cx),
