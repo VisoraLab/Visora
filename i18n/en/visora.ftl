@@ -453,6 +453,16 @@ devices-let-in = Devices Let In
 devices-let-in-none = None yet. A device asks the first time it connects.
 devices-let-in-about = A device forgotten has to ask again.
 
+## Icon of the server in the tray
+
+tray-open = Open { $name }
+tray-lock = Lock and Turn Off the Screen
+tray-unread = Shared, no device connected
+tray-read = { $count ->
+    [one] Shared with { $count } device
+   *[other] Shared with { $count } devices
+}
+
 ## Updates of the app
 
 update = Update

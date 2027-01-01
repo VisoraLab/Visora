@@ -21,6 +21,7 @@ use std::thread;
 use std::time::{Instant, SystemTime};
 
 use anyhow::{Context as _, bail};
+use common::language::Language;
 use common::settings::{self, Settings, SharingSettings};
 use common::sharing::catalog::Change;
 use common::sharing::host::{self, Host};
@@ -37,6 +38,11 @@ use share::{Decision, EndpointId, Node, ServerEvent};
 pub trait Show {
     /// Shows `status`, at once and each time it changes.
     fn show(&mut self, status: &Status);
+
+    /// Writes its texts in the language of the settings (`None` for that of the system), before
+    /// the first status and each time the user chooses another. Nothing on Android, whose system
+    /// gives its own.
+    fn speak(&mut self, _language: Option<Language>) {}
 }
 
 /// What keeps the machine from sleeping: the system on the desktop
@@ -165,6 +171,8 @@ pub fn run(name: String, indicator: Option<Indicator>, stay: Box<dyn Stay>) -> a
         })?;
     let show = indicator.map(|Indicator { show, asks }| {
         forward(asks, &events, Event::Chosen);
+        let mut show = show;
+        show.speak(settings.data().window.language);
         show
     });
     let mut server = Server {
@@ -251,7 +259,14 @@ impl Server {
                 }
             }
             Event::SettingsRefreshed => {
+                let before = self.settings.data().window.language;
                 self.settings.refresh();
+                let language = self.settings.data().window.language;
+                if let Some(show) = &mut self.show
+                    && language != before
+                {
+                    show.speak(language);
+                }
             }
             Event::Asked(Incoming {
                 ask,

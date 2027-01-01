@@ -19,10 +19,12 @@ use std::thread;
 #[cfg(windows)]
 use std::time::Duration;
 
+use common::language::Language;
 use common::launch::{self, Program};
 use common::paths;
 use common::sharing::server::{Ask, Status};
 use common::variant::VARIANT;
+use i18n::tr;
 use log::warn;
 use resvg::{tiny_skia, usvg};
 #[cfg(target_os = "linux")]
@@ -44,11 +46,14 @@ const REMOVAL: Duration = Duration::from_secs(1);
 struct Shown {
     /// The devices that read the library now.
     connected: usize,
+    /// That of the texts, which [`tr!`] already writes in: here so that another one is a change.
+    language: Option<Language>,
 }
 
 /// The icon, on its thread.
 pub struct Tray {
     shown: Option<Shown>,
+    language: Option<Language>,
     /// The icon is removed once it is dropped.
     updates: Option<Sender<Shown>>,
     #[cfg(windows)]
@@ -63,10 +68,13 @@ struct IconThread {
     ended: Receiver<()>,
 }
 
-/// The icon in the tray, and the line of its menu that changes. Windows has no
-/// such line: it greys one that does nothing, and highlights it all the same.
+/// The icon in the tray, and the lines of its menu. Windows has none for the
+/// status: it greys one that does nothing, and highlights it all the same.
 struct Built {
     icon: TrayIcon,
+    open: MenuItem,
+    lock: MenuItem,
+    stop: MenuItem,
     #[cfg(target_os = "linux")]
     status: MenuItem,
 }
@@ -95,12 +103,30 @@ impl Tray {
         }
         let tray = Self {
             shown: None,
+            language: None,
             updates: Some(updates),
             // At once, or never if the thread did not start.
             #[cfg(windows)]
             thread: prepared.recv().ok(),
         };
         (tray, asked)
+    }
+}
+
+impl Tray {
+    fn update(&mut self, shown: Shown) {
+        if self.shown == Some(shown) {
+            return;
+        }
+        self.shown = Some(shown);
+        let sent = (self.updates.as_ref()).is_some_and(|updates| updates.send(shown).is_ok());
+        if !sent {
+            warn!("the icon in the tray has stopped");
+        }
+        #[cfg(windows)]
+        if let Some(thread) = &self.thread {
+            thread.waker.wake();
+        }
     }
 }
 
@@ -118,20 +144,17 @@ impl Drop for Tray {
 impl ::server::Show for Tray {
     /// Shows the icon, with what it says.
     fn show(&mut self, status: &Status) {
-        let shown = Shown {
+        self.update(Shown {
             connected: status.connected.len(),
-        };
-        if self.shown == Some(shown) {
-            return;
-        }
-        self.shown = Some(shown);
-        let sent = (self.updates.as_ref()).is_some_and(|updates| updates.send(shown).is_ok());
-        if !sent {
-            warn!("the icon in the tray has stopped");
-        }
-        #[cfg(windows)]
-        if let Some(thread) = &self.thread {
-            thread.waker.wake();
+            language: self.language,
+        });
+    }
+
+    fn speak(&mut self, language: Option<Language>) {
+        i18n::choose(language.map(Language::code));
+        self.language = language;
+        if let Some(shown) = self.shown {
+            self.update(Shown { language, ..shown });
         }
     }
 }
@@ -144,6 +167,9 @@ impl Built {
                 if let Err(e) = built.icon.set_tooltip(Some(tooltip(shown))) {
                     warn!("cannot change the tooltip of the tray: {e}");
                 }
+                built.open.set_text(open_text());
+                built.lock.set_text(tr!("tray-lock"));
+                built.stop.set_text(tr!("sharing-stop"));
                 #[cfg(target_os = "linux")]
                 built.status.set_text(status(shown));
             }
@@ -159,14 +185,17 @@ impl Built {
         let menu = Menu::new();
         #[cfg(target_os = "linux")]
         let status = MenuItem::new(status(shown), false, None);
+        let open = MenuItem::with_id(OPEN, open_text(), true, None);
+        let lock = MenuItem::with_id(LOCK, tr!("tray-lock"), true, None);
+        let stop = MenuItem::with_id(STOP, tr!("sharing-stop"), true, None);
         let items = menu.append_items(&[
             #[cfg(target_os = "linux")]
             &status,
             #[cfg(target_os = "linux")]
             &PredefinedMenuItem::separator(),
-            &MenuItem::with_id(OPEN, format!("Open {}", VARIANT.name()), true, None),
-            &MenuItem::with_id(LOCK, "Lock and Turn Off the Screen", true, None),
-            &MenuItem::with_id(STOP, "Stop Sharing", true, None),
+            &open,
+            &lock,
+            &stop,
         ]);
         if let Err(e) = items {
             warn!("cannot fill the menu of the tray: {e}");
@@ -184,6 +213,9 @@ impl Built {
             .ok()?;
         Some(Self {
             icon: tray,
+            open,
+            lock,
+            stop,
             #[cfg(target_os = "linux")]
             status,
         })
@@ -280,14 +312,17 @@ fn title() -> String {
     }
 }
 
+fn open_text() -> String {
+    tr!("tray-open", name = VARIANT.name())
+}
+
 fn tooltip(shown: Shown) -> String {
     format!("{}\n{}", title(), status(shown))
 }
 
 fn status(shown: Shown) -> String {
     match shown.connected {
-        0 => "Shared, no device connected".to_owned(),
-        1 => "Shared with 1 device".to_owned(),
-        n => format!("Shared with {n} devices"),
+        0 => tr!("tray-unread"),
+        n => tr!("tray-read", count = n),
     }
 }

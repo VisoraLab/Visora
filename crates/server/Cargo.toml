@@ -26,6 +26,7 @@ log.workspace = true
 
 # The icon in the tray. Not on macOS, which wants it on the main thread, where the server runs.
 [target.'cfg(any(target_os = "linux", windows))'.dependencies]
+i18n.workspace = true
 resvg.workspace = true
 tray-icon.workspace = true
 
