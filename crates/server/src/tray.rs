@@ -1,5 +1,5 @@
 //! The icon of the server in the tray of the system, when the app started it:
-//! the way back to the app once it is closed. Its menu opens the app, turns the
+//! the way back to the app once it is closed. Its menu opens the app, locks the
 //! screen and turns it off while the machine stays awake, or stops sharing.
 //!
 //! It cannot change thread: it lives on a thread of its own. Under Linux, it is
@@ -31,12 +31,6 @@ const SIZE: u32 = 64;
 const OPEN: &str = "open";
 const STOP: &str = "stop";
 const LOCK: &str = "lock";
-/// Windows turns the screen off by itself, but only a minute later.
-const LOCK_LABEL: &str = if cfg!(windows) {
-    "Lock the Screen"
-} else {
-    "Lock and Turn Off the Screen"
-};
 /// How long the server waits for its icon to be removed: an open menu holds it.
 #[cfg(windows)]
 const REMOVAL: Duration = Duration::from_secs(1);
@@ -156,7 +150,7 @@ impl Built {
             &status,
             &PredefinedMenuItem::separator(),
             &MenuItem::with_id(OPEN, format!("Open {}", VARIANT.name()), true, None),
-            &MenuItem::with_id(LOCK, LOCK_LABEL, true, None),
+            &MenuItem::with_id(LOCK, "Lock and Turn Off the Screen", true, None),
             &MenuItem::with_id(STOP, "Stop Sharing", true, None),
         ]);
         if let Err(e) = items {
