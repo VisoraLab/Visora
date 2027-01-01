@@ -24,7 +24,7 @@ const RETRY: Duration = Duration::from_millis(50);
 /// How long the socket of a process that has just ended may take to close.
 const CLOSING: Duration = Duration::from_secs(1);
 /// Longest request read, in bytes. A path is written as a list of numbers.
-const MAX_REQUEST: u64 = 1 << 20;
+const MAX_REQUEST: u64 = 1 << 24;
 const TAKEN: &str = "taken\n";
 /// That of the lock and of the socket of the application.
 const NAME: &str = "instance";
@@ -33,11 +33,19 @@ const NAME: &str = "instance";
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Request {
     /// What to open, if anything. Not relative to the folder of the asker. Not
-    /// a `PathBuf`, which would have to be valid text.
-    pub open: Option<OsString>,
+    /// `PathBuf`s, which would have to be valid text.
+    pub open: Vec<OsString>,
     /// Given by Wayland to the application the user starts: the right to bring
     /// a window to the front.
     pub activation_token: Option<String>,
+}
+
+impl Request {
+    /// Asks for what `next` does too, which came just after.
+    pub fn join(&mut self, next: Self) {
+        self.open.extend(next.open);
+        self.activation_token = next.activation_token.or(self.activation_token.take());
+    }
 }
 
 /// A request from another application, which waits for [`Self::take`]. If this
@@ -272,7 +280,7 @@ mod tests {
         #[cfg(not(unix))]
         let path = OsString::from("C:\\films\\a.mkv");
         Request {
-            open: Some(path),
+            open: vec![path],
             activation_token: Some("token".into()),
         }
     }

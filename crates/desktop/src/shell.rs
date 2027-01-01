@@ -34,7 +34,7 @@ use ui::update::Updater;
 use ui::update::popup::{UpdatePopup, UpdatePopupEvent};
 
 use crate::about;
-use crate::background::Background;
+use crate::background::{Background, paths_of};
 use crate::library::{self, Address, Display, Library, LibraryEvent, Move, Place, RemotePath};
 use crate::lists::{self, Lists, ListsEvent, Opened};
 use crate::media_controls::{self, MediaControls, Shown};
@@ -56,24 +56,35 @@ const LISTS_MARGIN: Pixels = px(6.0);
 #[derive(Debug, Clone)]
 pub enum Target {
     Media(PathBuf),
+    /// Several media, in the order to play them.
+    Selection(Vec<PathBuf>),
     Folder(PathBuf),
 }
 
 impl Target {
+    /// What to do with files opened together: plays the media among them.
+    /// `None` without any file. Blocks.
+    pub fn of(paths: Vec<PathBuf>) -> Option<Self> {
+        let mut media = lists::among(&paths);
+        media.dedup();
+        match media.as_slice() {
+            [] => paths.first().map(|path| Self::at(path)),
+            [media] => Some(Self::at(media)),
+            media => {
+                let media = media.iter().map(|path| library::absolute(path));
+                Some(Self::Selection(media.collect()))
+            }
+        }
+    }
+
     /// Looks at what is at `path`. Blocks.
-    pub fn at(path: &Path) -> Self {
+    fn at(path: &Path) -> Self {
         if path.is_dir() {
             Self::Folder(library::absolute(path))
         } else if path.exists() {
             Self::Media(library::absolute(path)) // as the library knows it
         } else {
             Self::Media(path.to_owned()) // an address, or an error to show
-        }
-    }
-
-    pub fn path(&self) -> &Path {
-        match self {
-            Self::Media(path) | Self::Folder(path) => path,
         }
     }
 }
@@ -257,7 +268,7 @@ impl Shell {
             version_copied: Copied::default(),
             shows_preferences: false,
             // Not there at all if there is something to play.
-            library_shown: Presence::new(!matches!(target, Some(Target::Media(_)))),
+            library_shown: Presence::new(matches!(target, None | Some(Target::Folder(_)))),
             lists_shown: Presence::new(false),
             preferences_shown: Presence::new(false),
             bounds: window_bounds::saved(window.window_bounds()),
@@ -592,6 +603,10 @@ impl Shell {
                 } else {
                     self.play(path.into(), window, cx);
                 }
+            }
+            Target::Selection(media) => {
+                let media = media.into_iter().map(Address::Local).collect();
+                self.play_only(media, window, cx);
             }
             Target::Folder(path) => {
                 self.library
@@ -1306,7 +1321,7 @@ impl Shell {
         cx.spawn_in(window, async move |shell, cx| {
             let result = choice.await;
             let _ = shell.update_in(cx, |shell, window, cx| match result {
-                Ok(paths) => shell.open_paths(paths, window, cx),
+                Ok(paths) => shell.look_at(paths, window, cx),
                 Err(message) => shell.show_error(message, cx),
             });
         })
@@ -1470,25 +1485,7 @@ impl Shell {
     }
 
     fn dropped(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_paths(paths.0.to_vec(), window, cx);
-    }
-
-    /// Opens a file or a folder, or plays several files.
-    fn open_paths(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(first) = paths.first().cloned() else {
-            return;
-        };
-        if paths.len() == 1 {
-            self.look_at(first, window, cx);
-            return;
-        }
-        let media = lists::among(&paths);
-        if media.is_empty() {
-            self.look_at(first, window, cx);
-            return;
-        }
-        let media = media.into_iter().map(Address::Local).collect();
-        self.play_only(media, window, cx);
+        self.look_at(paths.0.to_vec(), window, cx);
     }
 
     /// Plays a media of another device, once connected to it.
@@ -1571,23 +1568,24 @@ impl Shell {
 
     /// The user started the application again: this window answers instead.
     /// What another application asks, or the tray: to bring the window to the
-    /// front, and to open a file.
+    /// front, and to open files.
     pub fn requested(&mut self, request: Request, window: &mut Window, cx: &mut Context<Self>) {
         match request.activation_token {
             Some(token) => window.activate_window_with_token(token),
             None => window.activate_window(),
         }
-        if let Some(path) = request.open {
-            self.look_at(path.into(), window, cx);
+        if !request.open.is_empty() {
+            self.look_at(paths_of(request.open), window, cx);
         }
     }
 
-    /// Opens a file or a folder, once it is known which one it is.
-    fn look_at(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let target = cx.background_spawn(async move { Target::at(&path) });
+    /// Opens files or a folder, once it is known which they are.
+    fn look_at(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        let target = cx.background_spawn(async move { Target::of(paths) });
         self.looking = Some(cx.spawn_in(window, async move |shell, cx| {
-            let target = target.await;
-            let _ = shell.update_in(cx, |shell, window, cx| shell.open(target, window, cx));
+            if let Some(target) = target.await {
+                let _ = shell.update_in(cx, |shell, window, cx| shell.open(target, window, cx));
+            }
         }));
     }
 
