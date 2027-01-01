@@ -87,7 +87,7 @@ pub fn place(
 /// of a window without bars around it. The arguments are those of [`place`].
 pub fn shown_ratio(framing: &Framing, picture: Size<f32>, bars: Option<Bars>) -> Option<f32> {
     let (_, kept) = kept(framing.crop, bars, whole(framing, picture));
-    (kept.width > 0.0 && kept.height > 0.0).then(|| kept.width / kept.height)
+    (kept.width > 0.0 && kept.height > 0.0).then_some(kept.width / kept.height)
 }
 
 /// The size of the whole picture, in the shape that `framing` forces.
