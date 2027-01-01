@@ -28,34 +28,26 @@ pub fn follow(saved: &mut SavedBounds, window: &Window) {
     }
 }
 
-/// In the middle of the screen if nothing is saved, or if the screen where the
-/// window was is not there anymore.
-pub fn initial(saved: Option<SavedBounds>, cx: &App) -> WindowBounds {
-    let centered = |size, cx: &App| Bounds::centered(None, size, cx);
-    restore(saved, SMALLEST, centered(USUAL, cx), centered, cx)
+/// What `saved` says, whether that screen is still there or not.
+pub fn bounds(saved: SavedBounds) -> Bounds<Pixels> {
+    Bounds::new(
+        point(px(saved.x), px(saved.y)),
+        size(px(saved.width), px(saved.height)),
+    )
 }
 
-/// Where `saved` says, at least `smallest`. Else at `first`, or placed by
-/// `elsewhere` if the screen where the window was is not there anymore.
-pub fn restore(
-    saved: Option<SavedBounds>,
-    smallest: Size<Pixels>,
-    first: Bounds<Pixels>,
-    elsewhere: impl FnOnce(Size<Pixels>, &App) -> Bounds<Pixels>,
-    cx: &App,
-) -> WindowBounds {
+/// Where `saved` says. In the middle of the screen if nothing is saved, or if the screen
+/// where the window was is not there anymore.
+pub fn initial(saved: Option<SavedBounds>, cx: &App) -> WindowBounds {
     let Some(saved) = saved else {
-        return WindowBounds::Windowed(first);
+        return WindowBounds::Windowed(Bounds::centered(None, USUAL, cx));
     };
-    let bounds = Bounds::new(
-        point(px(saved.x), px(saved.y)),
-        size(px(saved.width), px(saved.height)).max(&smallest),
-    );
+    let mut bounds = bounds(saved);
+    bounds.size = bounds.size.max(&SMALLEST);
     let is_visible = (cx.displays().iter()).any(|display| display.bounds().intersects(&bounds));
-    let bounds = match is_visible {
-        true => bounds,
-        false => elsewhere(bounds.size, cx),
-    };
+    if !is_visible {
+        bounds = Bounds::centered(None, bounds.size, cx);
+    }
     match saved.maximized {
         true => WindowBounds::Maximized(bounds),
         false => WindowBounds::Windowed(bounds),

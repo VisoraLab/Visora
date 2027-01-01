@@ -28,7 +28,7 @@ pub struct State {
     pub bookmarks: Bookmarks,
     /// Where the window was when it was closed.
     pub window: Option<SavedBounds>,
-    /// Where the window of the picture in picture was.
+    /// Where the window of the picture in picture was. Its size only tells in which corner.
     pub pip: Option<SavedBounds>,
     /// Of the sound, from 0 to 1 or more.
     pub volume: Option<f32>,
