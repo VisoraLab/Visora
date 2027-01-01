@@ -2174,8 +2174,13 @@ impl PlayerView {
         let note = match (&self.message, &self.player) {
             (Some(message), _) => Some((message.clone(), theme::DANGER)),
             (None, _) if self.opening.is_some() => None,
+            // About to open: its file is being looked for.
+            (None, None) if self.can_resume => None,
             (None, None) => Some(("Drop a file here, or press Ctrl+O".into(), theme::INK)),
-            (None, Some(_)) if self.picture.is_none() => Some((self.title.clone(), theme::INK)),
+            // A video has no picture either until its first one is decoded.
+            (None, Some(player)) if player.info().video.is_none() => {
+                Some((self.title.clone(), theme::INK))
+            }
             _ => None,
         };
         let fullscreen = window.is_fullscreen();
