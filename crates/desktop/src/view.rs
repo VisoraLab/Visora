@@ -1646,7 +1646,7 @@ impl PlayerView {
         let was_paused = !self.is_playing();
         let changed = speed != self.speed;
         if changed {
-            self.command(window, cx, |player| player.set_speed(speed));
+            self.set_held_speed(speed, window, cx);
         }
         if was_paused {
             self.toggle_play(window, cx);
@@ -1655,6 +1655,15 @@ impl PlayerView {
             was_paused,
             changed,
         });
+    }
+
+    /// Without showing the bars: they would cover what the user watches meanwhile.
+    fn set_held_speed(&mut self, speed: f64, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(player) = &mut self.player {
+            player.set_speed(speed);
+            self.tick(window, cx);
+            cx.notify();
+        }
     }
 
     fn release(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1666,8 +1675,7 @@ impl PlayerView {
                 changed,
             }) => {
                 if changed {
-                    let speed = self.speed;
-                    self.command(window, cx, |player| player.set_speed(speed));
+                    self.set_held_speed(self.speed, window, cx);
                 }
                 if was_paused && self.is_playing() {
                     self.toggle_play(window, cx);
@@ -1829,7 +1837,12 @@ impl PlayerView {
         // Some systems repeat the position without any move.
         if event.position != self.mouse {
             self.mouse = event.position;
-            self.show_bars(window, cx);
+            // The hand that holds the button always moves a little.
+            let holds = matches!(self.hold, Some(Hold::Held { .. }))
+                && event.pressed_button == Some(MouseButton::Left);
+            if !holds {
+                self.show_bars(window, cx);
+            }
         }
     }
 
