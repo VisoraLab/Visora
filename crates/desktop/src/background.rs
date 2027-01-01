@@ -3,18 +3,27 @@
 //! go above it; the app quits once every window is closed, and the server runs
 //! on, unless the settings say otherwise.
 
+use std::ffi::OsString;
+use std::mem;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use common::instance::{Request, Requests};
 use common::settings::Settings;
 use common::state::State;
-use gpui::{App, AppContext as _, AsyncApp, Context, Entity, Task, WeakEntity};
-use log::{debug, warn};
+use gpui::{
+    App, AppContext as _, AsyncApp, Context, Entity, FutureExt as _, Task, WeakEntity, WindowHandle,
+};
+use log::warn;
 use ui::store::{self, Store};
 
 use crate::sharing::{Server, Sharing};
 use crate::shell::{Shell, Target};
 use crate::window_bounds;
+
+/// How long to wait for the next file of a selection opened in the explorer of
+/// Windows, which starts the application once for each.
+const NEXT_FILE: Duration = Duration::from_millis(200);
 
 /// Owns what the windows share, and opens the main window when asked.
 pub struct Background {
@@ -26,14 +35,17 @@ pub struct Background {
     shell: Option<WeakEntity<Shell>>,
     /// The main window is opening: requests wait for it rather than open another.
     opening: Option<Task<()>>,
+    waiting: Vec<Request>,
 }
 
 impl Background {
+    /// Opens the window as `request` asks: what the application was started for.
     /// `requests` are those of the applications started later.
     pub fn new(
         state: Store<State>,
         settings: Store<Settings>,
-        requests: Option<Requests>,
+        request: Request,
+        requests: Requests,
         cx: &mut Context<Self>,
     ) -> Self {
         let state = cx.new(|_| state);
@@ -54,20 +66,23 @@ impl Background {
             }
         })
         .detach();
-        if let Some(requests) = requests {
-            cx.spawn(async move |background, cx| {
-                while let Ok(received) = requests.recv().await {
-                    let request = received.take();
-                    if background
-                        .update(cx, |background, cx| background.requested(request, cx))
-                        .is_err()
-                    {
-                        break; // the application quits
-                    }
+        cx.spawn(async move |background, cx| {
+            let mut request = request;
+            loop {
+                let whole = gather(request, &requests, cx).await;
+                if background
+                    .update(cx, |background, cx| background.requested(whole, cx))
+                    .is_err()
+                {
+                    break; // the application quits
                 }
-            })
-            .detach();
-        }
+                let Ok(received) = requests.recv().await else {
+                    break;
+                };
+                request = received.take();
+            }
+        })
+        .detach();
         Self {
             state,
             settings,
@@ -75,6 +90,7 @@ impl Background {
             server,
             shell: None,
             opening: None,
+            waiting: Vec::new(),
         }
     }
 
@@ -99,27 +115,14 @@ impl Background {
         self.server.update(cx, Server::serve);
     }
 
-    /// Opens the main window, on `target` or the library. Brings it to the
-    /// front if it is already open, with the right that Wayland gives
-    /// (`activation_token`).
-    pub fn open_window(
+    /// Opens the main window, on `target` or the library, with the right to come
+    /// to the front that Wayland gives (`activation_token`).
+    fn open_window(
         &mut self,
         target: Option<Target>,
         activation_token: Option<String>,
         cx: &mut Context<Self>,
-    ) {
-        if let Some(shell) = self.shell() {
-            let request = Request {
-                open: target.map(|target| target.path().as_os_str().to_owned()),
-                activation_token,
-            };
-            Self::give(&shell, request, cx);
-            return;
-        }
-        if self.opening.is_some() {
-            debug!("the window is already opening");
-            return;
-        }
+    ) -> Task<anyhow::Result<WindowHandle<Shell>>> {
         let saved = (self.state.read(cx).data().window)
             .filter(|_| self.settings.read(cx).data().window.remember_bounds);
         let options = crate::window_options(window_bounds::initial(saved, cx), cx);
@@ -135,16 +138,8 @@ impl Background {
             }
             shell
         });
-        self.opening = Some(cx.spawn(async move |background, cx| {
-            if let Err(e) = opening.await {
-                log::error!("cannot open the window: {e:#}");
-            }
-            let _ = background.update(cx, |background, cx| {
-                background.opening = None;
-                background.leave_if_idle(cx);
-            });
-        }));
         cx.activate(true);
+        opening
     }
 
     /// The user quits from the interface.
@@ -177,28 +172,40 @@ impl Background {
             .then(|| self.server.update(cx, |server, cx| server.stop(cx)))
     }
 
-    /// What another application asks: to open a file or the window.
+    /// What this application was started for, or what another one asks: to open
+    /// files or the window, which comes to the front if it is already there.
     fn requested(&mut self, request: Request, cx: &mut Context<Self>) {
         if let Some(shell) = self.shell() {
             Self::give(&shell, request, cx);
+            return;
+        }
+        if self.opening.is_some() {
+            self.waiting.push(request);
             return;
         }
         let Request {
             open,
             activation_token,
         } = request;
-        let Some(path) = open else {
-            self.open_window(None, activation_token, cx);
-            return;
-        };
-        let target = cx.background_spawn(async move { Target::at(&PathBuf::from(path)) });
-        cx.spawn(async move |background, cx: &mut AsyncApp| {
+        let target = cx.background_spawn(async move { Target::of(paths_of(open)) });
+        self.opening = Some(cx.spawn(async move |background, cx| {
             let target = target.await;
+            let Ok(opening) = background.update(cx, |background, cx| {
+                background.open_window(target, activation_token, cx)
+            }) else {
+                return; // the application quits
+            };
+            if let Err(e) = opening.await {
+                log::error!("cannot open the window: {e:#}");
+            }
             let _ = background.update(cx, |background, cx| {
-                background.open_window(Some(target), activation_token, cx)
+                background.opening = None;
+                for request in mem::take(&mut background.waiting) {
+                    background.requested(request, cx);
+                }
+                background.leave_if_idle(cx);
             });
-        })
-        .detach();
+        }));
     }
 
     /// Hands `request` to the shell, in whichever window it is then.
@@ -221,4 +228,22 @@ impl Background {
         self.state.update(cx, |state, _| state.close());
         self.settings.update(cx, |settings, _| settings.close());
     }
+}
+
+/// `request` with those of the other files opened with it. Other systems give
+/// them all at once.
+async fn gather(mut request: Request, requests: &Requests, cx: &mut AsyncApp) -> Request {
+    if !cfg!(windows) || request.open.is_empty() {
+        return request;
+    }
+    let executor = cx.background_executor().clone();
+    while let Ok(Ok(next)) = requests.recv().with_timeout(NEXT_FILE, &executor).await {
+        request.join(next.take());
+    }
+    request
+}
+
+/// Those a request asks to open.
+pub fn paths_of(open: Vec<OsString>) -> Vec<PathBuf> {
+    open.into_iter().map(PathBuf::from).collect()
 }

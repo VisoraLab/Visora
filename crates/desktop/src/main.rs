@@ -1,5 +1,5 @@
-//! The media player of the desktop. Takes the file or the folder to open as an
-//! optional argument.
+//! The media player of the desktop. Takes the files or the folder to open as
+//! optional arguments.
 
 // No console window behind the player on Windows.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
@@ -43,7 +43,6 @@ use common::{logs, paths, settings, state};
 #[cfg(target_os = "linux")]
 use gpui::WindowDecorations;
 use gpui::{App, AppContext as _, BgraImage, TitlebarOptions, WindowBounds, WindowOptions};
-use shell::Target;
 use ui::app_info::{APP_ID, ICON, NAME, VERSION};
 use ui::store::Access;
 
@@ -51,8 +50,8 @@ use ui::store::Access;
 #[derive(Debug, Parser)]
 #[command(name = "visora", version = VERSION)]
 struct Cli {
-    /// The file or the folder to open
-    path: Option<PathBuf>,
+    /// The files or the folder to open
+    paths: Vec<PathBuf>,
     /// Keep the files of this profile apart, to run beside the others
     #[arg(long)]
     profile: Option<paths::Profile>,
@@ -60,10 +59,16 @@ struct Cli {
     /// starts the server
     #[arg(long)]
     share: bool,
-    /// Ignored: systems can give several files at once, and an error would not
-    /// be seen without a terminal.
-    #[arg(hide = true)]
-    _others: Vec<OsString>,
+}
+
+/// `path` as another process would find it: not relative to the folder of this
+/// one. Kept as it is if nothing is there: an address, or an error to show.
+/// Blocks.
+fn absolute(path: PathBuf) -> OsString {
+    match path.exists() {
+        true => library::absolute(&path).into(),
+        false => path.into(),
+    }
 }
 
 /// That of the windows, with the profile, to tell them apart from those of
@@ -130,7 +135,7 @@ fn share() {
     }
 }
 
-/// Opens the application, with the file or the folder given on the command
+/// Opens the application, with the files or the folder given on the command
 /// line, and returns once it is closed.
 fn main() {
     let cli = Cli::parse();
@@ -142,22 +147,22 @@ fn main() {
     engine::follow_log();
     if cli.share {
         share();
-        if cli.path.is_none() {
+        if cli.paths.is_empty() {
             return; // without a window
         }
     }
     // Before the window exists: these read the disk.
-    let target = cli.path.map(|path| Target::at(&path));
     let request = Request {
-        open: (target.as_ref()).map(|target| target.path().as_os_str().to_owned()),
+        open: cli.paths.into_iter().map(absolute).collect(),
         // GPUI removes it from the environment.
         activation_token: (std::env::var("XDG_ACTIVATION_TOKEN").ok())
             .filter(|token| !token.is_empty()),
     };
     // The lock is held until the very end, once everything is saved.
     let (_lock, requests, access) = match instance::claim(&paths::state(), &request) {
-        Role::First { lock, requests } => (Some(lock), Some(requests), Access::ReadWrite),
-        Role::Extra => (None, None, Access::ReadOnly),
+        Role::First { lock, requests } => (Some(lock), requests, Access::ReadWrite),
+        // Closed: no other application reaches this one.
+        Role::Extra => (None, async_channel::bounded(1).1, Access::ReadOnly),
         Role::Forwarded => return,
     };
     let state = state::open(access);
@@ -174,12 +179,8 @@ fn main() {
         // Not once the last window closes: the background decides, as it may go
         // on sharing the library.
         cx.set_quit_mode(gpui::QuitMode::Explicit);
-        let Request {
-            open: _,
-            activation_token,
-        } = request;
         let automatic = settings.data().sharing.automatic;
-        let background = cx.new(|cx| Background::new(state, settings, requests, cx));
+        let background = cx.new(|cx| Background::new(state, settings, request, requests, cx));
         cx.on_window_closed({
             let background = background.clone();
             move |cx, _| {
@@ -189,12 +190,9 @@ fn main() {
             }
         })
         .detach();
-        background.update(cx, |background, cx| {
-            if automatic {
-                background.share(cx);
-            }
-            background.open_window(target, activation_token, cx);
-        });
+        if automatic {
+            background.update(cx, Background::share);
+        }
     });
 }
 
@@ -203,16 +201,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn opens_the_first_of_several_files() {
-        let cli = Cli::try_parse_from(["visora", "a.mkv", "b.mkv", "c.mkv"]).unwrap();
-        assert_eq!(cli.path, Some("a.mkv".into()));
-        assert_eq!(Cli::try_parse_from(["visora"]).unwrap().path, None);
+    fn takes_several_files_or_none() {
+        let paths = |args: &[&str]| Cli::try_parse_from(args).unwrap().paths;
+        let files = ["a.mkv", "b.mkv"].map(PathBuf::from);
+        assert_eq!(paths(&["visora", "a.mkv", "b.mkv"]), files);
+        assert!(paths(&["visora"]).is_empty());
     }
 
     #[test]
     fn keeps_a_profile_within_its_folder() {
         let cli = Cli::try_parse_from(["visora", "--profile", "b", "a.mkv"]).unwrap();
         assert_eq!(cli.profile, Some("b".parse().unwrap()));
+        assert_eq!(cli.paths, [PathBuf::from("a.mkv")]);
         for name in ["", ".", "..", "../b", "a/b"] {
             assert!(
                 Cli::try_parse_from(["visora", "--profile", name]).is_err(),

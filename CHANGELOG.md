@@ -46,6 +46,7 @@ that month.
 - Open the quick settings over the video with , on the desktop, and close them with it, also from the menu of the video.
 - Play videos on Windows with hardware decoding through D3D11VA, falling back to the CPU, the pictures staying in the memory of the GPU until they are shown, which leaves the processor little to do.
 - Install Visora on Windows with an installer, for the current user only and without an administrator, and open videos and music with it from Open With in the file explorer. Visora Nightly installs beside it.
+- Select several videos or songs in the file manager and open them together with Visora: they play in order, as the queue.
 - Install Visora on a Windows machine with an ARM processor with an installer of its own.
 - Play, pause, and go to the next or previous media from the preview of Visora in the Windows taskbar.
 - Open one of the last three videos you played with a right click on the icon of Visora in the Windows taskbar or start menu. Remove one there to forget it in Visora too.
