@@ -158,7 +158,8 @@ pub fn colored_button<V: 'static>(
     clickable(icon_box(icon, color).id(id), cx, action)
 }
 
-fn clickable<V: 'static>(
+/// Makes an element answer to the mouse and the keyboard as the buttons do.
+pub fn clickable<V: 'static>(
     button: Stateful<Div>,
     cx: &mut Context<V>,
     action: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,

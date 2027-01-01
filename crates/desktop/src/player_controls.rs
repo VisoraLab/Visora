@@ -9,7 +9,7 @@ use gpui::{
     linear_color_stop, linear_gradient, point, prelude::FluentBuilder as _, px, relative, rgb,
     rgba, size,
 };
-use ui::controls::{HANDLE, bar, button, colored_button, icon_box, slider, unavailable};
+use ui::controls::{HANDLE, bar, button, clickable, colored_button, icon_box, slider, unavailable};
 use ui::icons::icon;
 use ui::layout;
 use ui::tab::{SettingsTab, Tab, TracksTab};
@@ -39,6 +39,8 @@ pub struct Status {
     /// Where playback is. `None` without a file.
     pub position: Option<f64>,
     pub duration: Option<f64>,
+    /// Shows the time left instead of the position.
+    pub time_left: bool,
     pub volume: f32,
     /// The loudest that the user can choose.
     pub max_volume: f32,
@@ -64,6 +66,17 @@ impl Status {
                 Some((position / duration).clamp(0.0, 1.0) as f32)
             }
             _ => None,
+        }
+    }
+
+    /// Where playback is, or the time left.
+    fn time(&self) -> String {
+        match (self.position, self.duration) {
+            (Some(position), Some(duration)) if self.time_left => {
+                format!("−{}", layout::time(duration - position))
+            }
+            (Some(position), _) => layout::time(position),
+            (None, _) => "--:--:--".into(),
         }
     }
 }
@@ -118,11 +131,7 @@ pub fn pip_controls(
         .h(BAR_OVER_VIDEO)
         .gap_2()
         .bg(rgba(theme::PANEL))
-        .child(
-            div()
-                .flex_none()
-                .child(status.position.map_or("--:--".into(), layout::time)),
-        )
+        .child(clock("position", status.time(), status, cx))
         .child(
             slider(
                 Slider::Timeline,
@@ -149,6 +158,31 @@ pub fn pip_controls(
         .child(leave)
         .child(bar)
         .into_any_element()
+}
+
+/// A time beside the timeline. A click on it shows the time left instead of the
+/// position, and back.
+fn clock(
+    id: &'static str,
+    time: String,
+    status: &Status,
+    cx: &mut Context<PlayerView>,
+) -> Stateful<Div> {
+    let clock = div()
+        .id(id)
+        .flex_none()
+        // Digits have different widths, and the time left a sign: keep the
+        // timeline still.
+        .min_w(px(64.0))
+        .py_1()
+        .rounded(px(6.0))
+        .flex()
+        .justify_center()
+        .child(time);
+    match status.position.and(status.duration) {
+        Some(_) => clickable(clock, cx, PlayerView::toggle_time_left),
+        None => clock,
+    }
 }
 
 fn play_icon(playing: bool) -> (&'static [u8], &'static str) {
@@ -317,15 +351,7 @@ pub fn bottom_bar(
     cx: &mut Context<PlayerView>,
 ) -> AnyElement {
     let view = cx.entity();
-    let clock = |seconds: Option<f64>| {
-        div()
-            .flex_none()
-            // Digits have different widths: keep the timeline still.
-            .min_w(px(56.0))
-            .flex()
-            .justify_center()
-            .child(seconds.map_or("--:--:--".into(), layout::time))
-    };
+    let duration = (status.duration).map_or("--:--:--".into(), layout::time);
     let (speaker, filled) = speaker(status);
     bar("controls")
         .gap_3()
@@ -359,7 +385,7 @@ pub fn bottom_bar(
                     around.has_next,
                     cx,
                 ))
-                .child(clock(status.position))
+                .child(clock("position", status.time(), status, cx))
                 .child(
                     slider(
                         Slider::Timeline,
@@ -369,7 +395,7 @@ pub fn bottom_bar(
                     .flex_1()
                     .min_w_0(),
                 )
-                .child(clock(status.duration))
+                .child(clock("duration", duration, status, cx))
                 .child(button("mute", speaker, cx, PlayerView::toggle_mute))
                 .child(
                     slider(Slider::Volume, volume_wedge(filled), view)
