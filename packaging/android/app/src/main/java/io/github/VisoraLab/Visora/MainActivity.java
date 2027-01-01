@@ -29,6 +29,7 @@ import android.os.PowerManager;
 import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.provider.Settings;
+import android.service.quicksettings.TileService;
 import android.support.v4.media.MediaMetadataCompat;
 import android.support.v4.media.session.MediaSessionCompat;
 import android.support.v4.media.session.PlaybackStateCompat;
@@ -78,7 +79,7 @@ public class MainActivity extends GameActivity {
     private static final String ACTION_CLOSE = "io.github.VisoraLab.Visora.CLOSE";
     /** Opens the activity from the notification, to show the player over the whole window. */
     private static final String ACTION_SHOW_PLAYER = "io.github.VisoraLab.Visora.SHOW_PLAYER";
-    /** Opens the activity from the notification of sharing, to show its page. */
+    /** Opens the activity from the notification of sharing or its tile, to show its page. */
     static final String ACTION_SHOW_SHARING = "io.github.VisoraLab.Visora.SHOW_SHARING";
     /** Sent by the package installer once it has installed an update, or not. */
     private static final String ACTION_INSTALLED = "io.github.VisoraLab.Visora.INSTALLED";
@@ -373,8 +374,12 @@ public class MainActivity extends GameActivity {
 
     /** Whether the app may read the videos and the music of the shared storage. */
     public boolean canReadMedia() {
+        return canReadMedia(this);
+    }
+
+    static boolean canReadMedia(Context context) {
         for (String permission : mediaPermissions()) {
-            if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
+            if (context.checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
                 return false;
             }
         }
@@ -801,7 +806,7 @@ public class MainActivity extends GameActivity {
 
     /**
      * Gives Rust what the activity was launched for, through onOpenMedia (Open With in another
-     * app) or onShowSharing (the notification of sharing), and the next ones from now on.
+     * app) or onShowSharing (the notification of sharing, or its tile), and the next ones from now on.
      * Returns whether it is a media.
      */
     public synchronized boolean openLaunched() {
@@ -821,7 +826,10 @@ public class MainActivity extends GameActivity {
 
     /** Gives Rust what intent asks for, or keeps it until Rust asks for it. */
     private synchronized void follow(Intent intent) {
-        boolean sharing = ACTION_SHOW_SHARING.equals(intent.getAction());
+        // A long press on the tile of sharing, the only one of the app, has its own action.
+        boolean sharing =
+                ACTION_SHOW_SHARING.equals(intent.getAction())
+                        || TileService.ACTION_QS_TILE_PREFERENCES.equals(intent.getAction());
         if (!sharing && !opensMedia(intent)) {
             return;
         }

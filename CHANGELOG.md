@@ -38,6 +38,7 @@ that month.
 - Slide the tracks panel away on Android from anywhere on it, down when it is under the video, once its list is at the top, or to the right when it is beside it.
 - Read the library of your other devices on Android, under Stream in the drawer: add a device by pasting its id, browse its folders with their pictures and how far you played each video, and play its videos where you left them, with the tracks you chose and the subtitles it keeps.
 - Share the library of your phone with your other devices, from Share This Library in the menu of the library: it stays shared once Visora is closed, its notification lets in the devices that ask or stops sharing, and the phone stays awake while a device reads it. Share as soon as Visora starts in the library settings.
+- Share the library of your phone, or stop sharing it, from a tile of the Quick Settings on Android, without opening Visora: it shows how many devices read the library, and a long press opens the page of sharing.
 - Select text in a field on Android by holding a finger on a word, then sliding it; tap twice to select a word, three times for the whole text, also with the mouse on the desktop.
 - Move the caret and the ends of the selection in a field on Android with their handles, and cut, copy, paste or select all from the bar above them, shown when you select or tap the caret.
 - Right-click a field on the desktop to undo, redo, cut, copy, paste or select all.
