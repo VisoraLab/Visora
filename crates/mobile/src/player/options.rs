@@ -307,7 +307,7 @@ fn row(
         .active(|style| style.bg(rgb(theme::SURFACE_300)))
         .on_click(cx.listener(move |view, _, window, cx| action(view, window, cx)))
         .child(glyph(icon, theme::MUTED).size(size::ROW_ICON))
-        .child(div().flex_1().child(name))
+        .child(div().flex_1().min_w_0().child(name))
         .when_some(value, |row, value| {
             row.child(div().text_color(rgb(theme::MUTED)).child(value))
         })
@@ -341,7 +341,7 @@ fn toggle(
         .active(|style| style.bg(rgb(theme::SURFACE_300)))
         .on_click(cx.listener(move |view, _, _, cx| action(view, cx)))
         .child(glyph(icon, theme::MUTED).size(size::ROW_ICON))
-        .child(div().flex_1().child(name))
+        .child(div().flex_1().min_w_0().child(name))
         .child(switch(on))
         .into_any_element()
 }
@@ -391,6 +391,7 @@ fn choice(
         .child(
             div()
                 .flex_1()
+                .min_w_0()
                 .when(checked, |name| name.text_color(rgb(theme::BRAND)))
                 .child(name),
         );
