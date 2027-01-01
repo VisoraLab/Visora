@@ -16,6 +16,7 @@ import android.content.pm.ActivityInfo;
 import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
+import android.database.Cursor;
 import android.graphics.PixelFormat;
 import android.media.AudioManager;
 import android.net.ConnectivityManager;
@@ -26,6 +27,7 @@ import android.os.Bundle;
 import android.os.Environment;
 import android.os.PowerManager;
 import android.provider.DocumentsContract;
+import android.provider.MediaStore;
 import android.provider.Settings;
 import android.support.v4.media.MediaMetadataCompat;
 import android.support.v4.media.session.MediaSessionCompat;
@@ -140,6 +142,14 @@ public class MainActivity extends GameActivity {
     private ViewTreeObserver.OnPreDrawListener launching;
     private final Runnable launched = this::launched;
 
+    /**
+     * What the activity was launched for, a media to open or the page of sharing, until Rust
+     * asks for it with {@link #openLaunched}: its interface starts after the activity.
+     */
+    private Intent launchedFor;
+    /** Rust asked for it: the next intents are given to it at once. */
+    private boolean followingIntents;
+
     private MediaSessionCompat session;
     /** Whether leaving the app shrinks it into a window over the others, a video playing. */
     private volatile boolean pictureInPicture;
@@ -233,6 +243,13 @@ public class MainActivity extends GameActivity {
     protected void onCreate(Bundle savedInstanceState) {
         // Draw behind the system bars, as Android 15 does by default: GPUI gets their insets.
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        // Before Rust runs. Not again when Android creates the activity again, or when the user
+        // comes back to it from the recent apps: the intent is then the one opened long ago.
+        boolean fromRecents =
+                (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0;
+        if (savedInstanceState == null && !fromRecents) {
+            follow(getIntent());
+        }
         super.onCreate(savedInstanceState);
         keepLaunchScreen();
         // Open again after the update the app installed: what told it is no longer needed.
@@ -284,10 +301,6 @@ public class MainActivity extends GameActivity {
                 new IntentFilter(ACTION_INSTALLED),
                 ContextCompat.RECEIVER_NOT_EXPORTED);
         receiving = true;
-        // Opened by a tap on the notification of sharing, the app not running.
-        if (ACTION_SHOW_SHARING.equals(getIntent().getAction())) {
-            onShowSharing();
-        }
     }
 
     @Override
@@ -783,8 +796,117 @@ public class MainActivity extends GameActivity {
         if (ACTION_SHOW_PLAYER.equals(intent.getAction())) {
             onSessionCommand(COMMAND_SHOW, 0);
         }
-        if (ACTION_SHOW_SHARING.equals(intent.getAction())) {
+        follow(intent);
+    }
+
+    /**
+     * Gives Rust what the activity was launched for, through onOpenMedia (Open With in another
+     * app) or onShowSharing (the notification of sharing), and the next ones from now on.
+     * Returns whether it is a media.
+     */
+    public synchronized boolean openLaunched() {
+        followingIntents = true;
+        Intent intent = launchedFor;
+        launchedFor = null;
+        if (intent == null) {
+            return false;
+        }
+        follow(intent);
+        return opensMedia(intent);
+    }
+
+    private static boolean opensMedia(Intent intent) {
+        return Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getData() != null;
+    }
+
+    /** Gives Rust what intent asks for, or keeps it until Rust asks for it. */
+    private synchronized void follow(Intent intent) {
+        boolean sharing = ACTION_SHOW_SHARING.equals(intent.getAction());
+        if (!sharing && !opensMedia(intent)) {
+            return;
+        }
+        if (!followingIntents) {
+            launchedFor = intent;
+        } else if (sharing) {
             onShowSharing();
+        } else {
+            Uri uri = intent.getData();
+            // The app that gives the document may be slow to answer.
+            new Thread(() -> onOpenMedia(uri.toString(), nameOf(uri), readablePathOf(uri)))
+                    .start();
+        }
+    }
+
+    /** What the user calls the file of uri. */
+    private String nameOf(Uri uri) {
+        String name = column(uri, MediaStore.MediaColumns.DISPLAY_NAME);
+        if (name == null) {
+            name = uri.getLastPathSegment();
+        }
+        return name != null ? name : uri.toString();
+    }
+
+    /**
+     * The path of the file of uri, if the app can read it there: it is then a file of the library
+     * like any other, with its series and the subtitles beside it. Null for a document that only
+     * its URI opens, such as an attachment, or any without the media permission.
+     */
+    private String readablePathOf(Uri uri) {
+        if ("file".equals(uri.getScheme())) {
+            return uri.getPath(); // it has nothing else
+        }
+        String path = null;
+        try {
+            if (DocumentsContract.isDocumentUri(this, uri)) {
+                String id = DocumentsContract.getDocumentId(uri);
+                path = pathOf(uri.getAuthority(), id);
+                if (path == null) {
+                    path = pathOfMediaDocument(uri, id);
+                }
+            }
+        } catch (RuntimeException error) {
+            Log.w(TAG, "cannot find the file of a document", error);
+        }
+        if (path == null) {
+            path = column(uri, MediaStore.MediaColumns.DATA);
+        }
+        return path != null && new File(path).canRead() ? path : null;
+    }
+
+    /** The path of a document of the media or of the downloads of the system. */
+    private String pathOfMediaDocument(Uri uri, String id) {
+        if ("com.android.providers.downloads.documents".equals(uri.getAuthority())) {
+            if (id.startsWith("raw:")) {
+                return id.substring("raw:".length());
+            }
+            if (id.startsWith("msf:")) {
+                long media = Long.parseLong(id.substring("msf:".length()));
+                return column(
+                        MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL, media),
+                        MediaStore.MediaColumns.DATA);
+            }
+            return null;
+        }
+        if ("com.android.providers.media.documents".equals(uri.getAuthority())) {
+            Uri media = MediaStore.getMediaUri(this, uri);
+            return media != null ? column(media, MediaStore.MediaColumns.DATA) : null;
+        }
+        return null;
+    }
+
+    /** A text that the provider of uri tells of it, null if it does not. */
+    private String column(Uri uri, String name) {
+        try (Cursor cursor =
+                getContentResolver().query(uri, new String[] {name}, null, null, null)) {
+            if (cursor == null || !cursor.moveToFirst()) {
+                return null;
+            }
+            int index = cursor.getColumnIndex(name);
+            return index >= 0 ? cursor.getString(index) : null;
+        } catch (RuntimeException error) {
+            // Another app answers, in its own way: many do not know the path of their files.
+            Log.i(TAG, "no " + name + " for the media to open: " + error);
+            return null;
         }
     }
 
@@ -993,4 +1115,10 @@ public class MainActivity extends GameActivity {
 
     /** Tells Rust that the notification of sharing was tapped, to show its page. */
     private native void onShowSharing();
+
+    /**
+     * Gives Rust a media to open, from Open With in another app: its URI, its name, and its path
+     * if the app can read it there, or else null.
+     */
+    private native void onOpenMedia(String uri, String name, String path);
 }

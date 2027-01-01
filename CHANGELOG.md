@@ -11,6 +11,7 @@ that month.
 ### Added
 
 - Open videos and music with Visora from Open With in the file manager on Linux, or make it the default player.
+- Open videos and music with Visora from Open With in another app on Android, such as a file manager or a mail: a file of the phone plays where you left it, with its series and its subtitles. It replaces the queue.
 - Install Visora Nightly beside Visora, with a yellow icon, to try the latest changes from its own Flatpak branch and APK.
 - See the title of the media at the top of the player on Android, with its controls, and hold it to copy it.
 - Update Visora on Android from the app: it looks for a new release once a day, or a new nightly for Visora Nightly, shows what changed, downloads it in the background on Wi-Fi when the battery is neither low nor saving, going on from where a stopped or cut download left off, and installs it with a tap once downloaded, then tells you it is installed to go back to Visora. Turn the daily check off, or check now, in the general settings.
@@ -90,6 +91,7 @@ that month.
 - Refresh the external tracks to see those whose file was deleted go away, rather than stay in the list, and no longer marked as downloaded among the subtitles found online.
 - Watch a video in full screen on the desktop without the bottom bar after pressing F: it now hides with the cursor.
 - Tap a list on Android as soon as it is scrolled to its end, such as a subtitle found online: the tap is no longer lost while the list seems to be still.
+- Start with an empty queue on Android after closing the player, rather than find what was in it before under the next video.
 - Keep your place in the tracks on Android when a subtitle download ends, rather than seeing the list move down by a row.
 - Watch the video on Android without it shaking for a moment after the tracks panel closes or opens, while the controls are hidden.
 - See the whole screen on Android after minimizing a video quickly turns the screen, rather than only its top, the rest staying black.
