@@ -18,6 +18,7 @@ mod playback;
 mod player_controls;
 mod player_options;
 mod preferences;
+mod reveal;
 mod sharing;
 mod shell;
 mod subtitle_options;

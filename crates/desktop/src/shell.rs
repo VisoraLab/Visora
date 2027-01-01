@@ -41,6 +41,7 @@ use crate::media_controls::{self, MediaControls, Shown};
 use crate::pip::{MainWindow, Pip};
 use crate::player_controls::{self, Around};
 use crate::preferences::{self, Preferences, PreferencesEvent, Step};
+use crate::reveal::reveal;
 use crate::sharing::{AddDevice, AddDeviceEvent, ServerWindow, Sharing};
 #[cfg(windows)]
 use crate::taskbar::{self, Taskbar};
@@ -1222,7 +1223,7 @@ impl Shell {
             command @ Command::SelectMore(_) => {
                 warn!("{command:?} is not available on the desktop");
             }
-            Command::Reveal(path) => cx.reveal_path(&path),
+            Command::Reveal(path) => reveal(path, cx),
             Command::TogglePlay => self.player.update(cx, |player, cx| {
                 player.toggle_play(window, cx);
             }),
