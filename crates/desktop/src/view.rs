@@ -581,10 +581,10 @@ impl PlayerView {
         self.content_origin = origin;
     }
 
-    /// The width of the video divided by its height. `None` without a picture.
+    /// The width of what is shown of the video, divided by its height. `None` without a picture.
     pub fn aspect(&self) -> Option<f32> {
         let size = self.picture.as_ref()?.size;
-        (size.height > 0.0).then_some(size.width / size.height)
+        framing::shown_ratio(&self.chosen.framing, size, self.black_bars())
     }
 
     /// Goes on in `window`, where it is now shown: what waited in another one
@@ -2238,6 +2238,8 @@ impl PlayerView {
     /// The video over the whole window, which it moves. Its controls are over
     /// it while the mouse moves there.
     fn render_pip(&mut self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
+        // Kept with Shift, to leave no bar around the video.
+        window.set_resize_aspect_ratio(self.aspect());
         let shows_controls = self.bars_visible && window.is_window_hovered();
         let status = self.status(cx);
         let marks = self.cue_marks(cx);
