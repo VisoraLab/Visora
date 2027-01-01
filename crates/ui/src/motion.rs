@@ -337,24 +337,32 @@ impl<T: Copy + PartialEq> Closing<T> {
 #[derive(Debug, Clone, Copy)]
 pub struct Glide<T> {
     from: T,
-    started: Instant,
+    /// `None` until it is first drawn: the window may take a while to be ready.
+    started: Option<Instant>,
 }
 
 impl<T: Interpolate> Glide<T> {
     pub fn new(from: T) -> Self {
         Self {
             from,
-            started: Instant::now(),
+            started: None,
         }
     }
 
-    pub fn is_over(&self, cx: &App) -> bool {
-        cx.reduce_motion() || self.started.elapsed() >= slowed(GLIDE)
+    /// To be called for each picture of the window. `None` once it is at its place.
+    pub fn follow(mut self, window: &Window, cx: &App) -> Option<Self> {
+        let started = *self.started.get_or_insert_with(Instant::now);
+        if cx.reduce_motion() || started.elapsed() >= slowed(GLIDE) {
+            return None;
+        }
+        window.request_animation_frame();
+        Some(self)
     }
 
     /// Where it is now. `to` may itself be moving.
     pub fn toward(self, to: T) -> T {
-        let time = self.started.elapsed().as_secs_f32() / slowed(GLIDE).as_secs_f32();
+        let elapsed = self.started.map_or(Duration::ZERO, |at| at.elapsed());
+        let time = elapsed.as_secs_f32() / slowed(GLIDE).as_secs_f32();
         T::interpolate(self.from, to, ease_out(time.min(1.0)))
     }
 }
