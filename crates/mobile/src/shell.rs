@@ -147,6 +147,12 @@ impl Shell {
             cx.observe(&settings, |_, settings, cx| {
                 ui::motion::apply_motion(&settings, cx)
             }),
+            // What a tap gave the focus is gone (a tab or a track of the panel once it
+            // closed): without this, the back button would not reach the shell anymore.
+            cx.on_focus_lost(window, |shell, window, cx| {
+                let target = window.focus_lost_restore_target(cx);
+                window.focus(target.as_ref().unwrap_or(&shell.focus), cx);
+            }),
             cx.on_app_quit(|shell, cx| {
                 // Android may start the app again in this process: nothing is to go on
                 // once the interface ends, even if something still holds it.
