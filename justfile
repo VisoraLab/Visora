@@ -121,11 +121,25 @@ uninstall:
     rm -f {{ license-dst }}
     {{ refresh-mime }}
 
-test:
-    cargo test --workspace
+# As `build`, for none of them to compile again what another did.
+[env('VISORA_COMMIT', commit)]
+[env('VISORA_VARIANT', variant)]
+[env('VISORA_VERSION', version)]
+test *args:
+    cargo test --workspace {{ profile-flag }} {{ args }}
 
+# Lint the whole workspace, as the CI does.
+[env('VISORA_COMMIT', commit)]
+[env('VISORA_VARIANT', variant)]
+[env('VISORA_VERSION', version)]
+clippy *args:
+    cargo clippy --workspace --all-targets {{ profile-flag }} {{ args }} -- -D warnings
+
+[env('VISORA_COMMIT', commit)]
+[env('VISORA_VARIANT', variant)]
+[env('VISORA_VERSION', version)]
 fix: fmt fmt-just
-    cargo clippy --workspace --all-targets --fix --allow-dirty --allow-staged
+    cargo clippy {{ profile-flag }} --workspace --all-targets --fix --allow-dirty --allow-staged
 
 fmt:
     cargo fmt --all

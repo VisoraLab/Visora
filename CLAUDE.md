@@ -142,12 +142,12 @@ Les modules sont dans `crates/desktop/src` (`about`, `background`, `shell`, `vie
 ## Compiler et vérifier
 
 ```sh
-cargo build                              # tout le workspace
+just build                               # tout le workspace
 just run <fichier>                       # lancer l'application
 just run-server --tray                   # compiler et lancer le serveur de la library (`--help` : ses commandes)
 cargo fmt
-cargo clippy --all-targets -- -D warnings
-cargo test
+just clippy                              # clippy, comme la CI
+just test                                # les tests
 just                                     # compiler en debug (`just variant=release` : en release, `variant=nightly` : la nightly ; `profile=small-size`, pour toute recette : en debug, dépendances optimisées, pour un programme ou un APK plus petit)
 just install                             # installer ce qui est compilé (Linux), dans ~/.local par défaut
 just metainfo-check                      # valider le metainfo
@@ -162,7 +162,7 @@ just android-clippy                      # clippy sur le code compilé pour Andr
 just fake-update                         # servir une fausse mise à jour (notes de `[Unreleased]`, fichier : le dernier APK compilé, qui se réinstalle) à l'app compilée avec la feature `fake-update` (`just features=fake-update android-app`), au débit de `--rate` (`100M` par défaut, en octets par seconde), abîmée avec `--damaged` (`crates/updates/examples/serve.rs`)
 ```
 
-Avant de considérer une tâche finie : `cargo build`, `cargo clippy --all-targets -- -D warnings` et `cargo test` passent.
+Avant de considérer une tâche finie : `just build`, `just clippy` et `just test` passent. Toujours passer par `just`, jamais par `cargo` seul : un autre environnement ferait tout recompiler au `just run` suivant.
 
 La CI (`.github/workflows/ci.yml`) compile et teste sur les pull requests. `cache.yml` la relance à chaque push sur `main`, pour que les pull requests trouvent ses caches : GitHub ne leur donne que ceux de leur branche et de `main`. Ses systèmes sont fixés (`ubuntu-26.04`, `fedora:45`…), comme la version de Rust, pour qu'une nouvelle version ne la casse pas d'un coup : les monter à la main. Elle tourne sous Linux et Windows ; son job macOS est commenté. Sous Windows, elle prend une build toute faite de FFmpeg (BtbN), et non celle de `just windows-ffmpeg` : les tests fabriquent leurs médias avec le programme `ffmpeg` et ses encodeurs, que celle-ci n'a pas. Son job Android ne compile que pour x86_64, le processeur de l'émulateur : clippy, l'APK, puis les tests unitaires du moteur dans l'émulateur. FFmpeg y est en cache, et n'est recompilé que si `build.sh` change (`just android-ffmpeg-cache-key`). L'installation d'Android est commune à ses workflows (`.github/actions/setup-android`). `cache.yml` remplit aussi les caches de FFmpeg pour l'ARM, que seules les releases compilent : un tag ne voit que les caches de `main`. L'ARM se vérifie sur un téléphone (`just android-test`). Ne pas chercher à corriger ce qui ne casse que sous macOS avant de le réactiver.
 
