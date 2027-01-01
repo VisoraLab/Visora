@@ -45,7 +45,7 @@ use crate::reveal::reveal;
 use crate::sharing::{AddDevice, AddDeviceEvent, ServerWindow, Sharing};
 #[cfg(windows)]
 use crate::taskbar::{self, Taskbar};
-use crate::title_bar::{self, LibraryButton};
+use crate::title_bar::{self, Grab, LibraryButton};
 use crate::update;
 use crate::view::{Placement, PlayerEvent, PlayerView};
 use crate::window_bounds::{self, SavedBounds};
@@ -173,6 +173,8 @@ pub struct Shell {
     streaming: Option<Task<()>>,
     /// Looks for the next media that is still there.
     stepping: Option<Task<()>>,
+    /// Of the window, by its title bar.
+    grab: Grab,
     /// Shows the video alone, while the window of the shell is closed.
     pip: Option<WindowHandle<Pip>>,
     /// The library shared with other devices.
@@ -286,6 +288,7 @@ impl Shell {
             finding: None,
             streaming: None,
             stepping: None,
+            grab: Grab::default(),
             pip: None,
             sharing,
             sharing_window: None,
@@ -2140,8 +2143,15 @@ impl Render for Shell {
             // The library needs it to leave full screen.
             .when((!fullscreen || !in_player) && !hides_ui, |root| {
                 let update = self.updater.read(cx).announced(cx).is_some();
-                let bar =
-                    title_bar::title_bar(title, library_button, update, has_video, window, cx);
+                let bar = title_bar::title_bar(
+                    title,
+                    library_button,
+                    update,
+                    has_video,
+                    &self.grab,
+                    window,
+                    cx,
+                );
                 root.child(
                     div()
                         .relative()

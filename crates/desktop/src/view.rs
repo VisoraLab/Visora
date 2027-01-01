@@ -50,6 +50,7 @@ use crate::playback::Playback;
 use crate::player_controls::{self, Slider, Status};
 use crate::player_options::{self, Typed, Typing};
 use crate::subtitle_options::{Edit, SubtitleOptions};
+use crate::title_bar::Grab;
 use crate::video_options::{ColorField, VideoOptions};
 use crate::visualizer::Drawing;
 
@@ -277,6 +278,8 @@ pub struct PlayerView {
     time_left: bool,
     /// The mouse is over the video, and not over something that covers it.
     over_video: bool,
+    /// Of the window of the picture in picture, by the video.
+    grab: Grab,
     hide: Option<Task<()>>,
     mouse: Point<Pixels>,
     dragged: Option<Slider>,
@@ -356,6 +359,7 @@ impl PlayerView {
             hides_ui: false,
             time_left: false,
             over_video: false,
+            grab: Grab::default(),
             hide: None,
             mouse: Point::default(),
             dragged: None,
@@ -2236,7 +2240,7 @@ impl PlayerView {
             // A key, such as the one that enters full screen, keeps the mouse there.
             .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
             .on_hover(cx.listener(|view, over: &bool, _, _| view.over_video = *over))
-            .on_mouse_down(MouseButton::Left, |_, window, _| window.start_window_move())
+            .map(|video| self.grab.moves_window(video))
             // Where the system offers to keep it above the others, on Wayland.
             .on_mouse_down(MouseButton::Right, |event, window, _| {
                 window.show_window_menu(event.position);
