@@ -9,15 +9,15 @@ use common::settings::Settings;
 use common::state::State;
 use gpui::{
     AnyView, App, AppContext as _, Context, DispatchPhase, Entity, FocusHandle, IntoElement,
-    Pixels, Point, Render, ScrollEvent, ScrollSource, Subscription, Task, TouchPhase, Window,
-    actions, canvas, div, prelude::*, rgb,
+    Pixels, Render, ScrollEvent, ScrollSource, Subscription, Task, TouchPhase, Window, actions,
+    canvas, div, prelude::*, rgb,
 };
 use i18n::tr;
 use log::warn;
 use ui::command::Command;
 use ui::library::Address;
 use ui::media_session;
-use ui::menu::{Item, Menu, MenuHost, MenuSlot};
+use ui::menu::{Item, Menu, MenuHost, MenuSlot, Origin};
 use ui::motion::{self, Closing};
 use ui::online_subtitles::request_form::{RequestForm, RequestFormEvent};
 use ui::online_subtitles::sign_in::{SignIn, SignInEvent};
@@ -511,7 +511,7 @@ impl Shell {
         cx.notify();
     }
 
-    fn show_items(&mut self, items: Vec<Item>, at: Point<Pixels>) {
+    fn show_items(&mut self, items: Vec<Item>, at: impl Into<Origin>) {
         self.menu.open(Menu::new(at, items, Input::Touch));
     }
 

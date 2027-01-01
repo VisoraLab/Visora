@@ -27,7 +27,7 @@ use ui::controls::{self, Drags, glyph};
 use ui::framing::{self, Framing, FramingChange, Placed, Zoom};
 use ui::icons::icon;
 use ui::media_session::Session;
-use ui::menu::{Item, Shortcut};
+use ui::menu::{Item, Origin, Shortcut};
 use ui::motion::{self, Glide, Presence};
 use ui::online_subtitles::{Known, Rows};
 use ui::options::{self, Form};
@@ -145,10 +145,10 @@ pub enum PlayerEvent {
     ToggleLists,
     /// The user wants the menu of the player, where the mouse is.
     Menu,
-    /// The user chooses one of those, in a menu with its corner there.
+    /// The user chooses one of those, in a menu there.
     Choose {
         items: Vec<Item>,
-        at: Point<Pixels>,
+        at: Origin,
     },
     /// The user is done typing: keys are shortcuts again.
     Typed,
@@ -1052,7 +1052,10 @@ impl PlayerView {
                     tr!("move-to-trash"),
                     Command::TrashSubtitles(*track),
                 )];
-                cx.emit(PlayerEvent::Choose { items, at: *at });
+                cx.emit(PlayerEvent::Choose {
+                    items,
+                    at: (*at).into(),
+                });
             }
             SourcesEvent::SignIn => cx.emit(PlayerEvent::SignIn),
             SourcesEvent::EditRequest => cx.emit(PlayerEvent::EditRequest(self.sources.clone())),
@@ -2085,7 +2088,7 @@ impl Form for PlayerView {
         cx.notify();
     }
 
-    fn choose(&mut self, items: Vec<Item>, at: Point<Pixels>, cx: &mut Context<Self>) {
+    fn choose(&mut self, items: Vec<Item>, at: Origin, cx: &mut Context<Self>) {
         cx.emit(PlayerEvent::Choose { items, at });
     }
 }

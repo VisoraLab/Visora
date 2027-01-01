@@ -30,6 +30,7 @@ that month.
 
 ### Fixed
 
+- Open the menu of a field of the settings below it, or above it near the bottom of the screen, rather than beside it or over it on the desktop.
 - No longer flash the title of a video over it while it opens on the desktop.
 - Change the speed with the keys on Windows with a keyboard that types the brackets with AltGr, such as a French one, and in picture in picture.
 - Find the volume again on the desktop even when the app did not quit by itself the last time.

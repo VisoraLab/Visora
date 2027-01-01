@@ -14,7 +14,7 @@ use common::state::State;
 
 use gpui::{
     App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render, ScrollHandle,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, ScrollHandle,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, Task,
     Window, div, prelude::FluentBuilder as _, px, relative, rgb,
 };
@@ -28,7 +28,7 @@ use ui::controls::{Drags, button, glyph};
 
 use ui::icons::icon;
 
-use ui::menu::Item;
+use ui::menu::{Item, Origin};
 
 use ui::motion;
 
@@ -92,10 +92,10 @@ enum Erase {
 pub enum PreferencesEvent {
     Close,
     Run(Command),
-    /// The user chooses one of those, in a menu with its corner there.
+    /// The user chooses one of those, in a menu there.
     Choose {
         items: Vec<Item>,
-        at: Point<Pixels>,
+        at: Origin,
     },
     /// The user wants to see the update found.
     ShowUpdate,
@@ -651,7 +651,7 @@ impl Form for Preferences {
         cx.notify();
     }
 
-    fn choose(&mut self, items: Vec<Item>, at: Point<Pixels>, cx: &mut Context<Self>) {
+    fn choose(&mut self, items: Vec<Item>, at: Origin, cx: &mut Context<Self>) {
         cx.emit(PreferencesEvent::Choose { items, at });
     }
 }
