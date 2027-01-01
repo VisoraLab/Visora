@@ -8,6 +8,10 @@ that month.
 
 ## [Unreleased]
 
+### Fixed
+
+- Open a folder or a disk of the library itself in the file manager on the desktop, rather than the folder that contains it, and the closest folder when the file to show is missing, such as the configuration file before any setting is changed.
+
 ## [27.01] - 2027-01-01
 
 ### Added
