@@ -22,7 +22,8 @@ that month.
 - Go back and forward in the library with Alt + ← and Alt + →, or the side buttons of the mouse.
 - Go through the library, the panel over the video, its menus, its popups and the settings with the keyboard on the desktop: Tab and Shift + Tab move from one thing to the next, the arrows move in the grid of the library and in a menu, and Enter opens or chooses what is outlined, or the first result of a search in the library.
 - Run Visora twice with `--profile`, each profile with its own library, history and settings, named in the title of its window.
-- Hold Space, or the button over the video, to play at 2x until you let go, or hold a finger on the video on Android; choose the speed, or turn it off, in the settings.
+- Hold Space, or the button over the video, to play at 2x until you let go, or hold a finger on the video on Android; choose the speed, up to 4x, in the settings.
+- Set a sleep timer for every playback in the general settings, which pauses it after a while or at the end of the media; choose another one in the player, now also on Android, until Visora quits.
 - Share your library with your other devices on the desktop, from Share the Library… in the menu: each device asks once to be let in, over an encrypted connection. On the other device, add its id under Stream in the library, browse and search its folders as your own, with their pictures and how far you played each video, and play its videos where you left them, on any device, with the tracks you chose. Subtitles you add or download for them are kept with the video on the device that shares it. Share without opening the window with `--share`.
 - Add a device on Android by scanning the QR code shown in Share the Library… on the desktop.
 - Open Share the Library… with Ctrl + Shift + S on the desktop, and close its window with Escape.
@@ -65,6 +66,8 @@ that month.
 ### Changed
 
 - Read what an update changes in a wider popup, with a scroll bar, and a button that goes straight to its end.
+- Play up to 4x, rather than 2x.
+- Find fewer settings: the screen always stays on while a video plays, a double click always goes to full screen, and the grid or list of the library is only chosen in the library itself.
 - Remove all recents from the menu of Recent on the desktop, or of the history on Android, in place of the Privacy settings: Visora now always remembers where you stopped.
 - See the whole library beside the queue, bookmarks and chapters on the desktop, which no longer cover its last columns while the small player is shown.
 - See the whole picture of a video taller than wide in the library and in the queue on Android, instead of its middle.

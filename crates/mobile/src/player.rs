@@ -36,6 +36,7 @@ use ui::media_session::{Command, Session};
 use ui::menu::Item;
 use ui::motion::Presence;
 use ui::sharing::Sharing;
+use ui::sleep_timer::Sleep;
 use ui::store::{self, Store};
 use ui::subtitles::Subtitles;
 use ui::track_sources::{self, Document, Input, Media as MediaFile, SourcesEvent, TrackSources};
@@ -279,6 +280,9 @@ pub struct PlayerView {
     session: Option<Session>,
     /// The screen is kept on.
     awake: bool,
+    sleep: Sleep,
+    /// Pauses once the timer is over.
+    sleeping: Option<Task<()>>,
     /// What is over the video in full screen, as the window was last made for it.
     over: Over,
     _subscriptions: Vec<Subscription>,
@@ -620,6 +624,8 @@ impl PlayerView {
             brightness: None,
             session: None,
             awake: false,
+            sleep: Sleep::default(),
+            sleeping: None,
             over: Over::Nothing,
             _subscriptions: vec![
                 lifecycle,
@@ -829,6 +835,9 @@ impl PlayerView {
     /// Stops playback and forgets the media: nothing is shown any more.
     pub fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.stop(cx);
+        if self.sleep.follow(None, false) {
+            self.plan_sleep(window, cx);
+        }
         self.opening = None;
         self.message = None;
         self.show_picture(None, window, cx);
@@ -1547,7 +1556,6 @@ impl PlayerView {
                 .player
                 .set_equalizer(settings.audio.equalizer.applied());
         }
-        self.keep_awake(cx);
         cx.notify();
     }
 
@@ -1694,12 +1702,21 @@ impl PlayerView {
             cx.notify(); // the time shown
         }
         self.update_session(position);
-        self.keep_awake(cx);
+        self.keep_awake();
+        // At the end, the next media may follow: the timer goes on.
+        let sleep_timer = self.settings.read(cx).data().sleep_timer;
+        if !ended && self.sleep.follow(sleep_timer, self.is_playing()) {
+            self.plan_sleep(window, cx);
+        }
         self.allow_picture_in_picture();
         if ended && !self.ended {
             self.ended = true;
             self.save_position(cx);
             self.show_controls(window, cx);
+            if self.sleep.ends_with_media() {
+                self.sleep.finish();
+                return;
+            }
             if self.settings.read(cx).data().repeat == Repeat::One {
                 self.replay(window, cx);
                 return;
@@ -1719,6 +1736,23 @@ impl PlayerView {
                 let _ = view.update_in(cx, |view, window, cx| view.tick(window, cx));
             })
         });
+    }
+
+    /// Pauses in time, or not any more. To be called once the sleep timer changed.
+    fn plan_sleep(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sleeping = self.sleep.left().map(|left| {
+            cx.spawn_in(window, async move |view, cx| {
+                cx.background_executor().timer(left).await;
+                let _ = view.update_in(cx, |view, window, cx| {
+                    info!("the sleep timer pauses playback");
+                    view.sleep.finish();
+                    view.opening = None; // it would play
+                    view.set_playing(false, window, cx);
+                    cx.notify();
+                });
+            })
+        });
+        cx.notify();
     }
 
     /// Tells the system what plays, when that changed.
@@ -1765,10 +1799,9 @@ impl PlayerView {
         }
     }
 
-    /// Keeps the screen on while a video plays, if the user wants it.
-    fn keep_awake(&mut self, cx: &mut Context<Self>) {
-        let wanted = self.settings.read(cx).data().video.keep_screen_on
-            && self.is_playing()
+    /// Keeps the screen on while a video plays.
+    fn keep_awake(&mut self) {
+        let wanted = self.is_playing()
             && self
                 .media
                 .as_ref()
@@ -2039,9 +2072,6 @@ impl PlayerView {
         let Some(media) = &mut self.media else {
             return;
         };
-        if !controls.hold_faster {
-            return;
-        }
         self.faster = Some(Faster {
             speed: media.player.speed(),
             was_paused,

@@ -2,8 +2,10 @@
 
 use gpui::SharedString;
 
-/// Those written below the slider.
-pub const SPEEDS: [f64; 8] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
+/// Those offered in the menus, and that the keys go through.
+pub const SPEEDS: [f64; 12] = [
+    0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0, 3.5, 4.0,
+];
 
 /// `1.25x`
 pub fn speed_name(speed: f64) -> SharedString {

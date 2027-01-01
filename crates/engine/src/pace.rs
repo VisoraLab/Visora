@@ -2,7 +2,7 @@
 
 /// The slowest and the fastest speeds.
 pub const MIN_SPEED: f64 = 0.25;
-pub const MAX_SPEED: f64 = 2.0;
+pub const MAX_SPEED: f64 = 4.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Direction {

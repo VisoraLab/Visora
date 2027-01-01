@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use common::language::Language;
-use common::settings::{AwakeUnread, Color, FontSize, Outline, Settings, Speakers};
+use common::settings::{AwakeUnread, Color, FontSize, Outline, Settings, SleepTimer, Speakers};
 use gpui::SharedString;
 
 use ui::fonts::DEFAULT_FONT;
@@ -14,6 +14,7 @@ use ui::options::Unset;
 /// A setting whose value is chosen on a page of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Choice {
+    SleepTimer,
     Speakers,
     AudioLanguage,
     SubtitleLanguage,
@@ -49,6 +50,7 @@ pub struct Choosable {
 impl Choice {
     pub fn title(self) -> &'static str {
         match self {
+            Self::SleepTimer => "Sleep Timer",
             Self::Speakers => "Speakers",
             Self::AudioLanguage => "Preferred Audio Language",
             Self::SubtitleLanguage => "Preferred Subtitle Language",
@@ -66,6 +68,7 @@ impl Choice {
     pub fn value(self, settings: &Settings) -> SharedString {
         let subtitles = &settings.subtitles;
         match self {
+            Self::SleepTimer => SleepTimer::name(settings.sleep_timer).into(),
             Self::Speakers => settings.audio.stereo.name().into(),
             Self::AudioLanguage => language_name(settings.audio.language, Unset::Original),
             Self::SubtitleLanguage => language_name(subtitles.language, Unset::System),
@@ -83,6 +86,11 @@ impl Choice {
     pub fn choosables(self, settings: &Settings, fonts: &[SharedString]) -> Vec<Choosable> {
         let subtitles = &settings.subtitles;
         match self {
+            Self::SleepTimer => checks(
+                SleepTimer::CHOICES.map(|timer| (SleepTimer::name(timer).into(), timer)),
+                settings.sleep_timer,
+                |settings, timer| settings.sleep_timer = timer,
+            ),
             Self::Speakers => checks(
                 Speakers::ALL.map(|mode| (mode.name().into(), mode)),
                 settings.audio.stereo,

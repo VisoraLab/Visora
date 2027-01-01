@@ -89,7 +89,6 @@ impl Section {
                 let first = Settings::default();
                 settings.history.resume = first.history.resume;
                 settings.playback.play_next = first.playback.play_next;
-                settings.controls.hold_faster = first.controls.hold_faster;
                 settings.controls.hold_speed = first.controls.hold_speed;
             },
             Self::Video => |settings| settings.video = Default::default(),
@@ -151,20 +150,10 @@ impl SettingsPage {
                     cx,
                 ),
                 heading("Hold to Play Faster"),
-                self.toggle(
-                    Toggle {
-                        id: "hold-faster",
-                        name: "Hold the Video",
-                        note: Some("As long as the finger stays on it"),
-                        on: settings.controls.hold_faster,
-                        change: |settings| settings.controls.hold_faster ^= true,
-                    },
-                    cx,
-                ),
                 self.step(
                     "hold-speed",
                     "Speed",
-                    None,
+                    Some("While a finger is held on the video"),
                     speed_name(settings.controls.hold_speed),
                     |settings, sign| {
                         let speed =
@@ -183,16 +172,6 @@ impl SettingsPage {
                         note: Some("Uses the graphics chip when it can, from the next media"),
                         on: settings.video.hardware,
                         change: |settings| settings.video.hardware ^= true,
-                    },
-                    cx,
-                ),
-                self.toggle(
-                    Toggle {
-                        id: "keep-screen-on",
-                        name: "Keep the Screen On",
-                        note: Some("While a video plays"),
-                        on: settings.video.keep_screen_on,
-                        change: |settings| settings.video.keep_screen_on ^= true,
                     },
                     cx,
                 ),
@@ -230,6 +209,8 @@ impl SettingsPage {
             false => Vec::new(),
         };
         let rows = vec![
+            heading("Playback"),
+            self.link(Choice::SleepTimer, settings, None, cx),
             heading("Settings"),
             self.erase_button(
                 Reset::All,
