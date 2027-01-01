@@ -810,6 +810,10 @@ impl MenuHost for Shell {
             Command::Dequeue(media) => {
                 store::update(&self.state, cx, move |state| state.queue.remove(&media));
             }
+            Command::ClearQueue => {
+                self.finding = None; // the series would come back
+                store::update(&self.state, cx, |state| state.queue.clear_others());
+            }
             Command::Forget(media) => {
                 (self.library).update(cx, |library, cx| library.forget(&media, cx));
             }

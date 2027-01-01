@@ -43,6 +43,8 @@ pub enum Command {
     Enqueue(Vec<Address>),
     /// Takes it out of the queue.
     Dequeue(Address),
+    /// Takes everything out of the queue but what plays.
+    ClearQueue,
     /// Starts a selection with this folder or media, to select others.
     #[cfg_attr(
         not(target_os = "android"),

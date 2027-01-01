@@ -58,7 +58,7 @@ that month.
 - Update Visora on Windows from the app: an Update button in the title bar tells of a new release, or of a new nightly for Visora Nightly, looked for once a day. See what changed, download it, then install it: Visora closes, and opens again once updated. Turn the daily check off, or check now, in the general settings.
 - Play the videos of your other devices one after the other: the series of the one you play comes in your queue, where you can also add others, beside those of this device, from their menu. Those of a device that is off are skipped.
 - Find the videos played from your other devices in Recent, and in the history on Android, with their pictures and how far you played them.
-- Remove a media from the queue with a right click on it on the desktop, or by holding a finger on it on Android.
+- Remove a media from the queue with a right click on it on the desktop, or by holding a finger on it on Android, except the one that plays, or clear the queue around it from the same menu.
 - Open the devices you added from the home page of Visora on Android, under Stream.
 
 ### Changed
@@ -95,7 +95,7 @@ that month.
 - Refresh the external tracks to see those whose file was deleted go away, rather than stay in the list, and no longer marked as downloaded among the subtitles found online.
 - Watch a video in full screen on the desktop without the bottom bar after pressing F: it now hides with the cursor.
 - Tap a list on Android as soon as it is scrolled to its end, such as a subtitle found online: the tap is no longer lost while the list seems to be still.
-- Start with an empty queue on Android after closing the player, rather than find what was in it before under the next video.
+- Start with an empty queue after closing the player, rather than find what was in it before under the next video.
 - Keep your place in the tracks on Android when a subtitle download ends, rather than seeing the list move down by a row.
 - Watch the video on Android without it shaking for a moment after the tracks panel closes or opens, while the controls are hidden.
 - See the whole screen on Android after minimizing a video quickly turns the screen, rather than only its top, the rest staying black.

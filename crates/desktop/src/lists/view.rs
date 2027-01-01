@@ -240,8 +240,13 @@ impl Lists {
         };
         let entries = self.state.read(cx).data().queue.entries();
         // Selects another one: the user may want to remove several.
+        let current = self.state.read(cx).data().queue.current();
         self.selected_entry = (entries.iter().position(|entry| entry.media == media))
-            .and_then(|at| entries.get(at + 1).or(entries.get(at.checked_sub(1)?)))
+            .and_then(|at| {
+                let around = [Some(at + 1), at.checked_sub(1)].into_iter().flatten();
+                (around.filter_map(|at| entries.get(at)))
+                    .find(|entry| current != Some(&entry.media))
+            })
             .map(|entry| entry.media.clone());
         store::update(&self.state, cx, move |state| state.queue.remove(&media));
         cx.notify();
@@ -250,10 +255,20 @@ impl Lists {
     /// Selects `media` too, to show which entry the menu is about.
     fn show_entry_menu(&mut self, media: Address, cx: &mut Context<Self>) {
         self.selected_entry = Some(media.clone());
+        let plays = self.state.read(cx).data().queue.current() == Some(&media);
         cx.emit(ListsEvent::Menu(vec![
-            Item::new("Remove from Queue", Command::Dequeue(media)).icon(icon!("remove")),
+            Item::new("Remove from Queue", Command::Dequeue(media))
+                .icon(icon!("remove"))
+                .enabled(!plays),
+            self.clear_item(cx),
         ]));
         cx.notify();
+    }
+
+    fn clear_item(&self, cx: &Context<Self>) -> Item {
+        Item::new("Clear the Queue", Command::ClearQueue)
+            .icon(icon!("close"))
+            .enabled(self.state.read(cx).data().queue.has_others())
     }
 
     /// Lets the user choose a file to add to the queue.
@@ -309,7 +324,9 @@ impl Lists {
         let (count, shuffled) = (queue.entries().len(), queue.is_shuffled());
         let known = (queue.entries().iter()).filter_map(|entry| self.duration(&entry.media));
         let total: f64 = known.sum();
-        let selected = (self.selected_entry.as_ref())
+        // What plays cannot be removed.
+        let removable = (self.selected_entry.as_ref())
+            .filter(|media| queue.current() != Some(*media))
             .is_some_and(|media| queue.entries().iter().any(|entry| entry.media == *media));
         let repeat = self.settings.read(cx).data().repeat;
 
@@ -357,7 +374,7 @@ impl Lists {
                     store::update(&lists.state, cx, |state| state.queue.toggle_shuffle());
                 },
             ))
-            .child(remove_button(selected, cx, Self::remove_entry))
+            .child(remove_button(removable, cx, Self::remove_entry))
             .child(button("add-entry", icon!("add"), cx, |lists, _, cx| {
                 lists.ask_entry(cx);
             }));
@@ -372,6 +389,14 @@ impl Lists {
                 div()
                     .flex_1()
                     .min_h_0()
+                    // Below the entries, which have their own menu.
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|lists, _, _, cx| {
+                            cx.stop_propagation();
+                            cx.emit(ListsEvent::Menu(vec![lists.clear_item(cx)]));
+                        }),
+                    )
                     .child(lines.track_scroll(&self.scroll).size_full()),
             )
             .into_any_element()

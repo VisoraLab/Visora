@@ -722,10 +722,8 @@ impl Shell {
     }
 
     /// Closes the media, or gives up on opening one, or on the one offered,
-    /// and goes back to the library.
+    /// empties the queue and goes back to the library.
     fn stop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.stepping = None;
-        self.streaming = None;
         self.player
             .update(cx, |player, cx| player.close(window, cx));
         if self.screen != Screen::Library {
@@ -1208,6 +1206,10 @@ impl Shell {
             Command::Dequeue(media) => {
                 store::update(&self.state, cx, move |state| state.queue.remove(&media));
             }
+            Command::ClearQueue => {
+                self.finding = None; // the series would come back
+                store::update(&self.state, cx, |state| state.queue.clear_others());
+            }
             Command::Enqueue(added) => {
                 self.library.update(cx, Library::clear_selection);
                 store::update(&self.state, cx, move |state| {
@@ -1378,6 +1380,12 @@ impl Shell {
                     .update(cx, |lists, cx| lists.set_media(media, chapters, cx));
                 cx.notify();
             }
+            PlayerEvent::Closed => {
+                self.stepping = None;
+                self.streaming = None;
+                self.finding = None;
+                store::update(&self.state, cx, |state| state.queue.clear());
+            }
             PlayerEvent::Progress(position) => {
                 self.library
                     .update(cx, |library, cx| library.remember(position, cx));
@@ -1439,7 +1447,7 @@ impl Shell {
     ) {
         match event {
             ListsEvent::Play(media) => {
-                // One click also selects it, to remove it.
+                // It would start again.
                 if self.player.read(cx).address() == Some(media) {
                     return;
                 }

@@ -247,8 +247,15 @@ fn card(
             long_press_area(move |window, cx| {
                 let at = window.mouse_position();
                 let remove = Item::new("Remove from Queue", Command::Dequeue(held.clone()));
-                let items = vec![remove.icon(icon!("remove"))];
-                let _ = player.update(cx, |_, cx| cx.emit(PlayerEvent::Menu { items, at }));
+                // What plays cannot be removed.
+                let remove = remove.icon(icon!("remove")).enabled(!playing);
+                let _ = player.update(cx, |view, cx| {
+                    let clear = Item::new("Clear the Queue", Command::ClearQueue)
+                        .icon(icon!("close"))
+                        .enabled(view.state.read(cx).data().queue.has_others());
+                    let items = vec![remove, clear];
+                    cx.emit(PlayerEvent::Menu { items, at });
+                });
             })
             .absolute()
             .inset_0(),
