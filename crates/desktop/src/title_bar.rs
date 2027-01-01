@@ -4,7 +4,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use gpui::{
-    AnyElement, Context, CursorStyle, Decorations, DispatchPhase, Div, InteractiveElement,
+    AnyElement, App, Context, CursorStyle, Decorations, DispatchPhase, Div, InteractiveElement,
     IntoElement, MouseButton, MouseMoveEvent, ParentElement, Pixels, Point, ResizeEdge,
     SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Window,
     WindowControlArea, canvas, div, img, point, prelude::FluentBuilder as _, px, relative, rems,
@@ -124,8 +124,13 @@ pub struct Grab(Rc<Cell<Option<Point<Pixels>>>>);
 impl Grab {
     /// Makes `area` move the window once the mouse pulls it. Not as soon as the button is
     /// down: Windows then waits for the mouse to move, for up to half a second, and
-    /// nothing is drawn meanwhile.
-    pub fn moves_window<E: InteractiveElement + ParentElement>(&self, area: E) -> E {
+    /// nothing is drawn meanwhile. `on_move` is called just before: the system then keeps
+    /// the release of the button.
+    pub fn moves_window<E: InteractiveElement + ParentElement>(
+        &self,
+        area: E,
+        on_move: impl Fn(&mut App) + 'static,
+    ) -> E {
         let (pressed, pulled) = (self.0.clone(), self.0.clone());
         area.on_mouse_down(MouseButton::Left, move |event, _, _| {
             pressed.set(Some(event.position));
@@ -135,7 +140,7 @@ impl Grab {
             canvas(
                 |_, _, _| {},
                 move |_, _, window, _| {
-                    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, _| {
+                    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                         if phase != DispatchPhase::Capture {
                             return;
                         }
@@ -146,6 +151,7 @@ impl Grab {
                             pulled.set(None);
                         } else if (event.position - from).magnitude() >= PULLED_AFTER {
                             pulled.set(None);
+                            on_move(cx);
                             window.start_window_move();
                         }
                     });
@@ -154,19 +160,24 @@ impl Grab {
             .absolute(),
         )
     }
+
+    /// The button is held for something else: the mouse does not move the window anymore.
+    pub fn let_go(&self) {
+        self.0.set(None);
+    }
 }
 
 /// Makes `area` a place to grab the window from, or to maximize it with two clicks. On
 /// Windows, a right click opens its menu. What is not to be grabbed in it, such as a
 /// button, must block the mouse.
 pub fn grabs_window<E: InteractiveElement + ParentElement>(area: E, grab: &Grab) -> E {
-    let area = grab
-        .moves_window(area)
-        .on_mouse_down(MouseButton::Left, |event, window, _| {
-            if event.click_count.is_multiple_of(2) && window.window_controls().maximize {
-                window.zoom_window();
-            }
-        });
+    let area =
+        grab.moves_window(area, |_| {})
+            .on_mouse_down(MouseButton::Left, |event, window, _| {
+                if event.click_count.is_multiple_of(2) && window.window_controls().maximize {
+                    window.zoom_window();
+                }
+            });
     if cfg!(not(windows)) {
         return area;
     }
