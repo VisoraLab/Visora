@@ -31,7 +31,7 @@ pub struct Entry {
 #[serde(rename_all = "snake_case")]
 enum Cursor {
     At(usize),
-    /// Nothing was played yet, or what plays was removed: this comes next.
+    /// Nothing was played yet, or what plays left with its device: this comes next.
     Before(usize),
 }
 
@@ -251,6 +251,21 @@ impl Queue {
         *self = Self::default();
     }
 
+    /// Removes everything but what plays, what the user added too.
+    pub fn clear_others(&mut self) {
+        let current = self.current_index().map(|at| self.entries.swap_remove(at));
+        *self = Self::default();
+        if let Some(entry) = current {
+            self.entries.push(entry);
+            self.cursor = Cursor::At(0);
+        }
+    }
+
+    /// Whether [`Self::clear_others`] would remove something.
+    pub fn has_others(&self) -> bool {
+        self.entries.len() > usize::from(self.current().is_some())
+    }
+
     /// Moves to an entry. Does nothing if it was removed.
     pub fn select(&mut self, media: &Address) {
         if let Some(at) = self.index_of(media) {
@@ -289,18 +304,24 @@ impl Queue {
         if self.current() == Some(media) {
             return false;
         }
-        self.remove(media);
+        if let Some(at) = self.index_of(media) {
+            self.take(at);
+        }
         true
     }
 
-    /// If this is what plays, what followed is still next.
+    /// Does nothing if this is what plays: it only leaves with the whole queue.
     pub fn remove(&mut self, media: &Address) {
+        if self.current() == Some(media) {
+            return;
+        }
         if let Some(at) = self.index_of(media) {
             self.take(at);
         }
     }
 
-    /// Removes the media that `server` shares.
+    /// Removes the media that `server` shares, even what plays: what followed is
+    /// still next.
     pub fn remove_device(&mut self, server: EndpointId) {
         for at in (0..self.entries.len()).rev() {
             if self.entries[at].media.server() == Some(server) {
@@ -489,9 +510,15 @@ mod tests {
     }
 
     #[test]
-    fn removing_what_plays_keeps_what_follows() {
+    fn what_plays_cannot_be_removed() {
+        assert_eq!(after(|q| q.remove(&file("3"))), "1 2 [3] 4 5");
+        assert_eq!(after(Queue::clear_others), "[3]");
+    }
+
+    #[test]
+    fn what_plays_leaving_with_its_device_keeps_what_follows() {
         let mut queue = series();
-        queue.remove(&file("3"));
+        queue.take(2);
         assert_eq!(shown(&queue), "1 2 |4 5");
         assert_eq!(queue.at_end(Repeat::One), paths("4 5"));
         assert_eq!(queue.before(Repeat::Off).next(), Some(&file("2")));

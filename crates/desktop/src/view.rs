@@ -118,6 +118,8 @@ pub enum Placement {
 pub enum PlayerEvent {
     /// Another media was opened, or it was closed: see [`PlayerView::media`].
     MediaChanged,
+    /// The user is done with the media, or with the one offered: the queue goes too.
+    Closed,
     /// Playback moved on: sent from time to time, and when it stops.
     Progress(Position),
     /// The user chose something for this media only: all that is now chosen.
@@ -630,6 +632,7 @@ impl PlayerView {
         (self.sources).update(cx, |sources, cx| sources.media_changed(None, cx));
         window.set_window_title(&crate::window_title());
         cx.emit(PlayerEvent::MediaChanged);
+        cx.emit(PlayerEvent::Closed);
         cx.notify();
     }
 
