@@ -53,7 +53,7 @@ that month.
 
 ### Changed
 
-- Remove all recents from the menu of Recent on the desktop, or of the home page and the history on Android, in place of the Privacy settings: Visora now always remembers where you stopped.
+- Remove all recents from the menu of Recent on the desktop, or of the history on Android, in place of the Privacy settings: Visora now always remembers where you stopped.
 - See the whole library beside the queue, bookmarks and chapters on the desktop, which no longer cover its last columns while the small player is shown.
 - See the whole picture of a video taller than wide in the library and in the queue on Android, instead of its middle.
 - See popups fade away when they close, and the version or the id of the device fade into "Copied" and back when you copy it.

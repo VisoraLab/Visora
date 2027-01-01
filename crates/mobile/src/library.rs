@@ -875,8 +875,7 @@ impl LibraryView {
                 Destination::History => menu,
             })
             .when(
-                matches!(self.destination, Destination::Home | Destination::History)
-                    && !self.history.is_empty(),
+                self.destination == Destination::History && !self.history.is_empty(),
                 |menu| {
                     let confirming = self.confirming_clear.is_some();
                     let name = match confirming {
