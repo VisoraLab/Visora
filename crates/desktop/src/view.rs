@@ -26,7 +26,7 @@ use ui::controls::{self, Drags, glyph};
 use ui::framing::{self, Framing, FramingChange, Placed, Zoom};
 use ui::icons::icon;
 use ui::media_session::Session;
-use ui::menu::Item;
+use ui::menu::{Item, Shortcut};
 use ui::motion::{self, Glide, Presence};
 use ui::online_subtitles::{Known, Rows};
 use ui::options::{self, Form};
@@ -44,11 +44,13 @@ use ui::{layout, statistics};
 use crate::audio_options::AudioOptions;
 use crate::awake::Awake;
 use crate::library::{Address, RemotePath};
+use crate::notice::{Change, Notice};
 use crate::on_screen;
 use crate::panel::{self, Content};
 use crate::playback::Playback;
 use crate::player_controls::{self, Slider, Status};
 use crate::player_options::{self, Typed, Typing};
+use crate::speed_key::SpeedKey;
 use crate::subtitle_options::{Edit, SubtitleOptions};
 use crate::title_bar::Grab;
 use crate::video_options::{ColorField, VideoOptions};
@@ -231,6 +233,8 @@ pub struct PlayerView {
     panel_memory: panel::Memory,
     /// An error to show, until the next click or key.
     message: Option<SharedString>,
+    /// What a key just changed.
+    notice: Notice,
     volume: f32,
     muted: bool,
     settings: Entity<Store<Settings>>,
@@ -344,6 +348,7 @@ impl PlayerView {
             panel_area: cx.focus_handle(),
             panel_memory,
             message: None,
+            notice: Notice::default(),
             volume: 1.0,
             muted: false,
             timer: None,
@@ -544,6 +549,34 @@ impl PlayerView {
         self.show_panel(None, window, cx);
     }
 
+    /// The same, with `key`.
+    pub fn toggle_ui_by_key(
+        &mut self,
+        key: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.toggle_ui(window, cx);
+        let change = match self.hides_ui {
+            true => Change::UiHidden,
+            false => Change::UiShown,
+        };
+        self.announce(change, key, cx);
+    }
+
+    /// Says over the video what `key` changed. Nothing in [`Placement::Mini`],
+    /// too small for it.
+    fn announce(&mut self, change: Change, key: &'static str, cx: &mut Context<Self>) {
+        if self.placement != Placement::Mini {
+            self.notice.show(change, Shortcut::Key(key), cx);
+        }
+    }
+
+    pub fn hide_notice(&mut self, cx: &mut Context<Self>) {
+        self.notice.hide();
+        cx.notify();
+    }
+
     pub fn set_placement(&mut self, placement: Placement, cx: &mut Context<Self>) {
         // From one window to another, the picture would come from elsewhere.
         let same_window = ![placement, self.placement].contains(&Placement::Pip);
@@ -552,6 +585,7 @@ impl PlayerView {
             self.glide = self.drawn.get().map(Glide::new);
         }
         self.placement = placement;
+        self.notice = Notice::default();
         match placement {
             Placement::Main => {}
             Placement::Mini | Placement::Pip => {
@@ -1508,14 +1542,20 @@ impl PlayerView {
         cx.notify();
     }
 
-    /// To the next speed offered in the menus, or the one before.
-    pub fn step_speed(&mut self, faster: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_speed(stepped_speed(self.speed, faster), window, cx);
-        self.show_bars(window, cx);
-    }
-
-    pub fn reset_speed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_speed(1.0, window, cx);
+    /// To the next speed offered in the menus, the one before, or the normal one.
+    pub fn speed_key_pressed(
+        &mut self,
+        key: SpeedKey,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let speed = match key {
+            SpeedKey::Slower => stepped_speed(self.speed, false),
+            SpeedKey::Faster => stepped_speed(self.speed, true),
+            SpeedKey::Normal => 1.0,
+        };
+        self.set_speed(speed, window, cx);
+        self.announce(Change::Speed(speed), key.name(), cx);
         self.show_bars(window, cx);
     }
 
@@ -1915,7 +1955,14 @@ impl PlayerView {
             "home" => self.command(window, cx, |player| player.seek(0.0)),
             _ if event.is_held => {}
             "space" => self.press(true, window, cx),
-            "m" => self.toggle_mute(window, cx),
+            "m" => {
+                self.toggle_mute(window, cx);
+                let change = match self.muted {
+                    true => Change::Muted,
+                    false => Change::Unmuted(self.volume),
+                };
+                self.announce(change, "M", cx);
+            }
             "f" => window.toggle_fullscreen(),
             "a" => self.toggle_panel(Tab::Tracks(TracksTab::Audio), window, cx),
             "s" => self.toggle_panel(Tab::Tracks(TracksTab::Subtitles), window, cx),
@@ -1927,7 +1974,7 @@ impl PlayerView {
                 self.show_panel(None, window, cx);
             }
             "escape" if window.is_fullscreen() && !had_message => window.toggle_fullscreen(),
-            "escape" if self.hides_ui && !had_message => self.toggle_ui(window, cx),
+            "escape" if self.hides_ui && !had_message => self.toggle_ui_by_key("Esc", window, cx),
             _ => {}
         }
     }
@@ -2141,6 +2188,7 @@ impl PlayerView {
         let cues = self.player.as_ref().map_or(&[][..], Player::subtitles);
         let looks = &self.settings.read(cx).data().subtitles;
         let panel = self.panel_content(window, cx);
+        let notice = self.notice.overlay(px(16.0), window, cx);
         let statistics = self.player.as_ref().filter(|_| settings.statistics);
 
         div()
@@ -2224,6 +2272,7 @@ impl PlayerView {
                 )
             })
             .children(statistics.map(statistics::overlay))
+            .children(notice)
             .when_some(panel, |area, (tab, content)| {
                 area.child(
                     div()
@@ -2250,6 +2299,9 @@ impl PlayerView {
         // Kept with Shift, to leave no bar around the video.
         window.set_resize_aspect_ratio(self.aspect());
         let shows_controls = self.bars_visible && window.is_window_hovered();
+        // Below the button in the same corner.
+        let top = if shows_controls { px(52.0) } else { px(16.0) };
+        let notice = self.notice.overlay(top, window, cx);
         let status = self.status(cx);
         let marks = self.cue_marks(cx);
         let controls =
@@ -2304,6 +2356,7 @@ impl PlayerView {
                 self.drawn.clone(),
             ))
             .children(subtitles)
+            .children(notice)
             .children(controls)
             .into_any_element()
     }

@@ -39,6 +39,8 @@ pub const BORDER: u32 = 0x3A332E;
 pub const GREEN: u32 = 0x7BE07B;
 /// Behind `GREEN`.
 pub const GREEN_DIM: u32 = 0x7BE07B26;
+/// What a key just changed, written over the video.
+pub const NOTICE: u32 = 0xFFFFFF;
 pub const SUBTITLE: u32 = 0xFFFFFF;
 pub const SUBTITLE_OUTLINE: u32 = 0x000000;
 /// Those offered for the subtitles.

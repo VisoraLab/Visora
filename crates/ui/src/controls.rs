@@ -208,6 +208,23 @@ fn button_box() -> Div {
         .rounded(px(6.0))
 }
 
+/// A key of the keyboard, or several pressed together, in the colour of the text
+/// around.
+pub fn key_cap(keys: SharedString) -> Div {
+    div()
+        .h(px(26.0))
+        .min_w(px(26.0))
+        .px_2()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.0))
+        .border_1()
+        .border_color(rgb(theme::BORDER))
+        .bg(rgb(theme::SURFACE_100))
+        .child(keys)
+}
+
 pub fn glyph(icon: &'static [u8], color: u32) -> Svg {
     svg()
         .data(icon)

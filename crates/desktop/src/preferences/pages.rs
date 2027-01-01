@@ -519,8 +519,6 @@ impl Builder<'_, '_> {
                 self.shortcut("Search", &[Shortcut::Secondary("F")]),
                 self.shortcut("Settings", &[Shortcut::Secondary(",")]),
                 self.shortcut("Share the Library", &[Shortcut::SecondaryShift("S")]),
-                self.shortcut("Undo in the Equalizer", &[Shortcut::Secondary("Z")]),
-                self.shortcut("Redo in the Equalizer", &[Shortcut::SecondaryShift("Z")]),
                 self.shortcut("Quit", &[Shortcut::Secondary("Q")]),
             ],
         )]
@@ -747,21 +745,9 @@ impl Builder<'_, '_> {
 
     fn shortcut(&self, name: impl Into<SharedString>, keys: &[Shortcut]) -> Line {
         let is_mac = self.cx.platform_info().is_mac();
-        let keys = keys.iter().map(|key| {
-            div()
-                .h(px(26.0))
-                .min_w(px(26.0))
-                .px_2()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(6.0))
-                .border_1()
-                .border_color(rgb(theme::BORDER))
-                .bg(rgb(theme::SURFACE_100))
-                .text_color(rgb(theme::MUTED))
-                .child(key.label(is_mac))
-        });
+        let keys = keys
+            .iter()
+            .map(|key| controls::key_cap(key.label(is_mac)).text_color(rgb(theme::MUTED)));
         Line::beside(name, div().flex().gap_1().children(keys))
     }
 }
