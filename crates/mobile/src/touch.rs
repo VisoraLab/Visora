@@ -5,8 +5,8 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use gpui::{
-    App, Bounds, Canvas, DispatchPhase, Hitbox, HitboxBehavior, LongPressEvent, Pixels, Point,
-    ScrollEvent, ScrollSource, TouchDragEvent, TouchPhase, Window, canvas, point, px,
+    App, Axis, Bounds, Canvas, DispatchPhase, Hitbox, HitboxBehavior, LongPressEvent, Pixels,
+    Point, ScrollEvent, ScrollSource, TouchDragEvent, TouchPhase, Window, canvas, point, px,
 };
 
 use crate::swipe::Speed;
@@ -112,6 +112,111 @@ pub fn touch_area(
     )
 }
 
+/// A finger that slides on a [`slide_area`].
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub enum Slide {
+    /// None, or one that slides the other way.
+    #[default]
+    None,
+    /// It is down, and did not move yet.
+    Still,
+    /// It slides, this far from where it came down.
+    Sliding(Point<Pixels>),
+}
+
+impl Slide {
+    /// Follows the finger of a scroll at `phase`, which moved by `delta`, `inside` if it
+    /// came down on the area, for an area that takes those that first slide along
+    /// `axis`. Says what the drag of that finger does, none while it is not taken: its
+    /// phases, each with how far it is from where it came down.
+    fn follow(
+        &mut self,
+        phase: TouchPhase,
+        delta: Point<Pixels>,
+        inside: bool,
+        axis: Axis,
+    ) -> Vec<(TouchPhase, Point<Pixels>)> {
+        if phase == TouchPhase::Started {
+            *self = match inside {
+                true => Self::Still,
+                false => Self::None,
+            };
+        }
+        let mut drag = Vec::new();
+        if *self == Self::Still && delta != Point::default() {
+            let along = match axis {
+                Axis::Horizontal => delta.x.abs() > delta.y.abs(),
+                Axis::Vertical => delta.y.abs() > delta.x.abs(),
+            };
+            *self = match along {
+                true => {
+                    drag.push((TouchPhase::Started, Point::default()));
+                    Self::Sliding(Point::default())
+                }
+                false => Self::None,
+            };
+        }
+        if let Self::Sliding(slid) = self {
+            *slid += delta;
+            drag.push((
+                match phase {
+                    TouchPhase::Started => TouchPhase::Moved,
+                    phase => phase,
+                },
+                *slid,
+            ));
+        }
+        if matches!(phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+            *self = Self::None;
+        }
+        drag
+    }
+}
+
+/// An area laid over buttons, which still take the taps: a finger that comes down there,
+/// then slides along `axis`, drags the area as it would a [`touch_area`]. `slide` follows
+/// it from a frame to the next. What lies over the area keeps its own scrolls.
+pub fn slide_area(
+    slide: Rc<Cell<Slide>>,
+    axis: Axis,
+    on_touch: impl Fn(&TouchDragEvent, Bounds<Pixels>, &mut Window, &mut App) + 'static,
+) -> Canvas<Hitbox> {
+    canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |bounds, hitbox, window, _| {
+            window.on_mouse_event(move |event: &ScrollEvent, phase, window, cx| {
+                if phase != DispatchPhase::Capture || event.source != ScrollSource::Touch {
+                    return;
+                }
+                let mut finger = slide.get();
+                let drag = finger.follow(
+                    event.touch_phase,
+                    event.delta.pixel_delta(window.line_height()),
+                    hitbox.should_handle_scroll(window),
+                    axis,
+                );
+                slide.set(finger);
+                if drag.is_empty() {
+                    return;
+                }
+                cx.stop_propagation();
+                if event.touch_phase == TouchPhase::Ended {
+                    // What the finger dragged does not fling.
+                    window.prevent_default();
+                }
+                for (phase, slid) in drag {
+                    let event = TouchDragEvent {
+                        phase,
+                        start_position: event.position,
+                        position: event.position + slid,
+                    };
+                    on_touch(&event, bounds, window, cx);
+                }
+            });
+        },
+    )
+}
+
 /// An area laid under a list, before it, which would scroll: `on_scroll` sees the
 /// scrolls of a finger first, and whether it came down inside the area, not on what
 /// covers it, and says whether it took them, for the list not to scroll, nor to fling once the finger lets go.
@@ -204,4 +309,59 @@ pub fn in_system_band(at: Point<Pixels>, window: &Window) -> bool {
         || at.y < band.top
         || at.x < band.left
         || at.x > size.width - band.right
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(x: f32, y: f32) -> Point<Pixels> {
+        point(px(x), px(y))
+    }
+
+    #[test]
+    fn a_slide_along_the_axis_is_a_drag() {
+        let mut slide = Slide::default();
+        let axis = Axis::Vertical;
+        assert_eq!(
+            slide.follow(TouchPhase::Started, at(0.0, 9.0), true, axis),
+            [
+                (TouchPhase::Started, at(0.0, 0.0)),
+                (TouchPhase::Moved, at(0.0, 9.0)),
+            ]
+        );
+        assert_eq!(
+            slide.follow(TouchPhase::Ended, at(0.0, 5.0), true, axis),
+            [(TouchPhase::Ended, at(0.0, 14.0))]
+        );
+        // The fling after it, if any.
+        assert_eq!(
+            slide.follow(TouchPhase::Moved, at(0.0, 5.0), true, axis),
+            []
+        );
+    }
+
+    #[test]
+    fn a_finger_that_stops_a_fling_says_later_which_way_it_slides() {
+        let mut slide = Slide::default();
+        let axis = Axis::Vertical;
+        assert_eq!(
+            slide.follow(TouchPhase::Started, at(0.0, 0.0), true, axis),
+            []
+        );
+        let moved = slide.follow(TouchPhase::Moved, at(0.0, 2.0), true, axis);
+        assert_eq!(moved.len(), 2);
+    }
+
+    #[test]
+    fn a_slide_the_other_way_or_from_elsewhere_is_left_alone() {
+        let mut slide = Slide::default();
+        let axis = Axis::Vertical;
+        for (delta, inside) in [(at(9.0, 0.0), true), (at(0.0, 9.0), false)] {
+            let started = slide.follow(TouchPhase::Started, delta, inside, axis);
+            assert_eq!(started, []);
+            let moved = slide.follow(TouchPhase::Moved, at(0.0, 9.0), true, axis);
+            assert_eq!(moved, []);
+        }
+    }
 }

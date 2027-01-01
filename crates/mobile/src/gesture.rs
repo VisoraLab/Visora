@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 use gpui::{Pixels, Point, Size};
 
 /// Further than that, a touch is a drag and not a tap.
-const SLOP: f32 = 12.0;
+pub const SLOP: f32 = 12.0;
+/// The [`SLOP`] of a finger already known to slide: whatever it does is a drag.
+pub const NO_SLOP: f32 = 0.0;
 /// Two taps closer in time than that are counted together: what a single tap did is
 /// undone that long after it, if it was a double one.
 pub const MULTI_TAP: Duration = Duration::from_millis(300);
@@ -107,6 +109,8 @@ pub struct Recognizer {
 struct Touch {
     start: Point<Pixels>,
     room: Room,
+    /// Further than that, it is a drag.
+    slop: f32,
     /// `None` while it may still be a tap, or if the drag means nothing.
     kind: Option<DragKind>,
     /// It moved too far to be a tap.
@@ -133,11 +137,13 @@ impl Tap {
 }
 
 impl Recognizer {
-    /// A finger came down at `at`, on a video in `room`.
-    pub fn start(&mut self, at: Point<Pixels>, room: Room) {
+    /// A finger came down at `at`, on a video in `room`. It drags once further than
+    /// `slop` from there: [`SLOP`], or [`NO_SLOP`].
+    pub fn start(&mut self, at: Point<Pixels>, room: Room, slop: f32) {
         self.touch = Some(Touch {
             start: at,
             room,
+            slop,
             kind: None,
             moved: false,
             held: false,
@@ -161,7 +167,7 @@ impl Recognizer {
         let touch = self.touch.as_mut().filter(|touch| !touch.held)?;
         let delta = at - touch.start;
         let (dx, dy) = (f32::from(delta.x), f32::from(delta.y));
-        if !touch.moved && dx.hypot(dy) > SLOP {
+        if !touch.moved && dx.hypot(dy) > touch.slop {
             touch.moved = true;
             touch.kind = kind(touch.start, touch.room, dx, dy, size);
         }
@@ -280,7 +286,7 @@ mod tests {
 
     fn drag_in(room: Room, from: Point<Pixels>, to: Point<Pixels>) -> Option<Gesture> {
         let mut recognizer = Recognizer::default();
-        recognizer.start(from, room);
+        recognizer.start(from, room, SLOP);
         recognizer.moved(to, SCREEN);
         recognizer.ended(to, SCREEN, Instant::now())
     }
@@ -290,7 +296,7 @@ mod tests {
         let mut recognizer = Recognizer::default();
         let now = Instant::now();
         let mut tap = |x, after| {
-            recognizer.start(at(x, 200.0), Room::Screen);
+            recognizer.start(at(x, 200.0), Room::Screen, SLOP);
             recognizer.ended(at(x, 200.0), SCREEN, now + after)
         };
         let ms = Duration::from_millis;
@@ -310,7 +316,7 @@ mod tests {
         let mut recognizer = Recognizer::default();
         let now = Instant::now();
         let mut tap = |after| {
-            recognizer.start(at(800.0, 200.0), Room::Screen);
+            recognizer.start(at(800.0, 200.0), Room::Screen, SLOP);
             match recognizer.ended(at(800.0, 200.0), SCREEN, now + after) {
                 Some(Gesture::Tap { count, .. }) => count,
                 other => panic!("not a tap: {other:?}"),
@@ -322,6 +328,23 @@ mod tests {
         assert_eq!(tap(ms(700)), 2);
         assert_eq!(tap(ms(1200)), 3, "seeking on");
         assert_eq!(tap(ms(2000)), 1, "too late even then");
+    }
+
+    #[test]
+    fn a_finger_known_to_slide_never_taps_nor_holds() {
+        let mut recognizer = Recognizer::default();
+        recognizer.start(at(450.0, 200.0), Room::Box, NO_SLOP);
+        let moved = recognizer.moved(at(450.0, 203.0), SCREEN);
+        assert!(matches!(
+            moved,
+            Some(Gesture::Drag {
+                kind: DragKind::Shrink,
+                ..
+            })
+        ));
+        assert_eq!(recognizer.hold(), None);
+        let ended = recognizer.ended(at(450.0, 200.0), SCREEN, Instant::now());
+        assert!(matches!(ended, Some(Gesture::Drag { .. })));
     }
 
     #[test]
@@ -422,9 +445,9 @@ mod tests {
     fn a_held_finger_is_neither_a_tap_nor_a_drag() {
         let mut recognizer = Recognizer::default();
         let now = Instant::now();
-        recognizer.start(at(800.0, 200.0), Room::Screen);
+        recognizer.start(at(800.0, 200.0), Room::Screen, SLOP);
         recognizer.ended(at(800.0, 200.0), SCREEN, now);
-        recognizer.start(at(800.0, 200.0), Room::Screen);
+        recognizer.start(at(800.0, 200.0), Room::Screen, SLOP);
         assert_eq!(recognizer.hold(), Some(Gesture::Hold(Hold::Started)));
         assert_eq!(recognizer.hold(), None, "once");
         assert_eq!(recognizer.moved(at(800.0, 100.0), SCREEN), None);
@@ -432,7 +455,7 @@ mod tests {
             recognizer.ended(at(800.0, 100.0), SCREEN, now),
             Some(Gesture::Hold(Hold::Ended))
         );
-        recognizer.start(at(800.0, 200.0), Room::Screen);
+        recognizer.start(at(800.0, 200.0), Room::Screen, SLOP);
         assert_eq!(
             recognizer.ended(at(800.0, 200.0), SCREEN, now),
             Some(Gesture::Tap {
@@ -442,7 +465,7 @@ mod tests {
             "the hold between them breaks the count"
         );
         // A drag is not held, even if it stops.
-        recognizer.start(at(800.0, 200.0), Room::Screen);
+        recognizer.start(at(800.0, 200.0), Room::Screen, SLOP);
         recognizer.moved(at(800.0, 100.0), SCREEN);
         assert_eq!(recognizer.hold(), None);
     }
@@ -451,12 +474,12 @@ mod tests {
     fn a_drag_is_not_a_tap() {
         let mut recognizer = Recognizer::default();
         let now = Instant::now();
-        recognizer.start(at(800.0, 200.0), Room::Screen);
+        recognizer.start(at(800.0, 200.0), Room::Screen, SLOP);
         recognizer.ended(at(800.0, 200.0), SCREEN, now);
-        recognizer.start(at(800.0, 200.0), Room::Screen);
+        recognizer.start(at(800.0, 200.0), Room::Screen, SLOP);
         recognizer.moved(at(800.0, 100.0), SCREEN);
         recognizer.ended(at(800.0, 100.0), SCREEN, now);
-        recognizer.start(at(800.0, 200.0), Room::Screen);
+        recognizer.start(at(800.0, 200.0), Room::Screen, SLOP);
         assert_eq!(
             recognizer.ended(at(800.0, 200.0), SCREEN, now),
             Some(Gesture::Tap {
