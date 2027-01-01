@@ -88,7 +88,7 @@ pub fn pip_controls(
     cues: Vec<Range<f32>>,
     window: &Window,
     cx: &mut Context<PlayerView>,
-) -> AnyElement {
+) -> Div {
     let view = cx.entity();
     let (speaker, filled) = speaker(status);
     let leave = div()
@@ -157,7 +157,6 @@ pub fn pip_controls(
         .child(middle)
         .child(leave)
         .child(bar)
-        .into_any_element()
 }
 
 /// A time beside the timeline. A click on it shows the time left instead of the

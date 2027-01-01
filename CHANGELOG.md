@@ -16,6 +16,7 @@ that month.
 
 ### Changed
 
+- Fade the controls of the picture in picture, and the close button of the small player, in and out on the desktop.
 - Let the menus extend past the window on Windows and Wayland, so that a small window no longer squeezes them.
 - Find "Stop" under the name "Close Media" in the menu of the video and in the keyboard shortcuts, as it closes what is playing.
 - Open the picture in picture with the proportions of the video each time, where it was left, rather than with its last size.

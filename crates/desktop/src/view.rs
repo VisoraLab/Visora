@@ -265,7 +265,8 @@ pub struct PlayerView {
     reported: f64,
 
     bars_visible: bool,
-    /// How much of the bottom bar is over the video, in full screen.
+    /// How much of the bottom bar is over the video, in full screen, or of the
+    /// controls in [`Placement::Pip`].
     bar: Presence,
     /// A menu is open above the video.
     menu_open: bool,
@@ -592,6 +593,9 @@ impl PlayerView {
                 self.panel_open = None;
                 self.hides_ui = false;
             }
+        }
+        if placement == Placement::Pip {
+            self.bar.jump(false); // they appear in a window of their own
         }
         cx.notify();
     }
@@ -2304,21 +2308,19 @@ impl PlayerView {
         // Kept with Shift, to leave no bar around the video.
         window.set_resize_aspect_ratio(self.aspect());
         let shows_controls = self.bars_visible && window.is_window_hovered();
+        let shown = self.bar.follow(shows_controls, window, cx);
         // Below the button in the same corner.
-        let top = if shows_controls { px(52.0) } else { px(16.0) };
+        let top = px(16.0) + px(36.0) * shown;
         let notice = self.notice.overlay(top, window, cx);
         let status = self.status(cx);
         let marks = self.cue_marks(cx);
-        let controls =
-            shows_controls.then(|| player_controls::pip_controls(&status, marks, window, cx));
+        let controls = (shown > 0.0)
+            .then(|| player_controls::pip_controls(&status, marks, window, cx).opacity(shown));
         let cues = self.player.as_ref().map_or(&[][..], Player::subtitles);
         let looks = &self.settings.read(cx).data().subtitles;
         let height = window.viewport_size().height;
         // Above the bar that covers the bottom of the video.
-        let raised = match shows_controls {
-            true => player_controls::BAR_OVER_VIDEO,
-            false => Pixels::ZERO,
-        };
+        let raised = player_controls::BAR_OVER_VIDEO * shown;
         let subtitles =
             (!cues.is_empty()).then(|| Subtitles::new(cues, looks, height).raised(raised));
         div()
@@ -2468,13 +2470,14 @@ impl PlayerView {
             })
             .child(
                 div()
+                    .id("close-corner") // only what has an id fades
                     .absolute()
                     .top_1()
                     .right_1()
                     .rounded(px(6.0))
                     .bg(rgba(theme::PANEL))
-                    .invisible()
-                    .group_hover("mini", |style| style.visible())
+                    .opacity(0.0)
+                    .group_hover("mini", |style| style.opacity(1.0))
                     .child(
                         div()
                             .id("close-media")
