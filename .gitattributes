@@ -2,3 +2,4 @@
 * text=auto
 # Bash refuses CRLF, which git writes on Windows.
 *.sh text eol=lf
+gradlew text eol=lf

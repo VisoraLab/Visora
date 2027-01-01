@@ -123,3 +123,12 @@ all = { level = "warn", priority = -1 }
 # Dependencies are only ever used, not debugged: much faster to build.
 [profile.dev.package."*"]
 debug = false
+
+# That of `dev` with its dependencies optimized, for a smaller program or APK. Only used when
+# asked: `just profile=small-size android-app`.
+[profile.small-size]
+inherits = "dev"
+
+[profile.small-size.package."*"]
+debug = false
+opt-level = 3

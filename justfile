@@ -21,8 +21,12 @@ version := '26.12.1'
 # The commit, 7 characters. Read from git unless given: the Flatpak has no `.git`.
 commit := `git rev-parse --short=7 HEAD`
 cargo-target-dir := env('CARGO_TARGET_DIR', 'target')
-profile-flag := if variant == 'debug' { '' } else if variant =~ '^(release|nightly)$' { '--release' } else { error('the variant is not debug, release or nightly: ' + variant) }
-bin-src := cargo-target-dir / if variant == 'debug' { 'debug' / name } else { 'release' / name }
+# The Cargo profile, that of the variant unless given: `small-size` is `dev` with its dependencies
+# optimized.
+profile := if variant == 'debug' { 'dev' } else if variant =~ '^(release|nightly)$' { 'release' } else { error('the variant is not debug, release or nightly: ' + variant) }
+profile-flag := '--profile ' + profile
+# Cargo names the folder of each profile after it, except that of `dev`.
+bin-src := cargo-target-dir / (if profile == 'dev' { 'debug' } else { profile }) / name
 # The server of the library, without any interface, which the app finds beside it under its name.
 server-src := bin-src + '-server'
 base-dir := absolute_path(clean(rootdir / prefix))
@@ -46,12 +50,13 @@ msys2 := env('MSYS2_ROOT', 'C:\msys64')
 # On Windows, where cargo finds FFmpeg: that of `just windows-ffmpeg`, unless given.
 [windows]
 export FFMPEG_DIR := env('FFMPEG_DIR', justfile_directory() / 'packaging' / 'windows' / 'ffmpeg' / 'x86_64')
-# Where Windows finds its DLLs, to run Visora.
+# Where Windows finds its DLLs, to run Visora, and last the `sh` of MSYS2, for the recipes of Android.
 [windows]
-export PATH := FFMPEG_DIR + '/bin;' + env('PATH')
+export PATH := FFMPEG_DIR + '/bin;' + env('PATH') + ';' + msys2 + '\usr\bin'
 # After a command that may fail, without showing its error.
 or-nothing := if os() == 'windows' { '2>$null; exit 0' } else { '2>/dev/null || true' }
-android-sdk := env('ANDROID_HOME', home_directory() / 'Android' / 'Sdk')
+# Where Android Studio installs it.
+android-sdk := env('ANDROID_HOME', if os() == 'windows' { env('LOCALAPPDATA') / 'Android' / 'Sdk' } else { home_directory() / 'Android' / 'Sdk' })
 # Also in `ndkVersion` of packaging/android/*/build.gradle.kts.
 android-ndk := env('ANDROID_NDK_HOME', android-sdk / 'ndk' / '30.0.16248370')
 # Space-separated: arm64-v8a, armeabi-v7a, x86_64.
@@ -132,25 +137,30 @@ android-triple(abi) := if abi == 'arm64-v8a' { 'aarch64-linux-android' } else if
 # The NDK's clang names 32-bit ARM differently from Rust.
 android-clang-triple(abi) := if abi == 'armeabi-v7a' { 'armv7a-linux-androideabi' } else { android-triple(abi) }
 android-ffmpeg-dir(abi) := justfile_directory() / 'packaging' / 'android' / 'ffmpeg' / abi
-# The NDK 30 refuses the target without an API level that cargo-ndk gives to bindgen.
-android-bindgen-args(abi) := '--target=' + android-clang-triple(abi) + android-min-api + ' --sysroot=' + android-ndk / 'toolchains' / 'llvm' / 'prebuilt' / 'linux-x86_64' / 'sysroot'
+# The NDK 30 refuses the target without an API level that cargo-ndk gives to bindgen, which reads `\`
+# as an escape.
+android-bindgen-args(abi) := '--target=' + android-clang-triple(abi) + android-min-api + ' --sysroot=' + replace(android-ndk, '\', '/') / 'toolchains' / 'llvm' / 'prebuilt' / (if os() == 'windows' { 'windows-x86_64' } else { 'linux-x86_64' }) / 'sysroot'
 # What a build of the engine needs: FFmpeg's folder and bindgen's target, for one processor.
 android-engine-env(abi) := 'env ' + quote('BINDGEN_EXTRA_CLANG_ARGS_' + android-triple(abi) + '=' + android-bindgen-args(abi)) + ' FFMPEG_DIR=' + quote(android-ffmpeg-dir(abi))
 
 # Build, install and start the Android app, then follow its logs.
+[script('sh', '-eux')]
 android-app: android-app-install
     since="$(adb shell "date '+%m-%d %H:%M:%S.000'")" && adb shell am start -S -n {{ android-app-id }}/{{ appid }}.MainActivity && adb logcat -T "$since" {{ android-app-log-tags }}
 
 # Follow the logs of the Android app from now, without building or starting it.
+[script('sh', '-eux')]
 android-logs:
     adb logcat -T "$(adb shell "date '+%m-%d %H:%M:%S.000'")" {{ android-app-log-tags }}
 
 # Build the Android APK, for every processor of `android-abi`.
 [env('ANDROID_HOME', android-sdk)]
+[script('sh', '-eux')]
 android-app-build: _android-app-clean *(_android-app-lib *split(android-abi))
     cd packaging/android && ./gradlew :app:assemble{{ android-build-type }} -PversionName={{ android-version-name }} -PversionCode={{ android-version-code }}
 
 # Gradle would package the libraries of processors no longer built.
+[script('sh', '-eux')]
 _android-app-clean:
     rm -rf packaging/android/app/src/main/jniLibs
 
@@ -160,12 +170,15 @@ _android-app-clean:
 [env('VISORA_COMMIT', commit)]
 [env('VISORA_VARIANT', variant)]
 [env('VISORA_VERSION', version)]
+[script('sh', '-eux')]
 _android-app-lib abi: (_android-ffmpeg abi)
     VISORA_BUILD={{ android-version-code }} {{ android-engine-env(abi) }} cargo ndk -t {{ abi }} -P {{ android-min-api }} -o packaging/android/app/src/main/jniLibs rustc -p mobile --lib --crate-type cdylib {{ profile-flag }} --features '{{ features }}'
 
 # Build the Android app and install it on the phone connected to adb.
 # Pushed compressed, then installed on the phone: `adb install` and Gradle stream the APK as it is,
-# three times slower over Wi-Fi.
+# three times slower over Wi-Fi. MSYS2 would take the paths of the phone for its own.
+[env('MSYS2_ARG_CONV_EXCL', '*')]
+[script('sh', '-eux')]
 android-app-install: android-app-build
     adb push -z zstd {{ android-app-apk }} /data/local/tmp/visora.apk
     adb shell 'pm install -r -t /data/local/tmp/visora.apk; status=$?; rm -f /data/local/tmp/visora.apk; exit $status'
@@ -174,8 +187,17 @@ android-app-install: android-app-build
 android-ffmpeg: *(_android-ffmpeg *split(android-abi))
 
 [env('ANDROID_NDK_HOME', android-ndk)]
+[unix]
 _android-ffmpeg abi:
     packaging/android/ffmpeg/build.sh {{ abi }} {{ android-min-api }}
+
+# In the shell of MSYS2, like `windows-ffmpeg`.
+[env('ANDROID_NDK_HOME', android-ndk)]
+[env('CHERE_INVOKING', '1')]
+[env('MSYSTEM', 'UCRT64')]
+[windows]
+_android-ffmpeg abi:
+    & '{{ msys2 }}\usr\bin\bash.exe' -l packaging/android/ffmpeg/build.sh {{ abi }} {{ android-min-api }}; exit $LASTEXITCODE
 
 # Print the key of the CI cache of FFmpeg for one processor: it changes with the NDK, the API and the script.
 android-ffmpeg-cache-key abi:
@@ -184,7 +206,8 @@ android-ffmpeg-cache-key abi:
 # Run the unit tests of the engine on the phone connected to adb.
 [env('ANDROID_HOME', android-sdk)]
 [env('ANDROID_NDK_HOME', android-ndk)]
-android-test abi=`adb shell getprop ro.product.cpu.abi | tr -d '\r'`: (_android-ffmpeg abi)
+[script('sh', '-eux')]
+android-test abi=trim(`adb shell getprop ro.product.cpu.abi`): (_android-ffmpeg abi)
     {{ android-engine-env(abi) }} cargo ndk -t {{ abi }} -P {{ android-min-api }} test -p engine --lib {{ profile-flag }}
 
 # Lint the code built for Android, for every processor of `android-abi`.
@@ -192,8 +215,9 @@ android-clippy: *(_android-clippy *split(android-abi))
 
 [env('ANDROID_HOME', android-sdk)]
 [env('ANDROID_NDK_HOME', android-ndk)]
+[script('sh', '-eux')]
 _android-clippy abi: (_android-ffmpeg abi)
-    {{ android-engine-env(abi) }} cargo ndk -t {{ abi }} -P {{ android-min-api }} clippy -p engine -p common -p ui -p mobile --all-targets -- -D warnings
+    {{ android-engine-env(abi) }} cargo ndk -t {{ abi }} -P {{ android-min-api }} clippy -p engine -p common -p ui -p mobile --all-targets {{ profile-flag }} -- -D warnings
 
 # Build FFmpeg and its libraries for Windows, once, in the shell of MSYS2.
 [env('CHERE_INVOKING', '1')]
