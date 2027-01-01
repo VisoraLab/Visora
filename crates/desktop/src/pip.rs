@@ -5,7 +5,8 @@ use gpui::WindowDecorations;
 use gpui::{
     App, AppContext as _, Bounds, Context, Entity, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Render, Size, Styled as _, Subscription, Task, TitlebarOptions,
-    Window, WindowHandle, WindowOptions, div, point, prelude::FluentBuilder as _, px, size,
+    Window, WindowBounds, WindowHandle, WindowOptions, div, point, prelude::FluentBuilder as _, px,
+    size,
 };
 
 use crate::shell::Shell;
@@ -13,7 +14,7 @@ use crate::title_bar;
 use crate::view::PlayerView;
 use crate::window_bounds::{self, SavedBounds};
 
-/// Of the window, the first time.
+/// Of the window each time it opens.
 const FIRST_WIDTH: Pixels = px(480.0);
 const SMALLEST: Size<Pixels> = size(px(200.0), px(112.0));
 /// Between the window and the corner of the screen, the first time.
@@ -38,8 +39,8 @@ pub struct Pip {
 }
 
 impl Pip {
-    /// Opens the window where it was, or in a corner with the proportions of
-    /// the video, `aspect` being its width divided by its height.
+    /// Opens the window where it was, or in a corner. Its size is not kept: it has the
+    /// proportions of the video, `aspect` being its width divided by its height.
     pub fn open(
         shell: Entity<Shell>,
         player: Entity<PlayerView>,
@@ -49,9 +50,11 @@ impl Pip {
         cx: &mut App,
     ) -> Task<anyhow::Result<WindowHandle<Self>>> {
         let first = size(FIRST_WIDTH, FIRST_WIDTH / aspect.max(0.1));
-        let bounds = window_bounds::restore(saved, SMALLEST, corner(first, cx), corner, cx);
+        let bounds = saved
+            .and_then(|saved| again(saved, first, cx))
+            .unwrap_or_else(|| corner(first, cx));
         let options = WindowOptions {
-            window_bounds: Some(bounds),
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(SMALLEST),
             titlebar: Some(TitlebarOptions {
                 title: Some(crate::window_title().into()),
@@ -128,6 +131,30 @@ impl Render for Pip {
     }
 }
 
+/// Where the window was. `None` if that screen is not there anymore.
+fn again(saved: SavedBounds, size: Size<Pixels>, cx: &App) -> Option<Bounds<Pixels>> {
+    let was = window_bounds::bounds(saved);
+    let displays = cx.displays();
+    let screen = (displays.iter().map(|display| display.bounds()))
+        .find(|screen| screen.contains(&was.center()))?;
+    Some(aligned(was, size, screen))
+}
+
+/// Bounds of `size` on the sides of `was` that are the closest to those of `screen`: a
+/// window left in a corner opens again in that corner.
+fn aligned(was: Bounds<Pixels>, size: Size<Pixels>, screen: Bounds<Pixels>) -> Bounds<Pixels> {
+    let (middle, center) = (was.center(), screen.center());
+    let x = match middle.x > center.x {
+        true => was.right() - size.width,
+        false => was.left(),
+    };
+    let y = match middle.y > center.y {
+        true => was.bottom() - size.height,
+        false => was.top(),
+    };
+    Bounds::new(point(x, y), size)
+}
+
 /// In the bottom right corner of the main screen.
 fn corner(size: Size<Pixels>, cx: &App) -> Bounds<Pixels> {
     let Some(display) = cx.primary_display() else {
@@ -136,4 +163,26 @@ fn corner(size: Size<Pixels>, cx: &App) -> Bounds<Pixels> {
     let screen = display.bounds();
     let origin = screen.bottom_right() - point(size.width + MARGIN, size.height + MARGIN);
     Bounds::new(origin, size)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stays_in_its_corner_with_another_size() {
+        let area = |x, y, w, h| Bounds::new(point(px(x), px(y)), size(px(w), px(h)));
+        let screen = area(0.0, 0.0, 1920.0, 1080.0);
+        let usual = size(px(480.0), px(270.0));
+        let bottom_right = area(1080.0, 600.0, 800.0, 450.0);
+        assert_eq!(
+            aligned(bottom_right, usual, screen),
+            area(1400.0, 780.0, 480.0, 270.0)
+        );
+        let top_left = area(20.0, 30.0, 800.0, 450.0);
+        assert_eq!(
+            aligned(top_left, usual, screen),
+            area(20.0, 30.0, 480.0, 270.0)
+        );
+    }
 }
