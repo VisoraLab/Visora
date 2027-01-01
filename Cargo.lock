@@ -1553,6 +1553,7 @@ dependencies = [
  "log",
  "mpris-server",
  "opensubtitles",
+ "raw-window-handle",
  "serde",
  "share",
  "theme",

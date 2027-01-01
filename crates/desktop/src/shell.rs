@@ -42,6 +42,8 @@ use crate::pip::{MainWindow, Pip};
 use crate::player_controls::{self, Around};
 use crate::preferences::{self, Preferences, PreferencesEvent, Step};
 use crate::sharing::{AddDevice, AddDeviceEvent, ServerWindow, Sharing};
+#[cfg(windows)]
+use crate::taskbar::{self, Taskbar};
 use crate::title_bar::{self, PanelButton};
 use crate::update;
 use crate::view::{Placement, PlayerEvent, PlayerView};
@@ -167,6 +169,9 @@ pub struct Shell {
     sharing_window: Option<WindowHandle<ServerWindow>>,
     /// What plays, shown by the system outside the app.
     media_controls: MediaControls,
+    /// The buttons and the recent videos in the taskbar.
+    #[cfg(windows)]
+    taskbar: Taskbar,
     /// What lives without a window, which owns the files and the sharing.
     background: WeakEntity<Background>,
     /// The window where the shell or the picture in picture is.
@@ -218,6 +223,8 @@ impl Shell {
             // For the buttons of the bottom bar.
             cx.observe(&state, |shell, _, cx| {
                 shell.show_media_controls(cx);
+                #[cfg(windows)]
+                shell.show_recent(cx);
                 cx.notify();
             }),
             cx.observe(&settings, |shell, settings, cx| {
@@ -230,6 +237,8 @@ impl Shell {
             cx.observe(&updater, |_, _, cx| cx.notify()),
         ];
         let (media_controls, media_requests) = MediaControls::start(cx);
+        #[cfg(windows)]
+        let (taskbar, taskbar_requests) = Taskbar::start(cx);
         apply_motion(&settings, cx);
         let mut shell = Self {
             focus,
@@ -270,6 +279,8 @@ impl Shell {
             sharing_window: None,
             background: background.downgrade(),
             media_controls,
+            #[cfg(windows)]
+            taskbar,
             window: window.window_handle(),
             _events: events,
             attached: Vec::new(),
@@ -291,6 +302,22 @@ impl Shell {
             }
         })
         .detach();
+        #[cfg(windows)]
+        {
+            cx.spawn(async move |shell, cx| {
+                while let Ok(request) = taskbar_requests.recv().await {
+                    let Ok(window) = shell.read_with(cx, |shell, _| shell.window) else {
+                        break;
+                    };
+                    let shell = shell.clone();
+                    let _ = window.update(cx, |_, window, cx| {
+                        shell.update(cx, |shell, cx| shell.taskbar_request(request, window, cx))
+                    });
+                }
+            })
+            .detach();
+            shell.show_recent(cx);
+        }
         shell.show_media_controls(cx);
         match target {
             Some(target) => shell.open(target, window, cx),
@@ -332,6 +359,8 @@ impl Shell {
             }));
         }
         self.attached = attached;
+        #[cfg(windows)]
+        self.taskbar.attach(window, cx);
         window.focus(&self.focus, cx);
         self.player
             .update(cx, |player, cx| player.attach(window, cx));
@@ -352,7 +381,37 @@ impl Shell {
             volume: f64::from(player.heard_volume()),
             repeat,
         };
+        #[cfg(windows)]
+        self.taskbar.show(&shown);
         self.media_controls.show(shown);
+    }
+
+    /// Gives the taskbar the last videos played, if they changed.
+    #[cfg(windows)]
+    fn show_recent(&mut self, cx: &mut Context<Self>) {
+        let recent = self.state.read(cx).data().history.recent();
+        self.taskbar
+            .show_recent(recent.into_iter().filter_map(Address::local));
+    }
+
+    #[cfg(windows)]
+    fn taskbar_request(
+        &mut self,
+        request: taskbar::Request,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match request {
+            taskbar::Request::Player(command) => {
+                self.media_request(media_controls::Request::Player(command), window, cx);
+            }
+            taskbar::Request::Forget(videos) => {
+                let videos: Vec<_> = videos.into_iter().map(Address::Local).collect();
+                store::update(&self.state, cx, move |state| {
+                    (videos.iter()).for_each(|video| state.forget_played(video));
+                });
+            }
+        }
     }
 
     /// What the user asks from the media controls of the system.
