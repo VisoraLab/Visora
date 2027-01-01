@@ -10,15 +10,17 @@ use common::state::State;
 use engine::Chapter;
 use gpui::{
     AnyElement, AppContext as _, ClickEvent, Context, Div, Entity, EventEmitter,
-    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render,
+    InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Pixels, Point, Render,
     ScrollStrategy, SharedString, Stateful, StatefulInteractiveElement as _, Styled as _,
     Subscription, Task, UniformListScrollHandle, Window, div, prelude::FluentBuilder as _, px, rgb,
     uniform_list,
 };
 use log::debug;
+use ui::command::Command;
 use ui::controls::{self, button, colored_button, glyph, unavailable};
 use ui::dialog::{self, Wanted};
 use ui::icons::icon;
+use ui::menu::Item;
 use ui::store::{self, Store};
 use ui::{layout, motion};
 
@@ -61,6 +63,8 @@ pub enum ListsEvent {
     Seek(f64),
     /// Mark where playback is: [`Lists::add_bookmark`] must follow.
     AddBookmark,
+    /// What can be done to an entry, to show in a menu at the mouse.
+    Menu(Vec<Item>),
     /// A message to show.
     Error(SharedString),
 }
@@ -240,6 +244,15 @@ impl Lists {
             .and_then(|at| entries.get(at + 1).or(entries.get(at.checked_sub(1)?)))
             .map(|entry| entry.media.clone());
         store::update(&self.state, cx, move |state| state.queue.remove(&media));
+        cx.notify();
+    }
+
+    /// Selects `media` too, to show which entry the menu is about.
+    fn show_entry_menu(&mut self, media: Address, cx: &mut Context<Self>) {
+        self.selected_entry = Some(media.clone());
+        cx.emit(ListsEvent::Menu(vec![
+            Item::new("Remove from Queue", Command::Dequeue(media)).icon(icon!("remove")),
+        ]));
         cx.notify();
     }
 
@@ -425,6 +438,16 @@ impl Lists {
             .when_some(self.duration(&media), |line, duration| {
                 line.child(time(layout::short_time(duration)))
             })
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener({
+                    let media = media.clone();
+                    move |lists, _, _, cx| {
+                        cx.stop_propagation();
+                        lists.show_entry_menu(media.clone(), cx);
+                    }
+                }),
+            )
             .on_click(cx.listener(move |lists, event: &ClickEvent, _, cx| {
                 // The second click of a double click would play it again.
                 if event.click_count() == 1 {

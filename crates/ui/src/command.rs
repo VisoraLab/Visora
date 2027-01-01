@@ -41,6 +41,8 @@ pub enum Command {
     PlayNext(Vec<Address>),
     /// Plays them after the whole queue.
     Enqueue(Vec<Address>),
+    /// Takes it out of the queue.
+    Dequeue(Address),
     /// Starts a selection with this folder or media, to select others.
     #[cfg_attr(
         not(target_os = "android"),
