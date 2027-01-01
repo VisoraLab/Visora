@@ -62,6 +62,7 @@ that month.
 - Find the videos played from your other devices in Recent, and in the history on Android, with their pictures and how far you played them.
 - Remove a media from the queue with a right click on it on the desktop, or by holding a finger on it on Android, except the one that plays, or clear the queue around it from the same menu.
 - Open the devices you added from the home page of Visora on Android, under Stream.
+- See the time left instead of the position on the desktop with a click on one of the times beside the timeline, as on Android, and go back to it with another click.
 
 ### Changed
 

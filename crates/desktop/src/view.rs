@@ -273,6 +273,8 @@ pub struct PlayerView {
     content_origin: Point<Pixels>,
     /// The user only wants the video, without anything around it.
     hides_ui: bool,
+    /// Whether the bars show the time left rather than the position.
+    time_left: bool,
     /// The mouse is over the video, and not over something that covers it.
     over_video: bool,
     hide: Option<Task<()>>,
@@ -352,6 +354,7 @@ impl PlayerView {
             was_fullscreen: window.is_fullscreen(),
             content_origin: on_screen::content_origin(window, cx),
             hides_ui: false,
+            time_left: false,
             over_video: false,
             hide: None,
             mouse: Point::default(),
@@ -1122,6 +1125,12 @@ impl PlayerView {
             // Once the click gave the focus to a field, which keeps it.
             cx.defer_in(window, |view, window, cx| view.show_panel(None, window, cx));
         }
+    }
+
+    /// Shows the time left in the bars instead of the position, or back.
+    pub fn toggle_time_left(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        self.time_left = !self.time_left;
+        cx.notify();
     }
 
     /// Opens the panel on a tab, or closes it if it shows that tab.
@@ -1899,6 +1908,7 @@ impl PlayerView {
                 None => player.map(|p| p.position(Instant::now())),
             },
             duration: player.and_then(|p| p.info().duration),
+            time_left: self.time_left,
             volume: self.volume,
             max_volume: self.max_volume(cx),
             muted: self.muted,
