@@ -8,6 +8,10 @@ that month.
 
 ## [Unreleased]
 
+### Changed
+
+- Open or close the library beside the video with its button in the title bar on the desktop; the name of the folder still shows it in the whole window.
+
 ### Removed
 
 - The full screen button of the title bar on the desktop: double-click the video, press F or use the menu instead.
